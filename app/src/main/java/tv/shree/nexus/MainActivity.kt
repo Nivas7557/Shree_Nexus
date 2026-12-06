@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import tv.shree.nexus.model.BookmarkedStream
 import tv.shree.nexus.model.NavDestination
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.ui.components.NexusSidebar
@@ -30,18 +31,20 @@ fun ShreeNexusApp() {
     var currentDestination by remember { mutableStateOf(NavDestination.BROWSER) }
     var settings by remember { mutableStateOf(NexusSettingsState()) }
     var selectedVideoUri by remember { mutableStateOf<String?>(null) }
+    var selectedVideoTitle by remember { mutableStateOf("ShreeNexus Player") }
     var isSidebarVisible by remember { mutableStateOf(true) }
+    var bookmarkedStreams by remember {
+        mutableStateOf(
+            listOf(
+                BookmarkedStream("Big Buck Bunny (1080p Test Stream)", "https://googleapis.com")
+            )
+        )
+    }
 
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0D1117))
-    ) {
+    Row(modifier = Modifier.fillMaxSize().background(Color(0xFF0D1117))) {
         if (isSidebarVisible) {
             NexusSidebar(
-                modifier = Modifier
-                    .weight(settings.sidebarRatio)
-                    .fillMaxHeight(),
+                modifier = Modifier.weight(settings.sidebarRatio).fillMaxHeight(),
                 currentDestination = currentDestination,
                 accentColor = settings.accentColor,
                 onSelect = { currentDestination = it }
@@ -56,8 +59,18 @@ fun ShreeNexusApp() {
         ) {
             when (currentDestination) {
                 NavDestination.VIDEO -> VideoPlayerScreen(
-                    videoUri = selectedVideoUri,
+                    activeVideoUri = selectedVideoUri,
+                    activeVideoTitle = selectedVideoTitle,
+                    bookmarkedStreams = bookmarkedStreams,
                     settings = settings,
+                    onSelectVideo = { uri, title ->
+                        selectedVideoUri = uri
+                        selectedVideoTitle = title
+                    },
+                    onClearVideo = {
+                        selectedVideoUri = null
+                        isSidebarVisible = true
+                    },
                     onToggleFullscreen = {
                         if (settings.autoHideSidebarInFullscreen) {
                             isSidebarVisible = !isSidebarVisible
@@ -66,8 +79,9 @@ fun ShreeNexusApp() {
                 )
                 NavDestination.FILES -> FileManagerScreen(
                     accentColor = settings.accentColor,
-                    onPlayVideo = { uri ->
+                    onPlayVideo = { uri, title ->
                         selectedVideoUri = uri
+                        selectedVideoTitle = title
                         currentDestination = NavDestination.VIDEO
                     }
                 )
@@ -75,7 +89,17 @@ fun ShreeNexusApp() {
                     settings = settings,
                     onToggleAdBlock = { settings = settings.copy(adBlockEnabled = !settings.adBlockEnabled) },
                     onToggleElementBlock = { settings = settings.copy(elementBlockMode = !settings.elementBlockMode) },
-                    onToggleCursor = { settings = settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled) }
+                    onToggleCursor = { settings = settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled) },
+                    onPlayStreamInPlayer = { url, title ->
+                        selectedVideoUri = url
+                        selectedVideoTitle = title
+                        currentDestination = NavDestination.VIDEO
+                    },
+                    onBookmarkStream = { url, title ->
+                        if (bookmarkedStreams.none { it.url == url }) {
+                            bookmarkedStreams = listOf(BookmarkedStream(title, url)) + bookmarkedStreams
+                        }
+                    }
                 )
                 NavDestination.SETTINGS -> SettingsScreen(
                     settings = settings,
