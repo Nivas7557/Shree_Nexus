@@ -37,7 +37,6 @@ fun ShreeNexusApp() {
             .fillMaxSize()
             .background(Color(0xFF0D1117))
     ) {
-        // Left Navigation Rail (25% or 30% Custom Ratio)
         if (isSidebarVisible) {
             NexusSidebar(
                 modifier = Modifier
@@ -49,7 +48,6 @@ fun ShreeNexusApp() {
             )
         }
 
-        // Right Content Pane (75% or 70% Custom Ratio)
         Box(
             modifier = Modifier
                 .weight(if (isSidebarVisible) (1f - settings.sidebarRatio) else 1f)
@@ -76,7 +74,8 @@ fun ShreeNexusApp() {
                 NavDestination.BROWSER -> BrowserScreen(
                     settings = settings,
                     onToggleAdBlock = { settings = settings.copy(adBlockEnabled = !settings.adBlockEnabled) },
-                    onToggleElementBlock = { settings = settings.copy(elementBlockMode = !settings.elementBlockMode) }
+                    onToggleElementBlock = { settings = settings.copy(elementBlockMode = !settings.elementBlockMode) },
+                    onToggleCursor = { settings = settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled) }
                 )
                 NavDestination.SETTINGS -> SettingsScreen(
                     settings = settings,
