@@ -1,4 +1,4 @@
-name: Build Ultra-Light ShreeNexus APK
+name: Build ShreeNexus Apk
 
 on:
   workflow_dispatch:
