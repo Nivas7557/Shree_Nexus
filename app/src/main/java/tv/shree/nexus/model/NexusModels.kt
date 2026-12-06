@@ -11,7 +11,7 @@ enum class NavDestination(val title: String) {
 }
 
 data class NexusSettingsState(
-    val sidebarRatio: Float = 0.25f, // 25:75 default, customizable to 30:70 etc.
+    val sidebarRatio: Float = 0.25f,
     val autoHideSidebarInFullscreen: Boolean = true,
     val accentColor: Color = Color(0xFF00E5FF),
     val adBlockEnabled: Boolean = true,
