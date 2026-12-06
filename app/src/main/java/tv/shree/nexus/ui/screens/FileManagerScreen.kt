@@ -8,12 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,14 +31,14 @@ fun FileManagerScreen(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (currentDir.parentFile != null) {
-                Icon(
-                    imageVector = Icons.Default.ArrowBack,
-                    contentDescription = "Back",
-                    tint = accentColor,
+                Text(
+                    text = "⬅ Back",
+                    color = accentColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .size(28.dp)
                         .clickable { currentDir = currentDir.parentFile!! }
-                        .padding(end = 8.dp)
+                        .padding(end = 12.dp)
                 )
             }
             Text(
@@ -75,20 +69,18 @@ fun FileManagerScreen(
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = when {
-                            file.isDirectory -> Icons.Default.Folder
-                            isVideo -> Icons.Default.Movie
-                            else -> Icons.Default.InsertDriveFile
+                    Text(
+                        text = when {
+                            file.isDirectory -> "📁"
+                            isVideo -> "🎬"
+                            else -> "📄"
                         },
-                        contentDescription = null,
-                        tint = if (file.isDirectory) accentColor else Color.LightGray,
-                        modifier = Modifier.size(24.dp)
+                        fontSize = 20.sp
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
                         text = file.name,
-                        color = Color.White,
+                        color = if (file.isDirectory) accentColor else Color.White,
                         fontSize = 14.sp,
                         modifier = Modifier.weight(1f)
                     )
