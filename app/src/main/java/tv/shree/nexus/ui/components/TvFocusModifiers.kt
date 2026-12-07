@@ -13,68 +13,169 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import tv.shree.nexus.model.NexusThemePreset
 
-object NexusColors {
-    val BgRoot = Color(0xFF090C11)
-    val BgRail = Color(0xFF0D1118)
-    val BgWorkspace = Color(0xFF121720)
-    val BgCard = Color(0xFF1A202C)
-    val BgCardHover = Color(0xFF232B3A)
-    val BorderSubtle = Color(0xFF283142)
-    val TextPrimary = Color(0xFFF3F6FA)
-    val TextSecondary = Color(0xFF9AA5B8)
-    val TextMuted = Color(0xFF6B768A)
-    val CyanAccent = Color(0xFF00D8FF)
-    val GreenAccent = Color(0xFF2EE59D)
-    val DangerAccent = Color(0xFFFF4D5A)
+@Immutable
+data class NexusPalette(
+    val bgTop: Color,
+    val bgMid: Color,
+    val bgBottom: Color,
+    val glow: Color,
+    val accent: Color,
+    val secondary: Color,
+    val glassSurface: Color = Color(0x14FFFFFF),
+    val glassSurfaceElevated: Color = Color(0x22FFFFFF),
+    val glassTopHighlight: Color = Color(0x30FFFFFF),
+    val glassHairline: Color = Color(0x1EFFFFFF),
+    val textPrimary: Color = Color(0xFFF4F8F7),
+    val textSecondary: Color = Color(0xFFA8BDB8),
+    val textMuted: Color = Color(0xFF6E847F),
+    val danger: Color = Color(0xFFFF5E6C)
+) {
+    val rootGradient: Brush
+        get() = Brush.linearGradient(
+            colors = listOf(bgTop, bgMid, bgBottom)
+        )
+
+    val railGradient: Brush
+        get() = Brush.verticalGradient(
+            colors = listOf(
+                bgTop.copy(alpha = 0.94f),
+                bgBottom.copy(alpha = 0.98f)
+            )
+        )
+
+    fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush = when {
+        focused -> Brush.verticalGradient(
+            colors = listOf(
+                accent.copy(alpha = 0.24f),
+                accent.copy(alpha = 0.10f)
+            )
+        )
+        selected -> Brush.verticalGradient(
+            colors = listOf(
+                accent.copy(alpha = 0.18f),
+                Color(0x10FFFFFF)
+            )
+        )
+        else -> Brush.verticalGradient(
+            colors = listOf(
+                Color(0x16FFFFFF),
+                Color(0x09FFFFFF)
+            )
+        )
+    }
+
+    fun glossyBorderBrush(focused: Boolean, selected: Boolean): Brush = when {
+        focused -> Brush.verticalGradient(
+            colors = listOf(accent, accent.copy(alpha = 0.55f))
+        )
+        selected -> Brush.verticalGradient(
+            colors = listOf(accent.copy(alpha = 0.55f), Color(0x18FFFFFF))
+        )
+        else -> Brush.verticalGradient(
+            colors = listOf(Color(0x28FFFFFF), Color(0x08FFFFFF))
+        )
+    }
 }
 
+fun NexusThemePreset.toPalette(): NexusPalette = NexusPalette(
+    bgTop = Color(bgTopHex),
+    bgMid = Color(bgMidHex),
+    bgBottom = Color(bgBottomHex),
+    glow = Color(glowHex),
+    accent = Color(accentHex),
+    secondary = Color(secondaryHex)
+)
+
 /**
- * TV-First reusable focus modifier:
- * Smooth subtle scale + glowing accent border + clean background transition for D-Pad remotes.
+ * Glossy Glass TV Focus Modifier (No heavy dark boxes — smooth frosted sheen + gentle focus scale).
  */
-fun Modifier.tvFocusable(
-    accentColor: Color,
+fun Modifier.tvGlassFocusable(
+    palette: NexusPalette,
     isSelected: Boolean = false,
-    cornerRadius: Dp = 10.dp,
-    normalBg: Color = NexusColors.BgCard,
-    selectedBg: Color = accentColor.copy(alpha = 0.18f),
-    focusedBg: Color = NexusColors.BgCardHover,
-    scaleOnFocus: Float = 1.03f,
+    cornerRadius: Dp = 14.dp,
+    borderlessWhenIdle: Boolean = false,
+    scaleOnFocus: Float = 1.025f,
     onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) scaleOnFocus else 1f,
-        animationSpec = tween(durationMillis = 120),
-        label = "tvFocusScale"
+        animationSpec = tween(durationMillis = 130),
+        label = "tvGlassScale"
     )
     val shape = RoundedCornerShape(cornerRadius)
-    val bg = when {
-        isFocused -> focusedBg
-        isSelected -> selectedBg
-        else -> normalBg
-    }
-    val borderColor = when {
-        isFocused -> accentColor
-        isSelected -> accentColor.copy(alpha = 0.55f)
-        else -> NexusColors.BorderSubtle
-    }
-    val borderWidth = if (isFocused) 2.dp else 1.dp
+    val showBorder = isFocused || isSelected || !borderlessWhenIdle
 
-    this
+    val baseModifier = this
         .scale(scale)
         .clip(shape)
-        .background(bg, shape)
-        .border(borderWidth, borderColor, shape)
+        .background(
+            brush = if (borderlessWhenIdle && !isFocused && !isSelected) {
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+            } else {
+                palette.glossyCardBrush(isFocused, isSelected)
+            },
+            shape = shape
+        )
+
+    val bordered = if (showBorder) {
+        baseModifier.border(
+            width = if (isFocused) 1.5.dp else 0.75.dp,
+            brush = palette.glossyBorderBrush(isFocused, isSelected),
+            shape = shape
+        )
+    } else {
+        baseModifier
+    }
+
+    bordered
         .onFocusChanged { state ->
             isFocused = state.isFocused
             onFocusStateChanged?.invoke(state.isFocused)
         }
+        .focusable()
+        .clickable { onClick() }
+}
+
+/**
+ * Floating circular translucent glass control for the Cinema Video Player (zero clunky rectangles).
+ */
+fun Modifier.cinemaCircleFocusable(
+    accentColor: Color,
+    isActive: Boolean = false,
+    onClick: () -> Unit
+): Modifier = composed {
+    var isFocused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.12f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "cinemaCircleScale"
+    )
+    val shape = RoundedCornerShape(50)
+    this
+        .scale(scale)
+        .clip(shape)
+        .background(
+            color = when {
+                isFocused -> accentColor.copy(alpha = 0.34f)
+                isActive -> accentColor.copy(alpha = 0.24f)
+                else -> Color(0x66000000)
+            },
+            shape = shape
+        )
+        .border(
+            width = if (isFocused) 1.8.dp else 0.8.dp,
+            color = if (isFocused) accentColor else Color(0x38FFFFFF),
+            shape = shape
+        )
+        .onFocusChanged { isFocused = it.isFocused }
         .focusable()
         .clickable { onClick() }
 }

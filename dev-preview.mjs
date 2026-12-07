@@ -1,6 +1,6 @@
 import http from 'node:http';
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = 3000;
 
 const html = `<!doctype html>
 <html lang="en">

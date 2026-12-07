@@ -2,8 +2,10 @@ package tv.shree.nexus.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -11,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -18,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,13 +30,12 @@ import androidx.compose.ui.unit.sp
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
 
-enum class RightPanelTab { SNIFFER, SHIELDS }
+enum class RightPanelTab { STREAM_RADAR, SHREE_SHIELD }
 
 /**
- * Right-Side Rolling Video Sniffer & Brave Shields Panel:
- * - Auto rolls IN from right when valid video streams are captured.
- * - Rolls OUT and docks cleanly at the right edge when 0 streams exist or when collapsed.
- * - Shows clear intimation ("Tap Play on the video to capture stream") if nothing captured yet.
+ * Right-Side Floating Rolling Panel for ShreeSurf:
+ * - StreamRadar: Auto-rolls IN from the right when valid streams are detected; rolls OUT & docks cleanly when empty.
+ * - ShreeShield: Original Ad/Tracker Shield with clean collapsible "Advanced Controls" (Element Blocker, Popups, Site Rules).
  */
 @Composable
 fun RollingSnifferContainer(
@@ -40,6 +43,7 @@ fun RollingSnifferContainer(
     isExpanded: Boolean,
     activeTab: RightPanelTab,
     settings: NexusSettingsState,
+    palette: NexusPalette,
     blockedCount: Int,
     currentHost: String,
     customBlockedCountForHost: Int,
@@ -49,7 +53,8 @@ fun RollingSnifferContainer(
     onExpand: (RightPanelTab) -> Unit,
     onCollapse: () -> Unit,
     onRescanPage: () -> Unit,
-    onToggleAdBlock: () -> Unit,
+    onToggleShield: () -> Unit,
+    onToggleAggressive: () -> Unit,
     onTogglePopupBlock: () -> Unit,
     onToggleElementBlock: () -> Unit,
     onClearCustomBlocks: () -> Unit,
@@ -57,8 +62,10 @@ fun RollingSnifferContainer(
     onSaveStream: (DetectedMedia) -> Unit,
     onDownloadStream: (DetectedMedia) -> Unit
 ) {
+    var advancedExpanded by remember { mutableStateOf(false) }
+
     Box(modifier = modifier.fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
-        // Docked Right-Edge Handle when Rolled Out (minimal footprint, instant peek)
+        // Slim Glossy Dock Handle on Right Edge when Rolled Out
         AnimatedVisibility(
             visible = !isExpanded,
             enter = fadeIn(tween(180)),
@@ -66,108 +73,100 @@ fun RollingSnifferContainer(
         ) {
             Column(
                 modifier = Modifier
-                    .padding(end = 6.dp)
-                    .tvFocusable(
-                        accentColor = if (detectedMediaList.isNotEmpty()) NexusColors.CyanAccent else settings.accentColor,
+                    .padding(end = 8.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.bgMid.copy(alpha = 0.88f))
+                    .tvGlassFocusable(
+                        palette = palette,
                         isSelected = detectedMediaList.isNotEmpty(),
-                        cornerRadius = 12.dp,
-                        normalBg = Color(0xE60D1118),
-                        onClick = { onExpand(RightPanelTab.SNIFFER) }
-                    )
+                        cornerRadius = 16.dp
+                    ) { onExpand(RightPanelTab.STREAM_RADAR) }
                     .padding(horizontal = 8.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 VectorIcon(
                     type = "STREAM",
-                    tint = if (detectedMediaList.isNotEmpty()) NexusColors.CyanAccent else NexusColors.TextSecondary,
+                    tint = if (detectedMediaList.isNotEmpty()) palette.accent else palette.textSecondary,
                     modifier = Modifier.size(18.dp)
                 )
                 if (detectedMediaList.isNotEmpty()) {
                     Text(
                         text = detectedMediaList.size.toString(),
                         color = Color.Black,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .background(NexusColors.CyanAccent, RoundedCornerShape(6.dp))
+                            .background(palette.accent, CircleShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 } else if (pageHasVideoTag) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
-                            .background(settings.accentColor, RoundedCornerShape(4.dp))
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(palette.secondary)
                     )
                 }
-                VectorIcon(
-                    type = "BACK",
-                    tint = NexusColors.TextMuted,
-                    modifier = Modifier.size(14.dp)
-                )
+                VectorIcon("CHEVRON_LEFT", palette.textMuted, Modifier.size(13.dp))
             }
         }
 
-        // Smooth Roll-In Right Banner
+        // Smooth Floating Roll-In Glass Panel from Right Edge
         AnimatedVisibility(
             visible = isExpanded,
-            enter = slideInHorizontally(
-                initialOffsetX = { it },
-                animationSpec = tween(durationMillis = 240)
-            ) + fadeIn(tween(180)),
-            exit = slideOutHorizontally(
-                targetOffsetX = { it },
-                animationSpec = tween(durationMillis = 200)
-            ) + fadeOut(tween(140))
+            enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(240)) + fadeIn(tween(180)),
+            exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(200)) + fadeOut(tween(140))
         ) {
             Column(
                 modifier = Modifier
-                    .width(320.dp)
+                    .width(324.dp)
                     .fillMaxHeight()
-                    .background(Color(0xF50D1118))
-                    .border(1.dp, NexusColors.BorderSubtle)
+                    .background(palette.bgTop.copy(alpha = 0.96f))
+                    .border(0.75.dp, palette.glassHairline)
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header + Roll-Out Close Button
+                // Header Tabs + Roll-Out Button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        DrawerTabChip(
-                            label = "Sniffer (${detectedMediaList.size})",
-                            selected = activeTab == RightPanelTab.SNIFFER,
-                            accentColor = NexusColors.CyanAccent
-                        ) { onSelectTab(RightPanelTab.SNIFFER) }
+                        GlassDrawerTab(
+                            label = "StreamRadar (${detectedMediaList.size})",
+                            selected = activeTab == RightPanelTab.STREAM_RADAR,
+                            palette = palette
+                        ) { onSelectTab(RightPanelTab.STREAM_RADAR) }
 
-                        DrawerTabChip(
-                            label = "Shields ($blockedCount)",
-                            selected = activeTab == RightPanelTab.SHIELDS,
-                            accentColor = settings.accentColor
-                        ) { onSelectTab(RightPanelTab.SHIELDS) }
+                        GlassDrawerTab(
+                            label = "ShreeShield ($blockedCount)",
+                            selected = activeTab == RightPanelTab.SHREE_SHIELD,
+                            palette = palette
+                        ) { onSelectTab(RightPanelTab.SHREE_SHIELD) }
                     }
 
                     Box(
                         modifier = Modifier
-                            .tvFocusable(accentColor = settings.accentColor, cornerRadius = 8.dp) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                 onCollapse()
                             }
                             .padding(7.dp)
                     ) {
-                        VectorIcon("FORWARD", NexusColors.TextSecondary, Modifier.size(15.dp))
+                        VectorIcon("CHEVRON_RIGHT", palette.textSecondary, Modifier.size(15.dp))
                     }
                 }
 
                 when (activeTab) {
-                    RightPanelTab.SNIFFER -> {
+                    RightPanelTab.STREAM_RADAR -> {
                         if (detectedMediaList.isEmpty()) {
-                            // Clear User Intimation when no stream is captured yet
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(NexusColors.BgCard, RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.glossyCardBrush(false, false))
+                                    .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(14.dp))
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -175,33 +174,31 @@ fun RollingSnifferContainer(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    VectorIcon("STREAM", settings.accentColor, Modifier.size(18.dp))
+                                    VectorIcon("STREAM", palette.accent, Modifier.size(18.dp))
                                     Text(
-                                        text = if (pageHasVideoTag) "Video Detected on Page" else "No Streams Captured Yet",
-                                        color = NexusColors.TextPrimary,
+                                        text = if (pageHasVideoTag) "Video Player Found on Page" else "No Valid Streams Yet",
+                                        color = palette.textPrimary,
                                         fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                                 Text(
-                                    text = "Videos never auto-play inside browser tabs. Try tapping Play on the webpage video once so ShreeNexus can capture the valid stream link.",
-                                    color = NexusColors.TextSecondary,
+                                    text = "Videos never auto-play inside browser tabs. Try tapping Play on the webpage video once so StreamRadar can capture the link.",
+                                    color = palette.textSecondary,
                                     fontSize = 12.sp,
                                     lineHeight = 17.sp
                                 )
                                 Row(
                                     modifier = Modifier
-                                        .tvFocusable(
-                                            accentColor = settings.accentColor,
-                                            isSelected = true,
-                                            cornerRadius = 8.dp
-                                        ) { onRescanPage() }
+                                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
+                                            onRescanPage()
+                                        }
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    VectorIcon("REFRESH", settings.accentColor, Modifier.size(14.dp))
-                                    Text("Rescan Page", color = NexusColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    VectorIcon("REFRESH", palette.accent, Modifier.size(14.dp))
+                                    Text("Rescan Page", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         } else {
@@ -211,51 +208,52 @@ fun RollingSnifferContainer(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Valid Captured Streams",
-                                    color = NexusColors.CyanAccent,
+                                    text = "Captured Valid Streams",
+                                    color = palette.accent,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .tvFocusable(accentColor = NexusColors.CyanAccent, cornerRadius = 6.dp) {
+                                        .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
                                             onRescanPage()
                                         }
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
-                                    Text("Rescan", color = NexusColors.TextSecondary, fontSize = 11.sp)
+                                    Text("Rescan", color = palette.textSecondary, fontSize = 11.sp)
                                 }
                             }
 
                             LazyColumn(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
                                 items(detectedMediaList, key = { it.url }) { media ->
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(NexusColors.BgCard, RoundedCornerShape(10.dp))
-                                            .border(1.dp, NexusColors.BorderSubtle, RoundedCornerShape(10.dp))
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(palette.glossyCardBrush(false, false))
+                                            .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(13.dp))
+                                            .padding(11.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                                         ) {
                                             Text(
                                                 text = media.format,
                                                 color = Color.Black,
-                                                fontSize = 10.sp,
+                                                fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier
-                                                    .background(NexusColors.CyanAccent, RoundedCornerShape(4.dp))
-                                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    .background(palette.accent, RoundedCornerShape(5.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                             Text(
                                                 text = media.title,
-                                                color = NexusColors.TextPrimary,
+                                                color = palette.textPrimary,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
@@ -265,7 +263,7 @@ fun RollingSnifferContainer(
                                         }
                                         Text(
                                             text = media.host.ifBlank { media.url },
-                                            color = NexusColors.TextMuted,
+                                            color = palette.textMuted,
                                             fontSize = 10.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -274,26 +272,15 @@ fun RollingSnifferContainer(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            SnifferActionButton(
-                                                icon = "PLAY",
-                                                label = "Play",
-                                                accentColor = NexusColors.CyanAccent,
-                                                modifier = Modifier.weight(1f)
-                                            ) { onPlayStream(media) }
-
-                                            SnifferActionButton(
-                                                icon = "BOOKMARK",
-                                                label = "Save",
-                                                accentColor = settings.accentColor,
-                                                modifier = Modifier.weight(1f)
-                                            ) { onSaveStream(media) }
-
-                                            SnifferActionButton(
-                                                icon = "DOWNLOAD",
-                                                label = "DL",
-                                                accentColor = NexusColors.GreenAccent,
-                                                modifier = Modifier.weight(0.85f)
-                                            ) { onDownloadStream(media) }
+                                            RadarActionChip("PLAY", "Play", palette, true, Modifier.weight(1f)) {
+                                                onPlayStream(media)
+                                            }
+                                            RadarActionChip("BOOKMARK", "Save", palette, false, Modifier.weight(1f)) {
+                                                onSaveStream(media)
+                                            }
+                                            RadarActionChip("DOWNLOAD", "DL", palette, false, Modifier.weight(0.85f)) {
+                                                onDownloadStream(media)
+                                            }
                                         }
                                     }
                                 }
@@ -301,48 +288,125 @@ fun RollingSnifferContainer(
                         }
                     }
 
-                    RightPanelTab.SHIELDS -> {
+                    RightPanelTab.SHREE_SHIELD -> {
+                        // Clean ShreeShield Panel: Master Toggle + Collapsible Advanced Controls
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(NexusColors.BgCard, RoundedCornerShape(10.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.glossyCardBrush(false, false))
+                                .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(14.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = "Ads & Trackers Blocked: $blockedCount",
-                                color = NexusColors.CyanAccent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            ShieldToggleRow("Ad & Tracker Blocker", settings.adBlockEnabled, settings.accentColor) {
-                                onToggleAdBlock()
-                            }
-                            ShieldToggleRow("Block Spam Popups", settings.popupBlockEnabled, settings.accentColor) {
-                                onTogglePopupBlock()
-                            }
-                            ShieldToggleRow("Element Picker Mode", settings.elementBlockMode, settings.accentColor) {
-                                onToggleElementBlock()
-                            }
-
-                            if (currentHost.isNotBlank() && customBlockedCountForHost > 0) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .tvFocusable(accentColor = NexusColors.DangerAccent, cornerRadius = 8.dp) {
-                                            onClearCustomBlocks()
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                            // Top Site Status + Master Shield Toggle
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        "Reset $customBlockedCountForHost blocked on $currentHost",
-                                        color = NexusColors.DangerAccent,
+                                        text = if (settings.shieldEnabled) "ShreeShield is UP" else "ShreeShield is OFF",
+                                        color = if (settings.shieldEnabled) palette.accent else palette.textMuted,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = currentHost.ifBlank { "ShreeSurf Start" },
+                                        color = palette.textSecondary,
                                         fontSize = 11.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                Switch(
+                                    checked = settings.shieldEnabled,
+                                    onCheckedChange = { onToggleShield() },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.Black,
+                                        checkedTrackColor = palette.accent
+                                    )
+                                )
+                            }
+
+                            // Clean Blocked Counter Banner
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x33000000))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Trackers & Ads Blocked", color = palette.textSecondary, fontSize = 12.sp)
+                                Text(
+                                    text = "$blockedCount",
+                                    color = palette.accent,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            // Collapsible Advanced Controls Row (Clean, zero clutter)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 9.dp, borderlessWhenIdle = true) {
+                                        advancedExpanded = !advancedExpanded
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Advanced Controls",
+                                    color = palette.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                VectorIcon(
+                                    type = if (advancedExpanded) "CHEVRON_DOWN" else "CHEVRON_RIGHT",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = advancedExpanded,
+                                enter = expandVertically(tween(200)) + fadeIn(tween(150)),
+                                exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ShieldOptionRow("Aggressive Ad Filtering", settings.aggressiveAdBlock, palette) {
+                                        onToggleAggressive()
+                                    }
+                                    ShieldOptionRow("Block Popups & Redirects", settings.popupBlockEnabled, palette) {
+                                        onTogglePopupBlock()
+                                    }
+                                    ShieldOptionRow("Element Blocker Picker", settings.elementBlockMode, palette) {
+                                        onToggleElementBlock()
+                                    }
+
+                                    if (currentHost.isNotBlank() && customBlockedCountForHost > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                                                    onClearCustomBlocks()
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Clear $customBlockedCountForHost hidden elements on $currentHost",
+                                                color = palette.danger,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -354,80 +418,81 @@ fun RollingSnifferContainer(
 }
 
 @Composable
-private fun DrawerTabChip(
+private fun GlassDrawerTab(
     label: String,
     selected: Boolean,
-    accentColor: Color,
+    palette: NexusPalette,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .tvFocusable(
-                accentColor = accentColor,
+            .tvGlassFocusable(
+                palette = palette,
                 isSelected = selected,
-                cornerRadius = 8.dp,
+                cornerRadius = 9.dp,
+                borderlessWhenIdle = true,
                 onClick = onClick
             )
             .padding(horizontal = 9.dp, vertical = 6.dp)
     ) {
         Text(
             text = label,
-            color = if (selected) accentColor else NexusColors.TextSecondary,
+            color = if (selected) palette.accent else palette.textSecondary,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.SemiBold
         )
     }
 }
 
 @Composable
-private fun SnifferActionButton(
+private fun RadarActionChip(
     icon: String,
     label: String,
-    accentColor: Color,
+    palette: NexusPalette,
+    primary: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
         modifier = modifier
-            .tvFocusable(
-                accentColor = accentColor,
-                isSelected = false,
-                cornerRadius = 7.dp,
-                normalBg = accentColor.copy(alpha = 0.14f),
+            .tvGlassFocusable(
+                palette = palette,
+                isSelected = primary,
+                cornerRadius = 8.dp,
                 onClick = onClick
             )
             .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        VectorIcon(icon, accentColor, Modifier.size(12.dp))
+        VectorIcon(icon, if (primary) palette.accent else palette.textPrimary, Modifier.size(12.dp))
         Spacer(Modifier.width(4.dp))
-        Text(label, color = NexusColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(label, color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 @Composable
-private fun ShieldToggleRow(
+private fun ShieldOptionRow(
     label: String,
     checked: Boolean,
-    accentColor: Color,
+    palette: NexusPalette,
     onToggle: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .tvFocusable(accentColor = accentColor, cornerRadius = 8.dp, normalBg = NexusColors.BgRoot) {
+            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp, borderlessWhenIdle = true) {
                 onToggle()
             }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = NexusColors.TextPrimary, fontSize = 12.sp)
+        Text(label, color = palette.textPrimary, fontSize = 12.sp)
         Switch(
             checked = checked,
             onCheckedChange = { onToggle() },
-            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = accentColor)
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = palette.accent)
         )
     }
 }

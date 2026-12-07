@@ -5,6 +5,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -18,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -25,16 +27,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import tv.shree.nexus.ui.components.NexusColors
+import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.VectorIcon
-import tv.shree.nexus.ui.components.tvFocusable
+import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.io.File
 
 private val videoExtensions = setOf("mp4", "mkv", "avi", "webm", "mov", "m3u8", "ts")
 
+private enum class FileSortMode(val label: String) {
+    NAME("Name"),
+    SIZE("Size"),
+    DATE("Newest")
+}
+
 @Composable
 fun FileManagerScreen(
-    accentColor: Color,
+    palette: NexusPalette,
     hasStoragePermission: Boolean,
     onRequestStoragePermission: () -> Unit,
     onPlayVideo: (uri: String, title: String) -> Unit
@@ -42,12 +50,13 @@ fun FileManagerScreen(
     val context = LocalContext.current
     val internalRoot = remember { Environment.getExternalStorageDirectory() }
     var currentDir by remember { mutableStateOf(internalRoot) }
-    var selectedCategory by remember { mutableStateOf("ALL") } // ALL, VIDEOS, DOWNLOADS, APKS
-    var isGridView by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf("ALL") }
+    var sortMode by remember { mutableStateOf(FileSortMode.NAME) }
+    var isGridView by remember { mutableStateOf(true) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var pendingDeleteFile by remember { mutableStateOf<File?>(null) }
 
-    // Detect mounted USB / external storage drives alongside Internal Storage
+    // Dynamically discover Internal + mounted USB/SD storage volumes
     val storageRoots = remember(refreshTrigger) {
         buildList {
             add("Internal" to internalRoot)
@@ -56,7 +65,7 @@ fun FileManagerScreen(
                 if (volume.isDirectory && volume.canRead() &&
                     volume.name != "emulated" && volume.name != "self"
                 ) {
-                    add("USB (${volume.name})" to volume)
+                    add("USB ${volume.name}" to volume)
                 }
             }
         }
@@ -73,7 +82,7 @@ fun FileManagerScreen(
         }.getOrDefault(Triple(0f, 0f, 0f))
     }
 
-    val files = remember(currentDir, selectedCategory, refreshTrigger) {
+    val files = remember(currentDir, selectedCategory, sortMode, refreshTrigger) {
         val targetDir = if (selectedCategory == "DOWNLOADS") {
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         } else {
@@ -84,10 +93,13 @@ fun FileManagerScreen(
             "VIDEOS" -> raw.filter { it.isDirectory || it.extension.lowercase() in videoExtensions }
             "APKS" -> raw.filter { it.isDirectory || it.extension.lowercase() == "apk" }
             else -> raw
+        }.filter { !it.name.startsWith(".") }
+
+        when (sortMode) {
+            FileSortMode.NAME -> filtered.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+            FileSortMode.SIZE -> filtered.sortedWith(compareBy({ !it.isDirectory }, { -it.length() }))
+            FileSortMode.DATE -> filtered.sortedWith(compareBy({ !it.isDirectory }, { -it.lastModified() }))
         }
-        filtered
-            .filter { !it.name.startsWith(".") }
-            .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
     }
 
     fun openFile(file: File) {
@@ -112,174 +124,208 @@ fun FileManagerScreen(
                 }
             }
             else -> {
-                Toast.makeText(context, "Selected: ${file.name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "${file.name} (${formatFileSize(file.length())})", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Storage Permission Banner if not granted
-        if (!hasStoragePermission) {
+        // 1. Clean Top Header: Title + Dynamic Storage Volumes + Inline Storage Gauge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(accentColor.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = "Grant media/storage access to browse local folders and USB drives.",
-                    color = NexusColors.TextPrimary,
-                    fontSize = 12.sp,
-                    modifier = Modifier.weight(1f)
+                    text = "Files",
+                    color = palette.textPrimary,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold
                 )
-                Box(
-                    modifier = Modifier
-                        .tvFocusable(accentColor = accentColor, isSelected = true, cornerRadius = 8.dp) {
-                            onRequestStoragePermission()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text("Grant Access", color = NexusColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // Storage Dashboard Card + Drive Selector (Internal + USB)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(NexusColors.BgCard, RoundedCornerShape(10.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(storageRoots) { (label, rootFile) ->
                         val active = currentDir.absolutePath.startsWith(rootFile.absolutePath)
                         Row(
                             modifier = Modifier
-                                .tvFocusable(
-                                    accentColor = accentColor,
+                                .tvGlassFocusable(
+                                    palette = palette,
                                     isSelected = active,
-                                    cornerRadius = 8.dp
+                                    cornerRadius = 10.dp
                                 ) {
                                     selectedCategory = "ALL"
                                     currentDir = rootFile
                                 }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            VectorIcon(if (label.startsWith("USB")) "USB" else "FOLDER", accentColor, Modifier.size(14.dp))
-                            Text(label, color = NexusColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            VectorIcon(if (label.startsWith("USB")) "USB" else "FOLDER", palette.accent, Modifier.size(14.dp))
+                            Text(label, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
-                Text(
-                    text = "%.1f GB / %.1f GB".format(storageStats.first, storageStats.second),
-                    color = accentColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
             }
-            LinearProgressIndicator(
-                progress = { storageStats.third },
-                color = accentColor,
-                trackColor = NexusColors.BgRoot,
-                modifier = Modifier.fillMaxWidth().height(5.dp)
-            )
-        }
 
-        // Category Filter & View Mode Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf("ALL" to "All Files", "VIDEOS" to "Videos", "DOWNLOADS" to "Downloads", "APKS" to "APKs").forEach { (key, label) ->
-                Box(
-                    modifier = Modifier
-                        .tvFocusable(
-                            accentColor = accentColor,
-                            isSelected = selectedCategory == key,
-                            cornerRadius = 8.dp
-                        ) { selectedCategory = key }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = label,
-                        color = if (selectedCategory == key) accentColor else NexusColors.TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            Box(
-                modifier = Modifier
-                    .tvFocusable(accentColor = accentColor, cornerRadius = 8.dp) {
-                        isGridView = !isGridView
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            // Compact Glossy Storage Usage Pill
+            Column(
+                modifier = Modifier.width(170.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.End
             ) {
                 Text(
-                    text = if (isGridView) "List View" else "Grid View",
-                    color = accentColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = "%.1f / %.1f GB".format(storageStats.first, storageStats.second),
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                LinearProgressIndicator(
+                    progress = { storageStats.third },
+                    color = palette.accent,
+                    trackColor = Color(0x22FFFFFF),
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
                 )
             }
         }
 
-        // Breadcrumb Navigation Bar
+        // Storage Permission Callout if needed
+        if (!hasStoragePermission) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.accent.copy(alpha = 0.14f))
+                    .border(0.75.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Allow storage access to browse folders, videos, and USB drives.",
+                    color = palette.textPrimary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                            onRequestStoragePermission()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("Allow Access", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // 2. Slim Filter, Breadcrumb, Sort & View Controls
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val canGoUp = selectedCategory != "DOWNLOADS" &&
                 currentDir.parentFile != null &&
                 currentDir.absolutePath != internalRoot.absolutePath
+
             if (canGoUp) {
                 Row(
                     modifier = Modifier
-                        .tvFocusable(accentColor = accentColor, cornerRadius = 7.dp) {
+                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                             currentDir.parentFile?.let { currentDir = it }
                         }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    VectorIcon("BACK", accentColor, Modifier.size(13.dp))
-                    Text("Up", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    VectorIcon("BACK", palette.accent, Modifier.size(13.dp))
+                    Text("Up", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            Text(
-                text = if (selectedCategory == "DOWNLOADS") "Downloads" else currentDir.absolutePath,
-                color = NexusColors.TextMuted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+
+            listOf("ALL" to "All", "VIDEOS" to "Videos", "DOWNLOADS" to "Downloads", "APKS" to "APKs").forEach { (key, label) ->
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = selectedCategory == key,
+                            cornerRadius = 9.dp,
+                            borderlessWhenIdle = true
+                        ) { selectedCategory = key }
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selectedCategory == key) palette.accent else palette.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = if (selectedCategory == key) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            // Dynamic Sort Switcher
+            Box(
+                modifier = Modifier
+                    .tvGlassFocusable(palette = palette, cornerRadius = 9.dp, borderlessWhenIdle = true) {
+                        val all = FileSortMode.entries
+                        sortMode = all[(all.indexOf(sortMode) + 1) % all.size]
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text("Sort: ${sortMode.label}", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            }
+
+            // Grid / List Toggle
+            Box(
+                modifier = Modifier
+                    .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                        isGridView = !isGridView
+                    }
+                    .padding(7.dp)
+            ) {
+                VectorIcon(if (isGridView) "LIST" else "GRID", palette.accent, Modifier.size(16.dp))
+            }
         }
 
-        // Safe Delete Confirmation Banner
-        pendingDeleteFile?.let { fileToDelete ->
+        // Clean Path Indicator
+        Text(
+            text = if (selectedCategory == "DOWNLOADS") {
+                "Internal  ›  Downloads"
+            } else {
+                currentDir.absolutePath.replace(internalRoot.absolutePath, "Internal").replace("/", "  ›  ")
+            },
+            color = palette.textMuted,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        // Safe Delete Confirmation Pill
+        pendingDeleteFile?.let { target ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(NexusColors.DangerAccent.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.danger.copy(alpha = 0.16f))
+                    .border(0.75.dp, palette.danger.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Delete '${fileToDelete.name}'?",
-                    color = NexusColors.TextPrimary,
+                    text = "Delete '${target.name}'?",
+                    color = palette.textPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -289,66 +335,68 @@ fun FileManagerScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
                         modifier = Modifier
-                            .tvFocusable(accentColor = NexusColors.TextSecondary, cornerRadius = 7.dp) {
-                                pendingDeleteFile = null
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) { pendingDeleteFile = null }
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
-                        Text("Cancel", color = NexusColors.TextPrimary, fontSize = 12.sp)
+                        Text("Cancel", color = palette.textPrimary, fontSize = 12.sp)
                     }
                     Box(
                         modifier = Modifier
-                            .tvFocusable(
-                                accentColor = NexusColors.DangerAccent,
-                                isSelected = true,
-                                cornerRadius = 7.dp
-                            ) {
-                                fileToDelete.delete()
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                                target.delete()
                                 pendingDeleteFile = null
                                 refreshTrigger++
                             }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
-                        Text("Delete", color = NexusColors.DangerAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Delete", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
-        // File List / Grid
+        // 3. Airy Glossy Grid / Clean Hairline List
         if (files.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(NexusColors.BgCard, RoundedCornerShape(10.dp))
-                    .padding(24.dp),
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.glossyCardBrush(false, false))
+                    .padding(28.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("This folder is empty.", color = NexusColors.TextSecondary, fontSize = 13.sp)
+                Text("No items in this folder.", color = palette.textSecondary, fontSize = 13.sp)
             }
         } else if (isGridView) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                columns = GridCells.Adaptive(minSize = 190.dp),
+                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                verticalArrangement = Arrangement.spacedBy(11.dp),
+                modifier = Modifier.fillMaxSize()
             ) {
                 items(files, key = { it.absolutePath }) { file ->
-                    FileItemCard(
+                    GlossyFileGridCard(
                         file = file,
-                        accentColor = accentColor,
+                        palette = palette,
                         onOpen = { openFile(file) },
                         onRequestDelete = { pendingDeleteFile = file }
                     )
                 }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(files, key = { it.absolutePath }) { file ->
-                    FileItemCard(
+                    GlossyFileListRow(
                         file = file,
-                        accentColor = accentColor,
+                        palette = palette,
                         onOpen = { openFile(file) },
                         onRequestDelete = { pendingDeleteFile = file }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.5.dp)
+                            .background(palette.glassHairline)
                     )
                 }
             }
@@ -357,9 +405,9 @@ fun FileManagerScreen(
 }
 
 @Composable
-private fun FileItemCard(
+private fun GlossyFileGridCard(
     file: File,
-    accentColor: Color,
+    palette: NexusPalette,
     onOpen: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
@@ -371,48 +419,141 @@ private fun FileItemCard(
         isApk -> "APK"
         else -> "FILE"
     }
-    val iconTint = when {
-        file.isDirectory -> accentColor
-        isVideo -> NexusColors.CyanAccent
-        isApk -> NexusColors.GreenAccent
-        else -> NexusColors.TextSecondary
+    val tint = when {
+        file.isDirectory -> palette.accent
+        isVideo -> palette.secondary
+        isApk -> Color(0xFF81C784)
+        else -> palette.textSecondary
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvGlassFocusable(palette = palette, cornerRadius = 14.dp, onClick = onOpen)
+            .padding(13.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(tint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                VectorIcon(iconType, tint, Modifier.size(19.dp))
+            }
+
+            if (!file.isDirectory) {
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
+                            onRequestDelete()
+                        }
+                        .padding(6.dp)
+                ) {
+                    VectorIcon("TRASH", palette.textMuted, Modifier.size(13.dp))
+                }
+            } else {
+                Text(
+                    text = "${file.list()?.size ?: 0}",
+                    color = palette.textMuted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = file.name,
+                color = palette.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (file.isDirectory) "Folder" else "${file.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(file.length())}",
+                color = palette.textMuted,
+                fontSize = 10.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun GlossyFileListRow(
+    file: File,
+    palette: NexusPalette,
+    onOpen: () -> Unit,
+    onRequestDelete: () -> Unit
+) {
+    val isVideo = !file.isDirectory && file.extension.lowercase() in videoExtensions
+    val isApk = !file.isDirectory && file.extension.lowercase() == "apk"
+    val iconType = when {
+        file.isDirectory -> "FOLDER"
+        isVideo -> "VIDEO"
+        isApk -> "APK"
+        else -> "FILE"
+    }
+    val tint = when {
+        file.isDirectory -> palette.accent
+        isVideo -> palette.secondary
+        isApk -> Color(0xFF81C784)
+        else -> palette.textSecondary
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .tvFocusable(accentColor = accentColor, cornerRadius = 9.dp, onClick = onOpen)
+            .tvGlassFocusable(
+                palette = palette,
+                cornerRadius = 10.dp,
+                borderlessWhenIdle = true,
+                scaleOnFocus = 1.01f,
+                onClick = onOpen
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        VectorIcon(iconType, iconTint, Modifier.size(20.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = file.name,
-                color = if (file.isDirectory) accentColor else NexusColors.TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = if (file.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!file.isDirectory) {
-                Text(
-                    text = formatFileSize(file.length()),
-                    color = NexusColors.TextMuted,
-                    fontSize = 11.sp
-                )
-            }
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(tint.copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center
+        ) {
+            VectorIcon(iconType, tint, Modifier.size(16.dp))
         }
+        Text(
+            text = file.name,
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = if (file.isDirectory) "${file.list()?.size ?: 0} items" else formatFileSize(file.length()),
+            color = palette.textMuted,
+            fontSize = 11.sp
+        )
         if (!file.isDirectory) {
             Box(
                 modifier = Modifier
-                    .tvFocusable(accentColor = NexusColors.DangerAccent, cornerRadius = 6.dp) {
+                    .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
                         onRequestDelete()
                     }
                     .padding(6.dp)
             ) {
-                VectorIcon("TRASH", NexusColors.DangerAccent, Modifier.size(14.dp))
+                VectorIcon("TRASH", palette.danger.copy(alpha = 0.8f), Modifier.size(14.dp))
             }
         }
     }

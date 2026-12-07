@@ -13,8 +13,12 @@ import android.view.View
 import android.webkit.*
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -25,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -38,23 +43,33 @@ import androidx.compose.ui.viewinterop.AndroidView
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.EasyListEngine
 import tv.shree.nexus.engine.MediaSnifferEngine
+import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
-import tv.shree.nexus.ui.components.NexusColors
+import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.RightPanelTab
 import tv.shree.nexus.ui.components.RollingSnifferContainer
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VirtualCursorOverlay
-import tv.shree.nexus.ui.components.tvFocusable
+import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.net.URLEncoder
 
+/**
+ * ShreeSurf — Original zero-copyright TV browser powered by ShreeShield & StreamRadar.
+ * Zero hardcoded third-party homepages or bookmarks; zero in-tab video playback.
+ */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun BrowserScreen(
     settings: NexusSettingsState,
+    palette: NexusPalette,
     store: NexusStore,
-    onToggleAdBlock: () -> Unit,
+    bookmarks: List<BrowserBookmark>,
+    onAddBookmark: (title: String, url: String) -> Unit,
+    onRemoveBookmark: (id: String) -> Unit,
+    onToggleShield: () -> Unit,
+    onToggleAggressive: () -> Unit,
     onTogglePopupBlock: () -> Unit,
     onToggleElementBlock: () -> Unit,
     onToggleCursor: () -> Unit,
@@ -64,72 +79,65 @@ fun BrowserScreen(
     val context = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
-    var tabs by remember {
-        mutableStateOf(listOf(BrowserTab(title = "Brave Search", url = "https://search.brave.com")))
-    }
+    var tabs by remember { mutableStateOf(listOf(BrowserTab())) }
     var activeTabId by remember { mutableStateOf(tabs.first().id) }
     val activeTab = tabs.find { it.id == activeTabId } ?: tabs.first()
+    val isStartPage = activeTab.url == BrowserTab.START_PAGE_URL
 
-    var urlInput by remember(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
+    var urlInput by remember(activeTab.id, activeTab.url) {
+        mutableStateOf(if (isStartPage) "" else activeTab.url)
+    }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pageProgress by remember { mutableIntStateOf(100) }
     var blockedCount by remember { mutableIntStateOf(0) }
-    var currentHost by remember { mutableStateOf("search.brave.com") }
+    var currentHost by remember { mutableStateOf("") }
     var customBlockVersion by remember { mutableIntStateOf(0) }
 
-    // Right-Side Rolling Video Sniffer State
+    // StreamRadar Right-Side Rolling Banner State
     var detectedMedia by remember { mutableStateOf<List<DetectedMedia>>(emptyList()) }
     var pageHasVideoTag by remember { mutableStateOf(false) }
     var isRightPanelExpanded by remember { mutableStateOf(false) }
     var userDismissedSnifferOnPage by remember { mutableStateOf(false) }
-    var activeRightTab by remember { mutableStateOf(RightPanelTab.SNIFFER) }
+    var activeRightTab by remember { mutableStateOf(RightPanelTab.STREAM_RADAR) }
 
-    // Keep latest settings accessible cleanly inside WebView callbacks without recreating WebView
     val latestSettings by rememberUpdatedState(settings)
     val latestActiveTab by rememberUpdatedState(activeTab)
-
-    val quickBookmarks = remember {
-        listOf(
-            "Brave Search" to "https://search.brave.com",
-            "Archive.org" to "https://archive.org",
-            "Wikimedia" to "https://commons.wikimedia.org",
-            "Plex Free" to "https://watch.plex.tv"
-        )
-    }
 
     val customBlockedCountForHost = remember(currentHost, customBlockVersion) {
         store.getBlockedSelectors(currentHost).size
     }
 
-    LaunchedEffect(settings.adBlockEnabled) {
-        if (settings.adBlockEnabled) EasyListEngine.syncEasyListLight(context)
+    LaunchedEffect(settings.shieldEnabled) {
+        if (settings.shieldEnabled) EasyListEngine.syncEasyListLight(context)
     }
 
-    // Live toggle Element Picker without reloading page
     LaunchedEffect(settings.elementBlockMode) {
-        webViewRef?.evaluateJavascript(
-            EasyListEngine.getBlockerScript(
-                interactiveElementMode = settings.elementBlockMode,
-                savedSelectors = store.getBlockedSelectors(currentHost)
-            ),
-            null
-        )
+        if (!isStartPage) {
+            webViewRef?.evaluateJavascript(
+                EasyListEngine.getBlockerScript(
+                    interactiveElementMode = settings.elementBlockMode,
+                    savedSelectors = store.getBlockedSelectors(currentHost)
+                ),
+                null
+            )
+        }
     }
 
     fun resolveNavigationTarget(raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "https://search.brave.com"
+        if (trimmed.isEmpty()) return BrowserTab.START_PAGE_URL
+        if (trimmed == BrowserTab.START_PAGE_URL) return BrowserTab.START_PAGE_URL
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
         if (!trimmed.contains(" ") && trimmed.contains(".")) return "https://$trimmed"
         val encoded = runCatching { URLEncoder.encode(trimmed, "UTF-8") }.getOrDefault(trimmed)
-        return "https://search.brave.com/search?q=$encoded"
+        return "${latestSettings.searchEngine.searchUrlPrefix}$encoded"
     }
 
     fun resetSnifferForNewNavigation() {
         detectedMedia = emptyList()
         pageHasVideoTag = false
         userDismissedSnifferOnPage = false
-        if (activeRightTab == RightPanelTab.SNIFFER) {
+        if (activeRightTab == RightPanelTab.STREAM_RADAR) {
             isRightPanelExpanded = false
         }
     }
@@ -138,9 +146,8 @@ fun BrowserScreen(
         mainHandler.post {
             if (detectedMedia.none { it.url == media.url }) {
                 detectedMedia = (listOf(media) + detectedMedia).take(12)
-                // Auto roll-in Right-Side Sniffer Banner on valid stream detection
                 if (!userDismissedSnifferOnPage) {
-                    activeRightTab = RightPanelTab.SNIFFER
+                    activeRightTab = RightPanelTab.STREAM_RADAR
                     isRightPanelExpanded = true
                 }
             }
@@ -149,8 +156,19 @@ fun BrowserScreen(
 
     fun navigateTo(raw: String) {
         val target = resolveNavigationTarget(raw)
-        urlInput = target
         resetSnifferForNewNavigation()
+        if (target == BrowserTab.START_PAGE_URL) {
+            urlInput = ""
+            currentHost = ""
+            tabs = tabs.map {
+                if (it.id == activeTabId) it.copy(title = "ShreeSurf Start", url = BrowserTab.START_PAGE_URL) else it
+            }
+            return
+        }
+        urlInput = target
+        tabs = tabs.map {
+            if (it.id == activeTabId) it.copy(url = target) else it
+        }
         webViewRef?.loadUrl(target)
     }
 
@@ -171,9 +189,7 @@ fun BrowserScreen(
 
             @JavascriptInterface
             fun onVideoElementDetected() {
-                mainHandler.post {
-                    pageHasVideoTag = true
-                }
+                mainHandler.post { pageHasVideoTag = true }
             }
 
             @JavascriptInterface
@@ -182,7 +198,7 @@ fun BrowserScreen(
                     store.addBlockedSelector(host, selector)
                     mainHandler.post {
                         customBlockVersion++
-                        Toast.makeText(context, "Element blocked permanently on $host", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Blocked element saved for $host", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -191,12 +207,12 @@ fun BrowserScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Multi-Tab Strip (Single Playback Session — Zero In-Tab Video Playback)
+            // 1. Sleek Glossy Tab Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(NexusColors.BgRoot)
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                    .background(Color(0x36000000))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -208,132 +224,162 @@ fun BrowserScreen(
                         val isActive = tab.id == activeTabId
                         Row(
                             modifier = Modifier
-                                .tvFocusable(
-                                    accentColor = settings.accentColor,
+                                .tvGlassFocusable(
+                                    palette = palette,
                                     isSelected = isActive,
-                                    cornerRadius = 8.dp,
-                                    normalBg = NexusColors.BgRail,
-                                    onClick = {
-                                        if (activeTabId != tab.id) {
-                                            activeTabId = tab.id
-                                            resetSnifferForNewNavigation()
+                                    cornerRadius = 9.dp,
+                                    borderlessWhenIdle = !isActive
+                                ) {
+                                    if (activeTabId != tab.id) {
+                                        activeTabId = tab.id
+                                        resetSnifferForNewNavigation()
+                                        if (tab.url != BrowserTab.START_PAGE_URL) {
                                             webViewRef?.loadUrl(tab.url)
                                         }
                                     }
-                                )
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                }
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = tab.title.take(18),
-                                color = if (isActive) NexusColors.TextPrimary else NexusColors.TextSecondary,
+                                text = tab.title.take(20),
+                                color = if (isActive) palette.textPrimary else palette.textSecondary,
                                 fontSize = 12.sp,
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (tabs.size > 1) {
                                 Box(
                                     modifier = Modifier
-                                        .tvFocusable(accentColor = NexusColors.DangerAccent, cornerRadius = 5.dp) {
+                                        .tvGlassFocusable(palette = palette, cornerRadius = 5.dp, borderlessWhenIdle = true) {
                                             val remaining = tabs.filterNot { it.id == tab.id }
                                             tabs = remaining
                                             if (activeTabId == tab.id) {
                                                 activeTabId = remaining.first().id
                                                 resetSnifferForNewNavigation()
-                                                webViewRef?.loadUrl(remaining.first().url)
+                                                if (remaining.first().url != BrowserTab.START_PAGE_URL) {
+                                                    webViewRef?.loadUrl(remaining.first().url)
+                                                }
                                             }
                                         }
                                         .padding(3.dp)
                                 ) {
-                                    VectorIcon("CLOSE", NexusColors.TextMuted, Modifier.size(10.dp))
+                                    VectorIcon("CLOSE", palette.textMuted, Modifier.size(10.dp))
                                 }
                             }
                         }
                     }
                 }
 
-                // New Tab Button (Capped at 6 tabs to keep TV RAM ultra-low)
                 Box(
                     modifier = Modifier
-                        .tvFocusable(accentColor = settings.accentColor, cornerRadius = 8.dp) {
+                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
                             if (tabs.size < 6) {
-                                val newTab = BrowserTab(title = "Brave Search", url = "https://search.brave.com")
+                                val newTab = BrowserTab()
                                 tabs = tabs + newTab
                                 activeTabId = newTab.id
                                 resetSnifferForNewNavigation()
-                                webViewRef?.loadUrl(newTab.url)
                             }
                         }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    VectorIcon("PLUS", settings.accentColor, Modifier.size(14.dp))
+                    VectorIcon("PLUS", palette.accent, Modifier.size(14.dp))
                 }
             }
 
-            // 2. Navigation, Omnibox, Shields & Sniffer Toolbar
+            // 2. Clean Glossy Navigation, Omnibox, Bookmark, ShreeShield & StreamRadar Toolbar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(NexusColors.BgCard)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .background(Color(0x22000000))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                ToolbarIconBtn("BACK", settings.accentColor) {
-                    if (webViewRef?.canGoBack() == true) {
+                GlassToolbarBtn("BACK", palette) {
+                    if (!isStartPage && webViewRef?.canGoBack() == true) {
                         resetSnifferForNewNavigation()
                         webViewRef?.goBack()
+                    } else if (!isStartPage) {
+                        navigateTo(BrowserTab.START_PAGE_URL)
                     }
                 }
-                ToolbarIconBtn("FORWARD", settings.accentColor) {
-                    if (webViewRef?.canGoForward() == true) {
+                GlassToolbarBtn("FORWARD", palette) {
+                    if (!isStartPage && webViewRef?.canGoForward() == true) {
                         resetSnifferForNewNavigation()
                         webViewRef?.goForward()
                     }
                 }
-                ToolbarIconBtn("REFRESH", settings.accentColor) {
-                    webViewRef?.reload()
+                GlassToolbarBtn("REFRESH", palette) {
+                    if (!isStartPage) webViewRef?.reload()
                 }
 
+                // Dynamic Omnibox
                 BasicTextField(
                     value = urlInput,
                     onValueChange = { urlInput = it },
                     singleLine = true,
-                    textStyle = TextStyle(color = NexusColors.TextPrimary, fontSize = 13.sp),
-                    cursorBrush = SolidColor(settings.accentColor),
+                    textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                    cursorBrush = SolidColor(palette.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { navigateTo(urlInput) }),
-                    modifier = Modifier
-                        .weight(1f)
-                        .background(NexusColors.BgRoot, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                    decorationBox = { inner ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x45000000))
+                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            if (urlInput.isEmpty()) {
+                                Text(
+                                    text = "Search with ${settings.searchEngine.label} or enter URL...",
+                                    color = palette.textMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
                 )
 
                 Box(
                     modifier = Modifier
-                        .tvFocusable(
-                            accentColor = settings.accentColor,
-                            isSelected = true,
-                            cornerRadius = 8.dp
-                        ) { navigateTo(urlInput) }
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
+                            navigateTo(urlInput)
+                        }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Text("GO", color = NexusColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("GO", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
 
-                // Brave Shields Trigger
+                // Dynamic Bookmark Current Page Button
+                if (!isStartPage) {
+                    val alreadyBookmarked = bookmarks.any { it.url == activeTab.url }
+                    GlassToolbarBtn("BOOKMARK", palette, isActive = alreadyBookmarked) {
+                        if (!alreadyBookmarked) {
+                            onAddBookmark(activeTab.title, activeTab.url)
+                            Toast.makeText(context, "Added to ShreeSurf Speed Dial", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+
+                // ShreeShield Trigger
                 Row(
                     modifier = Modifier
-                        .tvFocusable(
-                            accentColor = settings.accentColor,
-                            isSelected = isRightPanelExpanded && activeRightTab == RightPanelTab.SHIELDS,
-                            cornerRadius = 8.dp
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = isRightPanelExpanded && activeRightTab == RightPanelTab.SHREE_SHIELD,
+                            cornerRadius = 9.dp
                         ) {
-                            if (isRightPanelExpanded && activeRightTab == RightPanelTab.SHIELDS) {
+                            if (isRightPanelExpanded && activeRightTab == RightPanelTab.SHREE_SHIELD) {
                                 isRightPanelExpanded = false
                             } else {
-                                activeRightTab = RightPanelTab.SHIELDS
+                                activeRightTab = RightPanelTab.SHREE_SHIELD
                                 isRightPanelExpanded = true
                             }
                         }
@@ -343,25 +389,25 @@ fun BrowserScreen(
                 ) {
                     VectorIcon(
                         type = "SHIELD",
-                        tint = if (settings.adBlockEnabled) settings.accentColor else NexusColors.TextMuted,
+                        tint = if (settings.shieldEnabled) palette.accent else palette.textMuted,
                         modifier = Modifier.size(15.dp)
                     )
-                    Text("$blockedCount", color = NexusColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("$blockedCount", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
 
-                // Video Sniffer Trigger
+                // StreamRadar Trigger
                 Row(
                     modifier = Modifier
-                        .tvFocusable(
-                            accentColor = NexusColors.CyanAccent,
+                        .tvGlassFocusable(
+                            palette = palette,
                             isSelected = detectedMedia.isNotEmpty(),
-                            cornerRadius = 8.dp
+                            cornerRadius = 9.dp
                         ) {
-                            if (isRightPanelExpanded && activeRightTab == RightPanelTab.SNIFFER) {
+                            if (isRightPanelExpanded && activeRightTab == RightPanelTab.STREAM_RADAR) {
                                 isRightPanelExpanded = false
                                 userDismissedSnifferOnPage = true
                             } else {
-                                activeRightTab = RightPanelTab.SNIFFER
+                                activeRightTab = RightPanelTab.STREAM_RADAR
                                 isRightPanelExpanded = true
                             }
                         }
@@ -371,175 +417,159 @@ fun BrowserScreen(
                 ) {
                     VectorIcon(
                         type = "STREAM",
-                        tint = if (detectedMedia.isNotEmpty()) NexusColors.CyanAccent else NexusColors.TextMuted,
+                        tint = if (detectedMedia.isNotEmpty()) palette.secondary else palette.textMuted,
                         modifier = Modifier.size(15.dp)
                     )
-                    Text("${detectedMedia.size}", color = NexusColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${detectedMedia.size}", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
 
-                // Virtual Mouse Toggle
-                ToolbarIconBtn(
-                    icon = "CURSOR",
-                    accentColor = if (settings.virtualCursorEnabled) settings.accentColor else NexusColors.TextMuted,
-                    isActive = settings.virtualCursorEnabled
-                ) { onToggleCursor() }
+                GlassToolbarBtn("CURSOR", palette, isActive = settings.virtualCursorEnabled) {
+                    onToggleCursor()
+                }
             }
 
-            // 3. Slim Page Loading Bar
-            if (pageProgress in 1..99) {
+            if (!isStartPage && pageProgress in 1..99) {
                 LinearProgressIndicator(
                     progress = { pageProgress / 100f },
-                    color = settings.accentColor,
-                    trackColor = NexusColors.BgRoot,
+                    color = palette.accent,
+                    trackColor = Color.Transparent,
                     modifier = Modifier.fillMaxWidth().height(2.dp)
                 )
             }
 
-            // 4. Quick Bookmarks Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(NexusColors.BgRail)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                quickBookmarks.forEach { (name, link) ->
-                    Box(
-                        modifier = Modifier
-                            .tvFocusable(
-                                accentColor = settings.accentColor,
-                                cornerRadius = 6.dp,
-                                normalBg = Color.Transparent
-                            ) { navigateTo(link) }
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(name, color = NexusColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-
-            // 5. WebView + Accelerated Virtual Cursor
-            VirtualCursorOverlay(
-                enabled = settings.virtualCursorEnabled,
-                cursorSpeed = settings.cursorSpeed,
-                accentColor = settings.accentColor,
-                webView = webViewRef
-            ) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                            addJavascriptInterface(jsBridge, "ShreeBridge")
-                            this.settings.apply {
-                                javaScriptEnabled = true
-                                domStorageEnabled = true
-                                // Enforce Zero Autoplay inside Browser tabs!
-                                mediaPlaybackRequiresUserGesture = true
-                                setSupportMultipleWindows(true)
-                                javaScriptCanOpenWindowsAutomatically = false
-                                loadWithOverviewMode = true
-                                useWideViewPort = true
-                                userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
-                            }
-
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    pageProgress = newProgress
+            // 3. Native Glossy ShreeSurf Start Page OR Zero-Autoplay WebView
+            if (isStartPage) {
+                ShreeSurfStartDashboard(
+                    palette = palette,
+                    searchEngineLabel = settings.searchEngine.label,
+                    shieldEnabled = settings.shieldEnabled,
+                    blockedTotal = blockedCount,
+                    bookmarks = bookmarks,
+                    onSearchOrNavigate = { navigateTo(it) },
+                    onRemoveBookmark = onRemoveBookmark
+                )
+            } else {
+                VirtualCursorOverlay(
+                    enabled = settings.virtualCursorEnabled,
+                    cursorSpeed = settings.cursorSpeed,
+                    accentColor = palette.accent,
+                    webView = webViewRef
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                                addJavascriptInterface(jsBridge, "ShreeBridge")
+                                this.settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    mediaPlaybackRequiresUserGesture = true
+                                    setSupportMultipleWindows(true)
+                                    javaScriptCanOpenWindowsAutomatically = false
+                                    loadWithOverviewMode = true
+                                    useWideViewPort = true
+                                    userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
                                 }
 
-                                // Block spam popup windows automatically when Popup Shield is enabled
-                                override fun onCreateWindow(
-                                    view: WebView?,
-                                    isDialog: Boolean,
-                                    isUserGesture: Boolean,
-                                    resultMsg: Message?
-                                ): Boolean {
-                                    if (latestSettings.popupBlockEnabled) {
-                                        mainHandler.post { blockedCount++ }
-                                        return false
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        pageProgress = newProgress
                                     }
-                                    return super.onCreateWindow(view, isDialog, isUserGesture, resultMsg)
-                                }
-                            }
 
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    super.onPageStarted(view, url, favicon)
-                                    val host = runCatching { Uri.parse(url.orEmpty()).host.orEmpty() }.getOrDefault("")
-                                    mainHandler.post {
-                                        currentHost = host
-                                        if (!url.isNullOrBlank()) urlInput = url
-                                        resetSnifferForNewNavigation()
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?
+                                    ): Boolean {
+                                        if (latestSettings.shieldEnabled && latestSettings.popupBlockEnabled) {
+                                            mainHandler.post { blockedCount++ }
+                                            return false
+                                        }
+                                        return super.onCreateWindow(view, isDialog, isUserGesture, resultMsg)
                                     }
                                 }
 
-                                override fun shouldInterceptRequest(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): WebResourceResponse? {
-                                    val reqUrl = request?.url?.toString() ?: return null
-                                    val reqHost = request.url?.host
-
-                                    if (latestSettings.adBlockEnabled && EasyListEngine.isBlockedHost(reqHost)) {
-                                        mainHandler.post { blockedCount++ }
-                                        return EasyListEngine.emptyResponse()
-                                    }
-
-                                    // Capture valid playable streams WITH request headers (Referer, User-Agent, Cookie)
-                                    val reqHeaders = request.requestHeaders.orEmpty().toMutableMap()
-                                    val cookie = CookieManager.getInstance().getCookie(reqUrl)
-                                    if (!cookie.isNullOrBlank() && !reqHeaders.containsKey("Cookie")) {
-                                        reqHeaders["Cookie"] = cookie
-                                    }
-                                    MediaSnifferEngine.detectFromUrl(
-                                        url = reqUrl,
-                                        pageTitle = latestActiveTab.title,
-                                        requestHeaders = reqHeaders
-                                    )?.let { media ->
-                                        registerDetectedMedia(media)
-                                    }
-
-                                    return super.shouldInterceptRequest(view, request)
-                                }
-
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    val finalUrl = url ?: latestActiveTab.url
-                                    val finalTitle = view?.title?.takeIf { it.isNotBlank() } ?: "Web"
-                                    val host = runCatching { Uri.parse(finalUrl).host.orEmpty() }.getOrDefault("")
-                                    mainHandler.post {
-                                        currentHost = host
-                                        tabs = tabs.map {
-                                            if (it.id == activeTabId) it.copy(title = finalTitle, url = finalUrl) else it
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                        super.onPageStarted(view, url, favicon)
+                                        val host = runCatching { Uri.parse(url.orEmpty()).host.orEmpty() }.getOrDefault("")
+                                        mainHandler.post {
+                                            currentHost = host
+                                            if (!url.isNullOrBlank()) urlInput = url
+                                            resetSnifferForNewNavigation()
                                         }
                                     }
-                                    view?.evaluateJavascript(
-                                        EasyListEngine.getBlockerScript(
-                                            interactiveElementMode = latestSettings.elementBlockMode,
-                                            savedSelectors = store.getBlockedSelectors(host)
-                                        ),
-                                        null
-                                    )
-                                    view?.evaluateJavascript(MediaSnifferEngine.getZeroAutoplayAndSnifferJs(), null)
-                                }
-                            }
 
-                            loadUrl(activeTab.url)
-                            webViewRef = this
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): WebResourceResponse? {
+                                        val reqUrl = request?.url?.toString() ?: return null
+                                        val reqHost = request.url?.host
+
+                                        if (latestSettings.shieldEnabled && EasyListEngine.isBlockedHost(reqHost)) {
+                                            mainHandler.post { blockedCount++ }
+                                            return EasyListEngine.emptyResponse()
+                                        }
+
+                                        val reqHeaders = request.requestHeaders.orEmpty().toMutableMap()
+                                        val cookie = CookieManager.getInstance().getCookie(reqUrl)
+                                        if (!cookie.isNullOrBlank() && !reqHeaders.containsKey("Cookie")) {
+                                            reqHeaders["Cookie"] = cookie
+                                        }
+                                        MediaSnifferEngine.detectFromUrl(
+                                            url = reqUrl,
+                                            pageTitle = latestActiveTab.title,
+                                            requestHeaders = reqHeaders
+                                        )?.let { media ->
+                                            registerDetectedMedia(media)
+                                        }
+
+                                        return super.shouldInterceptRequest(view, request)
+                                    }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        val finalUrl = url ?: latestActiveTab.url
+                                        val finalTitle = view?.title?.takeIf { it.isNotBlank() } ?: "Web"
+                                        val host = runCatching { Uri.parse(finalUrl).host.orEmpty() }.getOrDefault("")
+                                        mainHandler.post {
+                                            currentHost = host
+                                            tabs = tabs.map {
+                                                if (it.id == activeTabId) it.copy(title = finalTitle, url = finalUrl) else it
+                                            }
+                                        }
+                                        if (latestSettings.shieldEnabled) {
+                                            view?.evaluateJavascript(
+                                                EasyListEngine.getBlockerScript(
+                                                    interactiveElementMode = latestSettings.elementBlockMode,
+                                                    savedSelectors = store.getBlockedSelectors(host)
+                                                ),
+                                                null
+                                            )
+                                        }
+                                        view?.evaluateJavascript(MediaSnifferEngine.getZeroAutoplayAndSnifferJs(), null)
+                                    }
+                                }
+
+                                loadUrl(activeTab.url)
+                                webViewRef = this
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
 
-        // Right-Side Rolling Video Sniffer & Brave Shields Panel
+        // Right-Side Floating Rolling StreamRadar & ShreeShield Panel
         RollingSnifferContainer(
             modifier = Modifier.align(Alignment.CenterEnd),
             isExpanded = isRightPanelExpanded,
             activeTab = activeRightTab,
             settings = settings,
+            palette = palette,
             blockedCount = blockedCount,
             currentHost = currentHost,
             customBlockedCountForHost = customBlockedCountForHost,
@@ -552,15 +582,18 @@ fun BrowserScreen(
             },
             onCollapse = {
                 isRightPanelExpanded = false
-                if (activeRightTab == RightPanelTab.SNIFFER) {
+                if (activeRightTab == RightPanelTab.STREAM_RADAR) {
                     userDismissedSnifferOnPage = true
                 }
             },
             onRescanPage = {
-                webViewRef?.evaluateJavascript(MediaSnifferEngine.getZeroAutoplayAndSnifferJs(), null)
-                Toast.makeText(context, "Rescanning page for valid streams...", Toast.LENGTH_SHORT).show()
+                if (!isStartPage) {
+                    webViewRef?.evaluateJavascript(MediaSnifferEngine.getZeroAutoplayAndSnifferJs(), null)
+                    Toast.makeText(context, "StreamRadar rescanning page...", Toast.LENGTH_SHORT).show()
+                }
             },
-            onToggleAdBlock = onToggleAdBlock,
+            onToggleShield = onToggleShield,
+            onToggleAggressive = onToggleAggressive,
             onTogglePopupBlock = onTogglePopupBlock,
             onToggleElementBlock = onToggleElementBlock,
             onClearCustomBlocks = {
@@ -598,22 +631,190 @@ fun BrowserScreen(
 }
 
 @Composable
-private fun ToolbarIconBtn(
+private fun ShreeSurfStartDashboard(
+    palette: NexusPalette,
+    searchEngineLabel: String,
+    shieldEnabled: Boolean,
+    blockedTotal: Int,
+    bookmarks: List<BrowserBookmark>,
+    onSearchOrNavigate: (String) -> Unit,
+    onRemoveBookmark: (String) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 36.dp, vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(22.dp)
+    ) {
+        // Brand Header + Shield Stat Pill
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "ShreeSurf",
+                color = palette.textPrimary,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Text(
+                text = if (shieldEnabled) {
+                    "ShreeShield Active  •  $blockedTotal ads & trackers blocked  •  Zero In-Tab Autoplay"
+                } else {
+                    "ShreeShield Paused  •  Zero In-Tab Autoplay"
+                },
+                color = palette.textSecondary,
+                fontSize = 12.sp
+            )
+        }
+
+        // Glossy Centered Search Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth(0.76f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.glossyCardBrush(false, false))
+                .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            VectorIcon("BROWSER", palette.accent, Modifier.size(18.dp))
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
+                cursorBrush = SolidColor(palette.accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (query.isNotBlank()) onSearchOrNavigate(query)
+                }),
+                decorationBox = { inner ->
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search $searchEngineLabel or enter any website URL...",
+                                color = palette.textMuted,
+                                fontSize = 14.sp
+                            )
+                        }
+                        inner()
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                        if (query.isNotBlank()) onSearchOrNavigate(query)
+                    }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text("Go", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // Dynamic User Speed-Dial Bookmarks (Zero Hardcoded Sites)
+        Column(
+            modifier = Modifier.fillMaxWidth(0.84f).weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Your Speed Dial",
+                color = palette.textSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            if (bookmarks.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.glossyCardBrush(false, false))
+                        .padding(18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No bookmarks yet — open any site and tap the Bookmark icon in the toolbar to pin it here.",
+                        color = palette.textMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 155.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(bookmarks, key = { it.id }) { bm ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvGlassFocusable(palette = palette, cornerRadius = 12.dp) {
+                                    onSearchOrNavigate(bm.url)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bm.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = runCatching { Uri.parse(bm.url).host.orEmpty() }.getOrDefault(bm.url),
+                                    color = palette.textMuted,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
+                                        onRemoveBookmark(bm.id)
+                                    }
+                                    .padding(4.dp)
+                            ) {
+                                VectorIcon("CLOSE", palette.textMuted, Modifier.size(10.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassToolbarBtn(
     icon: String,
-    accentColor: Color,
+    palette: NexusPalette,
     isActive: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .tvFocusable(
-                accentColor = accentColor,
+            .tvGlassFocusable(
+                palette = palette,
                 isSelected = isActive,
-                cornerRadius = 8.dp,
+                cornerRadius = 9.dp,
+                borderlessWhenIdle = !isActive,
                 onClick = onClick
             )
             .padding(7.dp)
     ) {
-        VectorIcon(icon, if (isActive) accentColor else NexusColors.TextPrimary, Modifier.size(15.dp))
+        VectorIcon(icon, if (isActive) palette.accent else palette.textPrimary, Modifier.size(15.dp))
     }
 }

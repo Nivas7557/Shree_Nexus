@@ -2,32 +2,38 @@ package tv.shree.nexus.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import org.json.JSONArray
 import org.json.JSONObject
+import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SavedStream
+import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.WatchHistoryItem
 
 /**
- * Lightweight zero-dependency persistence layer using SharedPreferences + org.json.
- * Keeps APK size tiny and startup instant on low-RAM Android TV devices.
+ * Lightweight zero-dependency persistence layer (SharedPreferences + org.json).
+ * Everything user-facing is dynamic and persisted across sessions with zero APK bloat.
  */
 class NexusStore(context: Context) {
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences("shree_nexus_prefs", Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences("shree_nexus_prefs_v2", Context.MODE_PRIVATE)
 
     fun loadSettings(): NexusSettingsState {
         return NexusSettingsState(
-            sidebarRatio = prefs.getFloat("sidebar_ratio", 0.22f).coerceIn(0.18f, 0.32f),
+            sidebarRatio = prefs.getFloat("sidebar_ratio", 0.21f).coerceIn(0.18f, 0.30f),
             autoHideSidebarInFullscreen = prefs.getBoolean("auto_hide_sidebar", true),
-            accentColor = Color(prefs.getInt("accent_color", 0xFFFF5A1F.toInt())),
-            adBlockEnabled = prefs.getBoolean("ad_block", true),
+            themePresetId = prefs.getString("theme_preset", NexusThemePreset.EMERALD_GARDEN.id)
+                ?: NexusThemePreset.EMERALD_GARDEN.id,
+            searchEngineId = prefs.getString("search_engine", SearchEnginePreset.DUCKDUCKGO.id)
+                ?: SearchEnginePreset.DUCKDUCKGO.id,
+            shieldEnabled = prefs.getBoolean("shield_enabled", true),
+            aggressiveAdBlock = prefs.getBoolean("aggressive_ad_block", false),
             popupBlockEnabled = prefs.getBoolean("popup_block", true),
             elementBlockMode = prefs.getBoolean("element_block", false),
             virtualCursorEnabled = prefs.getBoolean("virtual_cursor", true),
-            cursorSpeed = prefs.getFloat("cursor_speed", 18f).coerceIn(8f, 36f)
+            cursorSpeed = prefs.getFloat("cursor_speed", 18f).coerceIn(10f, 32f),
+            hardwareAccelerationPreferred = prefs.getBoolean("hw_accel_pref", true)
         )
     }
 
@@ -35,13 +41,52 @@ class NexusStore(context: Context) {
         prefs.edit()
             .putFloat("sidebar_ratio", state.sidebarRatio)
             .putBoolean("auto_hide_sidebar", state.autoHideSidebarInFullscreen)
-            .putInt("accent_color", state.accentColor.toArgb())
-            .putBoolean("ad_block", state.adBlockEnabled)
+            .putString("theme_preset", state.themePresetId)
+            .putString("search_engine", state.searchEngineId)
+            .putBoolean("shield_enabled", state.shieldEnabled)
+            .putBoolean("aggressive_ad_block", state.aggressiveAdBlock)
             .putBoolean("popup_block", state.popupBlockEnabled)
             .putBoolean("element_block", state.elementBlockMode)
             .putBoolean("virtual_cursor", state.virtualCursorEnabled)
             .putFloat("cursor_speed", state.cursorSpeed)
+            .putBoolean("hw_accel_pref", state.hardwareAccelerationPreferred)
             .apply()
+    }
+
+    fun loadBookmarks(): List<BrowserBookmark> {
+        val raw = prefs.getString("browser_bookmarks_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val url = obj.optString("url")
+                    if (url.isNotBlank()) {
+                        add(
+                            BrowserBookmark(
+                                id = obj.optString("id"),
+                                title = obj.optString("title", url),
+                                url = url
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveBookmarks(bookmarks: List<BrowserBookmark>) {
+        val arr = JSONArray()
+        bookmarks.take(40).forEach { b ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", b.id)
+                    put("title", b.title)
+                    put("url", b.url)
+                }
+            )
+        }
+        prefs.edit().putString("browser_bookmarks_json", arr.toString()).apply()
     }
 
     fun loadSavedStreams(): List<SavedStream> {

@@ -1,8 +1,12 @@
 package tv.shree.nexus.ui.screens
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
+import android.util.LruCache
+import android.util.Size as AndroidSize
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -10,9 +14,14 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -21,8 +30,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -30,10 +44,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -46,26 +64,35 @@ import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
-import tv.shree.nexus.ui.components.NexusColors
+import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VlcPlaybackOverlay
 import tv.shree.nexus.ui.components.formatTime
-import tv.shree.nexus.ui.components.tvFocusable
+import tv.shree.nexus.ui.components.tvGlassFocusable
 
 data class LocalVideoEntry(
+    val id: Long,
     val title: String,
     val uri: String,
-    val durationMs: Long
+    val durationMs: Long,
+    val formatTag: String
 )
+
+private object VideoThumbCache {
+    val cache = LruCache<Long, Bitmap>(24)
+}
 
 @OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayerScreen(
     activeSession: ActiveMediaSession?,
     isFullscreen: Boolean,
+    hasStoragePermission: Boolean,
+    onRequestStoragePermission: () -> Unit,
     savedStreams: List<SavedStream>,
     watchHistory: List<WatchHistoryItem>,
     settings: NexusSettingsState,
+    palette: NexusPalette,
     onPlaySession: (ActiveMediaSession) -> Unit,
     onExitPlayback: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -79,13 +106,14 @@ fun VideoPlayerScreen(
     var folderVideos by remember { mutableStateOf<Map<String, List<LocalVideoEntry>>>(emptyMap()) }
     var isScanning by remember { mutableStateOf(true) }
 
-    // Async folder-wise video scan on IO dispatcher so UI never stutters on TV
-    LaunchedEffect(Unit) {
+    // Rescan automatically whenever permission changes
+    LaunchedEffect(hasStoragePermission) {
+        isScanning = true
         val scanned = withContext(Dispatchers.IO) {
             val map = linkedMapOf<String, MutableList<LocalVideoEntry>>()
             val projection = arrayOf(
                 MediaStore.Video.Media._ID,
-                MediaStore.Video.Media.TITLE,
+                MediaStore.Video.Media.DISPLAY_NAME,
                 MediaStore.Video.Media.DURATION,
                 MediaStore.Video.Media.BUCKET_DISPLAY_NAME
             )
@@ -98,16 +126,19 @@ fun VideoPlayerScreen(
                     "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
                 )?.use { cursor ->
                     val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
+                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
                     val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
                     val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(idCol)
                         val contentUri = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id.toString()).toString()
                         val folder = cursor.getString(bucketCol)?.takeIf { it.isNotBlank() } ?: "Device Videos"
-                        val title = cursor.getString(titleCol)?.takeIf { it.isNotBlank() } ?: "Video"
+                        val displayName = cursor.getString(nameCol)?.takeIf { it.isNotBlank() } ?: "Video"
+                        val ext = displayName.substringAfterLast('.', "MP4").uppercase().take(5)
                         val dur = cursor.getLong(durCol).coerceAtLeast(0L)
-                        map.getOrPut(folder) { mutableListOf() }.add(LocalVideoEntry(title, contentUri, dur))
+                        map.getOrPut(folder) { mutableListOf() }.add(
+                            LocalVideoEntry(id, displayName, contentUri, dur, ext)
+                        )
                     }
                 }
             }
@@ -117,13 +148,13 @@ fun VideoPlayerScreen(
         isScanning = false
     }
 
-    // 1. UNIFIED ACTIVE PLAYBACK SESSION (Normal Pane Mode OR Fullscreen TV Mode)
+    // 1. UNIFIED HARDWARE-ACCELERATED CINEMA PLAYBACK SESSION
     if (activeSession != null) {
         var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
         var speedIdx by remember { mutableIntStateOf(0) }
         val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
 
-        val exoPlayer = remember(activeSession.uri) {
+        val exoPlayer = remember(activeSession.uri, settings.hardwareAccelerationPreferred) {
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(10_000)
@@ -138,10 +169,35 @@ fun VideoPlayerScreen(
             val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
-            ExoPlayer.Builder(context)
+            // Hardware-accelerated MediaCodec pipeline + crisp fallback
+            val renderersFactory = DefaultRenderersFactory(context).apply {
+                setEnableDecoderFallback(true)
+                setExtensionRendererMode(
+                    if (settings.hardwareAccelerationPreferred) {
+                        DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                    } else {
+                        DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                    }
+                )
+            }
+
+            // Fast-start adaptive zero-stutter buffer tuning
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs */ 15_000,
+                    /* maxBufferMs */ 50_000,
+                    /* bufferForPlaybackMs */ 1_200,
+                    /* bufferForPlaybackAfterRebufferMs */ 2_200
+                )
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+
+            ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
+                .setLoadControl(loadControl)
                 .build()
                 .apply {
+                    videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                     setMediaItem(MediaItem.fromUri(Uri.parse(activeSession.uri)))
                     prepare()
                     if (activeSession.resumePositionMs > 3000L) {
@@ -151,7 +207,6 @@ fun VideoPlayerScreen(
                 }
         }
 
-        // Periodically save playback progress for Continue Watching
         LaunchedEffect(exoPlayer, activeSession.uri) {
             while (true) {
                 delay(5000)
@@ -196,6 +251,7 @@ fun VideoPlayerScreen(
                         player = exoPlayer
                         useController = false
                         keepScreenOn = true
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
                     }
                 },
                 update = { view ->
@@ -205,8 +261,9 @@ fun VideoPlayerScreen(
             VlcPlaybackOverlay(
                 player = exoPlayer,
                 title = activeSession.title,
-                accentColor = settings.accentColor,
+                palette = palette,
                 isFullscreen = isFullscreen,
+                hwAccelEnabled = settings.hardwareAccelerationPreferred,
                 aspectLabel = when (resizeMode) {
                     AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
@@ -235,75 +292,55 @@ fun VideoPlayerScreen(
         return
     }
 
-    // 2. VIDEO PLAYER LIBRARY HUB WITH INNER ROLLING-BANNER SUB-MENU
-    Row(modifier = Modifier.fillMaxSize()) {
-        // Inner Sub-Menu Rail (Icons expand with rolling banner text to the right on focus/selection)
+    // 2. VIDEO LIBRARY HUB — TRUE FLOATING ROLLING SUB-MENU (Zero Right-Side Resizing!)
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Right Main Content Area: Fixed start padding (64.dp), NEVER shifts or resizes!
         Column(
             modifier = Modifier
-                .fillMaxHeight()
-                .background(NexusColors.BgRoot)
-                .padding(horizontal = 10.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "PLAYER",
-                color = settings.accentColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.5.sp,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-            )
-            VideoSubSection.entries.forEach { section ->
-                val countBadge = when (section) {
-                    VideoSubSection.LOCAL_VIDEOS -> folderVideos.values.sumOf { it.size }
-                    VideoSubSection.SAVED_STREAMS -> savedStreams.size
-                    VideoSubSection.RECENT -> watchHistory.size
-                    VideoSubSection.CAST_URL -> 0
-                }
-                RollingSubMenuIcon(
-                    section = section,
-                    isSelected = activeSubSection == section,
-                    count = countBadge,
-                    accentColor = settings.accentColor,
-                    onSelect = {
-                        activeSubSection = section
-                        if (section == VideoSubSection.LOCAL_VIDEOS) selectedFolder = null
-                    }
-                )
-            }
-        }
-
-        // Right Content Area for Selected Sub-Section
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxSize()
+                .padding(start = 66.dp, end = 20.dp, top = 18.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = activeSubSection.label,
-                    color = NexusColors.TextPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (activeSubSection == VideoSubSection.LOCAL_VIDEOS && selectedFolder != null) {
+                            selectedFolder!!
+                        } else {
+                            activeSubSection.label
+                        },
+                        color = palette.textPrimary,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = when (activeSubSection) {
+                            VideoSubSection.LOCAL_VIDEOS -> "${folderVideos.size} folders  •  ${folderVideos.values.sumOf { it.size }} videos"
+                            VideoSubSection.SAVED_STREAMS -> "${savedStreams.size} captured browser streams"
+                            VideoSubSection.RECENT -> "Pick up right where you paused"
+                            VideoSubSection.CAST_URL -> "Play HLS / DASH / MP4 or cast from phone"
+                        },
+                        color = palette.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+
                 if (activeSubSection == VideoSubSection.LOCAL_VIDEOS && selectedFolder != null) {
                     Row(
                         modifier = Modifier
-                            .tvFocusable(accentColor = settings.accentColor, cornerRadius = 8.dp) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
                                 selectedFolder = null
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        VectorIcon("BACK", settings.accentColor, Modifier.size(14.dp))
-                        Text("All Folders", color = settings.accentColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        VectorIcon("BACK", palette.accent, Modifier.size(14.dp))
+                        Text("All Folders", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -311,77 +348,103 @@ fun VideoPlayerScreen(
             when (activeSubSection) {
                 VideoSubSection.LOCAL_VIDEOS -> {
                     if (isScanning) {
-                        EmptyHubCard("Scanning device & USB video folders...", "Please wait a moment.")
+                        GlassEmptyState(palette, "Scanning video folders...", "Checking internal storage and USB drives.")
                     } else if (folderVideos.isEmpty()) {
-                        EmptyHubCard(
-                            "No local videos found yet",
-                            "Grant storage access in File Manager or connect a USB drive with video files."
+                        GlassEmptyState(
+                            palette = palette,
+                            title = if (!hasStoragePermission) "Video Access Needed" else "No Local Videos Found",
+                            subtitle = if (!hasStoragePermission) {
+                                "Allow access once so ShreeNexus can show all your device & USB video folders with thumbnails."
+                            } else {
+                                "Copy movies to storage, download from ShreeSurf, or plug in a USB drive."
+                            },
+                            actionLabel = if (!hasStoragePermission) "Allow Video Access" else null,
+                            onAction = if (!hasStoragePermission) onRequestStoragePermission else null
                         )
                     } else if (selectedFolder == null) {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 210.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
                             items(folderVideos.keys.toList()) { folder ->
-                                val count = folderVideos[folder]?.size ?: 0
-                                Row(
+                                val list = folderVideos[folder].orEmpty()
+                                val firstVideo = list.firstOrNull()
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .tvFocusable(accentColor = settings.accentColor, cornerRadius = 10.dp) {
+                                        .tvGlassFocusable(palette = palette, cornerRadius = 14.dp) {
                                             selectedFolder = folder
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        VectorIcon("FOLDER", settings.accentColor, Modifier.size(22.dp))
-                                        Text(folder, color = NexusColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(palette.accent.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            VectorIcon("FOLDER", palette.accent, Modifier.size(20.dp))
+                                        }
+                                        Text(
+                                            text = "${list.size} items",
+                                            color = palette.accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
-                                    Text("$count videos", color = settings.accentColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = folder,
+                                        color = palette.textPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (firstVideo != null) {
+                                        Text(
+                                            text = firstVideo.title,
+                                            color = palette.textMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
                     } else {
                         val list = folderVideos[selectedFolder].orEmpty()
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(list) { video ->
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 215.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(list, key = { it.id }) { video ->
                                 val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .tvFocusable(accentColor = settings.accentColor, cornerRadius = 10.dp) {
-                                            onPlaySession(
-                                                ActiveMediaSession(
-                                                    uri = video.uri,
-                                                    title = video.title,
-                                                    format = "LOCAL",
-                                                    resumePositionMs = savedResume
-                                                )
+                                VideoThumbnailCard(
+                                    video = video,
+                                    palette = palette,
+                                    onClick = {
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = video.uri,
+                                                title = video.title,
+                                                format = video.formatTag,
+                                                resumePositionMs = savedResume
                                             )
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        VectorIcon("PLAY", settings.accentColor, Modifier.size(18.dp))
-                                        Text(
-                                            text = video.title,
-                                            color = NexusColors.TextPrimary,
-                                            fontSize = 14.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    if (video.durationMs > 0L) {
-                                        Text(formatTime(video.durationMs), color = NexusColors.TextSecondary, fontSize = 12.sp)
-                                    }
-                                }
+                                )
                             }
                         }
                     }
@@ -389,18 +452,19 @@ fun VideoPlayerScreen(
 
                 VideoSubSection.SAVED_STREAMS -> {
                     if (savedStreams.isEmpty()) {
-                        EmptyHubCard(
-                            "No saved browser streams yet",
-                            "Open Browser, play any video to trigger the Right-Side Video Sniffer, and tap 'Save Stream'."
+                        GlassEmptyState(
+                            palette = palette,
+                            title = "No Saved Streams Yet",
+                            subtitle = "Browse in ShreeSurf — when StreamRadar rolls in from the right, tap 'Save' to pin streams here for 1-click cinema playback."
                         )
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(savedStreams, key = { it.id }) { stream ->
                                 val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .tvFocusable(accentColor = settings.accentColor, cornerRadius = 10.dp) {
+                                        .tvGlassFocusable(palette = palette, cornerRadius = 13.dp) {
                                             onPlaySession(
                                                 ActiveMediaSession(
                                                     uri = stream.url,
@@ -411,31 +475,46 @@ fun VideoPlayerScreen(
                                                 )
                                             )
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text(
-                                        text = stream.format,
-                                        color = Color.Black,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
+                                    Box(
                                         modifier = Modifier
-                                            .background(NexusColors.CyanAccent, RoundedCornerShape(5.dp))
-                                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = stream.title,
-                                            color = NexusColors.TextPrimary,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.secondary.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        VectorIcon("PLAY", palette.secondary, Modifier.size(16.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = stream.title,
+                                                color = palette.textPrimary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Text(
+                                                text = stream.format,
+                                                color = Color.Black,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .background(palette.accent, RoundedCornerShape(5.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
                                         Text(
                                             text = stream.url,
-                                            color = NexusColors.TextMuted,
+                                            color = palette.textMuted,
                                             fontSize = 11.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -443,12 +522,12 @@ fun VideoPlayerScreen(
                                     }
                                     Box(
                                         modifier = Modifier
-                                            .tvFocusable(accentColor = NexusColors.DangerAccent, cornerRadius = 7.dp) {
+                                            .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                                 onDeleteSavedStream(stream.id)
                                             }
-                                            .padding(7.dp)
+                                            .padding(8.dp)
                                     ) {
-                                        VectorIcon("TRASH", NexusColors.DangerAccent, Modifier.size(16.dp))
+                                        VectorIcon("TRASH", palette.danger, Modifier.size(16.dp))
                                     }
                                 }
                             }
@@ -458,12 +537,13 @@ fun VideoPlayerScreen(
 
                 VideoSubSection.RECENT -> {
                     if (watchHistory.isEmpty()) {
-                        EmptyHubCard(
-                            "No watch history yet",
-                            "Videos and streams you watch will appear here so you can resume right where you left off."
+                        GlassEmptyState(
+                            palette = palette,
+                            title = "Nothing Watched Yet",
+                            subtitle = "Local videos and streams automatically save your position here so you can resume effortlessly."
                         )
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(watchHistory, key = { it.uri }) { item ->
                                 val progress = if (item.durationMs > 0L) {
                                     (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -471,7 +551,7 @@ fun VideoPlayerScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .tvFocusable(accentColor = settings.accentColor, cornerRadius = 10.dp) {
+                                        .tvGlassFocusable(palette = palette, cornerRadius = 13.dp) {
                                             onPlaySession(
                                                 ActiveMediaSession(
                                                     uri = item.uri,
@@ -482,8 +562,8 @@ fun VideoPlayerScreen(
                                                 )
                                             )
                                         }
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -492,7 +572,7 @@ fun VideoPlayerScreen(
                                     ) {
                                         Text(
                                             text = item.title,
-                                            color = NexusColors.TextPrimary,
+                                            color = palette.textPrimary,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
@@ -501,16 +581,16 @@ fun VideoPlayerScreen(
                                         )
                                         Text(
                                             text = "Resume ${formatTime(item.positionMs)}",
-                                            color = settings.accentColor,
+                                            color = palette.accent,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                     LinearProgressIndicator(
                                         progress = { progress },
-                                        color = settings.accentColor,
-                                        trackColor = NexusColors.BgRoot,
-                                        modifier = Modifier.fillMaxWidth().height(4.dp)
+                                        color = palette.accent,
+                                        trackColor = Color(0x22FFFFFF),
+                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
                                     )
                                 }
                             }
@@ -522,35 +602,39 @@ fun VideoPlayerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(NexusColors.BgCard, RoundedCornerShape(12.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.glossyCardBrush(false, false))
+                            .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text(
-                            "Direct Network Stream (HLS / DASH / MP4)",
-                            color = NexusColors.TextPrimary,
+                            "Direct Stream URL (HLS / DASH / MKV / MP4)",
+                            color = palette.textPrimary,
                             fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold
                         )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             BasicTextField(
                                 value = customStreamUrl,
                                 onValueChange = { customStreamUrl = it },
                                 singleLine = true,
-                                textStyle = TextStyle(color = NexusColors.TextPrimary, fontSize = 13.sp),
-                                cursorBrush = SolidColor(settings.accentColor),
+                                textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                                cursorBrush = SolidColor(palette.accent),
                                 decorationBox = { inner ->
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(NexusColors.BgRoot, RoundedCornerShape(8.dp))
-                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0x40000000))
+                                            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
                                     ) {
                                         if (customStreamUrl.isEmpty()) {
-                                            Text("Paste .m3u8 / .mpd / .mp4 stream URL...", color = NexusColors.TextMuted, fontSize = 13.sp)
+                                            Text("Paste .m3u8, .mpd, or direct video link...", color = palette.textMuted, fontSize = 13.sp)
                                         }
                                         inner()
                                     }
@@ -559,108 +643,150 @@ fun VideoPlayerScreen(
                             )
                             Row(
                                 modifier = Modifier
-                                    .tvFocusable(
-                                        accentColor = settings.accentColor,
-                                        isSelected = true,
-                                        cornerRadius = 8.dp
-                                    ) {
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
                                         if (customStreamUrl.isNotBlank()) {
                                             onPlaySession(
                                                 ActiveMediaSession(
                                                     uri = customStreamUrl.trim(),
-                                                    title = "Direct Stream",
+                                                    title = "Network Stream",
                                                     format = "STREAM"
                                                 )
                                             )
                                         }
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                VectorIcon("PLAY", settings.accentColor, Modifier.size(14.dp))
-                                Text("Play", color = NexusColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                VectorIcon("PLAY", palette.accent, Modifier.size(14.dp))
+                                Text("Play", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
 
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Wireless Cast & TV Receiver",
-                            color = NexusColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Open Android TV Cast settings to mirror or receive wireless video streams from your phone.",
-                            color = NexusColors.TextSecondary,
-                            fontSize = 12.sp
-                        )
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .tvFocusable(accentColor = settings.accentColor, cornerRadius = 8.dp) {
-                                    runCatching {
-                                        context.startActivity(Intent("android.settings.CAST_SETTINGS"))
-                                    }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .fillMaxWidth()
+                                .height(0.75.dp)
+                                .background(palette.glassHairline)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            VectorIcon("CAST", settings.accentColor, Modifier.size(16.dp))
-                            Text("Open TV Cast Settings", color = NexusColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Wireless TV Cast", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Open Android system cast receiver settings", color = palette.textSecondary, fontSize = 12.sp)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                        runCatching { context.startActivity(Intent("android.settings.CAST_SETTINGS")) }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                VectorIcon("CAST", palette.accent, Modifier.size(15.dp))
+                                Text("Cast Settings", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
+            }
+        }
+
+        // FLOATING Left Sub-Menu Rail Overlay (zIndex = 20f):
+        // Labels roll out smoothly OVER the content edge without EVER resizing or pushing the right content!
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(56.dp)
+                .background(Color(0x28000000))
+                .align(Alignment.CenterStart)
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .zIndex(20f)
+                .padding(start = 8.dp, top = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            VideoSubSection.entries.forEach { section ->
+                val badgeCount = when (section) {
+                    VideoSubSection.LOCAL_VIDEOS -> folderVideos.values.sumOf { it.size }
+                    VideoSubSection.SAVED_STREAMS -> savedStreams.size
+                    VideoSubSection.RECENT -> watchHistory.size
+                    VideoSubSection.CAST_URL -> 0
+                }
+                FloatingRollingSubIcon(
+                    section = section,
+                    isSelected = activeSubSection == section,
+                    count = badgeCount,
+                    palette = palette,
+                    onSelect = {
+                        activeSubSection = section
+                        if (section == VideoSubSection.LOCAL_VIDEOS) selectedFolder = null
+                    }
+                )
             }
         }
     }
 }
 
 /**
- * Signature Rolling-Banner Sub-Menu Icon:
- * Compact icon rail by default; smoothly rolls text out to the right when focused or selected.
+ * TRUE Floating Rolling-Banner Sub-Menu Pill:
+ * Compact 40.dp icon when unfocused; on focus, smoothly floats & rolls label pill to the right
+ * over the workspace edge with glossy shadow — ZERO layout shift!
  */
 @Composable
-private fun RollingSubMenuIcon(
+private fun FloatingRollingSubIcon(
     section: VideoSubSection,
     isSelected: Boolean,
     count: Int,
-    accentColor: Color,
+    palette: NexusPalette,
     onSelect: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val showRollingLabel = isFocused || isSelected
 
     Row(
         modifier = Modifier
-            .tvFocusable(
-                accentColor = accentColor,
+            .then(if (isFocused) Modifier.shadow(12.dp, RoundedCornerShape(12.dp)) else Modifier)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (isFocused) palette.bgMid.copy(alpha = 0.96f) else Color.Transparent,
+                RoundedCornerShape(12.dp)
+            )
+            .tvGlassFocusable(
+                palette = palette,
                 isSelected = isSelected,
-                cornerRadius = 10.dp,
+                cornerRadius = 12.dp,
+                borderlessWhenIdle = !isSelected,
                 onFocusStateChanged = { isFocused = it },
                 onClick = onSelect
             )
-            .padding(horizontal = 11.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         VectorIcon(
             type = section.iconType,
-            tint = if (showRollingLabel) accentColor else NexusColors.TextSecondary,
-            modifier = Modifier.size(20.dp)
+            tint = if (isFocused || isSelected) palette.accent else palette.textSecondary,
+            modifier = Modifier.size(19.dp)
         )
         AnimatedVisibility(
-            visible = showRollingLabel,
-            enter = expandHorizontally(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
-            exit = shrinkHorizontally(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140))
+            visible = isFocused,
+            enter = expandHorizontally(animationSpec = tween(210)) + fadeIn(tween(160)),
+            exit = shrinkHorizontally(animationSpec = tween(170)) + fadeOut(tween(120))
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(start = 10.dp)
+                modifier = Modifier.padding(start = 10.dp, end = 4.dp)
             ) {
                 Text(
                     text = section.label,
-                    color = NexusColors.TextPrimary,
+                    color = palette.textPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
@@ -672,8 +798,8 @@ private fun RollingSubMenuIcon(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .background(accentColor, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .background(palette.accent, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
                     )
                 }
             }
@@ -682,15 +808,136 @@ private fun RollingSubMenuIcon(
 }
 
 @Composable
-private fun EmptyHubCard(title: String, subtitle: String) {
+private fun VideoThumbnailCard(
+    video: LocalVideoEntry,
+    palette: NexusPalette,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    var thumb by remember(video.id) { mutableStateOf(VideoThumbCache.cache.get(video.id)) }
+
+    LaunchedEffect(video.id) {
+        if (thumb == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        context.contentResolver.loadThumbnail(Uri.parse(video.uri), AndroidSize(320, 180), null)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        MediaStore.Video.Thumbnails.getThumbnail(
+                            context.contentResolver,
+                            video.id,
+                            MediaStore.Video.Thumbnails.MINI_KIND,
+                            null
+                        )
+                    }
+                }.getOrNull()
+            }
+            if (loaded != null) {
+                VideoThumbCache.cache.put(video.id, loaded)
+                thumb = loaded
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(NexusColors.BgCard, RoundedCornerShape(12.dp))
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .tvGlassFocusable(palette = palette, cornerRadius = 14.dp, onClick = onClick)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(title, color = NexusColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Text(subtitle, color = NexusColors.TextSecondary, fontSize = 13.sp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(106.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Brush.linearGradient(listOf(Color(0x28FFFFFF), Color(0x10000000)))),
+            contentAlignment = Alignment.Center
+        ) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb!!.asImageBitmap(),
+                    contentDescription = video.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                VectorIcon("VIDEO", palette.accent.copy(alpha = 0.7f), Modifier.size(32.dp))
+            }
+
+            // Format Badge Top-Left
+            Text(
+                text = video.formatTag,
+                color = Color.White,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+
+            // Duration Badge Bottom-Right
+            if (video.durationMs > 0L) {
+                Text(
+                    text = formatTime(video.durationMs),
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .background(Color(0xAA000000), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        Text(
+            text = video.title,
+            color = palette.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun GlassEmptyState(
+    palette: NexusPalette,
+    title: String,
+    subtitle: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.glossyCardBrush(false, false))
+            .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
+            .padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, color = palette.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(2.dp))
+            Row(
+                modifier = Modifier
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp, onClick = onAction)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VectorIcon("FOLDER", palette.accent, Modifier.size(16.dp))
+                Text(actionLabel, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 package tv.shree.nexus
 
 import android.Manifest
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -13,19 +14,28 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.model.ActiveMediaSession
+import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.NavDestination
+import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.WatchHistoryItem
-import tv.shree.nexus.ui.components.NexusColors
 import tv.shree.nexus.ui.components.NexusSidebar
+import tv.shree.nexus.ui.components.toPalette
 import tv.shree.nexus.ui.screens.BrowserScreen
 import tv.shree.nexus.ui.screens.FileManagerScreen
 import tv.shree.nexus.ui.screens.SettingsScreen
@@ -34,8 +44,28 @@ import tv.shree.nexus.ui.screens.VideoPlayerScreen
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Enable wide color gamut for crisp, bright, vivid cinema video playback
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
+        }
+
+        // True Immersive Fullscreen — prevents status/navigation bars from overlapping ShreeNexus UI
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+        insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+
         setContent {
             ShreeNexusApp()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            WindowInsetsControllerCompat(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.systemBars())
         }
     }
 }
@@ -47,10 +77,13 @@ fun ShreeNexusApp() {
 
     var currentDestination by remember { mutableStateOf(NavDestination.VIDEO) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
+    var bookmarks by remember { mutableStateOf(store.loadBookmarks()) }
     var savedStreams by remember { mutableStateOf(store.loadSavedStreams()) }
     var watchHistory by remember { mutableStateOf(store.loadWatchHistory()) }
     var activeSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
     var isVideoFullscreen by remember { mutableStateOf(false) }
+
+    val palette = remember(settings.themePresetId) { settings.theme.toPalette() }
 
     val requiredPermissions = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -74,7 +107,6 @@ fun ShreeNexusApp() {
         hasStoragePermission = result.values.all { it }
     }
 
-    // TV Remote Back Key handling: Fullscreen -> Normal Video -> Library
     BackHandler(enabled = currentDestination == NavDestination.VIDEO && activeSession != null) {
         if (isVideoFullscreen) {
             isVideoFullscreen = false
@@ -83,7 +115,7 @@ fun ShreeNexusApp() {
         }
     }
 
-    fun updateSettings(newSettings: tv.shree.nexus.model.NexusSettingsState) {
+    fun updateSettings(newSettings: NexusSettingsState) {
         settings = newSettings
         store.saveSettings(newSettings)
     }
@@ -95,7 +127,7 @@ fun ShreeNexusApp() {
             watchHistory.find { it.uri == session.uri }?.positionMs ?: 0L
         }
         activeSession = session.copy(resumePositionMs = resumeMs)
-        isVideoFullscreen = false // Always starts in clean Normal Pane mode; user clicks Fullscreen for full TV
+        isVideoFullscreen = false
         currentDestination = NavDestination.VIDEO
     }
 
@@ -104,126 +136,173 @@ fun ShreeNexusApp() {
         isVideoFullscreen &&
         settings.autoHideSidebarInFullscreen)
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(NexusColors.BgRoot)) {
-        val sidebarWidth = maxWidth * settings.sidebarRatio
-        Row(modifier = Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                visible = showSidebar,
-                enter = expandHorizontally(tween(200)),
-                exit = shrinkHorizontally(tween(180))
-            ) {
-                NexusSidebar(
-                    modifier = Modifier
-                        .width(sidebarWidth)
-                        .fillMaxHeight(),
-                    currentDestination = currentDestination,
-                    accentColor = settings.accentColor,
-                    savedStreamsCount = savedStreams.size,
-                    onSelect = { dest ->
-                        if (dest != NavDestination.VIDEO) {
-                            isVideoFullscreen = false
-                        }
-                        currentDestination = dest
-                    }
+    // Lush Glossy Ambient Gradient Backdrop (Low Eye Strain, Zero Flat Paint Look)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.rootGradient)
+    ) {
+        // Subtle Ambient Radial Sheen in Top-Right & Bottom-Left
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(palette.glow.copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset(size.width * 0.82f, size.height * 0.12f),
+                    radius = size.maxDimension * 0.55f
                 )
-            }
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(palette.secondary.copy(alpha = 0.08f), Color.Transparent),
+                    center = Offset(size.width * 0.18f, size.height * 0.88f),
+                    radius = size.maxDimension * 0.45f
+                )
+            )
+        }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .background(NexusColors.BgWorkspace)
+                .fillMaxSize()
+                .then(if (!isVideoFullscreen) Modifier.displayCutoutPadding() else Modifier)
         ) {
-            when (currentDestination) {
-                NavDestination.VIDEO -> VideoPlayerScreen(
-                    activeSession = activeSession,
-                    isFullscreen = isVideoFullscreen,
-                    savedStreams = savedStreams,
-                    watchHistory = watchHistory,
-                    settings = settings,
-                    onPlaySession = { session -> launchInUnifiedPlayer(session) },
-                    onExitPlayback = {
-                        isVideoFullscreen = false
-                        activeSession = null
-                    },
-                    onToggleFullscreen = {
-                        isVideoFullscreen = !isVideoFullscreen
-                    },
-                    onDeleteSavedStream = { streamId ->
-                        val updated = savedStreams.filterNot { it.id == streamId }
-                        savedStreams = updated
-                        store.saveSavedStreams(updated)
-                    },
-                    onProgressUpdate = { uri, title, format, headers, posMs, durMs ->
-                        val entry = WatchHistoryItem(
-                            uri = uri,
-                            title = title,
-                            format = format,
-                            headers = headers,
-                            positionMs = posMs,
-                            durationMs = durMs,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                        val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
-                        watchHistory = updated
-                        store.saveWatchHistory(updated)
-                    }
-                )
-
-                NavDestination.FILES -> FileManagerScreen(
-                    accentColor = settings.accentColor,
-                    hasStoragePermission = hasStoragePermission,
-                    onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
-                    onPlayVideo = { uri, title ->
-                        launchInUnifiedPlayer(
-                            ActiveMediaSession(
-                                uri = uri,
-                                title = title,
-                                format = "LOCAL"
-                            )
-                        )
-                    }
-                )
-
-                NavDestination.BROWSER -> BrowserScreen(
-                    settings = settings,
-                    store = store,
-                    onToggleAdBlock = { updateSettings(settings.copy(adBlockEnabled = !settings.adBlockEnabled)) },
-                    onTogglePopupBlock = { updateSettings(settings.copy(popupBlockEnabled = !settings.popupBlockEnabled)) },
-                    onToggleElementBlock = { updateSettings(settings.copy(elementBlockMode = !settings.elementBlockMode)) },
-                    onToggleCursor = { updateSettings(settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled)) },
-                    onPlayStreamInPlayer = { media ->
-                        launchInUnifiedPlayer(
-                            ActiveMediaSession(
-                                uri = media.url,
-                                title = media.title,
-                                format = media.format,
-                                headers = media.headers
-                            )
-                        )
-                    },
-                    onSaveStreamToPlayer = { media ->
-                        if (savedStreams.none { it.url == media.url }) {
-                            val updated = listOf(
-                                SavedStream(
-                                    title = media.title,
-                                    url = media.url,
-                                    format = media.format,
-                                    headers = media.headers
-                                )
-                            ) + savedStreams
-                            savedStreams = updated
-                            store.saveSavedStreams(updated)
+            val sidebarWidth = maxWidth * settings.sidebarRatio
+            Row(modifier = Modifier.fillMaxSize()) {
+                AnimatedVisibility(
+                    visible = showSidebar,
+                    enter = expandHorizontally(tween(200)),
+                    exit = shrinkHorizontally(tween(180))
+                ) {
+                    NexusSidebar(
+                        modifier = Modifier
+                            .width(sidebarWidth)
+                            .fillMaxHeight(),
+                        currentDestination = currentDestination,
+                        palette = palette,
+                        savedStreamsCount = savedStreams.size,
+                        onSelect = { dest ->
+                            if (dest != NavDestination.VIDEO) {
+                                isVideoFullscreen = false
+                            }
+                            currentDestination = dest
                         }
-                    }
-                )
+                    )
+                }
 
-                NavDestination.SETTINGS -> SettingsScreen(
-                    settings = settings,
-                    onUpdateSettings = { updateSettings(it) }
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    when (currentDestination) {
+                        NavDestination.VIDEO -> VideoPlayerScreen(
+                            activeSession = activeSession,
+                            isFullscreen = isVideoFullscreen,
+                            hasStoragePermission = hasStoragePermission,
+                            onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
+                            savedStreams = savedStreams,
+                            watchHistory = watchHistory,
+                            settings = settings,
+                            palette = palette,
+                            onPlaySession = { session -> launchInUnifiedPlayer(session) },
+                            onExitPlayback = {
+                                isVideoFullscreen = false
+                                activeSession = null
+                            },
+                            onToggleFullscreen = {
+                                isVideoFullscreen = !isVideoFullscreen
+                            },
+                            onDeleteSavedStream = { streamId ->
+                                val updated = savedStreams.filterNot { it.id == streamId }
+                                savedStreams = updated
+                                store.saveSavedStreams(updated)
+                            },
+                            onProgressUpdate = { uri, title, format, headers, posMs, durMs ->
+                                val entry = WatchHistoryItem(
+                                    uri = uri,
+                                    title = title,
+                                    format = format,
+                                    headers = headers,
+                                    positionMs = posMs,
+                                    durationMs = durMs,
+                                    updatedAt = System.currentTimeMillis()
+                                )
+                                val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
+                                watchHistory = updated
+                                store.saveWatchHistory(updated)
+                            }
+                        )
+
+                        NavDestination.FILES -> FileManagerScreen(
+                            palette = palette,
+                            hasStoragePermission = hasStoragePermission,
+                            onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
+                            onPlayVideo = { uri, title ->
+                                launchInUnifiedPlayer(
+                                    ActiveMediaSession(
+                                        uri = uri,
+                                        title = title,
+                                        format = "LOCAL"
+                                    )
+                                )
+                            }
+                        )
+
+                        NavDestination.BROWSER -> BrowserScreen(
+                            settings = settings,
+                            palette = palette,
+                            store = store,
+                            bookmarks = bookmarks,
+                            onAddBookmark = { title, url ->
+                                if (bookmarks.none { it.url == url }) {
+                                    val updated = listOf(BrowserBookmark(title = title.take(24), url = url)) + bookmarks
+                                    bookmarks = updated
+                                    store.saveBookmarks(updated)
+                                }
+                            },
+                            onRemoveBookmark = { id ->
+                                val updated = bookmarks.filterNot { it.id == id }
+                                bookmarks = updated
+                                store.saveBookmarks(updated)
+                            },
+                            onToggleShield = { updateSettings(settings.copy(shieldEnabled = !settings.shieldEnabled)) },
+                            onToggleAggressive = { updateSettings(settings.copy(aggressiveAdBlock = !settings.aggressiveAdBlock)) },
+                            onTogglePopupBlock = { updateSettings(settings.copy(popupBlockEnabled = !settings.popupBlockEnabled)) },
+                            onToggleElementBlock = { updateSettings(settings.copy(elementBlockMode = !settings.elementBlockMode)) },
+                            onToggleCursor = { updateSettings(settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled)) },
+                            onPlayStreamInPlayer = { media ->
+                                launchInUnifiedPlayer(
+                                    ActiveMediaSession(
+                                        uri = media.url,
+                                        title = media.title,
+                                        format = media.format,
+                                        headers = media.headers
+                                    )
+                                )
+                            },
+                            onSaveStreamToPlayer = { media ->
+                                if (savedStreams.none { it.url == media.url }) {
+                                    val updated = listOf(
+                                        SavedStream(
+                                            title = media.title,
+                                            url = media.url,
+                                            format = media.format,
+                                            headers = media.headers
+                                        )
+                                    ) + savedStreams
+                                    savedStreams = updated
+                                    store.saveSavedStreams(updated)
+                                }
+                            }
+                        )
+
+                        NavDestination.SETTINGS -> SettingsScreen(
+                            settings = settings,
+                            palette = palette,
+                            onUpdateSettings = { updateSettings(it) }
+                        )
+                    }
+                }
             }
         }
-    }
     }
 }
