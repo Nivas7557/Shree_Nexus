@@ -566,13 +566,62 @@ fun BrowserScreen(
                                     userAgentString = if (latestSettings.desktopUserAgent) DESKTOP_CHROME_UA else MOBILE_CHROME_UA
                                 }
 
+                                // Capture direct file downloads (e.g. "Download file · 1.56 GB"):
+                                // Video files roll straight into StreamRadar (Play / Save / DL); other files download via DownloadManager
+                                setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
+                                    if (dlUrl.isNullOrBlank()) return@setDownloadListener
+                                    val cookie = CookieManager.getInstance().getCookie(dlUrl).orEmpty()
+                                    val headers = buildMap {
+                                        if (userAgent.isNotBlank()) put("User-Agent", userAgent)
+                                        if (latestActiveTab.url.startsWith("http")) put("Referer", latestActiveTab.url)
+                                        if (cookie.isNotBlank()) put("Cookie", cookie)
+                                    }
+                                    val captured = MediaSnifferEngine.detectFromDownload(
+                                        url = dlUrl,
+                                        contentDisposition = contentDisposition,
+                                        mimetype = mimetype,
+                                        contentLength = contentLength,
+                                        pageTitle = latestActiveTab.title,
+                                        requestHeaders = headers
+                                    )
+                                    if (captured != null) {
+                                        userDismissedSnifferOnPage = false
+                                        registerDetectedMedia(captured)
+                                        mainHandler.post {
+                                            Toast.makeText(
+                                                context,
+                                                "Captured in StreamRadar — tap Play, Save, or DL",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    } else {
+                                        runCatching {
+                                            val fileName = URLUtil.guessFileName(dlUrl, contentDisposition, mimetype)
+                                            val req = DownloadManager.Request(Uri.parse(dlUrl))
+                                                .setTitle(fileName)
+                                                .setMimeType(mimetype)
+                                                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                                            headers.forEach { (k, v) -> req.addRequestHeader(k, v) }
+                                            (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+                                            mainHandler.post {
+                                                Toast.makeText(context, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }.onFailure {
+                                            mainHandler.post {
+                                                Toast.makeText(context, "Unable to start download", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                }
+
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         pageProgress = newProgress
                                     }
 
-                                    // Smart Popup Filter: Allow legitimate user-clicked target="_blank" links,
-                                    // while blocking non-gesture popups and ad domains!
+                                    // Smart Popup Filter: Allow legitimate user-clicked target="_blank" links & downloads,
+                                    // while blocking non-gesture popups and strict pure-ad domains
                                     override fun onCreateWindow(
                                         view: WebView?,
                                         isDialog: Boolean,
@@ -586,14 +635,14 @@ fun BrowserScreen(
                                         val hitUrl = view?.hitTestResult?.extra
                                         if (!hitUrl.isNullOrBlank() && (hitUrl.startsWith("http://") || hitUrl.startsWith("https://"))) {
                                             val host = runCatching { Uri.parse(hitUrl).host }.getOrNull()
-                                            if (latestSettings.shieldEnabled && EasyListEngine.isBlockedHost(host)) {
+                                            if (latestSettings.shieldEnabled && EasyListEngine.isStrictAdHost(host)) {
                                                 recordBlock()
                                                 return false
                                             }
                                             mainHandler.post { navigateTo(hitUrl) }
                                             return false
                                         }
-                                        // Fallback: intercept URL via temporary WebView transport and route into current tab
+                                        // Fallback: intercept target URL via temporary WebView transport and route into current tab
                                         val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                                         val tempWebView = WebView(ctx).apply {
                                             webViewClient = object : WebViewClient() {
@@ -604,7 +653,7 @@ fun BrowserScreen(
                                                     val dest = req?.url?.toString().orEmpty()
                                                     val host = req?.url?.host
                                                     if (dest.startsWith("http://") || dest.startsWith("https://")) {
-                                                        if (latestSettings.shieldEnabled && EasyListEngine.isBlockedHost(host)) {
+                                                        if (latestSettings.shieldEnabled && EasyListEngine.isStrictAdHost(host)) {
                                                             recordBlock()
                                                         } else {
                                                             mainHandler.post { navigateTo(dest) }
@@ -622,6 +671,7 @@ fun BrowserScreen(
                                 }
 
                                 webViewClient = object : WebViewClient() {
+                                    // Never block legitimate user-clicked download/play links; only drop strict third-party ad redirects
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView?,
                                         request: WebResourceRequest?
@@ -629,13 +679,16 @@ fun BrowserScreen(
                                         val uri = request?.url ?: return false
                                         val scheme = uri.scheme?.lowercase().orEmpty()
                                         if (scheme == "http" || scheme == "https") {
-                                            if (latestSettings.shieldEnabled && EasyListEngine.isBlockedHost(uri.host)) {
+                                            val isThirdPartyStrictAd = latestSettings.shieldEnabled &&
+                                                EasyListEngine.isStrictAdHost(uri.host) &&
+                                                !EasyListEngine.isSameSite(uri.host, currentHost)
+                                            if (isThirdPartyStrictAd) {
                                                 recordBlock()
                                                 return true
                                             }
-                                            return false // Let WebView load http/https normally!
+                                            return false // Let WebView load download/play/normal http(s) URLs cleanly
                                         }
-                                        // Prevent ERR_UNKNOWN_URL_SCHEME crashes on intent://, market://, etc.
+                                        // Prevent ERR_UNKNOWN_URL_SCHEME crashes on external app schemes (tg://, intent://, etc.)
                                         return true
                                     }
 
@@ -666,6 +719,7 @@ fun BrowserScreen(
                                         }
                                     }
 
+                                    // Block ONLY third-party ad sub-resources (never main frame, first-party assets, or video streams)
                                     override fun shouldInterceptRequest(
                                         view: WebView?,
                                         request: WebResourceRequest?
@@ -673,7 +727,15 @@ fun BrowserScreen(
                                         val reqUrl = request?.url?.toString() ?: return null
                                         val reqHost = request.url?.host
 
-                                        if (latestSettings.shieldEnabled && EasyListEngine.isBlockedHost(reqHost)) {
+                                        if (latestSettings.shieldEnabled &&
+                                            !request.isForMainFrame &&
+                                            EasyListEngine.isBlockedSubresource(
+                                                requestHost = reqHost,
+                                                requestUrl = reqUrl,
+                                                pageHost = currentHost,
+                                                aggressive = latestSettings.aggressiveAdBlock
+                                            )
+                                        ) {
                                             recordBlock()
                                             return EasyListEngine.emptyResponse()
                                         }
@@ -844,17 +906,26 @@ fun BrowserScreen(
             },
             onDownloadStream = { media ->
                 runCatching {
-                    val ext = media.format.lowercase().let { if (it == "hls") "m3u8" else if (it == "dash") "mpd" else it }
+                    val ext = media.format.lowercase().let {
+                        when (it) {
+                            "hls" -> "m3u8"
+                            "dash" -> "mpd"
+                            "video", "stream" -> "mp4"
+                            else -> it
+                        }
+                    }
+                    val safeBase = media.title
+                        .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                        .trim()
+                        .ifBlank { "ShreeNexus_${System.currentTimeMillis()}" }
+                    val fileName = if (safeBase.contains(".")) safeBase else "$safeBase.$ext"
                     val req = DownloadManager.Request(Uri.parse(media.url))
-                        .setTitle(media.title)
+                        .setTitle(fileName)
                         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                        .setDestinationInExternalPublicDir(
-                            Environment.DIRECTORY_DOWNLOADS,
-                            "ShreeNexus_${System.currentTimeMillis()}.$ext"
-                        )
+                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                     media.headers.forEach { (k, v) -> req.addRequestHeader(k, v) }
                     (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-                    Toast.makeText(context, "Download started in Downloads", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
                 }.onFailure {
                     Toast.makeText(context, "Unable to download this stream URL", Toast.LENGTH_SHORT).show()
                 }

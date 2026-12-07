@@ -250,6 +250,14 @@ fun RollingSnifferContainer(
                                                     .background(palette.accent, RoundedCornerShape(5.dp))
                                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
+                                            if (media.sizeLabel.isNotBlank()) {
+                                                Text(
+                                                    text = media.sizeLabel,
+                                                    color = palette.secondary,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
                                             Text(
                                                 text = media.title,
                                                 color = palette.textPrimary,

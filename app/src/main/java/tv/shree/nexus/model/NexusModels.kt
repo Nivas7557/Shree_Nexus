@@ -143,6 +143,7 @@ data class DetectedMedia(
     val format: String,
     val headers: Map<String, String> = emptyMap(),
     val host: String = "",
+    val sizeLabel: String = "",
     val detectedAt: Long = System.currentTimeMillis()
 )
 
