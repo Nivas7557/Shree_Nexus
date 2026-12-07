@@ -30,13 +30,12 @@ import androidx.compose.ui.unit.sp
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
 
+// Active tab inside the right-side floating browser drawer
 enum class RightPanelTab { STREAM_RADAR, SHREE_SHIELD }
 
-/**
- * Right-Side Floating Rolling Panel for ShreeSurf:
- * - StreamRadar: Auto-rolls IN from the right when valid streams are detected; rolls OUT & docks cleanly when empty.
- * - ShreeShield: Original Ad/Tracker Shield with clean collapsible "Advanced Controls" (Element Blocker, Popups, Site Rules).
- */
+// Right-Side Floating Rolling Drawer for ShreeSurf:
+// - StreamRadar: Auto-rolls IN when valid streams are detected; docks cleanly on the right edge when empty.
+// - ShreeShield: Ad/tracker protection summary + collapsible Advanced Controls (Element Blocker, Popups, Site Rules).
 @Composable
 fun RollingSnifferContainer(
     modifier: Modifier = Modifier,
@@ -417,6 +416,7 @@ fun RollingSnifferContainer(
     }
 }
 
+// Tab switcher pill at the top of the right-side floating panel
 @Composable
 private fun GlassDrawerTab(
     label: String,
@@ -444,6 +444,7 @@ private fun GlassDrawerTab(
     }
 }
 
+// Action button (Play / Save / Download) displayed on each captured StreamRadar item
 @Composable
 private fun RadarActionChip(
     icon: String,
@@ -471,6 +472,7 @@ private fun RadarActionChip(
     }
 }
 
+// Single toggle row inside ShreeShield's collapsible Advanced Controls
 @Composable
 private fun ShieldOptionRow(
     label: String,

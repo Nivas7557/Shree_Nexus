@@ -28,6 +28,7 @@ import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.tvGlassFocusable
 
+// Dynamic Settings screen controlling themes, split ratio, AI+ video enhance, search engine, and ShreeShield
 @Composable
 fun SettingsScreen(
     settings: NexusSettingsState,
@@ -126,15 +127,15 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Cinema Video Player & Hardware Acceleration
-        SettingsGroupHeader("3. Video Player & Hardware Decoding", palette)
+        // 3. Cinema Video Player & AI+ Quality Enhance
+        SettingsGroupHeader("3. Video Player & AI+ Quality Enhance", palette)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassToggleRow(
-                label = "Hardware-Accelerated Decoding (HW+ Crisp Quality)",
-                subtitle = "Uses native MediaCodec GPU pipeline for sharp, bright playback with zero stutter",
-                checked = settings.hardwareAccelerationPreferred,
+                label = "AI+ Quality Enhance (Vivid Contrast & Clarity)",
+                subtitle = "GPU real-time picture boost for sharper, brighter video — toggleable anytime in player",
+                checked = settings.aiEnhanceEnabled,
                 palette = palette
-            ) { onUpdateSettings(settings.copy(hardwareAccelerationPreferred = it)) }
+            ) { onUpdateSettings(settings.copy(aiEnhanceEnabled = it)) }
 
             GlassToggleRow(
                 label = "Hide Left Banner in Fullscreen Cinema Mode",
@@ -199,6 +200,7 @@ fun SettingsScreen(
     }
 }
 
+// Styled section header label for Settings groups
 @Composable
 private fun SettingsGroupHeader(title: String, palette: NexusPalette) {
     Text(
@@ -210,6 +212,7 @@ private fun SettingsGroupHeader(title: String, palette: NexusPalette) {
     )
 }
 
+// Reusable glossy selectable option pill for Settings choices
 @Composable
 private fun GlassOptionPill(
     label: String,
@@ -236,6 +239,7 @@ private fun GlassOptionPill(
     }
 }
 
+// Reusable D-Pad focusable toggle row with title, subtitle, and Material3 Switch
 @Composable
 private fun GlassToggleRow(
     label: String,

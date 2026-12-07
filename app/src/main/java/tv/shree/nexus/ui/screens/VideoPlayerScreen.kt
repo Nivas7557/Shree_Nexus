@@ -2,11 +2,18 @@ package tv.shree.nexus.ui.screens
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size as AndroidSize
+import android.view.Gravity
+import android.view.TextureView
+import android.view.View
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -47,6 +54,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -55,7 +65,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -70,6 +81,7 @@ import tv.shree.nexus.ui.components.VlcPlaybackOverlay
 import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.tvGlassFocusable
 
+// Represents a local video discovered via Android MediaStore
 data class LocalVideoEntry(
     val id: Long,
     val title: String,
@@ -78,10 +90,31 @@ data class LocalVideoEntry(
     val formatTag: String
 )
 
+// In-memory LRU cache (max 24 bitmaps) to avoid regenerating video thumbnails on scroll
 private object VideoThumbCache {
     val cache = LruCache<Long, Bitmap>(24)
 }
 
+// Build GPU ColorMatrix paint for real-time AI+ Quality Enhance (+13% contrast, +18% vibrance, +6 shadow lift)
+private fun buildAiEnhancePaint(): Paint {
+    val contrast = 1.13f
+    val translate = ((-0.5f * contrast + 0.5f) * 255f) + 6f
+    val contrastMatrix = ColorMatrix(
+        floatArrayOf(
+            contrast, 0f, 0f, 0f, translate,
+            0f, contrast, 0f, 0f, translate,
+            0f, 0f, contrast, 0f, translate,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    val saturationMatrix = ColorMatrix().apply { setSaturation(1.18f) }
+    contrastMatrix.postConcat(saturationMatrix)
+    return Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(contrastMatrix)
+    }
+}
+
+// Main Video Player screen: handles both unified ExoPlayer playback and the 4-section media library hub
 @OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayerScreen(
@@ -93,6 +126,7 @@ fun VideoPlayerScreen(
     watchHistory: List<WatchHistoryItem>,
     settings: NexusSettingsState,
     palette: NexusPalette,
+    onToggleAiEnhance: () -> Unit,
     onPlaySession: (ActiveMediaSession) -> Unit,
     onExitPlayback: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -106,7 +140,7 @@ fun VideoPlayerScreen(
     var folderVideos by remember { mutableStateOf<Map<String, List<LocalVideoEntry>>>(emptyMap()) }
     var isScanning by remember { mutableStateOf(true) }
 
-    // Rescan automatically whenever permission changes
+    // Scan device & USB video files asynchronously on Dispatchers.IO grouped by folder name
     LaunchedEffect(hasStoragePermission) {
         isScanning = true
         val scanned = withContext(Dispatchers.IO) {
@@ -148,13 +182,16 @@ fun VideoPlayerScreen(
         isScanning = false
     }
 
-    // 1. UNIFIED HARDWARE-ACCELERATED CINEMA PLAYBACK SESSION
+    // 1. UNIFIED HARDWARE-ACCELERATED CINEMA PLAYBACK WITH REAL-TIME AI+ ENHANCE
     if (activeSession != null) {
         var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
         var speedIdx by remember { mutableIntStateOf(0) }
+        var osdVisible by remember { mutableStateOf(true) }
         val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+        val aiEnhancePaint = remember { buildAiEnhancePaint() }
 
-        val exoPlayer = remember(activeSession.uri, settings.hardwareAccelerationPreferred) {
+        // Build ExoPlayer with custom HTTP headers, decoder fallback, and smooth TV buffering
+        val exoPlayer = remember(activeSession.uri) {
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(10_000)
@@ -162,33 +199,20 @@ fun VideoPlayerScreen(
 
             val headers = activeSession.headers.toMutableMap()
             if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                headers["User-Agent"] = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+                headers["User-Agent"] = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
             }
             httpFactory.setDefaultRequestProperties(headers)
 
             val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
-            // Hardware-accelerated MediaCodec pipeline + crisp fallback
             val renderersFactory = DefaultRenderersFactory(context).apply {
                 setEnableDecoderFallback(true)
-                setExtensionRendererMode(
-                    if (settings.hardwareAccelerationPreferred) {
-                        DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                    } else {
-                        DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
-                    }
-                )
+                setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             }
 
-            // Fast-start adaptive zero-stutter buffer tuning
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs */ 15_000,
-                    /* maxBufferMs */ 50_000,
-                    /* bufferForPlaybackMs */ 1_200,
-                    /* bufferForPlaybackAfterRebufferMs */ 2_200
-                )
+                .setBufferDurationsMs(15_000, 50_000, 1_200, 2_200)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
 
@@ -207,6 +231,7 @@ fun VideoPlayerScreen(
                 }
         }
 
+        // Periodically checkpoint playback position every 5 seconds for Continue Watching resume
         LaunchedEffect(exoPlayer, activeSession.uri) {
             while (true) {
                 delay(5000)
@@ -243,33 +268,120 @@ fun VideoPlayerScreen(
             }
         }
 
+        // AspectRatioFrameLayout + GPU TextureView (for real-time AI+ ColorMatrix enhance) + Clean Shadow SubtitleView
+        var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
+        var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+        var subtitleViewRef by remember { mutableStateOf<SubtitleView?>(null) }
+
+        DisposableEffect(exoPlayer, aspectFrameRef, subtitleViewRef) {
+            val listener = object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                        aspectFrameRef?.setAspectRatio(ratio)
+                    }
+                }
+
+                override fun onCues(cueGroup: CueGroup) {
+                    subtitleViewRef?.setCues(cueGroup.cues)
+                }
+            }
+            exoPlayer.addListener(listener)
+            onDispose { exoPlayer.removeListener(listener) }
+        }
+
+        // Instant zero-stutter GPU AI+ Quality Enhance toggle (ON/OFF)
+        LaunchedEffect(settings.aiEnhanceEnabled, textureViewRef) {
+            textureViewRef?.setLayerType(
+                View.LAYER_TYPE_HARDWARE,
+                if (settings.aiEnhanceEnabled) aiEnhancePaint else null
+            )
+        }
+
+        // Lift subtitles cleanly above bottom controls whenever OSD is visible
+        LaunchedEffect(osdVisible, isFullscreen, subtitleViewRef) {
+            val bottomFraction = if (isFullscreen && osdVisible) 0.27f else if (!isFullscreen) 0.25f else 0.08f
+            subtitleViewRef?.setBottomPaddingFraction(bottomFraction)
+        }
+
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = false
+                    FrameLayout(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
                         keepScreenOn = true
-                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+
+                        val aspectFrame = AspectRatioFrameLayout(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                Gravity.CENTER
+                            )
+                            this.resizeMode = resizeMode
+                        }
+
+                        val texture = TextureView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                            setLayerType(
+                                View.LAYER_TYPE_HARDWARE,
+                                if (settings.aiEnhanceEnabled) aiEnhancePaint else null
+                            )
+                        }
+                        aspectFrame.addView(texture)
+                        exoPlayer.setVideoTextureView(texture)
+
+                        // Crisp Cinema Subtitles (transparent background + soft drop shadow — zero ugly black box!)
+                        val subs = SubtitleView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                            setApplyEmbeddedStyles(false)
+                            setApplyEmbeddedFontSizes(false)
+                            setStyle(
+                                CaptionStyleCompat(
+                                    android.graphics.Color.WHITE,
+                                    android.graphics.Color.TRANSPARENT,
+                                    android.graphics.Color.TRANSPARENT,
+                                    CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                                    android.graphics.Color.BLACK,
+                                    null
+                                )
+                            )
+                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.05f)
+                            setBottomPaddingFraction(0.25f)
+                        }
+
+                        addView(aspectFrame)
+                        addView(subs)
+
+                        aspectFrameRef = aspectFrame
+                        textureViewRef = texture
+                        subtitleViewRef = subs
                     }
                 },
-                update = { view ->
-                    view.resizeMode = resizeMode
+                update = {
+                    aspectFrameRef?.resizeMode = resizeMode
                 }
             )
+
             VlcPlaybackOverlay(
                 player = exoPlayer,
                 title = activeSession.title,
                 palette = palette,
                 isFullscreen = isFullscreen,
-                hwAccelEnabled = settings.hardwareAccelerationPreferred,
+                aiEnhanceEnabled = settings.aiEnhanceEnabled,
                 aspectLabel = when (resizeMode) {
                     AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
                     else -> "Fit"
                 },
                 speedLabel = "${speeds[speedIdx]}x",
+                onToggleAiEnhance = onToggleAiEnhance,
                 onCycleAspect = {
                     resizeMode = when (resizeMode) {
                         AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -286,7 +398,8 @@ fun VideoPlayerScreen(
                     exoPlayer.stop()
                     onExitPlayback()
                 },
-                onBackToLibrary = onExitPlayback
+                onBackToLibrary = onExitPlayback,
+                onOsdVisibilityChanged = { visible -> osdVisible = visible }
             )
         }
         return
@@ -294,7 +407,6 @@ fun VideoPlayerScreen(
 
     // 2. VIDEO LIBRARY HUB — TRUE FLOATING ROLLING SUB-MENU (Zero Right-Side Resizing!)
     Box(modifier = Modifier.fillMaxSize()) {
-        // Right Main Content Area: Fixed start padding (64.dp), NEVER shifts or resizes!
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -697,8 +809,7 @@ fun VideoPlayerScreen(
             }
         }
 
-        // FLOATING Left Sub-Menu Rail Overlay (zIndex = 20f):
-        // Labels roll out smoothly OVER the content edge without EVER resizing or pushing the right content!
+        // FLOATING Left Sub-Menu Rail Overlay (Zero right-side resizing)
         Box(
             modifier = Modifier
                 .fillMaxHeight()
@@ -735,11 +846,7 @@ fun VideoPlayerScreen(
     }
 }
 
-/**
- * TRUE Floating Rolling-Banner Sub-Menu Pill:
- * Compact 40.dp icon when unfocused; on focus, smoothly floats & rolls label pill to the right
- * over the workspace edge with glossy shadow — ZERO layout shift!
- */
+// Floating sub-menu icon that smoothly rolls out its label to the right on focus without resizing content
 @Composable
 private fun FloatingRollingSubIcon(
     section: VideoSubSection,
@@ -807,6 +914,7 @@ private fun FloatingRollingSubIcon(
     }
 }
 
+// Local video grid card that loads and caches thumbnail bitmaps asynchronously on Dispatchers.IO
 @Composable
 private fun VideoThumbnailCard(
     video: LocalVideoEntry,
@@ -866,7 +974,6 @@ private fun VideoThumbnailCard(
                 VectorIcon("VIDEO", palette.accent.copy(alpha = 0.7f), Modifier.size(32.dp))
             }
 
-            // Format Badge Top-Left
             Text(
                 text = video.formatTag,
                 color = Color.White,
@@ -879,7 +986,6 @@ private fun VideoThumbnailCard(
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             )
 
-            // Duration Badge Bottom-Right
             if (video.durationMs > 0L) {
                 Text(
                     text = formatTime(video.durationMs),

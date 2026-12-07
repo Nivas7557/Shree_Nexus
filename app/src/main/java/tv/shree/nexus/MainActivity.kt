@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
@@ -41,16 +42,17 @@ import tv.shree.nexus.ui.screens.FileManagerScreen
 import tv.shree.nexus.ui.screens.SettingsScreen
 import tv.shree.nexus.ui.screens.VideoPlayerScreen
 
+// Main entry Activity for ShreeNexus TV Suite
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Enable wide color gamut for crisp, bright, vivid cinema video playback
+        // Enable wide color gamut rendering for vivid HDR/rich color playback on supported TVs
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
         }
 
-        // True Immersive Fullscreen — prevents status/navigation bars from overlapping ShreeNexus UI
+        // Enable edge-to-edge full-screen immersive mode by hiding system status & navigation bars
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val insetsController = WindowInsetsControllerCompat(window, window.decorView)
         insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -61,6 +63,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Re-hide system bars whenever the window regains focus (e.g., after system dialogs)
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
@@ -70,11 +73,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// Root composable managing shared app state, storage permissions, sidebar, and screen routing
 @Composable
 fun ShreeNexusApp() {
     val context = LocalContext.current
     val store = remember { NexusStore(context) }
 
+    // Core reactive states loaded dynamically from persistent local storage
     var currentDestination by remember { mutableStateOf(NavDestination.VIDEO) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
     var bookmarks by remember { mutableStateOf(store.loadBookmarks()) }
@@ -85,6 +90,7 @@ fun ShreeNexusApp() {
 
     val palette = remember(settings.themePresetId) { settings.theme.toPalette() }
 
+    // Pick Android 13+ scoped video permission or legacy storage permission dynamically
     val requiredPermissions = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
@@ -101,12 +107,14 @@ fun ShreeNexusApp() {
         )
     }
 
+    // Launcher to request runtime media/storage permissions from the OS
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         hasStoragePermission = result.values.all { it }
     }
 
+    // TV remote Back key: exit fullscreen first, then exit active video playback session
     BackHandler(enabled = currentDestination == NavDestination.VIDEO && activeSession != null) {
         if (isVideoFullscreen) {
             isVideoFullscreen = false
@@ -115,11 +123,13 @@ fun ShreeNexusApp() {
         }
     }
 
+    // Update settings in memory and persist immediately to SharedPreferences
     fun updateSettings(newSettings: NexusSettingsState) {
         settings = newSettings
         store.saveSettings(newSettings)
     }
 
+    // Launch any local file, saved stream, or captured URL into the single unified ExoPlayer
     fun launchInUnifiedPlayer(session: ActiveMediaSession) {
         val resumeMs = if (session.resumePositionMs > 0L) {
             session.resumePositionMs
@@ -131,18 +141,17 @@ fun ShreeNexusApp() {
         currentDestination = NavDestination.VIDEO
     }
 
+    // Auto-hide left navigation rail during fullscreen TV playback when enabled
     val showSidebar = !(currentDestination == NavDestination.VIDEO &&
         activeSession != null &&
         isVideoFullscreen &&
         settings.autoHideSidebarInFullscreen)
 
-    // Lush Glossy Ambient Gradient Backdrop (Low Eye Strain, Zero Flat Paint Look)
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.rootGradient)
     ) {
-        // Subtle Ambient Radial Sheen in Top-Right & Bottom-Left
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
@@ -188,12 +197,16 @@ fun ShreeNexusApp() {
                     )
                 }
 
-                Box(
+                // Fluid Crossfade Screen Transitions across all modules
+                Crossfade(
+                    targetState = currentDestination,
+                    animationSpec = tween(durationMillis = 170),
+                    label = "workspaceCrossfade",
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                ) {
-                    when (currentDestination) {
+                ) { destination ->
+                    when (destination) {
                         NavDestination.VIDEO -> VideoPlayerScreen(
                             activeSession = activeSession,
                             isFullscreen = isVideoFullscreen,
@@ -203,6 +216,9 @@ fun ShreeNexusApp() {
                             watchHistory = watchHistory,
                             settings = settings,
                             palette = palette,
+                            onToggleAiEnhance = {
+                                updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
+                            },
                             onPlaySession = { session -> launchInUnifiedPlayer(session) },
                             onExitPlayback = {
                                 isVideoFullscreen = false
@@ -268,6 +284,7 @@ fun ShreeNexusApp() {
                             onToggleAggressive = { updateSettings(settings.copy(aggressiveAdBlock = !settings.aggressiveAdBlock)) },
                             onTogglePopupBlock = { updateSettings(settings.copy(popupBlockEnabled = !settings.popupBlockEnabled)) },
                             onToggleElementBlock = { updateSettings(settings.copy(elementBlockMode = !settings.elementBlockMode)) },
+                            onToggleDesktopUa = { updateSettings(settings.copy(desktopUserAgent = !settings.desktopUserAgent)) },
                             onToggleCursor = { updateSettings(settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled)) },
                             onPlayStreamInPlayer = { media ->
                                 launchInUnifiedPlayer(

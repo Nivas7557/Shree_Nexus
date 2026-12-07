@@ -2,6 +2,7 @@ package tv.shree.nexus.model
 
 import java.util.UUID
 
+// Primary top-level modules shown in the left navigation rail
 enum class NavDestination(val title: String, val iconType: String) {
     VIDEO("Video Player", "VIDEO"),
     FILES("File Manager", "FILES"),
@@ -9,6 +10,7 @@ enum class NavDestination(val title: String, val iconType: String) {
     SETTINGS("Settings", "SETTINGS")
 }
 
+// Floating sub-sections inside the Video Player module
 enum class VideoSubSection(val label: String, val iconType: String) {
     LOCAL_VIDEOS("Videos", "FOLDER"),
     SAVED_STREAMS("Saved Streams", "STREAM"),
@@ -16,6 +18,7 @@ enum class VideoSubSection(val label: String, val iconType: String) {
     CAST_URL("Cast & Stream", "CAST")
 }
 
+// Low-strain glossy glass theme presets selectable dynamically in Settings
 enum class NexusThemePreset(
     val id: String,
     val label: String,
@@ -83,6 +86,7 @@ enum class NexusThemePreset(
     }
 }
 
+// Dynamic search engine options used when typing non-URL queries in ShreeSurf
 enum class SearchEnginePreset(val id: String, val label: String, val searchUrlPrefix: String) {
     DUCKDUCKGO("ddg", "DuckDuckGo", "https://duckduckgo.com/?q="),
     GOOGLE("google", "Google", "https://www.google.com/search?q="),
@@ -95,6 +99,7 @@ enum class SearchEnginePreset(val id: String, val label: String, val searchUrlPr
     }
 }
 
+// Persisted user configuration across layout, theme, shield, cursor, and AI+ video enhancement
 data class NexusSettingsState(
     val sidebarRatio: Float = 0.21f,
     val autoHideSidebarInFullscreen: Boolean = true,
@@ -106,18 +111,21 @@ data class NexusSettingsState(
     val elementBlockMode: Boolean = false,
     val virtualCursorEnabled: Boolean = true,
     val cursorSpeed: Float = 18f,
-    val hardwareAccelerationPreferred: Boolean = true
+    val aiEnhanceEnabled: Boolean = true,
+    val desktopUserAgent: Boolean = false
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
 }
 
+// User-saved Speed Dial bookmark item for the ShreeSurf start dashboard
 data class BrowserBookmark(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val url: String
 )
 
+// Represents a single browser tab state inside ShreeSurf
 data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "ShreeSurf Start",
@@ -128,6 +136,7 @@ data class BrowserTab(
     }
 }
 
+// Valid playable stream captured in real time by StreamRadar
 data class DetectedMedia(
     val url: String,
     val title: String,
@@ -137,6 +146,7 @@ data class DetectedMedia(
     val detectedAt: Long = System.currentTimeMillis()
 )
 
+// Stream bookmarked from ShreeSurf into the Video Player's Saved Streams queue
 data class SavedStream(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
@@ -146,6 +156,7 @@ data class SavedStream(
     val savedAt: Long = System.currentTimeMillis()
 )
 
+// Playback resume record saved for Continue Watching
 data class WatchHistoryItem(
     val uri: String,
     val title: String,
@@ -156,6 +167,7 @@ data class WatchHistoryItem(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+// Active playback session handed to the unified ExoPlayer (local file, saved stream, or live URL)
 data class ActiveMediaSession(
     val uri: String,
     val title: String,

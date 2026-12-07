@@ -27,19 +27,36 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.io.File
 
+// Supported local video extensions routed directly into the unified Video Player
 private val videoExtensions = setOf("mp4", "mkv", "avi", "webm", "mov", "m3u8", "ts")
 
+// Sorting options for directory listings
 private enum class FileSortMode(val label: String) {
     NAME("Name"),
     SIZE("Size"),
     DATE("Newest")
 }
 
+// Precomputed immutable UI snapshot of a File so Compose never performs disk I/O during layout/draw
+@Immutable
+private data class FileEntryUi(
+    val file: File,
+    val path: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val extension: String,
+    val sizeBytes: Long,
+    val lastModified: Long
+)
+
+// 100% Async Glossy File Manager — ZERO disk I/O on Main UI thread for instant screen transitions
 @Composable
 fun FileManagerScreen(
     palette: NexusPalette,
@@ -54,66 +71,97 @@ fun FileManagerScreen(
     var sortMode by remember { mutableStateOf(FileSortMode.NAME) }
     var isGridView by remember { mutableStateOf(true) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
-    var pendingDeleteFile by remember { mutableStateOf<File?>(null) }
+    var pendingDeleteFile by remember { mutableStateOf<FileEntryUi?>(null) }
 
-    // Dynamically discover Internal + mounted USB/SD storage volumes
-    val storageRoots = remember(refreshTrigger) {
-        buildList {
-            add("Internal" to internalRoot)
-            val storageParent = File("/storage")
-            storageParent.listFiles()?.forEach { volume ->
-                if (volume.isDirectory && volume.canRead() &&
-                    volume.name != "emulated" && volume.name != "self"
-                ) {
-                    add("USB ${volume.name}" to volume)
+    var storageRoots by remember { mutableStateOf(listOf("Internal" to internalRoot)) }
+    var storageStats by remember { mutableStateOf(Triple(0f, 0f, 0f)) }
+    var files by remember { mutableStateOf<List<FileEntryUi>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+
+    // Async discovery of mounted drives + storage stats on IO dispatcher
+    LaunchedEffect(currentDir, refreshTrigger, hasStoragePermission) {
+        val (roots, stats) = withContext(Dispatchers.IO) {
+            val foundRoots = buildList {
+                add("Internal" to internalRoot)
+                runCatching {
+                    File("/storage").listFiles()?.forEach { volume ->
+                        if (volume.isDirectory && volume.canRead() &&
+                            volume.name != "emulated" && volume.name != "self"
+                        ) {
+                            add("USB ${volume.name}" to volume)
+                        }
+                    }
                 }
             }
+            val statTriple = runCatching {
+                val stat = StatFs(currentDir.path)
+                val totalGb = (stat.blockCountLong * stat.blockSizeLong) / (1024f * 1024f * 1024f)
+                val freeGb = (stat.availableBlocksLong * stat.blockSizeLong) / (1024f * 1024f * 1024f)
+                val usedGb = (totalGb - freeGb).coerceAtLeast(0f)
+                val ratio = if (totalGb > 0f) (usedGb / totalGb).coerceIn(0f, 1f) else 0f
+                Triple(usedGb, totalGb, ratio)
+            }.getOrDefault(Triple(0f, 0f, 0f))
+            foundRoots to statTriple
         }
+        storageRoots = roots
+        storageStats = stats
     }
 
-    val storageStats = remember(currentDir, refreshTrigger) {
-        runCatching {
-            val stat = StatFs(currentDir.path)
-            val totalGb = (stat.blockCountLong * stat.blockSizeLong) / (1024f * 1024f * 1024f)
-            val freeGb = (stat.availableBlocksLong * stat.blockSizeLong) / (1024f * 1024f * 1024f)
-            val usedGb = (totalGb - freeGb).coerceAtLeast(0f)
-            val ratio = if (totalGb > 0f) (usedGb / totalGb).coerceIn(0f, 1f) else 0f
-            Triple(usedGb, totalGb, ratio)
-        }.getOrDefault(Triple(0f, 0f, 0f))
+    // Async folder listing + sorting strictly off Main thread (eliminates frame drops / stuck navigation!)
+    LaunchedEffect(currentDir, selectedCategory, sortMode, refreshTrigger, hasStoragePermission) {
+        isLoading = true
+        val loaded = withContext(Dispatchers.IO) {
+            val targetDir = if (selectedCategory == "DOWNLOADS") {
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            } else {
+                currentDir
+            }
+            val raw = runCatching { targetDir.listFiles()?.toList() }.getOrNull() ?: emptyList()
+            val mapped = raw.asSequence()
+                .filter { !it.name.startsWith(".") }
+                .map { f ->
+                    FileEntryUi(
+                        file = f,
+                        path = f.absolutePath,
+                        name = f.name,
+                        isDirectory = f.isDirectory,
+                        extension = f.extension.lowercase(),
+                        sizeBytes = if (f.isDirectory) 0L else f.length(),
+                        lastModified = f.lastModified()
+                    )
+                }
+                .filter { entry ->
+                    when (selectedCategory) {
+                        "VIDEOS" -> entry.isDirectory || entry.extension in videoExtensions
+                        "APKS" -> entry.isDirectory || entry.extension == "apk"
+                        else -> true
+                    }
+                }
+                .toList()
+
+            when (sortMode) {
+                FileSortMode.NAME -> mapped.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+                FileSortMode.SIZE -> mapped.sortedWith(compareBy({ !it.isDirectory }, { -it.sizeBytes }))
+                FileSortMode.DATE -> mapped.sortedWith(compareBy({ !it.isDirectory }, { -it.lastModified }))
+            }
+        }
+        files = loaded
+        isLoading = false
     }
 
-    val files = remember(currentDir, selectedCategory, sortMode, refreshTrigger) {
-        val targetDir = if (selectedCategory == "DOWNLOADS") {
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        } else {
-            currentDir
-        }
-        val raw = runCatching { targetDir.listFiles()?.toList() }.getOrNull() ?: emptyList()
-        val filtered = when (selectedCategory) {
-            "VIDEOS" -> raw.filter { it.isDirectory || it.extension.lowercase() in videoExtensions }
-            "APKS" -> raw.filter { it.isDirectory || it.extension.lowercase() == "apk" }
-            else -> raw
-        }.filter { !it.name.startsWith(".") }
-
-        when (sortMode) {
-            FileSortMode.NAME -> filtered.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
-            FileSortMode.SIZE -> filtered.sortedWith(compareBy({ !it.isDirectory }, { -it.length() }))
-            FileSortMode.DATE -> filtered.sortedWith(compareBy({ !it.isDirectory }, { -it.lastModified() }))
-        }
-    }
-
-    fun openFile(file: File) {
+    // Handle click on a folder, playable video file, sideloadable APK, or generic file
+    fun openEntry(entry: FileEntryUi) {
         when {
-            file.isDirectory -> {
+            entry.isDirectory -> {
                 selectedCategory = "ALL"
-                currentDir = file
+                currentDir = entry.file
             }
-            file.extension.lowercase() in videoExtensions -> {
-                onPlayVideo(file.toURI().toString(), file.name)
+            entry.extension in videoExtensions -> {
+                onPlayVideo(entry.file.toURI().toString(), entry.name)
             }
-            file.extension.lowercase() == "apk" -> {
+            entry.extension == "apk" -> {
                 runCatching {
-                    val apkUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                    val apkUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", entry.file)
                     val intent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(apkUri, "application/vnd.android.package-archive")
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -124,7 +172,7 @@ fun FileManagerScreen(
                 }
             }
             else -> {
-                Toast.makeText(context, "${file.name} (${formatFileSize(file.length())})", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "${entry.name} (${formatFileSize(entry.sizeBytes)})", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -176,7 +224,6 @@ fun FileManagerScreen(
                 }
             }
 
-            // Compact Glossy Storage Usage Pill
             Column(
                 modifier = Modifier.width(170.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -197,7 +244,6 @@ fun FileManagerScreen(
             }
         }
 
-        // Storage Permission Callout if needed
         if (!hasStoragePermission) {
             Row(
                 modifier = Modifier
@@ -227,7 +273,7 @@ fun FileManagerScreen(
             }
         }
 
-        // 2. Slim Filter, Breadcrumb, Sort & View Controls
+        // 2. Slim Filter, Up, Sort & View Controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -274,7 +320,6 @@ fun FileManagerScreen(
 
             Spacer(Modifier.weight(1f))
 
-            // Dynamic Sort Switcher
             Box(
                 modifier = Modifier
                     .tvGlassFocusable(palette = palette, cornerRadius = 9.dp, borderlessWhenIdle = true) {
@@ -286,7 +331,6 @@ fun FileManagerScreen(
                 Text("Sort: ${sortMode.label}", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
 
-            // Grid / List Toggle
             Box(
                 modifier = Modifier
                     .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
@@ -298,7 +342,6 @@ fun FileManagerScreen(
             }
         }
 
-        // Clean Path Indicator
         Text(
             text = if (selectedCategory == "DOWNLOADS") {
                 "Internal  ›  Downloads"
@@ -311,7 +354,6 @@ fun FileManagerScreen(
             overflow = TextOverflow.Ellipsis
         )
 
-        // Safe Delete Confirmation Pill
         pendingDeleteFile?.let { target ->
             Row(
                 modifier = Modifier
@@ -343,7 +385,7 @@ fun FileManagerScreen(
                     Box(
                         modifier = Modifier
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
-                                target.delete()
+                                target.file.delete()
                                 pendingDeleteFile = null
                                 refreshTrigger++
                             }
@@ -355,8 +397,19 @@ fun FileManagerScreen(
             }
         }
 
-        // 3. Airy Glossy Grid / Clean Hairline List
-        if (files.isEmpty()) {
+        // 3. Airy Glossy Grid / Clean Hairline List (Zero UI-Thread Disk Calls!)
+        if (isLoading && files.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.glossyCardBrush(false, false))
+                    .padding(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Loading folder...", color = palette.textSecondary, fontSize = 13.sp)
+            }
+        } else if (files.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -374,23 +427,23 @@ fun FileManagerScreen(
                 verticalArrangement = Arrangement.spacedBy(11.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(files, key = { it.absolutePath }) { file ->
+                items(files, key = { it.path }) { entry ->
                     GlossyFileGridCard(
-                        file = file,
+                        entry = entry,
                         palette = palette,
-                        onOpen = { openFile(file) },
-                        onRequestDelete = { pendingDeleteFile = file }
+                        onOpen = { openEntry(entry) },
+                        onRequestDelete = { pendingDeleteFile = entry }
                     )
                 }
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(files, key = { it.absolutePath }) { file ->
+                items(files, key = { it.path }) { entry ->
                     GlossyFileListRow(
-                        file = file,
+                        entry = entry,
                         palette = palette,
-                        onOpen = { openFile(file) },
-                        onRequestDelete = { pendingDeleteFile = file }
+                        onOpen = { openEntry(entry) },
+                        onRequestDelete = { pendingDeleteFile = entry }
                     )
                     Box(
                         modifier = Modifier
@@ -404,23 +457,24 @@ fun FileManagerScreen(
     }
 }
 
+// Glossy grid tile for a single directory or file entry
 @Composable
 private fun GlossyFileGridCard(
-    file: File,
+    entry: FileEntryUi,
     palette: NexusPalette,
     onOpen: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
-    val isVideo = !file.isDirectory && file.extension.lowercase() in videoExtensions
-    val isApk = !file.isDirectory && file.extension.lowercase() == "apk"
+    val isVideo = !entry.isDirectory && entry.extension in videoExtensions
+    val isApk = !entry.isDirectory && entry.extension == "apk"
     val iconType = when {
-        file.isDirectory -> "FOLDER"
+        entry.isDirectory -> "FOLDER"
         isVideo -> "VIDEO"
         isApk -> "APK"
         else -> "FILE"
     }
     val tint = when {
-        file.isDirectory -> palette.accent
+        entry.isDirectory -> palette.accent
         isVideo -> palette.secondary
         isApk -> Color(0xFF81C784)
         else -> palette.textSecondary
@@ -448,7 +502,7 @@ private fun GlossyFileGridCard(
                 VectorIcon(iconType, tint, Modifier.size(19.dp))
             }
 
-            if (!file.isDirectory) {
+            if (!entry.isDirectory) {
                 Box(
                     modifier = Modifier
                         .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
@@ -458,18 +512,12 @@ private fun GlossyFileGridCard(
                 ) {
                     VectorIcon("TRASH", palette.textMuted, Modifier.size(13.dp))
                 }
-            } else {
-                Text(
-                    text = "${file.list()?.size ?: 0}",
-                    color = palette.textMuted,
-                    fontSize = 11.sp
-                )
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = file.name,
+                text = entry.name,
                 color = palette.textPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -477,7 +525,7 @@ private fun GlossyFileGridCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (file.isDirectory) "Folder" else "${file.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(file.length())}",
+                text = if (entry.isDirectory) "Folder" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
                 color = palette.textMuted,
                 fontSize = 10.sp,
                 maxLines = 1
@@ -486,23 +534,24 @@ private fun GlossyFileGridCard(
     }
 }
 
+// Clean compact list row for a single directory or file entry
 @Composable
 private fun GlossyFileListRow(
-    file: File,
+    entry: FileEntryUi,
     palette: NexusPalette,
     onOpen: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
-    val isVideo = !file.isDirectory && file.extension.lowercase() in videoExtensions
-    val isApk = !file.isDirectory && file.extension.lowercase() == "apk"
+    val isVideo = !entry.isDirectory && entry.extension in videoExtensions
+    val isApk = !entry.isDirectory && entry.extension == "apk"
     val iconType = when {
-        file.isDirectory -> "FOLDER"
+        entry.isDirectory -> "FOLDER"
         isVideo -> "VIDEO"
         isApk -> "APK"
         else -> "FILE"
     }
     val tint = when {
-        file.isDirectory -> palette.accent
+        entry.isDirectory -> palette.accent
         isVideo -> palette.secondary
         isApk -> Color(0xFF81C784)
         else -> palette.textSecondary
@@ -532,7 +581,7 @@ private fun GlossyFileListRow(
             VectorIcon(iconType, tint, Modifier.size(16.dp))
         }
         Text(
-            text = file.name,
+            text = entry.name,
             color = palette.textPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
@@ -541,11 +590,11 @@ private fun GlossyFileListRow(
             modifier = Modifier.weight(1f)
         )
         Text(
-            text = if (file.isDirectory) "${file.list()?.size ?: 0} items" else formatFileSize(file.length()),
+            text = if (entry.isDirectory) "Folder" else formatFileSize(entry.sizeBytes),
             color = palette.textMuted,
             fontSize = 11.sp
         )
-        if (!file.isDirectory) {
+        if (!entry.isDirectory) {
             Box(
                 modifier = Modifier
                     .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
@@ -559,6 +608,7 @@ private fun GlossyFileListRow(
     }
 }
 
+// Format raw byte size into human-readable B / KB / MB / GB string
 private fun formatFileSize(bytes: Long): String {
     val kb = bytes / 1024.0
     val mb = kb / 1024.0

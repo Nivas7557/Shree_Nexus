@@ -14,9 +14,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
-/**
- * Lightweight pure-Compose Canvas vector icons (zero external icon-font APK bloat).
- */
+// Lightweight pure-Compose Canvas vector icon renderer (zero external icon-font APK bloat)
 @Composable
 fun VectorIcon(type: String, tint: Color, modifier: Modifier = Modifier.size(20.dp)) {
     Canvas(modifier = modifier) {
@@ -306,6 +304,32 @@ fun VectorIcon(type: String, tint: Color, modifier: Modifier = Modifier.size(20.
             "CLOSE" -> {
                 drawLine(tint, Offset(w * 0.24f, h * 0.24f), Offset(w * 0.76f, h * 0.76f), strokeWidth = sw)
                 drawLine(tint, Offset(w * 0.76f, h * 0.24f), Offset(w * 0.24f, h * 0.76f), strokeWidth = sw)
+            }
+            "HOME" -> {
+                val roof = Path().apply {
+                    moveTo(w * 0.14f, h * 0.48f)
+                    lineTo(w * 0.50f, h * 0.16f)
+                    lineTo(w * 0.86f, h * 0.48f)
+                }
+                drawPath(roof, tint, style = stroke)
+                val body = Path().apply {
+                    moveTo(w * 0.24f, h * 0.44f)
+                    lineTo(w * 0.24f, h * 0.84f)
+                    lineTo(w * 0.76f, h * 0.84f)
+                    lineTo(w * 0.76f, h * 0.44f)
+                }
+                drawPath(body, tint, style = stroke)
+            }
+            "SPARKLE" -> {
+                val star = Path().apply {
+                    moveTo(w * 0.50f, h * 0.10f)
+                    quadraticTo(w * 0.54f, h * 0.46f, w * 0.90f, h * 0.50f)
+                    quadraticTo(w * 0.54f, h * 0.54f, w * 0.50f, h * 0.90f)
+                    quadraticTo(w * 0.46f, h * 0.54f, w * 0.10f, h * 0.50f)
+                    quadraticTo(w * 0.46f, h * 0.46f, w * 0.50f, h * 0.10f)
+                    close()
+                }
+                drawPath(star, tint)
             }
             "PLUS" -> {
                 drawLine(tint, Offset(w * 0.50f, h * 0.20f), Offset(w * 0.50f, h * 0.80f), strokeWidth = sw)

@@ -36,6 +36,7 @@ fun VirtualCursorOverlay(
     var repeatSteps by remember { mutableIntStateOf(0) }
     var lastMoveTime by remember { mutableLongStateOf(0L) }
 
+    // Compute accelerated pointer step when holding down D-Pad directions continuously
     fun computeStep(): Float {
         val now = SystemClock.uptimeMillis()
         repeatSteps = if (now - lastMoveTime < 220L) (repeatSteps + 1).coerceAtMost(14) else 0
@@ -129,6 +130,7 @@ fun VirtualCursorOverlay(
     }
 }
 
+// Synthesize a native Android touch DOWN+UP tap at (x, y) inside the WebView
 private fun simulateTouchClick(webView: WebView?, x: Float, y: Float) {
     webView ?: return
     val downTime = SystemClock.uptimeMillis()

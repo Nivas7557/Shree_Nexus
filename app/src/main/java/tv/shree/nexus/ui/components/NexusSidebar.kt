@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.sp
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.model.NavDestination
 
+// Persistent left navigation rail displaying brand header, main module tabs, settings, and build badge
 @Composable
 fun NexusSidebar(
     modifier: Modifier = Modifier,
@@ -131,6 +132,7 @@ fun NexusSidebar(
     }
 }
 
+// Single D-Pad focusable navigation item with active left accent indicator and optional badge count
 @Composable
 private fun SidebarNavItem(
     destination: NavDestination,

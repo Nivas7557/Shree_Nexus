@@ -12,16 +12,15 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Collections
 
-/**
- * Unified Brave-style Ad & Tracker Blocker + Persistent Per-Domain Element Blocker.
- * Uses O(1) HashSet domain lookup + 7-day local disk cache for zero RAM/network overhead on TV.
- */
+// ShreeShield Ad & Tracker Blocker + Persistent Per-Domain Element Blocker.
+// Uses O(1) HashSet domain lookup + 7-day local disk cache for zero RAM/network overhead on TV.
 object EasyListEngine {
     private const val CACHE_FILE = "easylist_domains_cache.txt"
     private const val CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
     private const val MAX_DOMAINS = 15_000
     private const val EASYLIST_URL = "https://easylist.to/easylist/easylist.txt"
 
+    // Built-in instant fallback blocklist of major ad, tracker, and pop-under domains
     private val blockedHosts: MutableSet<String> = Collections.synchronizedSet(
         hashSetOf(
             "doubleclick.net", "googlesyndication.com", "googleadservices.com",
@@ -43,10 +42,12 @@ object EasyListEngine {
     @Volatile
     private var isSynced = false
 
+    // Download and cache up to 15,000 EasyList ad domains on background IO thread (refreshes every 7 days)
     suspend fun syncEasyListLight(context: Context) = withContext(Dispatchers.IO) {
         if (isSynced) return@withContext
         val cacheFile = File(context.applicationContext.filesDir, CACHE_FILE)
         try {
+            // Load directly from disk cache if still fresh (< 7 days old)
             if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified() < CACHE_TTL_MS)) {
                 cacheFile.bufferedReader().useLines { lines ->
                     lines.forEach { domain ->
@@ -57,6 +58,7 @@ object EasyListEngine {
                 return@withContext
             }
 
+            // Fetch remote EasyList rules and extract pure domain-block entries (||domain^)
             val conn = (URL(EASYLIST_URL).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
@@ -83,10 +85,11 @@ object EasyListEngine {
             conn.disconnect()
             isSynced = true
         } catch (_: Exception) {
-            // Fall back silently to built-in high-priority list
+            // Fall back silently to built-in high-priority blocklist when offline
         }
     }
 
+    // Check host and all parent subdomains against the O(1) blockedHosts HashSet
     fun isBlockedHost(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
         val clean = host.lowercase().removePrefix("www.")
@@ -99,15 +102,18 @@ object EasyListEngine {
         return false
     }
 
+    // Convenience helper to extract host from a full URL and check if it is blocked
     fun isBlockedUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val host = runCatching { URL(url).host }.getOrNull()
         return isBlockedHost(host)
     }
 
+    // Return an empty HTTP 200 text response to cleanly drop blocked ad requests in WebView
     fun emptyResponse(): WebResourceResponse =
         WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
 
+    // Build injected JS for cosmetic ad-hiding, saved per-site element rules, and interactive Element Picker
     fun getBlockerScript(
         interactiveElementMode: Boolean,
         savedSelectors: Set<String>

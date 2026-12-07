@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tv.shree.nexus.model.NexusThemePreset
 
+// Immutable color & glossy gradient palette derived dynamically from the selected theme preset
 @Immutable
 data class NexusPalette(
     val bgTop: Color,
@@ -36,11 +37,13 @@ data class NexusPalette(
     val textMuted: Color = Color(0xFF6E847F),
     val danger: Color = Color(0xFFFF5E6C)
 ) {
+    // Full-screen low-strain ambient gradient background
     val rootGradient: Brush
         get() = Brush.linearGradient(
             colors = listOf(bgTop, bgMid, bgBottom)
         )
 
+    // Left navigation rail vertical glass backdrop
     val railGradient: Brush
         get() = Brush.verticalGradient(
             colors = listOf(
@@ -49,6 +52,7 @@ data class NexusPalette(
             )
         )
 
+    // Compute translucent glossy surface brush based on D-Pad focus and active selection state
     fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush = when {
         focused -> Brush.verticalGradient(
             colors = listOf(
@@ -70,6 +74,7 @@ data class NexusPalette(
         )
     }
 
+    // Compute subtle luminous top-to-bottom border highlight based on focus and selection state
     fun glossyBorderBrush(focused: Boolean, selected: Boolean): Brush = when {
         focused -> Brush.verticalGradient(
             colors = listOf(accent, accent.copy(alpha = 0.55f))
@@ -83,6 +88,7 @@ data class NexusPalette(
     }
 }
 
+// Convert a persisted NexusThemePreset enum into a Compose NexusPalette
 fun NexusThemePreset.toPalette(): NexusPalette = NexusPalette(
     bgTop = Color(bgTopHex),
     bgMid = Color(bgMidHex),
@@ -92,9 +98,7 @@ fun NexusThemePreset.toPalette(): NexusPalette = NexusPalette(
     secondary = Color(secondaryHex)
 )
 
-/**
- * Glossy Glass TV Focus Modifier (No heavy dark boxes — smooth frosted sheen + gentle focus scale).
- */
+// Glossy Glass TV Focus Modifier: applies smooth frosted sheen, hairline border, and gentle focus scale
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
     isSelected: Boolean = false,
@@ -144,9 +148,7 @@ fun Modifier.tvGlassFocusable(
         .clickable { onClick() }
 }
 
-/**
- * Floating circular translucent glass control for the Cinema Video Player (zero clunky rectangles).
- */
+// Floating circular translucent glass focus modifier used for Cinema Video Player controls
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
     isActive: Boolean = false,

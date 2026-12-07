@@ -3,12 +3,11 @@ package tv.shree.nexus.engine
 import android.net.Uri
 import tv.shree.nexus.model.DetectedMedia
 
-/**
- * IDM-style Media Stream Sniffer + Zero-Autoplay Browser Shield.
- * Captures only valid playable media streams (HLS/DASH/MP4/MKV/WEBM),
- * filters out .ts chunks and ad domains, and prevents in-tab video playback.
- */
+// StreamRadar Media Sniffer + Zero-Autoplay Browser Shield.
+// Captures only valid playable media streams (HLS/DASH/MP4/MKV/WEBM),
+// filters out .ts chunks and ad domains, and prevents in-tab video playback.
 object MediaSnifferEngine {
+    // Supported playable video & adaptive streaming manifest extensions
     private val validExtensions = listOf(
         ".m3u8" to "HLS",
         ".mpd" to "DASH",
@@ -18,12 +17,14 @@ object MediaSnifferEngine {
         ".mov" to "MOV"
     )
 
+    // Non-playable segment chunks, images, static assets, and tracking endpoints to ignore
     private val ignoredPathMarkers = listOf(
         ".ts", ".m4s", ".vtt", ".srt", ".jpg", ".jpeg", ".png", ".webp",
         ".gif", ".svg", ".css", ".js", ".woff", ".ico", "favicon",
         "doubleclick", "googlesyndication", "analytics", "pixel", "beacon"
     )
 
+    // Validate a network/DOM URL, preserve auth/referer headers, and return DetectedMedia if playable
     fun detectFromUrl(
         url: String?,
         pageTitle: String?,
@@ -44,6 +45,7 @@ object MediaSnifferEngine {
         } ?: return null
 
         val parsedHost = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+        // Retain only essential playback headers (Referer, User-Agent, Cookie, Origin) for ExoPlayer
         val cleanHeaders = buildMap {
             requestHeaders.forEach { (k, v) ->
                 val kl = k.lowercase()
@@ -65,11 +67,7 @@ object MediaSnifferEngine {
         )
     }
 
-    /**
-     * Enforces Zero In-Tab Video Playback + Actively Sniffs DOM & Network Video URLs.
-     * Whenever a webpage tries to play a <video>, ShreeNexus captures its URL,
-     * immediately pauses/mutes the WebView <video>, and notifies the Right-Side Sniffer.
-     */
+    // Return injected JS that halts in-tab <video> playback and hooks play/fetch/XHR to sniff stream URLs
     fun getZeroAutoplayAndSnifferJs(): String = """
         (function() {
             if (window.__shreeSnifferInstalled) {
