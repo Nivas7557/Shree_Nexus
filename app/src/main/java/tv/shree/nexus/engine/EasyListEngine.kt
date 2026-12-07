@@ -1,58 +1,95 @@
 package tv.shree.nexus.engine
 
+import android.content.Context
 import android.webkit.WebResourceResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Collections
 
+/**
+ * Unified Brave-style Ad & Tracker Blocker + Persistent Per-Domain Element Blocker.
+ * Uses O(1) HashSet domain lookup + 7-day local disk cache for zero RAM/network overhead on TV.
+ */
 object EasyListEngine {
-    // Thread-safe, low-memory HashSet for O(1) instant lookup
+    private const val CACHE_FILE = "easylist_domains_cache.txt"
+    private const val CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val MAX_DOMAINS = 15_000
+    private const val EASYLIST_URL = "https://easylist.to/easylist/easylist.txt"
+
     private val blockedHosts: MutableSet<String> = Collections.synchronizedSet(
         hashSetOf(
             "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+            "googletagservices.com", "googletagmanager.com", "google-analytics.com",
             "adnxs.com", "adsafeprotected.com", "advertising.com", "taboola.com",
             "outbrain.com", "criteo.com", "pubmatic.com", "rubiconproject.com",
             "openx.net", "scorecardresearch.com", "zedo.com", "popads.net",
-            "propellerads.com", "adsterra.com", "exoclick.com", "juicyads.com",
-            "trafficjunky.net", "mgid.com", "revcontent.com", "smartadserver.com",
-            "https://unity3d.com", "applovin.com", "vungle.com", "inmobi.com",
-            "chartboost.com", "moatads.com", "amazon-adsystem.com", "https://facebook.com",
-            "adcolony.com", "mediavine.com", "adthrive.com", "yieldmo.com"
+            "popcash.net", "propellerads.com", "adsterra.com", "exoclick.com",
+            "juicyads.com", "trafficjunky.net", "mgid.com", "revcontent.com",
+            "smartadserver.com", "unityads.unity3d.com", "applovin.com", "vungle.com",
+            "inmobi.com", "chartboost.com", "moatads.com", "amazon-adsystem.com",
+            "adcolony.com", "mediavine.com", "adthrive.com", "yieldmo.com",
+            "bidswitch.net", "casalemedia.com", "indexww.com", "sharethrough.com",
+            "33across.com", "histats.com", "statcounter.com", "hotjar.com",
+            "adskeeper.com", "hilltopads.net", "clickadu.com", "monetag.com"
         )
     )
 
-    private val emptyResponse = WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
-    private var isEasyListSynced = false
+    @Volatile
+    private var isSynced = false
 
-    // Streams EasyList network domains directly without bloating disk/RAM
-    suspend fun syncEasyListLight() = withContext(Dispatchers.IO) {
-        if (isEasyListSynced) return@withContext
+    suspend fun syncEasyListLight(context: Context) = withContext(Dispatchers.IO) {
+        if (isSynced) return@withContext
+        val cacheFile = File(context.applicationContext.filesDir, CACHE_FILE)
         try {
-            val url = URL("https://easylist.to")
-            url.openStream().bufferedReader().useLines { lines ->
-                var count = 0
-                for (line in lines) {
-                    if (count >= 15000) break // Cap at 15k top rules to guarantee zero RAM lag on TV
-                    if (line.startsWith("||") && line.endsWith("^")) {
-                        val domain = line.substring(2, line.length - 1).lowercase()
-                        if (!domain.contains("/") && !domain.contains("*")) {
-                            blockedHosts.add(domain)
-                            count++
+            if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified() < CACHE_TTL_MS)) {
+                cacheFile.bufferedReader().useLines { lines ->
+                    lines.forEach { domain ->
+                        if (domain.isNotBlank()) blockedHosts.add(domain)
+                    }
+                }
+                isSynced = true
+                return@withContext
+            }
+
+            val conn = (URL(EASYLIST_URL).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "Mozilla/5.0 ShreeNexusTV")
+            }
+            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                val parsed = ArrayList<String>(MAX_DOMAINS)
+                conn.inputStream.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        if (parsed.size >= MAX_DOMAINS) break
+                        if (line.startsWith("||") && line.endsWith("^")) {
+                            val domain = line.substring(2, line.length - 1).lowercase()
+                            if (domain.length in 4..64 && !domain.contains("/") && !domain.contains("*") && domain.contains(".")) {
+                                blockedHosts.add(domain)
+                                parsed.add(domain)
+                            }
                         }
                     }
                 }
+                if (parsed.isNotEmpty()) {
+                    cacheFile.writeText(parsed.joinToString("\n"))
+                }
             }
-            isEasyListSynced = true
+            conn.disconnect()
+            isSynced = true
         } catch (_: Exception) {
-            // Fails silently and continues using built-in high-priority list
+            // Fall back silently to built-in high-priority list
         }
     }
 
-    fun isBlocked(host: String?): Boolean {
+    fun isBlockedHost(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
-        val clean = host.lowercase()
+        val clean = host.lowercase().removePrefix("www.")
         if (blockedHosts.contains(clean)) return true
         var idx = clean.indexOf('.')
         while (idx != -1) {
@@ -62,38 +99,91 @@ object EasyListEngine {
         return false
     }
 
-    fun emptyResponse(): WebResourceResponse = emptyResponse
+    fun isBlockedUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = runCatching { URL(url).host }.getOrNull()
+        return isBlockedHost(host)
+    }
 
-    fun getBlockerScript(interactiveElementMode: Boolean): String {
-        val cosmeticCss = """
+    fun emptyResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+
+    fun getBlockerScript(
+        interactiveElementMode: Boolean,
+        savedSelectors: Set<String>
+    ): String {
+        val customCss = if (savedSelectors.isEmpty()) {
+            ""
+        } else {
+            val joined = savedSelectors.joinToString(",")
+            JSONArray(listOf(joined)).getString(0)
+        }
+
+        val customRuleJs = if (customCss.isNotBlank()) {
+            """
+            (function() {
+                var cs = document.getElementById('shree-custom-block-css');
+                if (!cs) {
+                    cs = document.createElement('style');
+                    cs.id = 'shree-custom-block-css';
+                    document.head.appendChild(cs);
+                }
+                cs.textContent = ${JSONObject.quote("$customCss { display: none !important; }")};
+            })();
+            """.trimIndent()
+        } else ""
+
+        val baseCosmeticCss = """
             (function() {
                 if (!document.getElementById('shree-easylist-css')) {
                     var s = document.createElement('style');
                     s.id = 'shree-easylist-css';
-                    s.textContent = '[id*="google_ads"],[class*="adsbygoogle"],[class*="ad-container"],[id*="banner_ad"],iframe[src*="doubleclick"],iframe[src*="ads"],.ytp-ad-module,.video-ads{display:none!important}';
+                    s.textContent = '[id*="google_ads"],[class*="adsbygoogle"],[class*="ad-container"],[id*="banner_ad"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],.ytp-ad-module,.video-ads,.popunder-overlay{display:none!important}';
                     document.head.appendChild(s);
                 }
             })();
         """.trimIndent()
 
-        if (!interactiveElementMode) return cosmeticCss
-
-        return cosmeticCss + """
+        val pickerJs = if (interactiveElementMode) {
+            """
             (function() {
-                if (window.__shreePicker) return;
                 window.__shreePicker = true;
+                if (window.__shreePickerInstalled) return;
+                window.__shreePickerInstalled = true;
+                function buildSelector(el) {
+                    if (!el || el === document.body || el === document.documentElement) return '';
+                    if (el.id) return '#' + CSS.escape(el.id);
+                    var cls = (typeof el.className === 'string' && el.className.trim())
+                        ? '.' + el.className.trim().split(/\s+/).slice(0, 2).map(function(c){ return CSS.escape(c); }).join('.')
+                        : '';
+                    return el.tagName.toLowerCase() + cls;
+                }
                 document.addEventListener('mouseover', function(e) {
-                    if (window.__shreePicker) e.target.style.outline = '2px solid #00E5FF';
+                    if (window.__shreePicker && e.target && e.target.style) {
+                        e.target.style.outline = '2px solid #FF5A1F';
+                    }
                 }, true);
                 document.addEventListener('mouseout', function(e) {
-                    e.target.style.outline = '';
+                    if (e.target && e.target.style) e.target.style.outline = '';
                 }, true);
                 document.addEventListener('click', function(e) {
                     if (!window.__shreePicker) return;
-                    e.preventDefault(); e.stopPropagation();
-                    e.target.style.setProperty('display', 'none', 'important');
+                    e.preventDefault();
+                    e.stopPropagation();
+                    var sel = buildSelector(e.target);
+                    if (e.target && e.target.style) {
+                        e.target.style.setProperty('display', 'none', 'important');
+                    }
+                    if (sel && window.ShreeBridge && window.ShreeBridge.onElementBlocked) {
+                        window.ShreeBridge.onElementBlocked(location.hostname, sel);
+                    }
                 }, true);
             })();
-        """.trimIndent()
+            """.trimIndent()
+        } else {
+            "window.__shreePicker = false;"
+        }
+
+        return "$baseCosmeticCss\n$customRuleJs\n$pickerJs"
     }
 }
