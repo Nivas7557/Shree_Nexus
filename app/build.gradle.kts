@@ -16,12 +16,16 @@ val nexusBuildNumber: Int = (
 val nexusVersionName: String =
     "${nexusBuildNumber / 100}.${(nexusBuildNumber / 10) % 10}.${nexusBuildNumber % 10}"
 
-// Resolve permanent signing keystore deterministically from debug.keystore.base64 (guarantees zero package conflicts)
+// Resolve permanent signing keystore deterministically from tracked app/shreenexus_signing_cert.txt
 fun resolvePermanentKeystore(): File {
-    val base64File = file("${rootDir}/debug.keystore.base64")
+    val certTextFile = listOf(
+        file("${projectDir}/shreenexus_signing_cert.txt"),
+        file("${rootDir}/debug.keystore.base64")
+    ).firstOrNull { it.exists() }
+
     val decodedFile = file("${layout.buildDirectory.get().asFile}/signing/shreenexus-permanent.keystore")
-    if (base64File.exists()) {
-        val decodedBytes = Base64.getMimeDecoder().decode(base64File.readText())
+    if (certTextFile != null) {
+        val decodedBytes = Base64.getMimeDecoder().decode(certTextFile.readText())
         decodedFile.parentFile.mkdirs()
         if (!decodedFile.exists() || !decodedFile.readBytes().contentEquals(decodedBytes)) {
             decodedFile.writeBytes(decodedBytes)
@@ -30,7 +34,7 @@ fun resolvePermanentKeystore(): File {
     }
     val rawKeystore = file("${rootDir}/debug.keystore")
     if (rawKeystore.exists()) return rawKeystore
-    error("Permanent signing keystore (debug.keystore.base64) is missing! Cannot sign incremental update.")
+    error("Permanent signing cert (app/shreenexus_signing_cert.txt) is missing! Cannot sign incremental update.")
 }
 
 val permanentKeystoreFile: File = resolvePermanentKeystore()
