@@ -14,8 +14,9 @@
         android:allowBackup="true"
         android:hardwareAccelerated="true"
         android:label="ShreeNexus"
-        android:banner="@android:drawable/sym_def_app_icon"
-        android:icon="@android:drawable/sym_def_app_icon"
+        android:banner="@drawable/tv_banner"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 

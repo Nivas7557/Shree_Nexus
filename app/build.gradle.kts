@@ -1,21 +1,39 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Compute incremental build number (e.g., 5 -> 0.0.5, 57 -> 0.5.7) from -PNEXUS_BUILD_NUMBER or CI run number
 val nexusBuildNumber: Int = (
     project.findProperty("NEXUS_BUILD_NUMBER")?.toString()?.toIntOrNull()
         ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-        ?: 1
+        ?: 6
     ).coerceAtLeast(1)
 
 val nexusVersionName: String =
     "${nexusBuildNumber / 100}.${(nexusBuildNumber / 10) % 10}.${nexusBuildNumber % 10}"
 
-val isReleaseTask: Boolean = gradle.startParameter.taskNames.any {
-    it.contains("Release", ignoreCase = true)
+// Resolve permanent signing keystore deterministically from debug.keystore.base64 (guarantees zero package conflicts)
+fun resolvePermanentKeystore(): File {
+    val base64File = file("${rootDir}/debug.keystore.base64")
+    val decodedFile = file("${layout.buildDirectory.get().asFile}/signing/shreenexus-permanent.keystore")
+    if (base64File.exists()) {
+        val decodedBytes = Base64.getMimeDecoder().decode(base64File.readText())
+        decodedFile.parentFile.mkdirs()
+        if (!decodedFile.exists() || !decodedFile.readBytes().contentEquals(decodedBytes)) {
+            decodedFile.writeBytes(decodedBytes)
+        }
+        return decodedFile
+    }
+    val rawKeystore = file("${rootDir}/debug.keystore")
+    if (rawKeystore.exists()) return rawKeystore
+    error("Permanent signing keystore (debug.keystore.base64) is missing! Cannot sign incremental update.")
 }
+
+val permanentKeystoreFile: File = resolvePermanentKeystore()
 
 android {
     namespace = "tv.shree.nexus"
@@ -28,33 +46,29 @@ android {
         versionCode = nexusBuildNumber
         versionName = nexusVersionName
         resourceConfigurations += listOf("en")
-    }
 
-    signingConfigs {
-        create("nexusSigning") {
-            val keystoreFile = file("${rootDir}/debug.keystore")
-            storeFile = keystoreFile
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        // Keep only ARM ABIs (phones + Android TVs) inside one clean universal APK (no ABI split conflicts)
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
     }
 
-    splits {
-        abi {
-            isEnable = isReleaseTask
-            reset()
-            include("armeabi-v7a", "arm64-v8a")
-            isUniversalApk = true
+    // Single permanent signing certificate used across both debug and release builds for seamless in-place updates
+    signingConfigs {
+        create("nexusSigning") {
+            storeFile = permanentKeystoreFile
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
     buildTypes {
         debug {
-            val keystoreFile = file("${rootDir}/debug.keystore")
-            if (keystoreFile.exists()) {
-                signingConfig = signingConfigs.getByName("nexusSigning")
-            }
+            signingConfig = signingConfigs.getByName("nexusSigning")
         }
         release {
             isMinifyEnabled = true
@@ -63,12 +77,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val keystoreFile = file("${rootDir}/debug.keystore")
-            signingConfig = if (keystoreFile.exists()) {
-                signingConfigs.getByName("nexusSigning")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("nexusSigning")
         }
     }
 
