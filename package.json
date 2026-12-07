@@ -1,0 +1,11 @@
+{
+  "name": "shree-nexus-preview-stub",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Isolated AI Studio dev-server stub (safe to delete in GitHub; entire app is 100% Kotlin in app/).",
+  "scripts": {
+    "dev": "node dev-preview.mjs",
+    "build": "./gradlew assembleDebug",
+    "start": "node dev-preview.mjs"
+  }
+}

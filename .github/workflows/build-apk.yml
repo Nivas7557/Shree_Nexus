@@ -1,6 +1,9 @@
 name: Build ShreeNexus Apk
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -9,6 +12,15 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5
+
+      - name: Compute Incremental Version Name
+        id: ver
+        run: |
+          N=${{ github.run_number }}
+          MAJOR=$((N / 100))
+          MINOR=$(((N / 10) % 10))
+          PATCH=$((N % 10))
+          echo "name=${MAJOR}.${MINOR}.${PATCH}" >> $GITHUB_OUTPUT
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -33,5 +45,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v5
         with:
-          name: ShreeNexus-TV-v0-build-${{ github.run_number }}
+          name: ShreeNexus-v${{ steps.ver.outputs.name }}-APKs
           path: app/build/outputs/apk/release/*.apk
