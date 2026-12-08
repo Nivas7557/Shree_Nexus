@@ -72,11 +72,18 @@ fun NexusSidebar(
                 )
             }
 
-            // Primary Workspace Modules (Borderless when idle, glossy glass glow on focus/selection)
+            // Primary Workspace Modules (Live TV leads above Video Player, File Manager & ShreeSurf)
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                SidebarNavItem(
+                    destination = NavDestination.LIVE_TV,
+                    isSelected = currentDestination == NavDestination.LIVE_TV,
+                    palette = palette,
+                    badge = null,
+                    onClick = { onSelect(NavDestination.LIVE_TV) }
+                )
                 SidebarNavItem(
                     destination = NavDestination.VIDEO,
                     isSelected = currentDestination == NavDestination.VIDEO,

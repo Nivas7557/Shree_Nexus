@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Deep glossy Emerald Garden adaptive icon background with subtle ambient radial light -->
+<!-- Architectural Obsidian-Emerald background with subtle precision blueprint lines -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
@@ -7,47 +7,59 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Base diagonal obsidian-emerald gradient -->
+    <!-- Deep architectural obsidian-slate to dark emerald backdrop -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="12"
-                android:startY="6"
-                android:endX="98"
-                android:endY="102"
-                android:type="linear">
-                <item android:color="#FF0B2922" android:offset="0.0" />
-                <item android:color="#FF071B17" android:offset="0.52" />
-                <item android:color="#FF040E0C" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Soft central emerald ambient halo behind the calligraphy S -->
-    <path android:pathData="M54,54 m-44,0 a44,44 0 1,0 88,0 a44,44 0 1,0 -88,0">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:centerX="54"
-                android:centerY="52"
-                android:gradientRadius="42"
-                android:type="radial">
-                <item android:color="#402EE58D" android:offset="0.0" />
-                <item android:color="#1A19B37A" android:offset="0.55" />
-                <item android:color="#00071B17" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Glossy top-left curved glass reflection sheen -->
-    <path android:pathData="M0,0 L108,0 L108,42 C78,56 32,52 0,34 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:startX="18"
+                android:startX="0"
                 android:startY="0"
-                android:endX="64"
-                android:endY="50"
+                android:endX="108"
+                android:endY="108"
                 android:type="linear">
-                <item android:color="#24FFFFFF" android:offset="0.0" />
+                <item android:color="#FF0E211D" android:offset="0.0" />
+                <item android:color="#FF081412" android:offset="0.52" />
+                <item android:color="#FF040908" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle top-left architectural directional spotlight -->
+    <path android:pathData="M54,54 m-52,0 a52,52 0 1,0 104,0 a52,52 0 1,0 -104,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="36"
+                android:centerY="30"
+                android:gradientRadius="62"
+                android:type="radial">
+                <item android:color="#2E2EE58D" android:offset="0.0" />
+                <item android:color="#1219B37A" android:offset="0.52" />
+                <item android:color="#00040908" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Ultra-fine architectural drafting blueprint lines (isometric + orthogonal guides) -->
+    <path
+        android:pathData="M0,27 L108,27 M0,54 L108,54 M0,81 L108,81 M27,0 L27,108 M54,0 L54,108 M81,0 L81,108"
+        android:strokeWidth="0.45"
+        android:strokeAlpha="0.10"
+        android:strokeColor="#FF88F5C8" />
+    <path
+        android:pathData="M0,108 L108,0 M0,54 L54,0 M54,108 L108,54"
+        android:strokeWidth="0.45"
+        android:strokeAlpha="0.08"
+        android:strokeColor="#FFF4D58D" />
+
+    <!-- Subtle diagonal architectural glass reflection across upper plane -->
+    <path android:pathData="M0,0 L108,0 L108,24 L0,64 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="10"
+                android:startY="0"
+                android:endX="68"
+                android:endY="54"
+                android:type="linear">
+                <item android:color="#16FFFFFF" android:offset="0.0" />
                 <item android:color="#00FFFFFF" android:offset="1.0" />
             </gradient>
         </aapt:attr>

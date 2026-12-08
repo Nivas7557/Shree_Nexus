@@ -19,16 +19,20 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tv.shree.nexus.model.NexusThemePreset
+import tv.shree.nexus.model.ThemeSurfaceStyle
 
-// Immutable color & glossy gradient palette derived dynamically from the selected theme preset
+// Immutable color & glossy gradient palette derived dynamically from theme preset + surface style (Solid vs Multi-Gradient)
 @Immutable
 data class NexusPalette(
     val bgTop: Color,
     val bgMid: Color,
     val bgBottom: Color,
+    val solidBg: Color,
     val glow: Color,
+    val tertiaryGlow: Color,
     val accent: Color,
     val secondary: Color,
+    val isMultiGradient: Boolean = true,
     val glassSurface: Color = Color(0x14FFFFFF),
     val glassSurfaceElevated: Color = Color(0x22FFFFFF),
     val glassTopHighlight: Color = Color(0x30FFFFFF),
@@ -38,35 +42,69 @@ data class NexusPalette(
     val textMuted: Color = Color(0xFF6E847F),
     val danger: Color = Color(0xFFFF5E6C)
 ) {
-    // Full-screen low-strain ambient gradient background
+    // Full-screen low-strain backdrop: rich 3-stop diagonal aurora gradient OR clean pure solid obsidian glass
     val rootGradient: Brush
-        get() = Brush.linearGradient(
-            colors = listOf(bgTop, bgMid, bgBottom)
-        )
+        get() = if (isMultiGradient) {
+            Brush.linearGradient(
+                colors = listOf(bgTop, bgMid, bgBottom)
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(solidBg, solidBg)
+            )
+        }
 
-    // Left navigation rail vertical glass backdrop
+    // Left navigation rail vertical glass backdrop synchronized with active surface mode
     val railGradient: Brush
-        get() = Brush.verticalGradient(
-            colors = listOf(
-                bgTop.copy(alpha = 0.94f),
-                bgBottom.copy(alpha = 0.98f)
+        get() = if (isMultiGradient) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    bgTop.copy(alpha = 0.94f),
+                    bgMid.copy(alpha = 0.96f),
+                    bgBottom.copy(alpha = 0.98f)
+                )
             )
-        )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    solidBg.copy(alpha = 0.98f),
+                    solidBg.copy(alpha = 0.98f)
+                )
+            )
+        }
 
-    // Compute translucent glossy surface brush based on D-Pad focus and active selection state
+    // Compute translucent glossy surface brush based on D-Pad focus, selection state, and surface mode
     fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush = when {
-        focused -> Brush.verticalGradient(
-            colors = listOf(
-                accent.copy(alpha = 0.24f),
-                accent.copy(alpha = 0.10f)
+        focused -> if (isMultiGradient) {
+            Brush.linearGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.26f),
+                    secondary.copy(alpha = 0.14f)
+                )
             )
-        )
-        selected -> Brush.verticalGradient(
-            colors = listOf(
-                accent.copy(alpha = 0.18f),
-                Color(0x10FFFFFF)
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.22f),
+                    accent.copy(alpha = 0.12f)
+                )
             )
-        )
+        }
+        selected -> if (isMultiGradient) {
+            Brush.linearGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.19f),
+                    secondary.copy(alpha = 0.08f)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.16f),
+                    Color(0x0DFFFFFF)
+                )
+            )
+        }
         else -> Brush.verticalGradient(
             colors = listOf(
                 Color(0x16FFFFFF),
@@ -77,9 +115,15 @@ data class NexusPalette(
 
     // Compute subtle luminous top-to-bottom border highlight based on focus and selection state
     fun glossyBorderBrush(focused: Boolean, selected: Boolean): Brush = when {
-        focused -> Brush.verticalGradient(
-            colors = listOf(accent, accent.copy(alpha = 0.55f))
-        )
+        focused -> if (isMultiGradient) {
+            Brush.linearGradient(
+                colors = listOf(accent, secondary.copy(alpha = 0.72f))
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(accent, accent.copy(alpha = 0.55f))
+            )
+        }
         selected -> Brush.verticalGradient(
             colors = listOf(accent.copy(alpha = 0.55f), Color(0x18FFFFFF))
         )
@@ -89,14 +133,19 @@ data class NexusPalette(
     }
 }
 
-// Convert a persisted NexusThemePreset enum into a Compose NexusPalette
-fun NexusThemePreset.toPalette(): NexusPalette = NexusPalette(
+// Convert a persisted NexusThemePreset + ThemeSurfaceStyle into a Compose NexusPalette
+fun NexusThemePreset.toPalette(
+    surfaceStyle: ThemeSurfaceStyle = ThemeSurfaceStyle.AURORA_GRADIENT
+): NexusPalette = NexusPalette(
     bgTop = Color(bgTopHex),
     bgMid = Color(bgMidHex),
     bgBottom = Color(bgBottomHex),
+    solidBg = Color(solidBgHex),
     glow = Color(glowHex),
+    tertiaryGlow = Color(tertiaryGlowHex),
     accent = Color(accentHex),
-    secondary = Color(secondaryHex)
+    secondary = Color(secondaryHex),
+    isMultiGradient = surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
 )
 
 // GPU-accelerated Glossy Glass TV Focus Modifier (uses graphicsLayer to avoid layout recomposition jank)

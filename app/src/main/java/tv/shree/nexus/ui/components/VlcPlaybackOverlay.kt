@@ -1,5 +1,10 @@
 package tv.shree.nexus.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.media.AudioManager
+import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -12,11 +17,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,9 +49,24 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
+import tv.shree.nexus.engine.ActiveDownloadProgress
+import tv.shree.nexus.engine.StreamDownloadManager
+import tv.shree.nexus.model.BufferProfile
+import tv.shree.nexus.model.DecoderPriority
+import tv.shree.nexus.model.DownloadValidity
+import tv.shree.nexus.model.DownloadedStreamRecord
+import tv.shree.nexus.model.NexusSettingsState
+import kotlin.math.roundToInt
 
-// Active floating track-selector mode inside fullscreen cinema overlay
-private enum class TrackPickerMode { NONE, AUDIO, SUBTITLE }
+// Active floating panel mode inside the cinema playback overlay
+private enum class OverlayPanelMode {
+    NONE,
+    AUDIO,
+    SUBTITLE,
+    PLAYER_SETTINGS,
+    DOWNLOAD,
+    BRIGHTNESS
+}
 
 // Represents one selectable audio or subtitle track reported by ExoPlayer
 private data class SelectableTrack(
@@ -51,12 +76,19 @@ private data class SelectableTrack(
     val isSelected: Boolean
 )
 
+// Safely unwrap Compose LocalContext to its hosting Activity for manual window brightness control
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
 /**
  * Cinema-Grade Minimal Top + Full Bottom Deck Playback Overlay:
- * - Fullscreen Top: STRICTLY Back button + File Name only! Zero extra top clutter.
- * - Fullscreen Bottom: Ultra-slim 3.dp glowing seekbar + Complete controls
- *   (Lock, Mute, AI+ Quality Enhance On/Off, Speed, -10s, Play/Pause, +10s, Stop, Audio, CC, Aspect, Exit).
- * - Normal Mode (Pane): Clean minimal 4 controls (Back, Play/Pause, Stop, Fullscreen).
+ * - Fullscreen Top: STRICTLY Back button + File Name only (zero top clutter).
+ * - Fullscreen Gestures: Left vertical drag -> manual brightness (1%–100% MAX); Right vertical drag -> volume.
+ * - Fullscreen Bottom: Ultra-slim 3.5dp seekbar + Lock, Brightness (with 1-tap MAX), AI+ Enhance, Speed,
+ *   Dynamic Seek Step (-/+), Play/Pause, Stop, Stream Download + Validity, Audio, CC, Aspect, Player Settings, Exit.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -64,11 +96,19 @@ fun VlcPlaybackOverlay(
     player: ExoPlayer,
     title: String,
     palette: NexusPalette,
+    settings: NexusSettingsState,
     isFullscreen: Boolean,
-    aiEnhanceEnabled: Boolean,
+    isDownloadableStream: Boolean,
+    activeDownload: ActiveDownloadProgress?,
+    downloadedRecord: DownloadedStreamRecord?,
     aspectLabel: String,
     speedLabel: String,
     onToggleAiEnhance: () -> Unit,
+    onUpdateSettings: (NexusSettingsState) -> Unit,
+    onStartDownload: (DownloadValidity) -> Unit,
+    onCancelDownload: () -> Unit,
+    onUpdateDownloadValidity: (String, DownloadValidity) -> Unit,
+    onDeleteDownload: (String) -> Unit,
     onCycleAspect: () -> Unit,
     onCycleSpeed: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -76,26 +116,81 @@ fun VlcPlaybackOverlay(
     onBackToLibrary: () -> Unit,
     onOsdVisibilityChanged: (Boolean) -> Unit
 ) {
+    val context = LocalContext.current
+    val hostActivity = remember(context) { context.findHostActivity() }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(false) }
-    var isMuted by remember { mutableStateOf(false) }
     var isLocked by remember { mutableStateOf(false) }
     var currentPos by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(1L) }
     var osdVisible by remember(isFullscreen) { mutableStateOf(true) }
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var hudToast by remember { mutableStateOf<String?>(null) }
-    var trackPickerMode by remember { mutableStateOf(TrackPickerMode.NONE) }
+    var panelMode by remember { mutableStateOf(OverlayPanelMode.NONE) }
+    var selectedValidity by remember { mutableStateOf(DownloadValidity.ONE_WEEK) }
+
+    // Manual fullscreen brightness (-1f = system auto, 0.03f..1.0f = manual override including MAX 100%)
+    var manualBrightness by remember(settings.fullscreenBrightness) {
+        mutableFloatStateOf(settings.fullscreenBrightness)
+    }
+    var gestureBrightnessHud by remember { mutableStateOf<Float?>(null) }
+    var gestureVolumeHud by remember { mutableStateOf<Float?>(null) }
+
+    val seekStepMs = (settings.seekStepSec.coerceIn(5, 60)) * 1000L
+
+    // Apply manual window brightness during fullscreen playback and always restore system default on exit
+    DisposableEffect(hostActivity, isFullscreen, manualBrightness) {
+        val window = hostActivity?.window
+        if (window != null) {
+            val lp = window.attributes
+            lp.screenBrightness = if (isFullscreen && manualBrightness >= 0f) {
+                manualBrightness.coerceIn(0.03f, 1.0f)
+            } else {
+                WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+            window.attributes = lp
+        }
+        onDispose {
+            val w = hostActivity?.window
+            if (w != null && !isFullscreen) {
+                val lp = w.attributes
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                w.attributes = lp
+            }
+        }
+    }
+
+    // Guarantee brightness always resets to system default when leaving the video player completely
+    DisposableEffect(hostActivity) {
+        onDispose {
+            hostActivity?.window?.let { w ->
+                val lp = w.attributes
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                w.attributes = lp
+            }
+        }
+    }
 
     // Notify parent player when OSD visibility changes so subtitles automatically lift above controls
     LaunchedEffect(osdVisible, isFullscreen) {
         onOsdVisibilityChanged(if (isFullscreen) osdVisible else true)
     }
 
-    // Show controls and reset the 3.6-second auto-hide countdown timer
+    // Show controls and reset the 3.8-second auto-hide countdown timer
     fun touchOsd() {
         osdVisible = true
         lastInteractionMs = System.currentTimeMillis()
+    }
+
+    // Apply brightness immediately and persist as preferred fullscreen brightness
+    fun applyManualBrightness(value: Float) {
+        val clamped = if (value < 0f) -1f else value.coerceIn(0.03f, 1.0f)
+        manualBrightness = clamped
+        onUpdateSettings(settings.copy(fullscreenBrightness = clamped))
     }
 
     // Poll ExoPlayer playback state & timeline position smoothly every 320ms
@@ -109,21 +204,35 @@ fun VlcPlaybackOverlay(
         }
     }
 
-    // Auto-hide fullscreen OSD after 3.6 seconds of inactivity while playing
-    LaunchedEffect(isFullscreen, osdVisible, lastInteractionMs, isPlaying, trackPickerMode) {
-        if (isFullscreen && osdVisible && isPlaying && trackPickerMode == TrackPickerMode.NONE) {
-            delay(3600)
-            if (System.currentTimeMillis() - lastInteractionMs >= 3500) {
+    // Auto-hide fullscreen OSD after 3.8 seconds of inactivity while playing (never hide while a panel is open)
+    LaunchedEffect(isFullscreen, osdVisible, lastInteractionMs, isPlaying, panelMode) {
+        if (isFullscreen && osdVisible && isPlaying && panelMode == OverlayPanelMode.NONE) {
+            delay(3800)
+            if (System.currentTimeMillis() - lastInteractionMs >= 3700) {
                 osdVisible = false
             }
         }
     }
 
-    // Auto-dismiss transient center HUD toast (seek / AI+ status) after 1.3s
+    // Auto-dismiss transient center HUD toast after 1.4s
     LaunchedEffect(hudToast) {
         if (hudToast != null) {
-            delay(1300)
+            delay(1400)
             hudToast = null
+        }
+    }
+
+    // Auto-dismiss vertical swipe brightness/volume meter HUDs cleanly
+    LaunchedEffect(gestureBrightnessHud) {
+        if (gestureBrightnessHud != null) {
+            delay(1000)
+            gestureBrightnessHud = null
+        }
+    }
+    LaunchedEffect(gestureVolumeHud) {
+        if (gestureVolumeHud != null) {
+            delay(1000)
+            gestureVolumeHud = null
         }
     }
 
@@ -157,7 +266,7 @@ fun VlcPlaybackOverlay(
             .setOverrideForType(TrackSelectionOverride(targetGroup.mediaTrackGroup, trackIndex))
             .build()
         player.trackSelectionParameters = params
-        trackPickerMode = TrackPickerMode.NONE
+        panelMode = OverlayPanelMode.NONE
         touchOsd()
     }
 
@@ -168,15 +277,68 @@ fun VlcPlaybackOverlay(
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             .build()
         player.trackSelectionParameters = params
-        trackPickerMode = TrackPickerMode.NONE
+        panelMode = OverlayPanelMode.NONE
         touchOsd()
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(enabled = isFullscreen && trackPickerMode == TrackPickerMode.NONE) {
-                if (osdVisible) osdVisible = false else touchOsd()
+            // Mobile-style Fullscreen Gestures: Left vertical drag = Brightness (up to 100% MAX), Right = Volume
+            .pointerInput(isFullscreen, isLocked, panelMode) {
+                if (!isFullscreen || isLocked || panelMode != OverlayPanelMode.NONE) return@pointerInput
+                var isLeftSide = true
+                var activeBrightness = if (manualBrightness >= 0f) manualBrightness else 0.5f
+                var activeVolFrac = audioManager?.let { am ->
+                    val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol.toFloat()
+                } ?: 0.5f
+
+                detectVerticalDragGestures(
+                    onDragStart = { startOffset ->
+                        isLeftSide = startOffset.x < size.width * 0.5f
+                        activeBrightness = if (manualBrightness >= 0f) manualBrightness else 0.5f
+                        audioManager?.let { am ->
+                            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                            activeVolFrac = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol.toFloat()
+                        }
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        val deltaFrac = -dragAmount / (size.height.toFloat() * 0.65f).coerceAtLeast(220f)
+                        if (isLeftSide) {
+                            activeBrightness = (activeBrightness + deltaFrac).coerceIn(0.03f, 1.0f)
+                            manualBrightness = activeBrightness
+                            gestureBrightnessHud = activeBrightness
+                        } else {
+                            activeVolFrac = (activeVolFrac + deltaFrac).coerceIn(0f, 1f)
+                            audioManager?.let { am ->
+                                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                val targetVol = (activeVolFrac * maxVol).roundToInt().coerceIn(0, maxVol)
+                                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                            }
+                            gestureVolumeHud = activeVolFrac
+                        }
+                    },
+                    onDragEnd = {
+                        if (isLeftSide && manualBrightness >= 0f) {
+                            onUpdateSettings(settings.copy(fullscreenBrightness = manualBrightness))
+                        }
+                    }
+                )
+            }
+            .pointerInput(isFullscreen, panelMode) {
+                if (!isFullscreen) return@pointerInput
+                detectTapGestures(
+                    onTap = {
+                        if (panelMode != OverlayPanelMode.NONE) {
+                            panelMode = OverlayPanelMode.NONE
+                            touchOsd()
+                        } else {
+                            if (osdVisible) osdVisible = false else touchOsd()
+                        }
+                    }
+                )
             }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -184,18 +346,23 @@ fun VlcPlaybackOverlay(
                     touchOsd()
                     return@onPreviewKeyEvent false
                 }
-                if (isFullscreen && !osdVisible) {
+                if (panelMode != OverlayPanelMode.NONE && event.key == Key.Back) {
+                    panelMode = OverlayPanelMode.NONE
+                    touchOsd()
+                    return@onPreviewKeyEvent true
+                }
+                if (isFullscreen && !osdVisible && panelMode == OverlayPanelMode.NONE) {
                     when (event.key) {
                         Key.DirectionLeft -> {
-                            val target = (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                            val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
                             player.seekTo(target)
-                            hudToast = "-10s  •  ${formatTime(target)}"
+                            hudToast = "-${settings.seekStepSec}s  •  ${formatTime(target)}"
                             true
                         }
                         Key.DirectionRight -> {
-                            val target = (player.currentPosition + 10_000L).coerceAtMost(duration)
+                            val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
                             player.seekTo(target)
-                            hudToast = "+10s  •  ${formatTime(target)}"
+                            hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
                             true
                         }
                         Key.DirectionCenter, Key.Enter -> {
@@ -216,8 +383,34 @@ fun VlcPlaybackOverlay(
             }
             .focusable()
     ) {
-        // Sleek Center Floating HUD Toast (AI Enhance status / Seek / Buffering)
-        if (isBuffering || hudToast != null) {
+        // Floating Left Vertical Brightness Gesture HUD (Mobile Video Player style)
+        gestureBrightnessHud?.let { level ->
+            VerticalGestureMeterHud(
+                icon = "BRIGHTNESS",
+                label = if (level >= 0.99f) "MAX 100%" else "${(level * 100f).roundToInt()}%",
+                fraction = level,
+                accentColor = if (level >= 0.99f) Color(0xFFF5D687) else palette.accent,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 28.dp)
+            )
+        }
+
+        // Floating Right Vertical Volume Gesture HUD
+        gestureVolumeHud?.let { level ->
+            VerticalGestureMeterHud(
+                icon = if (level <= 0.01f) "MUTE" else "VOLUME",
+                label = "${(level * 100f).roundToInt()}%",
+                fraction = level,
+                accentColor = palette.secondary,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 28.dp)
+            )
+        }
+
+        // Sleek Center Floating HUD Toast (AI Enhance status / Seek / Buffering / Brightness)
+        if ((isBuffering || hudToast != null) && gestureBrightnessHud == null && gestureVolumeHud == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -235,7 +428,7 @@ fun VlcPlaybackOverlay(
         }
 
         if (!isFullscreen) {
-            // NORMAL MODE (Inside Right Pane): Clean top title + slim progress + strictly 4 controls
+            // NORMAL MODE (Inside Right Pane): Clean top title + slim progress + crisp controls (including Download for streams)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -294,6 +487,20 @@ fun VlcPlaybackOverlay(
                         contentAlignment = Alignment.Center
                     ) {
                         VectorIcon(if (isPlaying) "PAUSE" else "PLAY", Color.White, Modifier.size(19.dp))
+                    }
+                    if (isDownloadableStream || downloadedRecord != null) {
+                        val dlLabel = when {
+                            activeDownload != null && activeDownload.errorMessage == null -> "${(activeDownload.fraction * 100).roundToInt()}%"
+                            downloadedRecord != null -> "Saved"
+                            else -> "Download"
+                        }
+                        NormalControlPill(
+                            icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
+                            label = dlLabel,
+                            accentColor = palette.accent
+                        ) {
+                            panelMode = if (panelMode == OverlayPanelMode.DOWNLOAD) OverlayPanelMode.NONE else OverlayPanelMode.DOWNLOAD
+                        }
                     }
                     NormalControlPill("STOP", "Stop", palette.danger) { onStopAndExit() }
                     NormalControlPill("FULLSCREEN", "Fullscreen", palette.accent) { onToggleFullscreen() }
@@ -364,11 +571,11 @@ fun VlcPlaybackOverlay(
                                 .align(Alignment.BottomCenter)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, Color(0x99000000), Color(0xDC000000))
+                                        listOf(Color.Transparent, Color(0x99000000), Color(0xE0000000))
                                     )
                                 )
-                                .padding(horizontal = 24.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             // Row 1: Ultra-Slim Glowing Cinema Seekbar
                             Row(
@@ -405,77 +612,90 @@ fun VlcPlaybackOverlay(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                // Left Cluster: Lock, Mute, AI+ Quality Enhance, Speed
+                                // Left Cluster: Lock, Brightness (manual up to 100% MAX), AI+ Enhance, Speed
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
-                                    CircleIconControl("LOCK", palette.accent, false) {
+                                    CircleIconControl("LOCK", palette.accent, false, sizeDp = 35) {
                                         isLocked = true
+                                        panelMode = OverlayPanelMode.NONE
                                         touchOsd()
                                     }
-                                    CircleIconControl(if (isMuted) "MUTE" else "VOLUME", palette.accent, isMuted) {
+                                    // Manual Fullscreen Brightness Trigger
+                                    val isBrightActive = manualBrightness >= 0f || panelMode == OverlayPanelMode.BRIGHTNESS
+                                    CircleIconControl(
+                                        icon = "BRIGHTNESS",
+                                        accentColor = if (manualBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
+                                        isActive = isBrightActive,
+                                        sizeDp = 35
+                                    ) {
                                         touchOsd()
-                                        isMuted = !isMuted
-                                        player.volume = if (isMuted) 0f else 1f
+                                        panelMode = if (panelMode == OverlayPanelMode.BRIGHTNESS) {
+                                            OverlayPanelMode.NONE
+                                        } else {
+                                            OverlayPanelMode.BRIGHTNESS
+                                        }
                                     }
                                     // AI+ Quality Enhance Toggle Pill (On/Off)
                                     Row(
                                         modifier = Modifier
-                                            .height(36.dp)
-                                            .cinemaCircleFocusable(palette.accent, isActive = aiEnhanceEnabled) {
+                                            .height(35.dp)
+                                            .cinemaCircleFocusable(palette.accent, isActive = settings.aiEnhanceEnabled) {
                                                 touchOsd()
                                                 onToggleAiEnhance()
-                                                hudToast = if (!aiEnhanceEnabled) {
+                                                hudToast = if (!settings.aiEnhanceEnabled) {
                                                     "AI+ Enhance ON  •  Vivid Clarity"
                                                 } else {
                                                     "AI+ Enhance OFF  •  Original"
                                                 }
                                             }
-                                            .padding(horizontal = 11.dp),
+                                            .padding(horizontal = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         VectorIcon(
                                             type = "SPARKLE",
-                                            tint = if (aiEnhanceEnabled) palette.accent else Color(0xAAFFFFFF),
-                                            modifier = Modifier.size(14.dp)
+                                            tint = if (settings.aiEnhanceEnabled) palette.accent else Color(0xAAFFFFFF),
+                                            modifier = Modifier.size(13.dp)
                                         )
                                         Text(
-                                            text = if (aiEnhanceEnabled) "AI+ ON" else "AI+ OFF",
-                                            color = if (aiEnhanceEnabled) palette.accent else Color.White,
-                                            fontSize = 11.sp,
+                                            text = if (settings.aiEnhanceEnabled) "AI+ ON" else "AI+ OFF",
+                                            color = if (settings.aiEnhanceEnabled) palette.accent else Color.White,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                     // Playback Speed Pill
                                     Box(
                                         modifier = Modifier
-                                            .height(36.dp)
+                                            .height(35.dp)
                                             .cinemaCircleFocusable(palette.accent) {
                                                 touchOsd()
                                                 onCycleSpeed()
                                             }
-                                            .padding(horizontal = 11.dp),
+                                            .padding(horizontal = 10.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(speedLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
 
-                                // Center Cluster: -10s, Large Hollow-Ring Play/Pause, +10s, Stop
+                                // Center Cluster: -Step, Large Hollow-Ring Play/Pause, +Step, Stop
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    CircleIconControl("REWIND_10", palette.accent, false, sizeDp = 40) {
+                                    CircleIconControl("REWIND_10", palette.accent, false, sizeDp = 38) {
                                         touchOsd()
-                                        player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
+                                        val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
+                                        player.seekTo(target)
+                                        hudToast = "-${settings.seekStepSec}s"
                                     }
 
                                     Box(
                                         modifier = Modifier
-                                            .size(54.dp)
+                                            .size(50.dp)
                                             .clip(CircleShape)
                                             .cinemaCircleFocusable(palette.accent) {
                                                 touchOsd()
@@ -487,63 +707,133 @@ fun VlcPlaybackOverlay(
                                         VectorIcon(
                                             type = if (isPlaying) "PAUSE" else "PLAY",
                                             tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
 
-                                    CircleIconControl("FORWARD_10", palette.accent, false, sizeDp = 40) {
+                                    CircleIconControl("FORWARD_10", palette.accent, false, sizeDp = 38) {
                                         touchOsd()
-                                        player.seekTo((player.currentPosition + 10_000L).coerceAtMost(duration))
+                                        val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
+                                        player.seekTo(target)
+                                        hudToast = "+${settings.seekStepSec}s"
                                     }
 
-                                    CircleIconControl("STOP", palette.danger, false, sizeDp = 36) {
+                                    CircleIconControl("STOP", palette.danger, false, sizeDp = 35) {
                                         onStopAndExit()
                                     }
                                 }
 
-                                // Right Cluster: Audio Tracks, Subtitles (CC), Aspect Ratio, Exit Fullscreen
+                                // Right Cluster: Download (for streams), Audio, CC, Aspect, Player Settings, Exit
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
+                                    if (isDownloadableStream || downloadedRecord != null) {
+                                        val isDownloading = activeDownload != null && activeDownload.errorMessage == null
+                                        if (isDownloading) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .height(35.dp)
+                                                    .cinemaCircleFocusable(palette.accent, isActive = true) {
+                                                        touchOsd()
+                                                        panelMode = if (panelMode == OverlayPanelMode.DOWNLOAD) OverlayPanelMode.NONE else OverlayPanelMode.DOWNLOAD
+                                                    }
+                                                    .padding(horizontal = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                VectorIcon("DOWNLOAD", palette.accent, Modifier.size(13.dp))
+                                                Text(
+                                                    text = "${(activeDownload!!.fraction * 100).roundToInt()}%",
+                                                    color = palette.accent,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        } else {
+                                            CircleIconControl(
+                                                icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
+                                                accentColor = palette.accent,
+                                                isActive = downloadedRecord != null || panelMode == OverlayPanelMode.DOWNLOAD,
+                                                sizeDp = 35
+                                            ) {
+                                                touchOsd()
+                                                panelMode = if (panelMode == OverlayPanelMode.DOWNLOAD) OverlayPanelMode.NONE else OverlayPanelMode.DOWNLOAD
+                                            }
+                                        }
+                                    }
                                     CircleIconControl(
                                         "AUDIO_TRACK",
                                         palette.accent,
-                                        trackPickerMode == TrackPickerMode.AUDIO
+                                        panelMode == OverlayPanelMode.AUDIO,
+                                        sizeDp = 35
                                     ) {
                                         touchOsd()
-                                        trackPickerMode = if (trackPickerMode == TrackPickerMode.AUDIO) TrackPickerMode.NONE else TrackPickerMode.AUDIO
+                                        panelMode = if (panelMode == OverlayPanelMode.AUDIO) OverlayPanelMode.NONE else OverlayPanelMode.AUDIO
                                     }
                                     CircleIconControl(
                                         "SUBTITLES",
                                         palette.accent,
-                                        trackPickerMode == TrackPickerMode.SUBTITLE
+                                        panelMode == OverlayPanelMode.SUBTITLE,
+                                        sizeDp = 35
                                     ) {
                                         touchOsd()
-                                        trackPickerMode = if (trackPickerMode == TrackPickerMode.SUBTITLE) TrackPickerMode.NONE else TrackPickerMode.SUBTITLE
+                                        panelMode = if (panelMode == OverlayPanelMode.SUBTITLE) OverlayPanelMode.NONE else OverlayPanelMode.SUBTITLE
                                     }
                                     Box(
                                         modifier = Modifier
-                                            .height(36.dp)
+                                            .height(35.dp)
                                             .cinemaCircleFocusable(palette.accent) {
                                                 touchOsd()
                                                 onCycleAspect()
                                             }
-                                            .padding(horizontal = 11.dp),
+                                            .padding(horizontal = 9.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(aspectLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(aspectLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                    CircleIconControl("EXIT_FULLSCREEN", palette.accent, false) {
+                                    CircleIconControl(
+                                        icon = "SLIDERS",
+                                        accentColor = palette.accent,
+                                        isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
+                                        sizeDp = 35
+                                    ) {
+                                        touchOsd()
+                                        panelMode = if (panelMode == OverlayPanelMode.PLAYER_SETTINGS) {
+                                            OverlayPanelMode.NONE
+                                        } else {
+                                            OverlayPanelMode.PLAYER_SETTINGS
+                                        }
+                                    }
+                                    CircleIconControl("EXIT_FULLSCREEN", palette.accent, false, sizeDp = 35) {
+                                        panelMode = OverlayPanelMode.NONE
                                         onToggleFullscreen()
                                     }
                                 }
                             }
                         }
 
-                        // Floating Track Selector Glass Sheet
-                        if (trackPickerMode != TrackPickerMode.NONE) {
-                            val isAudio = trackPickerMode == TrackPickerMode.AUDIO
+                        // FLOATING BRIGHTNESS POPOVER (Touch + D-Pad + 1-Tap MAX 100%)
+                        if (panelMode == OverlayPanelMode.BRIGHTNESS) {
+                            BrightnessControlSheet(
+                                currentBrightness = manualBrightness,
+                                palette = palette,
+                                onSelectBrightness = { next ->
+                                    touchOsd()
+                                    applyManualBrightness(next)
+                                    hudToast = when {
+                                        next < 0f -> "Brightness: System Auto"
+                                        next >= 0.99f -> "Brightness: MAX 100%"
+                                        else -> "Brightness: ${(next * 100f).roundToInt()}%"
+                                    }
+                                },
+                                onClose = { panelMode = OverlayPanelMode.NONE }
+                            )
+                        }
+
+                        // FLOATING AUDIO / SUBTITLE TRACK SELECTOR
+                        if (panelMode == OverlayPanelMode.AUDIO || panelMode == OverlayPanelMode.SUBTITLE) {
+                            val isAudio = panelMode == OverlayPanelMode.AUDIO
                             val tracks = collectTracks(if (isAudio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
 
                             Column(
@@ -552,31 +842,16 @@ fun VlcPlaybackOverlay(
                                     .padding(end = 24.dp, bottom = 50.dp)
                                     .width(275.dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xEB091214))
+                                    .background(Color(0xEB081312))
                                     .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (isAudio) "Audio Tracks" else "Subtitles (CC)",
-                                        color = palette.accent,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .cinemaCircleFocusable(palette.accent) { trackPickerMode = TrackPickerMode.NONE },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
-                                    }
-                                }
+                                SheetHeader(
+                                    title = if (isAudio) "Audio Tracks" else "Subtitles (CC)",
+                                    palette = palette,
+                                    onClose = { panelMode = OverlayPanelMode.NONE }
+                                )
 
                                 if (!isAudio) {
                                     Box(
@@ -635,10 +910,622 @@ fun VlcPlaybackOverlay(
                                 }
                             }
                         }
+
+                        // FLOATING IN-PLAYER SETTINGS DRAWER (Buffer Time, Buffer Size, Seek Step, Decoder, Subtitles)
+                        if (panelMode == OverlayPanelMode.PLAYER_SETTINGS) {
+                            PlayerSettingsDrawer(
+                                settings = settings,
+                                palette = palette,
+                                onUpdateSettings = { updated ->
+                                    touchOsd()
+                                    onUpdateSettings(updated)
+                                    hudToast = "Player Settings Applied"
+                                },
+                                onClose = { panelMode = OverlayPanelMode.NONE }
+                            )
+                        }
                     }
                 }
             }
         }
+
+        // DOWNLOAD & VALIDITY RETENTION SHEET (Available in BOTH Fullscreen and Normal Pane Mode)
+        if (panelMode == OverlayPanelMode.DOWNLOAD) {
+            StreamDownloadValiditySheet(
+                title = title,
+                palette = palette,
+                activeDownload = activeDownload,
+                downloadedRecord = downloadedRecord,
+                selectedValidity = selectedValidity,
+                onSelectValidity = { selectedValidity = it },
+                onStartDownload = {
+                    onStartDownload(selectedValidity)
+                    hudToast = "Downloading (${selectedValidity.label})"
+                },
+                onCancelDownload = {
+                    onCancelDownload()
+                    hudToast = "Download Cancelled"
+                },
+                onUpdateValidity = { recId, next ->
+                    onUpdateDownloadValidity(recId, next)
+                    hudToast = "Validity Updated: ${next.label}"
+                },
+                onDeleteDownload = { recId ->
+                    onDeleteDownload(recId)
+                    hudToast = "Offline Copy Deleted"
+                },
+                onClose = { panelMode = OverlayPanelMode.NONE }
+            )
+        }
+    }
+}
+
+// Sleek floating vertical brightness/volume meter HUD shown during mobile-style edge swipe gestures
+@Composable
+private fun VerticalGestureMeterHud(
+    icon: String,
+    label: String,
+    fraction: Float,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .width(64.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xC406100F))
+            .border(0.8.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        VectorIcon(icon, accentColor, Modifier.size(18.dp))
+        Box(
+            modifier = Modifier
+                .width(7.dp)
+                .height(104.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0x33FFFFFF)),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(fraction.coerceIn(0.03f, 1f))
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(accentColor)
+            )
+        }
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+// Floating Brightness Quick Sheet (supports Auto, incremental adjustment, and 1-tap MAX 100%)
+@Composable
+private fun BoxScope.BrightnessControlSheet(
+    currentBrightness: Float,
+    palette: NexusPalette,
+    onSelectBrightness: (Float) -> Unit,
+    onClose: () -> Unit
+) {
+    val pct = if (currentBrightness < 0f) -1 else (currentBrightness * 100f).roundToInt()
+    val levels = listOf(
+        -1f to "Auto",
+        0.25f to "25%",
+        0.50f to "50%",
+        0.75f to "75%",
+        1.0f to "MAX 100%"
+    )
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(start = 24.dp, bottom = 102.dp)
+            .width(330.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xEE071412))
+            .border(0.85.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        SheetHeader(
+            title = if (pct < 0) "Screen Brightness • Auto" else "Screen Brightness • $pct%",
+            palette = palette,
+            onClose = onClose
+        )
+        Text(
+            text = "Tip: Swipe up/down on the left side of the video anytime to adjust brightness smoothly.",
+            color = palette.textMuted,
+            fontSize = 10.sp
+        )
+        // Fine step adjustment bar (-10% / Progress / +10%)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                        val base = if (currentBrightness < 0f) 0.5f else currentBrightness
+                        onSelectBrightness((base - 0.1f).coerceAtLeast(0.05f))
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("-", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            LinearProgressIndicator(
+                progress = { if (currentBrightness < 0f) 0.5f else currentBrightness.coerceIn(0.03f, 1f) },
+                color = if (currentBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
+                trackColor = Color(0x28FFFFFF),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+            )
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                        val base = if (currentBrightness < 0f) 0.5f else currentBrightness
+                        onSelectBrightness((base + 0.1f).coerceAtMost(1.0f))
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        // Quick presets including 1-tap MAX 100%
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            levels.forEach { (value, label) ->
+                val isSelected = if (value < 0f) currentBrightness < 0f else kotlin.math.abs(currentBrightness - value) < 0.04f
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 8.dp) {
+                            onSelectBrightness(value)
+                        }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (isSelected) palette.accent else Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Floating In-Player Settings Drawer: Buffer Time, Buffer Size, Start/Rebuffer, Seek Step, Decoder & Subtitles
+@Composable
+private fun BoxScope.PlayerSettingsDrawer(
+    settings: NexusSettingsState,
+    palette: NexusPalette,
+    onUpdateSettings: (NexusSettingsState) -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .padding(end = 20.dp, top = 58.dp, bottom = 92.dp)
+            .width(340.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xF0071312))
+            .border(0.85.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        SheetHeader(title = "Player Settings", palette = palette, onClose = onClose)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 1. Buffer Profile Presets
+            SettingSectionLabel("Buffer Preset (Stream Stability)", palette)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BufferProfile.entries.forEach { preset ->
+                    val active = settings.minBufferSec == preset.minBufferSec &&
+                        settings.maxBufferSec == preset.maxBufferSec &&
+                        settings.bufferSizeMb == preset.bufferSizeMb
+                    OptionChip(
+                        label = preset.label,
+                        isSelected = active,
+                        palette = palette,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onUpdateSettings(
+                            settings.copy(
+                                minBufferSec = preset.minBufferSec,
+                                maxBufferSec = preset.maxBufferSec,
+                                startBufferMs = preset.startBufferMs,
+                                rebufferMs = preset.rebufferMs,
+                                bufferSizeMb = preset.bufferSizeMb
+                            )
+                        )
+                    }
+                }
+            }
+
+            // 2. Min Buffer Duration
+            SettingSectionLabel("Min Buffer Time (${settings.minBufferSec}s)", palette)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(10, 15, 30, 60).forEach { sec ->
+                    OptionChip("${sec}s", settings.minBufferSec == sec, palette, Modifier.weight(1f)) {
+                        val safeMax = settings.maxBufferSec.coerceAtLeast(sec + 15)
+                        onUpdateSettings(settings.copy(minBufferSec = sec, maxBufferSec = safeMax))
+                    }
+                }
+            }
+
+            // 3. Max Buffer Duration
+            SettingSectionLabel("Max Buffer Time (${settings.maxBufferSec}s)", palette)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(30, 50, 120, 240).forEach { sec ->
+                    OptionChip("${sec}s", settings.maxBufferSec == sec, palette, Modifier.weight(1f)) {
+                        val safeMin = settings.minBufferSec.coerceAtMost(sec - 5).coerceAtLeast(5)
+                        onUpdateSettings(settings.copy(minBufferSec = safeMin, maxBufferSec = sec))
+                    }
+                }
+            }
+
+            // 4. Target Buffer Memory Size
+            val sizeLabel = if (settings.bufferSizeMb <= 0) "Auto" else "${settings.bufferSizeMb} MB"
+            SettingSectionLabel("Buffer Memory Size ($sizeLabel)", palette)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "Auto", 64 to "64 MB", 128 to "128 MB", 256 to "256 MB").forEach { (mb, label) ->
+                    OptionChip(label, settings.bufferSizeMb == mb, palette, Modifier.weight(1f)) {
+                        onUpdateSettings(settings.copy(bufferSizeMb = mb))
+                    }
+                }
+            }
+
+            // 5. Playback Start / Rebuffer Threshold
+            SettingSectionLabel("Start / Rebuffer Threshold", palette)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    Triple(800, 1500, "0.8s"),
+                    Triple(1200, 2200, "1.2s"),
+                    Triple(2500, 4000, "2.5s"),
+                    Triple(4000, 6000, "4.0s")
+                ).forEach { (startMs, rebufMs, label) ->
+                    OptionChip(label, settings.startBufferMs == startMs, palette, Modifier.weight(1f)) {
+                        onUpdateSettings(settings.copy(startBufferMs = startMs, rebufferMs = rebufMs))
+                    }
+                }
+            }
+
+            // 6. Seek Step Interval
+            SettingSectionLabel("Seek Skip Step (${settings.seekStepSec}s)", palette)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(5, 10, 15, 30).forEach { sec ->
+                    OptionChip("${sec}s", settings.seekStepSec == sec, palette, Modifier.weight(1f)) {
+                        onUpdateSettings(settings.copy(seekStepSec = sec))
+                    }
+                }
+            }
+
+            // 7. Decoder Priority
+            SettingSectionLabel("Video Decoder Mode", palette)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DecoderPriority.entries.forEach { mode ->
+                    OptionChip(mode.label.substringBefore(" "), settings.decoderPriority == mode, palette, Modifier.weight(1f)) {
+                        onUpdateSettings(settings.copy(decoderPriorityId = mode.id))
+                    }
+                }
+            }
+
+            // 8. Subtitle Size
+            SettingSectionLabel("Subtitle Text Size", palette)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0.85f to "Small", 1.05f to "Medium", 1.28f to "Large", 1.50f to "XL").forEach { (scale, label) ->
+                    OptionChip(label, kotlin.math.abs(settings.subtitleScale - scale) < 0.05f, palette, Modifier.weight(1f)) {
+                        onUpdateSettings(settings.copy(subtitleScale = scale))
+                    }
+                }
+            }
+
+            // 9. Auto-Resume Toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvGlassFocusable(palette = palette, isSelected = settings.autoResumeEnabled, cornerRadius = 10.dp) {
+                        onUpdateSettings(settings.copy(autoResumeEnabled = !settings.autoResumeEnabled))
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Auto-Resume Last Position", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = if (settings.autoResumeEnabled) "ON" else "OFF",
+                    color = if (settings.autoResumeEnabled) palette.accent else palette.textMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+// Floating Stream Download + Validity Retention Sheet (used in Player and Saved Streams)
+@Composable
+fun BoxScope.StreamDownloadValiditySheet(
+    title: String,
+    palette: NexusPalette,
+    activeDownload: ActiveDownloadProgress?,
+    downloadedRecord: DownloadedStreamRecord?,
+    selectedValidity: DownloadValidity,
+    onSelectValidity: (DownloadValidity) -> Unit,
+    onStartDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onUpdateValidity: (String, DownloadValidity) -> Unit,
+    onDeleteDownload: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .align(Alignment.Center)
+            .widthIn(min = 310.dp, max = 420.dp)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xF5071412))
+            .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SheetHeader(
+            title = if (downloadedRecord != null) "Offline Copy • ${downloadedRecord.remainingLabel()}" else "Download Stream Offline",
+            palette = palette,
+            onClose = onClose
+        )
+
+        Text(
+            text = title,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        when {
+            activeDownload != null && activeDownload.errorMessage == null -> {
+                // Live Download Progress View
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(activeDownload.statusNote, color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "${(activeDownload.fraction * 100f).roundToInt()}%  •  ${StreamDownloadManager.formatBytes(activeDownload.speedBytesPerSec)}/s",
+                            color = Color.White,
+                            fontSize = 11.sp
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { activeDownload.fraction.coerceIn(0f, 1f) },
+                        color = palette.accent,
+                        trackColor = Color(0x28FFFFFF),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                    )
+                    val downloadedText = StreamDownloadManager.formatBytes(activeDownload.downloadedBytes)
+                    val totalText = if (activeDownload.totalBytes > 0L) " / ${StreamDownloadManager.formatBytes(activeDownload.totalBytes)}" else ""
+                    Text(
+                        text = "$downloadedText$totalText  •  Validity: ${activeDownload.validity.label}",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                onCancelDownload()
+                            }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Cancel Download", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            downloadedRecord != null -> {
+                // Already Saved Offline: Manage Validity or Delete
+                Text(
+                    text = "Saved locally (${StreamDownloadManager.formatBytes(downloadedRecord.fileSizeBytes)}) • Change retention validity anytime:",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp
+                )
+                ValidityOptionList(
+                    selected = downloadedRecord.validity,
+                    palette = palette,
+                    onSelect = { next -> onUpdateValidity(downloadedRecord.id, next) }
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                            onDeleteDownload(downloadedRecord.id)
+                            onClose()
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Delete Offline Copy", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            else -> {
+                // Choose Validity & Start Download
+                if (activeDownload?.errorMessage != null) {
+                    Text(
+                        text = "Last attempt failed: ${activeDownload.errorMessage}",
+                        color = palette.danger,
+                        fontSize = 11.sp
+                    )
+                }
+                Text(
+                    text = "Select how long to keep this file on device (auto-cleans when expired):",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp
+                )
+                ValidityOptionList(
+                    selected = selectedValidity,
+                    palette = palette,
+                    onSelect = onSelectValidity
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 11.dp) {
+                            onStartDownload()
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VectorIcon("DOWNLOAD", palette.accent, Modifier.size(15.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Download Now  •  ${selectedValidity.label}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Reusable compact validity retention selector list (Permanent, 1/2 Full Watches, 1d, 3d, 1w, 1m)
+@Composable
+private fun ValidityOptionList(
+    selected: DownloadValidity,
+    palette: NexusPalette,
+    onSelect: (DownloadValidity) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 210.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        DownloadValidity.entries.forEach { option ->
+            val isSelected = selected == option
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 10.dp) {
+                        onSelect(option)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = option.label,
+                        color = if (isSelected) palette.accent else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = option.subtitle,
+                        color = palette.textMuted,
+                        fontSize = 10.sp
+                    )
+                }
+                if (isSelected) {
+                    VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetHeader(title: String, palette: NexusPalette, onClose: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = palette.accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .cinemaCircleFocusable(palette.accent) { onClose() },
+            contentAlignment = Alignment.Center
+        ) {
+            VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingSectionLabel(text: String, palette: NexusPalette) {
+    Text(
+        text = text,
+        color = palette.textSecondary,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold
+    )
+}
+
+@Composable
+private fun OptionChip(
+    label: String,
+    isSelected: Boolean,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 8.dp, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected) palette.accent else Color.White,
+            fontSize = 10.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -728,7 +1615,7 @@ private fun CircleIconControl(
     }
 }
 
-// Minimal pill button used in normal right-pane playback mode (Back, Stop, Fullscreen)
+// Minimal pill button used in normal right-pane playback mode (Back, Download, Stop, Fullscreen)
 @Composable
 private fun NormalControlPill(
     icon: String,
@@ -740,7 +1627,7 @@ private fun NormalControlPill(
         modifier = Modifier
             .height(36.dp)
             .cinemaCircleFocusable(accentColor) { onClick() }
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {

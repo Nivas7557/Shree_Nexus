@@ -33,6 +33,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.NavDestination
@@ -43,6 +44,7 @@ import tv.shree.nexus.ui.components.NexusSidebar
 import tv.shree.nexus.ui.components.toPalette
 import tv.shree.nexus.ui.screens.BrowserScreen
 import tv.shree.nexus.ui.screens.FileManagerScreen
+import tv.shree.nexus.ui.screens.LiveTvScreen
 import tv.shree.nexus.ui.screens.SettingsScreen
 import tv.shree.nexus.ui.screens.VideoPlayerScreen
 
@@ -82,20 +84,25 @@ class MainActivity : ComponentActivity() {
 fun ShreeNexusApp() {
     val context = LocalContext.current
     val store = remember { NexusStore(context) }
+    val downloadManager = remember { StreamDownloadManager(context, store) }
 
-    // Core reactive states loaded dynamically from persistent local storage
-    var currentDestination by remember { mutableStateOf(NavDestination.VIDEO) }
+    // Core reactive states loaded dynamically from persistent local storage (Live TV leads as primary tab)
+    var currentDestination by remember { mutableStateOf(NavDestination.LIVE_TV) }
     // Track visited screens so each screen mounts lazily on first visit and stays alive forever (0ms re-switching!)
-    var mountedDestinations by remember { mutableStateOf(setOf(NavDestination.VIDEO)) }
+    var mountedDestinations by remember { mutableStateOf(setOf(NavDestination.LIVE_TV)) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
     var bookmarks by remember { mutableStateOf(store.loadBookmarks()) }
     var savedStreams by remember { mutableStateOf(store.loadSavedStreams()) }
     var watchHistory by remember { mutableStateOf(store.loadWatchHistory()) }
     var activeSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
+    var isLiveTvFullscreen by remember { mutableStateOf(false) }
     var isVideoFullscreen by remember { mutableStateOf(false) }
     var isBrowserFullWidth by remember { mutableStateOf(false) }
 
-    val palette = remember(settings.themePresetId) { settings.theme.toPalette() }
+    // Resolve palette dynamically from both Theme Preset and Surface Style (Multi-Tone Aurora vs Pure Solid Glass)
+    val palette = remember(settings.themePresetId, settings.themeSurfaceStyleId) {
+        settings.theme.toPalette(settings.surfaceStyle)
+    }
 
     // Pick Android 13+ scoped video permission or legacy storage permission dynamically
     val requiredPermissions = remember {
@@ -123,6 +130,7 @@ fun ShreeNexusApp() {
 
     // Helper to switch destination smoothly while keeping previously visited modules warm in memory
     fun selectDestination(dest: NavDestination) {
+        if (dest != NavDestination.LIVE_TV) isLiveTvFullscreen = false
         if (dest != NavDestination.VIDEO) isVideoFullscreen = false
         if (dest != NavDestination.BROWSER) isBrowserFullWidth = false
         mountedDestinations = mountedDestinations + dest
@@ -152,15 +160,17 @@ fun ShreeNexusApp() {
             watchHistory.find { it.uri == session.uri }?.positionMs ?: 0L
         }
         activeSession = session.copy(resumePositionMs = resumeMs)
+        isLiveTvFullscreen = false
         isVideoFullscreen = false
         isBrowserFullWidth = false
         mountedDestinations = mountedDestinations + NavDestination.VIDEO
         currentDestination = NavDestination.VIDEO
     }
 
-    // Hide left navigation rail in fullscreen cinema playback OR when user toggles full-width browsing
+    // Hide left navigation rail in fullscreen cinema/Live TV playback OR when user toggles full-width browsing
     val showSidebar = !(
-        (currentDestination == NavDestination.VIDEO && activeSession != null && isVideoFullscreen && settings.autoHideSidebarInFullscreen) ||
+        (currentDestination == NavDestination.LIVE_TV && isLiveTvFullscreen && settings.autoHideSidebarInFullscreen) ||
+            (currentDestination == NavDestination.VIDEO && activeSession != null && isVideoFullscreen && settings.autoHideSidebarInFullscreen) ||
             (currentDestination == NavDestination.BROWSER && isBrowserFullWidth)
         )
 
@@ -169,27 +179,37 @@ fun ShreeNexusApp() {
             .fillMaxSize()
             .background(palette.rootGradient)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(palette.glow.copy(alpha = 0.14f), Color.Transparent),
-                    center = Offset(size.width * 0.82f, size.height * 0.12f),
-                    radius = size.maxDimension * 0.55f
+        // Ambient multi-hue aurora depth orbs render only in Multi-Tone Aurora mode (Pure Solid Glass stays calm)
+        if (palette.isMultiGradient) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(palette.glow.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(size.width * 0.84f, size.height * 0.12f),
+                        radius = size.maxDimension * 0.56f
+                    )
                 )
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(palette.secondary.copy(alpha = 0.08f), Color.Transparent),
-                    center = Offset(size.width * 0.18f, size.height * 0.88f),
-                    radius = size.maxDimension * 0.45f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(palette.tertiaryGlow.copy(alpha = 0.12f), Color.Transparent),
+                        center = Offset(size.width * 0.52f, size.height * 0.48f),
+                        radius = size.maxDimension * 0.48f
+                    )
                 )
-            )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(palette.secondary.copy(alpha = 0.10f), Color.Transparent),
+                        center = Offset(size.width * 0.16f, size.height * 0.88f),
+                        radius = size.maxDimension * 0.46f
+                    )
+                )
+            }
         }
 
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (!isVideoFullscreen) Modifier.displayCutoutPadding() else Modifier)
+                .then(if (!isVideoFullscreen && !isLiveTvFullscreen) Modifier.displayCutoutPadding() else Modifier)
         ) {
             val sidebarWidth = maxWidth * settings.sidebarRatio
             Row(modifier = Modifier.fillMaxSize()) {
@@ -216,6 +236,24 @@ fun ShreeNexusApp() {
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
+                    if (NavDestination.LIVE_TV in mountedDestinations) {
+                        KeepAlivePane(isActive = currentDestination == NavDestination.LIVE_TV) {
+                            LiveTvScreen(
+                                isScreenActive = currentDestination == NavDestination.LIVE_TV,
+                                isFullscreen = isLiveTvFullscreen,
+                                settings = settings,
+                                palette = palette,
+                                store = store,
+                                onToggleAiEnhance = {
+                                    updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
+                                },
+                                onToggleFullscreen = { full ->
+                                    isLiveTvFullscreen = full
+                                }
+                            )
+                        }
+                    }
+
                     if (NavDestination.VIDEO in mountedDestinations) {
                         KeepAlivePane(isActive = currentDestination == NavDestination.VIDEO) {
                             VideoPlayerScreen(
@@ -227,9 +265,11 @@ fun ShreeNexusApp() {
                                 watchHistory = watchHistory,
                                 settings = settings,
                                 palette = palette,
+                                downloadManager = downloadManager,
                                 onToggleAiEnhance = {
                                     updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
                                 },
+                                onUpdateSettings = { updated -> updateSettings(updated) },
                                 onPlaySession = { session -> launchInUnifiedPlayer(session) },
                                 onExitPlayback = {
                                     isVideoFullscreen = false

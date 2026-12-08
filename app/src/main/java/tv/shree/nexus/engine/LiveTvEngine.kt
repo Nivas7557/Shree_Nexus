@@ -1,0 +1,394 @@
+package tv.shree.nexus.engine
+
+import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import tv.shree.nexus.model.EpgProgram
+import tv.shree.nexus.model.IptvPlaylistSource
+import tv.shree.nexus.model.IptvSourceType
+import tv.shree.nexus.model.LiveTvChannel
+import java.io.BufferedInputStream
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.zip.GZIPInputStream
+
+// Parsed playlist result containing channels and any auto-discovered XMLTV EPG URL
+data class ParsedPlaylistResult(
+    val channels: List<LiveTvChannel>,
+    val discoveredEpgUrl: String = ""
+)
+
+/**
+ * Pure-Kotlin, zero-bloat IPTV Engine supporting M3U/M3U8 (URL & Local File),
+ * Xtream Codes API, custom stream headers (#EXTVLCOPT / pipe headers), and streaming XMLTV (.xml/.xml.gz) EPG.
+ */
+object LiveTvEngine {
+
+    private val attrRegex = Regex("""([a-zA-Z0-9\-_]+)="([^"]*)"""")
+
+    // Copy a user-selected local .m3u/.m3u8 SAF document into app-owned storage so it persists across reboots
+    suspend fun importLocalM3uFile(context: Context, uri: Uri, playlistId: String): String =
+        withContext(Dispatchers.IO) {
+            val dir = File(context.filesDir, "iptv_playlists").apply { if (!exists()) mkdirs() }
+            val target = File(dir, "playlist_${playlistId}.m3u")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Unable to read selected M3U file")
+            target.absolutePath
+        }
+
+    // Load channels from any configured IPTV source (M3U URL, Local M3U File, or Xtream Codes API)
+    suspend fun loadChannels(source: IptvPlaylistSource): ParsedPlaylistResult =
+        withContext(Dispatchers.IO) {
+            when (source.type) {
+                IptvSourceType.M3U_URL -> {
+                    val conn = openHttp(source.url)
+                    try {
+                        if (conn.responseCode !in 200..299) {
+                            error("Playlist server returned HTTP ${conn.responseCode}")
+                        }
+                        parseM3uStream(conn.inputStream, source.id)
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+                IptvSourceType.M3U_LOCAL -> {
+                    val file = File(source.localFilePath)
+                    if (!file.exists()) error("Local M3U file not found")
+                    file.inputStream().use { parseM3uStream(it, source.id) }
+                }
+                IptvSourceType.XTREAM -> {
+                    loadXtreamChannels(source)
+                }
+            }
+        }
+
+    // Stream-parse an M3U/M3U8 playlist line by line (handles large 10k+ channel lists without OOM)
+    private fun parseM3uStream(input: InputStream, sourceId: String): ParsedPlaylistResult {
+        val channels = mutableListOf<LiveTvChannel>()
+        var discoveredEpgUrl = ""
+
+        var pendingName = ""
+        var pendingGroup = "General"
+        var pendingLogo = ""
+        var pendingTvgId = ""
+        val pendingHeaders = mutableMapOf<String, String>()
+        var hasExtInf = false
+
+        BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
+            var line: String?
+            while (reader.readLine().also { line = it } != null) {
+                val trimmed = line?.trim().orEmpty()
+                if (trimmed.isEmpty()) continue
+
+                when {
+                    trimmed.startsWith("#EXTM3U", ignoreCase = true) -> {
+                        val attrs = extractAttributes(trimmed)
+                        discoveredEpgUrl = attrs["url-tvg"]
+                            ?: attrs["x-tvg-url"]
+                            ?: attrs["tvg-url"]
+                            ?: ""
+                    }
+
+                    trimmed.startsWith("#EXTINF:", ignoreCase = true) -> {
+                        val attrs = extractAttributes(trimmed)
+                        pendingTvgId = attrs["tvg-id"].orEmpty()
+                        pendingLogo = attrs["tvg-logo"].orEmpty()
+                        pendingGroup = attrs["group-title"]?.takeIf { it.isNotBlank() } ?: "General"
+                        val commaIdx = trimmed.lastIndexOf(',')
+                        val displayAfterComma = if (commaIdx >= 0 && commaIdx + 1 < trimmed.length) {
+                            trimmed.substring(commaIdx + 1).trim()
+                        } else ""
+                        pendingName = displayAfterComma
+                            .ifBlank { attrs["tvg-name"].orEmpty() }
+                            .ifBlank { "Channel ${channels.size + 1}" }
+                        hasExtInf = true
+                    }
+
+                    trimmed.startsWith("#EXTGRP:", ignoreCase = true) -> {
+                        val grp = trimmed.substringAfter(":").trim()
+                        if (grp.isNotBlank()) pendingGroup = grp
+                    }
+
+                    trimmed.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
+                        val opt = trimmed.substringAfter(":").trim()
+                        when {
+                            opt.startsWith("http-user-agent=", ignoreCase = true) -> {
+                                pendingHeaders["User-Agent"] = opt.substringAfter("=").trim()
+                            }
+                            opt.startsWith("http-referrer=", ignoreCase = true) -> {
+                                pendingHeaders["Referer"] = opt.substringAfter("=").trim()
+                            }
+                            opt.startsWith("http-origin=", ignoreCase = true) -> {
+                                pendingHeaders["Origin"] = opt.substringAfter("=").trim()
+                            }
+                        }
+                    }
+
+                    trimmed.startsWith("#") -> {
+                        // Ignore other directive comments
+                    }
+
+                    trimmed.startsWith("http://", ignoreCase = true) ||
+                        trimmed.startsWith("https://", ignoreCase = true) ||
+                        trimmed.startsWith("rtmp://", ignoreCase = true) ||
+                        trimmed.startsWith("rtsp://", ignoreCase = true) -> {
+                        // Support Kodi-style inline pipe headers (e.g. url|User-Agent=...&Referer=...)
+                        val headers = pendingHeaders.toMutableMap()
+                        val cleanUrl = if (trimmed.contains("|")) {
+                            val parts = trimmed.split("|", limit = 2)
+                            parsePipeHeaders(parts.getOrElse(1) { "" }, headers)
+                            parts[0].trim()
+                        } else {
+                            trimmed
+                        }
+
+                        if (cleanUrl.isNotBlank()) {
+                            val number = channels.size + 1
+                            val title = if (hasExtInf && pendingName.isNotBlank()) pendingName else "Channel $number"
+                            channels.add(
+                                LiveTvChannel(
+                                    id = "${sourceId}_$number",
+                                    name = title,
+                                    streamUrl = cleanUrl,
+                                    groupTitle = pendingGroup.ifBlank { "General" },
+                                    logoUrl = pendingLogo,
+                                    tvgId = pendingTvgId,
+                                    headers = headers.toMap(),
+                                    sourceId = sourceId,
+                                    channelNumber = number
+                                )
+                            )
+                        }
+                        // Reset pending metadata for next entry
+                        pendingName = ""
+                        pendingGroup = "General"
+                        pendingLogo = ""
+                        pendingTvgId = ""
+                        pendingHeaders.clear()
+                        hasExtInf = false
+                    }
+                }
+            }
+        }
+
+        return ParsedPlaylistResult(channels = channels, discoveredEpgUrl = discoveredEpgUrl)
+    }
+
+    // Fetch Live TV categories & live streams directly from an Xtream Codes compatible portal
+    private fun loadXtreamChannels(source: IptvPlaylistSource): ParsedPlaylistResult {
+        val base = source.url.trim().trimEnd('/')
+        val user = URLEncoder.encode(source.username.trim(), "UTF-8")
+        val pass = URLEncoder.encode(source.password.trim(), "UTF-8")
+
+        val categoryMap = mutableMapOf<String, String>()
+        runCatching {
+            val catJson = fetchString("$base/player_api.php?username=$user&password=$pass&action=get_live_categories")
+            val arr = JSONArray(catJson)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val catId = obj.optString("category_id")
+                val catName = obj.optString("category_name")
+                if (catId.isNotBlank() && catName.isNotBlank()) {
+                    categoryMap[catId] = catName
+                }
+            }
+        }
+
+        val streamsJson = fetchString("$base/player_api.php?username=$user&password=$pass&action=get_live_streams")
+        val arr = JSONArray(streamsJson)
+        val channels = buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val streamId = obj.optString("stream_id")
+                if (streamId.isBlank()) continue
+                val name = obj.optString("name", "Channel ${i + 1}")
+                val catId = obj.optString("category_id")
+                val group = categoryMap[catId] ?: "Live TV"
+                val logo = obj.optString("stream_icon")
+                val epgId = obj.optString("epg_channel_id")
+                val streamUrl = "$base/live/${source.username.trim()}/${source.password.trim()}/$streamId.m3u8"
+                add(
+                    LiveTvChannel(
+                        id = "${source.id}_$streamId",
+                        name = name,
+                        streamUrl = streamUrl,
+                        groupTitle = group,
+                        logoUrl = logo,
+                        tvgId = epgId,
+                        sourceId = source.id,
+                        channelNumber = i + 1
+                    )
+                )
+            }
+        }
+
+        val autoEpg = source.epgUrl.ifBlank {
+            "$base/xmltv.php?username=$user&password=$pass"
+        }
+        return ParsedPlaylistResult(channels = channels, discoveredEpgUrl = autoEpg)
+    }
+
+    // Stream-parse XMLTV (.xml or .xml.gz) EPG feed keeping only active + upcoming 12-hour programs to save RAM
+    suspend fun loadXmltvEpg(epgUrl: String): Map<String, List<EpgProgram>> =
+        withContext(Dispatchers.IO) {
+            if (epgUrl.isBlank()) return@withContext emptyMap()
+            val nowMs = System.currentTimeMillis()
+            val windowStart = nowMs - 15L * 60_000L
+            val windowEnd = nowMs + 12L * 3_600_000L
+
+            val conn = openHttp(epgUrl)
+            try {
+                if (conn.responseCode !in 200..299) return@withContext emptyMap()
+                val buffered = BufferedInputStream(conn.inputStream, 32 * 1024)
+                buffered.mark(4)
+                val b0 = buffered.read()
+                val b1 = buffered.read()
+                buffered.reset()
+                val isGzip = (b0 == 0x1F && b1 == 0x8B) || epgUrl.lowercase().endsWith(".gz")
+                val xmlStream: InputStream = if (isGzip) GZIPInputStream(buffered) else buffered
+
+                val result = mutableMapOf<String, MutableList<EpgProgram>>()
+                val factory = XmlPullParserFactory.newInstance()
+                val parser = factory.newPullParser()
+                parser.setInput(xmlStream, "UTF-8")
+
+                var currentChannelId = ""
+                var currentStartMs = 0L
+                var currentEndMs = 0L
+                var currentTitle = ""
+                var currentDesc = ""
+                var inProgramme = false
+                var currentTag = ""
+
+                var eventType = parser.eventType
+                while (eventType != XmlPullParser.END_DOCUMENT) {
+                    when (eventType) {
+                        XmlPullParser.START_TAG -> {
+                            currentTag = parser.name.lowercase()
+                            if (currentTag == "programme") {
+                                currentChannelId = parser.getAttributeValue(null, "channel").orEmpty()
+                                currentStartMs = parseXmltvTime(parser.getAttributeValue(null, "start"))
+                                currentEndMs = parseXmltvTime(parser.getAttributeValue(null, "stop"))
+                                currentTitle = ""
+                                currentDesc = ""
+                                inProgramme = currentChannelId.isNotBlank() &&
+                                    currentEndMs >= windowStart &&
+                                    currentStartMs <= windowEnd
+                            }
+                        }
+                        XmlPullParser.TEXT -> {
+                            if (inProgramme) {
+                                when (currentTag) {
+                                    "title" -> if (currentTitle.isEmpty()) currentTitle = parser.text?.trim().orEmpty()
+                                    "desc" -> if (currentDesc.isEmpty()) currentDesc = parser.text?.trim().orEmpty()
+                                }
+                            }
+                        }
+                        XmlPullParser.END_TAG -> {
+                            if (parser.name.equals("programme", ignoreCase = true) && inProgramme) {
+                                if (currentTitle.isNotBlank()) {
+                                    val list = result.getOrPut(currentChannelId.lowercase()) { mutableListOf() }
+                                    if (list.size < 12) {
+                                        list.add(
+                                            EpgProgram(
+                                                channelId = currentChannelId,
+                                                title = currentTitle,
+                                                description = currentDesc,
+                                                startMs = currentStartMs,
+                                                endMs = currentEndMs
+                                            )
+                                        )
+                                    }
+                                }
+                                inProgramme = false
+                            }
+                            currentTag = ""
+                        }
+                    }
+                    eventType = parser.next()
+                }
+                result.mapValues { (_, progs) -> progs.sortedBy { it.startMs } }
+            } catch (_: Exception) {
+                emptyMap()
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+    // Parse standard XMLTV timestamp format (e.g. "20261208143000 +0530") into epoch milliseconds
+    private fun parseXmltvTime(raw: String?): Long {
+        if (raw.isNullOrBlank()) return 0L
+        val cleaned = raw.trim()
+        val formats = listOf("yyyyMMddHHmmss Z", "yyyyMMddHHmmss")
+        for (pattern in formats) {
+            runCatching {
+                val sdf = SimpleDateFormat(pattern, Locale.US).apply {
+                    if (!pattern.contains("Z")) timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val parsed = sdf.parse(cleaned)
+                if (parsed != null) return parsed.time
+            }
+        }
+        return 0L
+    }
+
+    // Extract key="value" attributes from #EXTM3U / #EXTINF lines
+    private fun extractAttributes(line: String): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        attrRegex.findAll(line).forEach { match ->
+            map[match.groupValues[1].lowercase()] = match.groupValues[2]
+        }
+        return map
+    }
+
+    // Parse Kodi-style pipe header query string (User-Agent=...&Referer=...)
+    private fun parsePipeHeaders(raw: String, out: MutableMap<String, String>) {
+        raw.split("&").forEach { pair ->
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val k = pair.substring(0, idx).trim()
+                val v = pair.substring(idx + 1).trim()
+                if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+            }
+        }
+    }
+
+    // Open HTTP connection with browser-friendly User-Agent & clean timeouts
+    private fun openHttp(rawUrl: String): HttpURLConnection {
+        return (URL(rawUrl.trim()).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+            )
+        }
+    }
+
+    // Fetch small JSON API response body as UTF-8 string
+    private fun fetchString(url: String): String {
+        val conn = openHttp(url)
+        return try {
+            if (conn.responseCode !in 200..299) {
+                error("Portal returned HTTP ${conn.responseCode}")
+            }
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

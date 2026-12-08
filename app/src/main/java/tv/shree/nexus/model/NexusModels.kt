@@ -2,12 +2,23 @@ package tv.shree.nexus.model
 
 import java.util.UUID
 
-// Primary top-level modules shown in the left navigation rail
+// Primary top-level modules shown in the left navigation rail (Live TV leads as primary TV hub)
 enum class NavDestination(val title: String, val iconType: String) {
+    LIVE_TV("Live TV", "LIVE_TV"),
     VIDEO("Video Player", "VIDEO"),
     FILES("File Manager", "FILES"),
     BROWSER("ShreeSurf", "BROWSER"),
     SETTINGS("Settings", "SETTINGS")
+}
+
+// Surface backdrop mode: rich multi-hue aurora gradients vs calm monochrome solid glass
+enum class ThemeSurfaceStyle(val id: String, val label: String, val subtitle: String) {
+    AURORA_GRADIENT("aurora_gradient", "Multi-Tone Aurora", "Rich layered glossy gradients with soft ambient depth"),
+    SOLID_GLASS("solid_glass", "Pure Solid Glass", "Calm single-tone matte obsidian surface with low eye strain");
+
+    companion object {
+        fun fromId(id: String?): ThemeSurfaceStyle = entries.find { it.id == id } ?: AURORA_GRADIENT
+    }
 }
 
 // Floating sub-sections inside the Video Player module
@@ -18,66 +29,114 @@ enum class VideoSubSection(val label: String, val iconType: String) {
     CAST_URL("Cast & Stream", "CAST")
 }
 
-// Low-strain glossy glass theme presets selectable dynamically in Settings
+// Low-strain glossy multi-gradient & solid glass theme presets selectable dynamically in Settings
 enum class NexusThemePreset(
     val id: String,
     val label: String,
     val bgTopHex: Long,
     val bgMidHex: Long,
     val bgBottomHex: Long,
+    val solidBgHex: Long,
     val glowHex: Long,
+    val tertiaryGlowHex: Long,
     val accentHex: Long,
     val secondaryHex: Long
 ) {
     EMERALD_GARDEN(
         id = "emerald_garden",
-        label = "Emerald Garden",
-        bgTopHex = 0xFF071613,
-        bgMidHex = 0xFF0B1E1B,
+        label = "Emerald Botanical",
+        bgTopHex = 0xFF0A241E,
+        bgMidHex = 0xFF0E1F24,
         bgBottomHex = 0xFF060E0D,
+        solidBgHex = 0xFF0A1513,
         glowHex = 0xFF19B37A,
+        tertiaryGlowHex = 0xFF1A8A9C,
         accentHex = 0xFF2EE58D,
         secondaryHex = 0xFF56E0C8
     ),
+    NORTHERN_AURORA(
+        id = "northern_aurora",
+        label = "Northern Aurora",
+        bgTopHex = 0xFF082221,
+        bgMidHex = 0xFF0E1D33,
+        bgBottomHex = 0xFF090D1C,
+        solidBgHex = 0xFF0B141D,
+        glowHex = 0xFF1DD1A1,
+        tertiaryGlowHex = 0xFF4F46E5,
+        accentHex = 0xFF3BF0B8,
+        secondaryHex = 0xFF60A5FA
+    ),
     OCEAN_GLASS(
         id = "ocean_glass",
-        label = "Ocean Glass",
-        bgTopHex = 0xFF07131E,
-        bgMidHex = 0xFF0B1C2B,
-        bgBottomHex = 0xFF050B12,
+        label = "Oceanic Lagoon",
+        bgTopHex = 0xFF081B2C,
+        bgMidHex = 0xFF0B2533,
+        bgBottomHex = 0xFF060D17,
+        solidBgHex = 0xFF09141E,
         glowHex = 0xFF1D9BF0,
+        tertiaryGlowHex = 0xFF14B8A6,
         accentHex = 0xFF38C6FF,
         secondaryHex = 0xFF5EEAD4
     ),
     AURORA_SLATE(
         id = "aurora_slate",
-        label = "Aurora Slate",
-        bgTopHex = 0xFF0E1220,
-        bgMidHex = 0xFF141B2E,
-        bgBottomHex = 0xFF080A12,
-        glowHex = 0xFF6366F1,
-        accentHex = 0xFF818CF8,
+        label = "Velvet Dusk",
+        bgTopHex = 0xFF15142C,
+        bgMidHex = 0xFF1D1730,
+        bgBottomHex = 0xFF090B16,
+        solidBgHex = 0xFF10111D,
+        glowHex = 0xFF7C3AED,
+        tertiaryGlowHex = 0xFF2563EB,
+        accentHex = 0xFFA78BFA,
         secondaryHex = 0xFF38BDF8
     ),
     TWILIGHT_AMBER(
         id = "twilight_amber",
-        label = "Twilight Amber",
-        bgTopHex = 0xFF17110C,
-        bgMidHex = 0xFF1F1610,
-        bgBottomHex = 0xFF0D0A08,
+        label = "Terracotta Sunset",
+        bgTopHex = 0xFF231510,
+        bgMidHex = 0xFF24141D,
+        bgBottomHex = 0xFF0E0A0A,
+        solidBgHex = 0xFF16100E,
         glowHex = 0xFFE67E22,
-        accentHex = 0xFFFF9248,
-        secondaryHex = 0xFFFFCA6B
+        tertiaryGlowHex = 0xFFBE4B6C,
+        accentHex = 0xFFFF9B54,
+        secondaryHex = 0xFFF7CE68
+    ),
+    ROSE_MIST(
+        id = "rose_mist",
+        label = "Rose Quartz Mist",
+        bgTopHex = 0xFF22121B,
+        bgMidHex = 0xFF191627,
+        bgBottomHex = 0xFF0B0910,
+        solidBgHex = 0xFF150E14,
+        glowHex = 0xFFEC4899,
+        tertiaryGlowHex = 0xFF8B5CF6,
+        accentHex = 0xFFF472B6,
+        secondaryHex = 0xFFF5D0A9
     ),
     BOTANICAL_JADE(
         id = "botanical_jade",
-        label = "Botanical Moss",
-        bgTopHex = 0xFF0B1510,
-        bgMidHex = 0xFF112119,
-        bgBottomHex = 0xFF070C09,
+        label = "Sage Garden",
+        bgTopHex = 0xFF102116,
+        bgMidHex = 0xFF15251E,
+        bgBottomHex = 0xFF070D09,
+        solidBgHex = 0xFF0E1611,
         glowHex = 0xFF4ADE80,
-        accentHex = 0xFF5EE88E,
-        secondaryHex = 0xFFA3E635
+        tertiaryGlowHex = 0xFF84CC16,
+        accentHex = 0xFF6EE798,
+        secondaryHex = 0xFFBEF264
+    ),
+    OBSIDIAN_PLATINUM(
+        id = "obsidian_platinum",
+        label = "Obsidian Platinum",
+        bgTopHex = 0xFF151921,
+        bgMidHex = 0xFF11151B,
+        bgBottomHex = 0xFF080A0D,
+        solidBgHex = 0xFF0E1014,
+        glowHex = 0xFFCBD5E1,
+        tertiaryGlowHex = 0xFFEAB308,
+        accentHex = 0xFFF3D382,
+        secondaryHex = 0xFF94A3B8
     );
 
     companion object {
@@ -99,11 +158,119 @@ enum class SearchEnginePreset(val id: String, val label: String, val searchUrlPr
     }
 }
 
-// Persisted user configuration across layout, theme, shield, cursor, and AI+ video enhancement
+// Player buffer tuning presets selectable inside the in-player Player Settings sheet
+enum class BufferProfile(
+    val id: String,
+    val label: String,
+    val minBufferSec: Int,
+    val maxBufferSec: Int,
+    val startBufferMs: Int,
+    val rebufferMs: Int,
+    val bufferSizeMb: Int
+) {
+    LOW_LATENCY("low_latency", "Fast Start", 10, 30, 800, 1500, 0),
+    BALANCED("balanced", "Balanced", 15, 50, 1200, 2200, 64),
+    CINEMA("cinema", "Cinema Smooth", 30, 120, 2500, 4000, 128),
+    ULTRA("ultra", "Ultra Stream", 60, 240, 4000, 6000, 256);
+
+    companion object {
+        fun fromId(id: String?): BufferProfile = entries.find { it.id == id } ?: BALANCED
+    }
+}
+
+// ExoPlayer codec decoder priority selectable in Player Settings
+enum class DecoderPriority(val id: String, val label: String) {
+    HW_FIRST("hw_first", "Hardware First"),
+    AUTO("auto", "Auto Balanced"),
+    SW_FALLBACK("sw_fallback", "Software Fallback");
+
+    companion object {
+        fun fromId(id: String?): DecoderPriority = entries.find { it.id == id } ?: HW_FIRST
+    }
+}
+
+// Retention / auto-expiry policies for streams downloaded from the Video Player or Saved Streams
+enum class DownloadValidity(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val maxWatches: Int? = null,
+    val durationMs: Long? = null
+) {
+    PERMANENT("permanent", "Permanent", "Keep until you delete it", null, null),
+    ONE_WATCH("one_watch", "1 Full Watch", "Auto-delete after watching once", 1, null),
+    TWO_WATCHES("two_watches", "2 Full Watches", "Auto-delete after 2 full watches", 2, null),
+    ONE_DAY("one_day", "1 Day", "Auto-delete after 24 hours", null, 24L * 3_600_000L),
+    THREE_DAYS("three_days", "3 Days", "Auto-delete after 3 days", null, 3L * 24L * 3_600_000L),
+    ONE_WEEK("one_week", "1 Week", "Auto-delete after 7 days", null, 7L * 24L * 3_600_000L),
+    ONE_MONTH("one_month", "1 Month", "Auto-delete after 30 days", null, 30L * 24L * 3_600_000L);
+
+    companion object {
+        fun fromId(id: String?): DownloadValidity = entries.find { it.id == id } ?: ONE_WEEK
+    }
+}
+
+// Supported user-provided IPTV playlist source formats (zero hardcoded channels)
+enum class IptvSourceType(val id: String, val label: String) {
+    M3U_URL("m3u_url", "M3U URL"),
+    M3U_LOCAL("m3u_local", "Local M3U File"),
+    XTREAM("xtream", "Xtream Codes");
+
+    companion object {
+        fun fromId(id: String?): IptvSourceType = entries.find { it.id == id } ?: M3U_URL
+    }
+}
+
+// Saved IPTV playlist/portal configuration added dynamically by the user
+data class IptvPlaylistSource(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val typeId: String = IptvSourceType.M3U_URL.id,
+    val url: String = "",
+    val username: String = "",
+    val password: String = "",
+    val epgUrl: String = "",
+    val localFilePath: String = "",
+    val lastChannelCount: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val type: IptvSourceType get() = IptvSourceType.fromId(typeId)
+}
+
+// Single Live TV channel parsed from M3U/M3U8 or Xtream Codes API
+data class LiveTvChannel(
+    val id: String,
+    val name: String,
+    val streamUrl: String,
+    val groupTitle: String = "General",
+    val logoUrl: String = "",
+    val tvgId: String = "",
+    val headers: Map<String, String> = emptyMap(),
+    val sourceId: String = "",
+    val channelNumber: Int = 1
+)
+
+// Single XMLTV Electronic Program Guide (EPG) schedule slot
+data class EpgProgram(
+    val channelId: String,
+    val title: String,
+    val description: String = "",
+    val startMs: Long,
+    val endMs: Long
+) {
+    // Compute normalized playback progress (0f..1f) for a currently airing program
+    fun progressFraction(nowMs: Long = System.currentTimeMillis()): Float {
+        val total = (endMs - startMs).coerceAtLeast(1L)
+        return ((nowMs - startMs).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    }
+}
+
+// Persisted user configuration across layout, theme, surface style, shield, cursor, AI+ enhance, and ExoPlayer tuning
 data class NexusSettingsState(
     val sidebarRatio: Float = 0.21f,
     val autoHideSidebarInFullscreen: Boolean = true,
     val themePresetId: String = NexusThemePreset.EMERALD_GARDEN.id,
+    val themeSurfaceStyleId: String = ThemeSurfaceStyle.AURORA_GRADIENT.id,
     val searchEngineId: String = SearchEnginePreset.DUCKDUCKGO.id,
     val shieldEnabled: Boolean = true,
     val aggressiveAdBlock: Boolean = false,
@@ -112,10 +279,23 @@ data class NexusSettingsState(
     val virtualCursorEnabled: Boolean = true,
     val cursorSpeed: Float = 18f,
     val aiEnhanceEnabled: Boolean = true,
-    val desktopUserAgent: Boolean = false
+    val desktopUserAgent: Boolean = false,
+    // In-player ExoPlayer buffer, decoder, seek, subtitle & fullscreen brightness preferences
+    val minBufferSec: Int = 15,
+    val maxBufferSec: Int = 50,
+    val startBufferMs: Int = 1200,
+    val rebufferMs: Int = 2200,
+    val bufferSizeMb: Int = 0,
+    val seekStepSec: Int = 10,
+    val decoderPriorityId: String = DecoderPriority.HW_FIRST.id,
+    val subtitleScale: Float = 1.05f,
+    val autoResumeEnabled: Boolean = true,
+    val fullscreenBrightness: Float = -1f
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
+    val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
     val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
+    val decoderPriority: DecoderPriority get() = DecoderPriority.fromId(decoderPriorityId)
 }
 
 // User-saved Speed Dial bookmark item for the ShreeSurf start dashboard
@@ -157,6 +337,48 @@ data class SavedStream(
     val savedAt: Long = System.currentTimeMillis()
 )
 
+// Offline downloaded stream file tracked with smart watch-count or time-based retention
+data class DownloadedStreamRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val sourceUrl: String,
+    val localFilePath: String,
+    val title: String,
+    val format: String = "MP4",
+    val validityId: String = DownloadValidity.ONE_WEEK.id,
+    val downloadedAt: Long = System.currentTimeMillis(),
+    val expiresAt: Long? = null,
+    val maxWatches: Int? = null,
+    val completedWatches: Int = 0,
+    val fileSizeBytes: Long = 0L
+) {
+    val validity: DownloadValidity get() = DownloadValidity.fromId(validityId)
+
+    // Check whether this offline copy has passed its time limit or watch quota
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (expiresAt != null && nowMs >= expiresAt) return true
+        if (maxWatches != null && completedWatches >= maxWatches) return true
+        return false
+    }
+
+    // Format concise human-readable remaining validity tag (e.g. "Permanent", "1 watch left", "6d left")
+    fun remainingLabel(nowMs: Long = System.currentTimeMillis()): String {
+        if (maxWatches != null) {
+            val left = (maxWatches - completedWatches).coerceAtLeast(0)
+            return if (left == 1) "1 watch left" else "$left watches left"
+        }
+        if (expiresAt != null) {
+            val remMs = (expiresAt - nowMs).coerceAtLeast(0L)
+            val hrs = remMs / 3_600_000L
+            return when {
+                hrs >= 48L -> "${hrs / 24L}d left"
+                hrs >= 1L -> "${hrs}h left"
+                else -> "${(remMs / 60_000L).coerceAtLeast(1L)}m left"
+            }
+        }
+        return "Permanent"
+    }
+}
+
 // Playback resume record saved for Continue Watching
 data class WatchHistoryItem(
     val uri: String,
@@ -174,5 +396,6 @@ data class ActiveMediaSession(
     val title: String,
     val format: String = "VIDEO",
     val headers: Map<String, String> = emptyMap(),
-    val resumePositionMs: Long = 0L
+    val resumePositionMs: Long = 0L,
+    val sourceStreamUrl: String? = null
 )

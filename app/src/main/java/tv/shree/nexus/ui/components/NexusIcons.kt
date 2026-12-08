@@ -335,6 +335,67 @@ fun VectorIcon(type: String, tint: Color, modifier: Modifier = Modifier.size(20.
                 drawLine(tint, Offset(w * 0.50f, h * 0.20f), Offset(w * 0.50f, h * 0.80f), strokeWidth = sw)
                 drawLine(tint, Offset(w * 0.20f, h * 0.50f), Offset(w * 0.80f, h * 0.50f), strokeWidth = sw)
             }
+            "BRIGHTNESS" -> {
+                drawCircle(tint, radius = w * 0.22f, style = stroke)
+                drawLine(tint, Offset(w * 0.50f, h * 0.08f), Offset(w * 0.50f, h * 0.19f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.50f, h * 0.81f), Offset(w * 0.50f, h * 0.92f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.08f, h * 0.50f), Offset(w * 0.19f, h * 0.50f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.81f, h * 0.50f), Offset(w * 0.92f, h * 0.50f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.20f, h * 0.20f), Offset(w * 0.28f, h * 0.28f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.72f, h * 0.72f), Offset(w * 0.80f, h * 0.80f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.80f, h * 0.20f), Offset(w * 0.72f, h * 0.28f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.28f, h * 0.72f), Offset(w * 0.20f, h * 0.80f), strokeWidth = sw)
+            }
+            "SLIDERS" -> {
+                drawLine(tint, Offset(w * 0.14f, h * 0.28f), Offset(w * 0.86f, h * 0.28f), strokeWidth = sw)
+                drawCircle(tint, radius = w * 0.09f, center = Offset(w * 0.36f, h * 0.28f))
+                drawLine(tint, Offset(w * 0.14f, h * 0.52f), Offset(w * 0.86f, h * 0.52f), strokeWidth = sw)
+                drawCircle(tint, radius = w * 0.09f, center = Offset(w * 0.68f, h * 0.52f))
+                drawLine(tint, Offset(w * 0.14f, h * 0.76f), Offset(w * 0.86f, h * 0.76f), strokeWidth = sw)
+                drawCircle(tint, radius = w * 0.09f, center = Offset(w * 0.44f, h * 0.76f))
+            }
+            "CHECK" -> {
+                val p = Path().apply {
+                    moveTo(w * 0.20f, h * 0.52f)
+                    lineTo(w * 0.42f, h * 0.74f)
+                    lineTo(w * 0.82f, h * 0.28f)
+                }
+                drawPath(p, tint, style = stroke)
+            }
+            "CLOCK" -> {
+                drawCircle(tint, radius = w * 0.38f, style = stroke)
+                drawLine(tint, Offset(w * 0.50f, h * 0.26f), Offset(w * 0.50f, h * 0.52f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.50f, h * 0.52f), Offset(w * 0.70f, h * 0.62f), strokeWidth = sw)
+            }
+            "LIVE_TV" -> {
+                drawRoundRect(tint, Offset(w * 0.11f, h * 0.26f), Size(w * 0.78f, h * 0.52f), CornerRadius(w * 0.09f), style = stroke)
+                drawLine(tint, Offset(w * 0.34f, h * 0.12f), Offset(w * 0.50f, h * 0.26f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.66f, h * 0.12f), Offset(w * 0.50f, h * 0.26f), strokeWidth = sw)
+                drawLine(tint, Offset(w * 0.34f, h * 0.88f), Offset(w * 0.66f, h * 0.88f), strokeWidth = sw)
+                drawCircle(tint, radius = w * 0.07f, center = Offset(w * 0.29f, h * 0.52f))
+                drawArc(tint, -45f, 90f, false, Offset(w * 0.40f, h * 0.37f), Size(w * 0.26f, h * 0.30f), style = stroke)
+                drawArc(tint, -45f, 90f, false, Offset(w * 0.50f, h * 0.31f), Size(w * 0.30f, h * 0.42f), style = stroke)
+            }
+            "STAR", "STAR_FILLED" -> {
+                val star = Path().apply {
+                    moveTo(w * 0.50f, h * 0.12f)
+                    lineTo(w * 0.61f, h * 0.38f)
+                    lineTo(w * 0.88f, h * 0.40f)
+                    lineTo(w * 0.67f, h * 0.58f)
+                    lineTo(w * 0.74f, h * 0.86f)
+                    lineTo(w * 0.50f, h * 0.71f)
+                    lineTo(w * 0.26f, h * 0.86f)
+                    lineTo(w * 0.33f, h * 0.58f)
+                    lineTo(w * 0.12f, h * 0.40f)
+                    lineTo(w * 0.39f, h * 0.38f)
+                    close()
+                }
+                if (type == "STAR_FILLED") drawPath(star, tint) else drawPath(star, tint, style = stroke)
+            }
+            "SEARCH" -> {
+                drawCircle(tint, radius = w * 0.28f, center = Offset(w * 0.44f, h * 0.44f), style = stroke)
+                drawLine(tint, Offset(w * 0.65f, h * 0.65f), Offset(w * 0.86f, h * 0.86f), strokeWidth = sw * 1.1f)
+            }
             else -> {
                 drawRoundRect(tint, Offset(w * 0.22f, h * 0.14f), Size(w * 0.56f, h * 0.72f), CornerRadius(w * 0.08f), style = stroke)
             }

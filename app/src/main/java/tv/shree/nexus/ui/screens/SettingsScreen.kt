@@ -25,6 +25,7 @@ import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SearchEnginePreset
+import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.tvGlassFocusable
 
@@ -74,33 +75,144 @@ fun SettingsScreen(
             )
         }
 
-        // 1. Dynamic Glossy Gradient Themes (Eye-Friendly Low Strain)
-        SettingsGroupHeader("1. Glossy Gradient Theme (Low Eye Strain)", palette)
+        // 1. Glossy Surface Mode (Multi-Tone Aurora vs Pure Solid Glass) & Color Theme Palette
+        SettingsGroupHeader("1. Glossy Surface Style & Color Theme", palette)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ThemeSurfaceStyle.entries.forEach { style ->
+                val isSelected = settings.surfaceStyle == style
+                val isAurora = style == ThemeSurfaceStyle.AURORA_GRADIENT
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = isSelected,
+                            cornerRadius = 14.dp
+                        ) { onUpdateSettings(settings.copy(themeSurfaceStyleId = style.id)) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Mini visual preview badge contrasting layered multi-gradient aurora vs pure solid glass
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isAurora) {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(settings.theme.bgTopHex),
+                                            Color(settings.theme.glowHex),
+                                            Color(settings.theme.tertiaryGlowHex),
+                                            Color(settings.theme.secondaryHex)
+                                        )
+                                    )
+                                } else {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(settings.theme.solidBgHex),
+                                            Color(settings.theme.solidBgHex)
+                                        )
+                                    )
+                                }
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) palette.accent else Color(0x44FFFFFF),
+                                shape = RoundedCornerShape(10.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!isAurora) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(settings.theme.accentHex))
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = style.label,
+                            color = if (isSelected) palette.accent else palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                        )
+                        Text(
+                            text = style.subtitle,
+                            color = palette.textMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // Multi-stop pleasant glossy color themes (preview adapts to Multi-Tone Aurora or Pure Solid Glass)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(NexusThemePreset.entries) { preset ->
                 val isSelected = settings.themePresetId == preset.id
+                val showAuroraSwatch = settings.surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
                 Row(
                     modifier = Modifier
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = isSelected,
-                            cornerRadius = 12.dp
+                            cornerRadius = 13.dp
                         ) { onUpdateSettings(settings.copy(themePresetId = preset.id)) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 13.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
+                            .size(width = 32.dp, height = 22.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(
-                                Brush.linearGradient(
-                                    listOf(Color(preset.bgTopHex), Color(preset.accentHex))
-                                )
+                                if (showAuroraSwatch) {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(preset.bgTopHex),
+                                            Color(preset.glowHex),
+                                            Color(preset.tertiaryGlowHex),
+                                            Color(preset.secondaryHex)
+                                        )
+                                    )
+                                } else {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(preset.solidBgHex),
+                                            Color(preset.solidBgHex)
+                                        )
+                                    )
+                                }
                             )
-                            .border(1.dp, Color(0x55FFFFFF), CircleShape)
-                    )
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) Color(preset.accentHex) else Color(0x55FFFFFF),
+                                shape = RoundedCornerShape(8.dp)
+                            ),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        if (!showAuroraSwatch) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(end = 5.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(preset.accentHex))
+                            )
+                        }
+                    }
                     Text(
                         text = preset.label,
                         color = if (isSelected) palette.accent else palette.textPrimary,

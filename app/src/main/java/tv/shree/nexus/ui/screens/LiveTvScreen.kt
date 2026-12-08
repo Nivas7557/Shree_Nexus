@@ -1,0 +1,1597 @@
+package tv.shree.nexus.ui.screens
+
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.net.Uri
+import android.view.Gravity
+import android.view.TextureView
+import android.view.View
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.LiveTvEngine
+import tv.shree.nexus.model.EpgProgram
+import tv.shree.nexus.model.IptvPlaylistSource
+import tv.shree.nexus.model.IptvSourceType
+import tv.shree.nexus.model.LiveTvChannel
+import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.cinemaCircleFocusable
+import tv.shree.nexus.ui.components.tvGlassFocusable
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+// Build lightweight GPU ColorMatrix paint for Live TV AI+ Vivid Clarity toggle
+private fun buildLiveAiPaint(): Paint {
+    val contrast = 1.12f
+    val translate = ((-0.5f * contrast + 0.5f) * 255f) + 5f
+    val cm = ColorMatrix(
+        floatArrayOf(
+            contrast, 0f, 0f, 0f, translate,
+            0f, contrast, 0f, 0f, translate,
+            0f, 0f, contrast, 0f, translate,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    val sat = ColorMatrix().apply { setSaturation(1.16f) }
+    cm.postConcat(sat)
+    return Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(cm)
+    }
+}
+
+/**
+ * OwnTV-inspired Live TV Hub (Zero Hardcoded Channels):
+ * - Multi-Source IPTV Support: M3U URL, Local M3U File import, Xtream Codes API + XMLTV EPG.
+ * - 3-Column Glossy Workspace: Categories | Channel List + Search + Favorites | Live Mini-Preview.
+ * - Seamless Fullscreen Live Zapping: CH+/CH- or D-Pad Up/Down + Floating Channel Switcher Drawer.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+fun LiveTvScreen(
+    isScreenActive: Boolean,
+    isFullscreen: Boolean,
+    settings: NexusSettingsState,
+    palette: NexusPalette,
+    store: NexusStore,
+    onToggleAiEnhance: () -> Unit,
+    onToggleFullscreen: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // Persisted playlist sources & favorite channel stream URLs
+    var sources by remember { mutableStateOf(store.loadIptvSources()) }
+    var activeSourceId by remember { mutableStateOf(sources.firstOrNull()?.id) }
+    var favorites by remember { mutableStateOf(store.loadLiveTvFavorites()) }
+
+    // Loaded live channels, XMLTV EPG map, and filter state
+    var allChannels by remember { mutableStateOf<List<LiveTvChannel>>(emptyList()) }
+    var epgMap by remember { mutableStateOf<Map<String, List<EpgProgram>>>(emptyMap()) }
+    var selectedCategory by remember { mutableStateOf("All") }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeChannel by remember { mutableStateOf<LiveTvChannel?>(null) }
+
+    // Loading / error / modal state
+    var isLoadingPlaylist by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var showSourcesSheet by remember { mutableStateOf(false) }
+    var showFullscreenDrawer by remember { mutableStateOf(false) }
+    var fullscreenOsdVisible by remember { mutableStateOf(true) }
+    var lastOsdTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var zapBannerText by remember { mutableStateOf<String?>(null) }
+    var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var isMuted by remember { mutableStateOf(false) }
+
+    val activeSource = remember(sources, activeSourceId) {
+        sources.find { it.id == activeSourceId } ?: sources.firstOrNull()
+    }
+
+    // Load channels & optional XMLTV EPG whenever the active IPTV source changes
+    fun loadActiveSource(source: IptvPlaylistSource) {
+        scope.launch {
+            isLoadingPlaylist = true
+            statusMessage = "Loading ${source.name}..."
+            runCatching {
+                val parsed = LiveTvEngine.loadChannels(source)
+                allChannels = parsed.channels
+                val updatedList = sources.map {
+                    if (it.id == source.id) {
+                        it.copy(
+                            lastChannelCount = parsed.channels.size,
+                            epgUrl = it.epgUrl.ifBlank { parsed.discoveredEpgUrl },
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    } else it
+                }
+                sources = updatedList
+                store.saveIptvSources(updatedList)
+                if (activeChannel == null || activeChannel?.sourceId != source.id) {
+                    activeChannel = parsed.channels.firstOrNull()
+                }
+                selectedCategory = "All"
+                statusMessage = null
+
+                // Load XMLTV EPG asynchronously in background so channels appear instantly
+                val effectiveEpg = source.epgUrl.ifBlank { parsed.discoveredEpgUrl }
+                if (effectiveEpg.isNotBlank()) {
+                    epgMap = LiveTvEngine.loadXmltvEpg(effectiveEpg)
+                } else {
+                    epgMap = emptyMap()
+                }
+            }.onFailure { err ->
+                statusMessage = err.message ?: "Failed to load playlist"
+            }
+            isLoadingPlaylist = false
+        }
+    }
+
+    // Auto-load first saved playlist on initial open
+    LaunchedEffect(activeSource?.id) {
+        activeSource?.let { loadActiveSource(it) }
+    }
+
+    // Build dynamic category list (All, Favorites, plus every group-title in the playlist)
+    val categories = remember(allChannels, favorites) {
+        val groups = allChannels.map { it.groupTitle.ifBlank { "General" } }.distinct()
+        buildList {
+            add("All")
+            add("Favorites")
+            addAll(groups)
+        }
+    }
+
+    // Filter visible channels smoothly by active category and search query
+    val filteredChannels = remember(allChannels, selectedCategory, searchQuery, favorites) {
+        val byCat = when (selectedCategory) {
+            "All" -> allChannels
+            "Favorites" -> allChannels.filter { it.streamUrl in favorites }
+            else -> allChannels.filter { it.groupTitle.equals(selectedCategory, ignoreCase = true) }
+        }
+        val q = searchQuery.trim()
+        if (q.isEmpty()) byCat else byCat.filter {
+            it.name.contains(q, ignoreCase = true) || it.groupTitle.contains(q, ignoreCase = true)
+        }
+    }
+
+    // Resolve current and upcoming EPG program for a given channel
+    fun resolveNowNext(channel: LiveTvChannel?): Pair<EpgProgram?, EpgProgram?> {
+        if (channel == null || epgMap.isEmpty()) return null to null
+        val key = channel.tvgId.lowercase().takeIf { it.isNotBlank() } ?: channel.name.lowercase()
+        val list = epgMap[key] ?: return null to null
+        val now = System.currentTimeMillis()
+        val currentIdx = list.indexOfFirst { now in it.startMs..it.endMs }
+        return if (currentIdx >= 0) {
+            list[currentIdx] to list.getOrNull(currentIdx + 1)
+        } else {
+            val next = list.firstOrNull { it.startMs > now }
+            null to next
+        }
+    }
+
+    // Toggle Favorite star on any channel and persist immediately
+    fun toggleFavorite(channel: LiveTvChannel) {
+        val next = if (channel.streamUrl in favorites) {
+            favorites - channel.streamUrl
+        } else {
+            favorites + channel.streamUrl
+        }
+        favorites = next
+        store.saveLiveTvFavorites(next)
+    }
+
+    // Zap to previous or next channel inside the filtered channel list
+    fun zapChannel(delta: Int) {
+        val list = if (filteredChannels.isNotEmpty()) filteredChannels else allChannels
+        if (list.isEmpty()) return
+        val curIdx = list.indexOfFirst { it.id == activeChannel?.id }.coerceAtLeast(0)
+        val nextIdx = (curIdx + delta + list.size) % list.size
+        val target = list[nextIdx]
+        activeChannel = target
+        zapBannerText = "CH ${target.channelNumber.toString().padStart(3, '0')}  •  ${target.name}"
+    }
+
+    // Auto-dismiss transient zapping toast
+    LaunchedEffect(zapBannerText) {
+        if (zapBannerText != null) {
+            delay(1800)
+            zapBannerText = null
+        }
+    }
+
+    // Auto-hide fullscreen Live TV OSD after 4 seconds
+    LaunchedEffect(isFullscreen, fullscreenOsdVisible, lastOsdTouchMs, showFullscreenDrawer) {
+        if (isFullscreen && fullscreenOsdVisible && !showFullscreenDrawer) {
+            delay(4000)
+            if (System.currentTimeMillis() - lastOsdTouchMs >= 3900) {
+                fullscreenOsdVisible = false
+            }
+        }
+    }
+
+    // Back button closes channel drawer first, then exits Live TV fullscreen
+    BackHandler(enabled = isScreenActive && (showSourcesSheet || showFullscreenDrawer || isFullscreen)) {
+        when {
+            showSourcesSheet -> showSourcesSheet = false
+            showFullscreenDrawer -> showFullscreenDrawer = false
+            isFullscreen -> onToggleFullscreen(false)
+        }
+    }
+
+    // Unified fast-zapping ExoPlayer dedicated to Live TV (low latency start buffer for instant channel switching)
+    val aiPaint = remember { buildLiveAiPaint() }
+    val livePlayer = remember(activeChannel?.id) {
+        val ch = activeChannel ?: return@remember null
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(15_000)
+
+        val headers = ch.headers.toMutableMap()
+        if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            headers["User-Agent"] = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+        }
+        httpFactory.setDefaultRequestProperties(headers)
+
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val renderersFactory = DefaultRenderersFactory(context).apply {
+            setEnableDecoderFallback(true)
+            setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(10_000, 35_000, 900, 1_800)
+            .build()
+
+        ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .build()
+            .apply {
+                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                setMediaItem(MediaItem.fromUri(Uri.parse(ch.streamUrl)))
+                volume = if (isMuted) 0f else 1f
+                prepare()
+                playWhenReady = isScreenActive
+            }
+    }
+
+    // Pause Live TV automatically when user navigates to another workspace tab (zero background bandwidth/audio)
+    LaunchedEffect(livePlayer, isScreenActive) {
+        livePlayer?.playWhenReady = isScreenActive
+    }
+
+    LaunchedEffect(livePlayer, isMuted) {
+        livePlayer?.volume = if (isMuted) 0f else 1f
+    }
+
+    DisposableEffect(activeChannel?.id) {
+        onDispose {
+            livePlayer?.release()
+        }
+    }
+
+    // Track buffering & playback state cleanly
+    var isBuffering by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
+    var textureRef by remember { mutableStateOf<TextureView?>(null) }
+
+    LaunchedEffect(livePlayer) {
+        while (livePlayer != null) {
+            isBuffering = livePlayer.playbackState == Player.STATE_BUFFERING
+            isPlaying = livePlayer.isPlaying
+            delay(350)
+        }
+    }
+
+    DisposableEffect(livePlayer, aspectFrameRef) {
+        val player = livePlayer ?: return@DisposableEffect onDispose {}
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                    aspectFrameRef?.setAspectRatio(ratio)
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+
+    LaunchedEffect(settings.aiEnhanceEnabled, textureRef) {
+        textureRef?.setLayerType(
+            View.LAYER_TYPE_HARDWARE,
+            if (settings.aiEnhanceEnabled) aiPaint else null
+        )
+    }
+
+    // 1. FULLSCREEN LIVE TV CINEMA ZAPPING MODE
+    if (isFullscreen && activeChannel != null) {
+        val ch = activeChannel!!
+        val (nowProg, nextProg) = resolveNowNext(ch)
+        val isFav = ch.streamUrl in favorites
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable {
+                    if (showFullscreenDrawer) {
+                        showFullscreenDrawer = false
+                    } else {
+                        fullscreenOsdVisible = !fullscreenOsdVisible
+                        lastOsdTouchMs = System.currentTimeMillis()
+                    }
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (!showFullscreenDrawer && !fullscreenOsdVisible) {
+                        when (event.key) {
+                            Key.DirectionUp, Key.ChannelUp -> {
+                                zapChannel(-1)
+                                true
+                            }
+                            Key.DirectionDown, Key.ChannelDown -> {
+                                zapChannel(+1)
+                                true
+                            }
+                            Key.DirectionCenter, Key.Enter -> {
+                                fullscreenOsdVisible = true
+                                lastOsdTouchMs = System.currentTimeMillis()
+                                true
+                            }
+                            else -> false
+                        }
+                    } else {
+                        lastOsdTouchMs = System.currentTimeMillis()
+                        false
+                    }
+                }
+                .focusable()
+        ) {
+            if (livePlayer != null) {
+                LiveVideoSurface(
+                    player = livePlayer,
+                    resizeMode = resizeMode,
+                    aiEnhanceEnabled = settings.aiEnhanceEnabled,
+                    aiPaint = aiPaint,
+                    onRefsReady = { af, tv ->
+                        aspectFrameRef = af
+                        textureRef = tv
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Center buffering / channel zap toast
+            if (isBuffering || zapBannerText != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .background(Color(0xB8000000), RoundedCornerShape(24.dp))
+                        .border(0.9.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 22.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = zapBannerText ?: "Tuning ${ch.name}...",
+                        color = palette.accent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Fullscreen Live TV Controls Overlay
+            AnimatedVisibility(
+                visible = fullscreenOsdVisible,
+                enter = fadeIn(tween(170)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Clean Top Bar: Back + Channel Name + LIVE badge
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .background(Brush.verticalGradient(listOf(Color(0xC4000000), Color.Transparent)))
+                            .padding(horizontal = 24.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .cinemaCircleFocusable(palette.accent) { onToggleFullscreen(false) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon("BACK", Color.White, Modifier.size(18.dp))
+                        }
+                        Text(
+                            text = "${ch.channelNumber.toString().padStart(3, '0')}  ${ch.name}",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xCCDC2626))
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color.White))
+                            Text("LIVE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+
+                    // Bottom Live Deck: EPG Now/Next + Instant Zap Controls
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000), Color(0xEB000000))))
+                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (nowProg != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "NOW: ${nowProg.title}",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (nextProg != null) {
+                                        Text(
+                                            text = "NEXT: ${nextProg.title}",
+                                            color = palette.textSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { nowProg.progressFraction() },
+                                    color = palette.accent,
+                                    trackColor = Color(0x33FFFFFF),
+                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Left Cluster: Channels Drawer, Favorite, Mute
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .cinemaCircleFocusable(palette.accent, isActive = showFullscreenDrawer) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            showFullscreenDrawer = !showFullscreenDrawer
+                                        }
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    VectorIcon("LIST", palette.accent, Modifier.size(14.dp))
+                                    Text("Channels", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .cinemaCircleFocusable(palette.accent, isActive = isFav) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            toggleFavorite(ch)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VectorIcon(if (isFav) "STAR_FILLED" else "STAR", if (isFav) Color(0xFFF5D687) else Color.White, Modifier.size(16.dp))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .cinemaCircleFocusable(palette.accent, isActive = isMuted) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            isMuted = !isMuted
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(16.dp))
+                                }
+                            }
+
+                            // Center Cluster: Prev CH, Play/Pause, Next CH
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .cinemaCircleFocusable(palette.accent) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            zapChannel(-1)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VectorIcon("PREV", Color.White, Modifier.size(17.dp))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .cinemaCircleFocusable(palette.accent) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            livePlayer?.let { if (it.isPlaying) it.pause() else it.play() }
+                                        }
+                                        .border(2.dp, Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VectorIcon(if (isPlaying) "PAUSE" else "PLAY", Color.White, Modifier.size(20.dp))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .cinemaCircleFocusable(palette.accent) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            zapChannel(+1)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VectorIcon("NEXT", Color.White, Modifier.size(17.dp))
+                                }
+                            }
+
+                            // Right Cluster: AI+ Enhance, Aspect, Exit Fullscreen
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .cinemaCircleFocusable(palette.accent, isActive = settings.aiEnhanceEnabled) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            onToggleAiEnhance()
+                                        }
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    VectorIcon("SPARKLE", if (settings.aiEnhanceEnabled) palette.accent else Color.White, Modifier.size(13.dp))
+                                    Text(if (settings.aiEnhanceEnabled) "AI+ ON" else "AI+ OFF", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .cinemaCircleFocusable(palette.accent) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            resizeMode = when (resizeMode) {
+                                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = when (resizeMode) {
+                                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
+                                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
+                                            else -> "Fit"
+                                        },
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .cinemaCircleFocusable(palette.accent) { onToggleFullscreen(false) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VectorIcon("EXIT_FULLSCREEN", Color.White, Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Quick Channel Switcher Drawer over Live Fullscreen
+            if (showFullscreenDrawer) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .width(300.dp)
+                        .background(Color(0xEB071312))
+                        .border(0.8.dp, palette.glassHairline)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "$selectedCategory (${filteredChannels.size})",
+                            color = palette.accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .cinemaCircleFocusable(palette.accent) { showFullscreenDrawer = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                        }
+                    }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(filteredChannels, key = { it.id }) { item ->
+                            val isCurrent = item.id == activeChannel?.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(palette = palette, isSelected = isCurrent, cornerRadius = 10.dp) {
+                                        activeChannel = item
+                                        showFullscreenDrawer = false
+                                        zapBannerText = "CH ${item.channelNumber.toString().padStart(3, '0')}  •  ${item.name}"
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = item.channelNumber.toString().padStart(3, '0'),
+                                    color = palette.accent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = item.name,
+                                    color = if (isCurrent) palette.accent else Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // 2. MAIN LIVE TV 3-COLUMN WORKSPACE (Categories | Channels | Live Mini-Preview)
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Header Strip: Playlist Switcher + Search + Add Source + Refresh
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Live TV",
+                        color = palette.textPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = activeSource?.let { "${it.name}  •  ${allChannels.size} channels" }
+                            ?: "Connect M3U or Xtream playlist",
+                        color = palette.textSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+
+                Spacer(Modifier.width(4.dp))
+
+                // Quick Playlist Chips (when multiple playlists are saved)
+                if (sources.size > 1) {
+                    LazyRow(
+                        modifier = Modifier.weight(0.9f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(sources, key = { it.id }) { src ->
+                            val selected = src.id == activeSource?.id
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 9.dp) {
+                                        activeSourceId = src.id
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = src.name,
+                                    color = if (selected) palette.accent else palette.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+
+                // Channel Search Box
+                if (allChannels.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .width(195.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x3D000000))
+                            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon("SEARCH", palette.textMuted, Modifier.size(14.dp))
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                            cursorBrush = SolidColor(palette.accent),
+                            decorationBox = { inner ->
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text("Search channels...", color = palette.textMuted, fontSize = 12.sp)
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Refresh Active Playlist
+                if (activeSource != null) {
+                    Box(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                loadActiveSource(activeSource)
+                            }
+                            .padding(9.dp)
+                    ) {
+                        VectorIcon("REFRESH", palette.accent, Modifier.size(15.dp))
+                    }
+                }
+
+                // Add / Manage IPTV Sources Button
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                            showSourcesSheet = true
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VectorIcon("PLUS", palette.accent, Modifier.size(14.dp))
+                    Text("Playlists", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Status / Loading Indicator Strip
+            if (isLoadingPlaylist || statusMessage != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.accent.copy(alpha = 0.12f))
+                        .border(0.75.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = statusMessage ?: "Loading channels...",
+                        color = palette.textPrimary,
+                        fontSize = 12.sp
+                    )
+                    if (isLoadingPlaylist) {
+                        LinearProgressIndicator(
+                            color = palette.accent,
+                            trackColor = Color(0x28FFFFFF),
+                            modifier = Modifier.width(120.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
+                        )
+                    }
+                }
+            }
+
+            // Empty State when no IPTV playlists are configured yet (zero hardcoded channels!)
+            if (sources.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(palette.glossyCardBrush(false, false))
+                        .border(0.8.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(18.dp))
+                        .padding(26.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.accent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VectorIcon("LIVE_TV", palette.accent, Modifier.size(30.dp))
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "Bring Your Own Live TV",
+                        color = palette.textPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Connect any M3U / M3U8 URL, import a local .m3u playlist from storage, or sign in with Xtream Codes + XMLTV EPG. Zero pre-loaded clutter.",
+                        color = palette.textSecondary,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 12.dp) {
+                                showSourcesSheet = true
+                            }
+                            .padding(horizontal = 20.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VectorIcon("PLUS", palette.accent, Modifier.size(16.dp))
+                        Text("Add IPTV Playlist", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                // 3-COLUMN TV/TOUCH HUB: Categories | Channel List | Live Mini-Preview
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Column 1: Categories Rail
+                    Column(
+                        modifier = Modifier
+                            .width(152.dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x28000000))
+                            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(14.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "CATEGORIES",
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            items(categories) { cat ->
+                                val isSelected = selectedCategory == cat
+                                val count = when (cat) {
+                                    "All" -> allChannels.size
+                                    "Favorites" -> allChannels.count { it.streamUrl in favorites }
+                                    else -> allChannels.count { it.groupTitle.equals(cat, ignoreCase = true) }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .tvGlassFocusable(
+                                            palette = palette,
+                                            isSelected = isSelected,
+                                            cornerRadius = 9.dp,
+                                            borderlessWhenIdle = !isSelected
+                                        ) { selectedCategory = cat }
+                                        .padding(horizontal = 9.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = cat,
+                                        color = if (isSelected) palette.accent else palette.textPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = count.toString(),
+                                        color = palette.textMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Column 2: Filtered Channel List
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (filteredChannels.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.glossyCardBrush(false, false))
+                                    .padding(18.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (selectedCategory == "Favorites") {
+                                        "Tap the star on any channel to pin it to Favorites."
+                                    } else {
+                                        "No channels match your filter."
+                                    },
+                                    color = palette.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                items(filteredChannels, key = { it.id }) { channel ->
+                                    val isCurrent = activeChannel?.id == channel.id
+                                    val isFav = channel.streamUrl in favorites
+                                    val (nowProg, _) = resolveNowNext(channel)
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .tvGlassFocusable(
+                                                palette = palette,
+                                                isSelected = isCurrent,
+                                                cornerRadius = 11.dp
+                                            ) {
+                                                if (isCurrent) {
+                                                    onToggleFullscreen(true)
+                                                } else {
+                                                    activeChannel = channel
+                                                }
+                                            }
+                                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = channel.channelNumber.toString().padStart(3, '0'),
+                                            color = if (isCurrent) palette.accent else palette.textMuted,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(
+                                                text = channel.name,
+                                                color = if (isCurrent) palette.accent else palette.textPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = nowProg?.title ?: channel.groupTitle,
+                                                color = palette.textMuted,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                                    toggleFavorite(channel)
+                                                }
+                                                .padding(6.dp)
+                                        ) {
+                                            VectorIcon(
+                                                type = if (isFav) "STAR_FILLED" else "STAR",
+                                                tint = if (isFav) Color(0xFFF5D687) else palette.textMuted,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Column 3: Live Mini-Preview Cinema Card + EPG Guide
+                    Column(
+                        modifier = Modifier
+                            .weight(1.05f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.glossyCardBrush(false, false))
+                            .border(0.8.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val ch = activeChannel
+                        val (nowProg, nextProg) = resolveNowNext(ch)
+
+                        // Live Mini-Preview Viewport
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black)
+                                .clickable(enabled = ch != null) { onToggleFullscreen(true) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (ch != null && livePlayer != null) {
+                                LiveVideoSurface(
+                                    player = livePlayer,
+                                    resizeMode = resizeMode,
+                                    aiEnhanceEnabled = settings.aiEnhanceEnabled,
+                                    aiPaint = aiPaint,
+                                    onRefsReady = { af, tv ->
+                                        aspectFrameRef = af
+                                        textureRef = tv
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (isBuffering) {
+                                    Text(
+                                        text = "Buffering live stream...",
+                                        color = palette.accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .background(Color(0xA6000000), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(8.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xCCDC2626))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color.White))
+                                    Text("LIVE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    VectorIcon("LIVE_TV", palette.textMuted, Modifier.size(28.dp))
+                                    Text("Select a channel to preview", color = palette.textMuted, fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        // Channel Info + EPG Now/Next + Fullscreen Action Bar
+                        if (ch != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ch.name,
+                                            color = palette.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${ch.groupTitle}  •  CH ${ch.channelNumber.toString().padStart(3, '0')}",
+                                            color = palette.textSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { isMuted = !isMuted }
+                                                .padding(8.dp)
+                                        ) {
+                                            VectorIcon(if (isMuted) "MUTE" else "VOLUME", palette.accent, Modifier.size(15.dp))
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
+                                                    onToggleFullscreen(true)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            VectorIcon("FULLSCREEN", palette.accent, Modifier.size(14.dp))
+                                            Text("Fullscreen", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                if (nowProg != null) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0x30000000))
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("NOW: ${nowProg.title}", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Text("${formatClock(nowProg.startMs)} - ${formatClock(nowProg.endMs)}", color = palette.textMuted, fontSize = 10.sp)
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { nowProg.progressFraction() },
+                                            color = palette.accent,
+                                            trackColor = Color(0x28FFFFFF),
+                                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                                        )
+                                        if (nextProg != null) {
+                                            Text("NEXT: ${nextProg.title}", color = palette.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ADD / MANAGE IPTV PLAYLISTS MODAL SHEET
+        if (showSourcesSheet) {
+            IptvSourcesManagerSheet(
+                sources = sources,
+                palette = palette,
+                onAddSource = { newSource ->
+                    val updated = listOf(newSource) + sources
+                    sources = updated
+                    store.saveIptvSources(updated)
+                    activeSourceId = newSource.id
+                    showSourcesSheet = false
+                    loadActiveSource(newSource)
+                },
+                onDeleteSource = { id ->
+                    val updated = sources.filterNot { it.id == id }
+                    sources = updated
+                    store.saveIptvSources(updated)
+                    if (activeSourceId == id) {
+                        activeSourceId = updated.firstOrNull()?.id
+                        if (updated.isEmpty()) {
+                            allChannels = emptyList()
+                            activeChannel = null
+                            epgMap = emptyMap()
+                        }
+                    }
+                },
+                onClose = { showSourcesSheet = false }
+            )
+        }
+    }
+}
+
+// Reusable GPU-accelerated ExoPlayer TextureView host for both Mini-Preview and Fullscreen Live TV
+@OptIn(UnstableApi::class)
+@Composable
+private fun LiveVideoSurface(
+    player: ExoPlayer,
+    resizeMode: Int,
+    aiEnhanceEnabled: Boolean,
+    aiPaint: Paint,
+    onRefsReady: (AspectRatioFrameLayout, TextureView) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var localAspect by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            FrameLayout(ctx).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                keepScreenOn = true
+                val aspectFrame = AspectRatioFrameLayout(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        Gravity.CENTER
+                    )
+                    this.resizeMode = resizeMode
+                }
+                val texture = TextureView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                    setLayerType(View.LAYER_TYPE_HARDWARE, if (aiEnhanceEnabled) aiPaint else null)
+                }
+                aspectFrame.addView(texture)
+                addView(aspectFrame)
+                player.setVideoTextureView(texture)
+                localAspect = aspectFrame
+                onRefsReady(aspectFrame, texture)
+            }
+        },
+        update = {
+            localAspect?.resizeMode = resizeMode
+        }
+    )
+}
+
+// Modal sheet for adding M3U URL, importing Local .m3u file, or connecting Xtream Codes + EPG
+@Composable
+private fun IptvSourcesManagerSheet(
+    sources: List<IptvPlaylistSource>,
+    palette: NexusPalette,
+    onAddSource: (IptvPlaylistSource) -> Unit,
+    onDeleteSource: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var sourceType by remember { mutableStateOf(IptvSourceType.M3U_URL) }
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var epgUrl by remember { mutableStateOf("") }
+    var pickedLocalPath by remember { mutableStateOf("") }
+    var pendingLocalId by remember { mutableStateOf(UUID.randomUUID().toString()) }
+    var errorNote by remember { mutableStateOf<String?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val copiedPath = LiveTvEngine.importLocalM3uFile(context, uri, pendingLocalId)
+                    pickedLocalPath = copiedPath
+                    if (name.isBlank()) name = "Local M3U Playlist"
+                    errorNote = null
+                }.onFailure {
+                    errorNote = it.message ?: "Failed to import M3U file"
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(40f)
+            .background(Color(0xA6000000)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 380.dp, max = 520.dp)
+                .heightIn(max = 520.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xF5071412))
+                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("IPTV Playlists & Sources", color = palette.accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .cinemaCircleFocusable(palette.accent) { onClose() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                }
+            }
+
+            // Source Type Selector Tabs
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IptvSourceType.entries.forEach { t ->
+                    val active = sourceType == t
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                sourceType = t
+                                errorNote = null
+                            }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = t.label,
+                            color = if (active) palette.accent else palette.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                GlassInputField("Playlist Name (e.g. Telugu Live TV)", name, { name = it }, palette)
+
+                when (sourceType) {
+                    IptvSourceType.M3U_URL -> {
+                        GlassInputField("M3U / M3U8 URL (https://.../playlist.m3u)", url, { url = it }, palette)
+                    }
+                    IptvSourceType.M3U_LOCAL -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvGlassFocusable(palette = palette, isSelected = pickedLocalPath.isNotBlank(), cornerRadius = 10.dp) {
+                                    filePicker.launch(arrayOf("*/*"))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            VectorIcon("FOLDER", palette.accent, Modifier.size(16.dp))
+                            Text(
+                                text = if (pickedLocalPath.isNotBlank()) "Selected: ${pickedLocalPath.substringAfterLast('/')}" else "Choose .m3u / .m3u8 file from device...",
+                                color = palette.textPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IptvSourceType.XTREAM -> {
+                        GlassInputField("Portal URL (http://host:port)", url, { url = it }, palette)
+                        GlassInputField("Username", username, { username = it }, palette)
+                        GlassInputField("Password", password, { password = it }, palette)
+                    }
+                }
+
+                GlassInputField("Optional XMLTV EPG URL (.xml / .xml.gz)", epgUrl, { epgUrl = it }, palette)
+
+                if (errorNote != null) {
+                    Text(errorNote!!, color = palette.danger, fontSize = 11.sp)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                            val cleanName = name.trim().ifBlank { "Live TV Playlist" }
+                            when (sourceType) {
+                                IptvSourceType.M3U_URL -> {
+                                    if (!url.trim().startsWith("http", ignoreCase = true)) {
+                                        errorNote = "Enter a valid http:// or https:// M3U URL"
+                                        return@tvGlassFocusable
+                                    }
+                                    onAddSource(
+                                        IptvPlaylistSource(
+                                            name = cleanName,
+                                            typeId = IptvSourceType.M3U_URL.id,
+                                            url = url.trim(),
+                                            epgUrl = epgUrl.trim()
+                                        )
+                                    )
+                                }
+                                IptvSourceType.M3U_LOCAL -> {
+                                    if (pickedLocalPath.isBlank()) {
+                                        errorNote = "Please select a local .m3u or .m3u8 file first"
+                                        return@tvGlassFocusable
+                                    }
+                                    onAddSource(
+                                        IptvPlaylistSource(
+                                            id = pendingLocalId,
+                                            name = cleanName,
+                                            typeId = IptvSourceType.M3U_LOCAL.id,
+                                            localFilePath = pickedLocalPath,
+                                            epgUrl = epgUrl.trim()
+                                        )
+                                    )
+                                }
+                                IptvSourceType.XTREAM -> {
+                                    if (!url.trim().startsWith("http", ignoreCase = true) || username.isBlank() || password.isBlank()) {
+                                        errorNote = "Enter Portal URL, Username, and Password"
+                                        return@tvGlassFocusable
+                                    }
+                                    onAddSource(
+                                        IptvPlaylistSource(
+                                            name = cleanName,
+                                            typeId = IptvSourceType.XTREAM.id,
+                                            url = url.trim(),
+                                            username = username.trim(),
+                                            password = password.trim(),
+                                            epgUrl = epgUrl.trim()
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("Save & Load Channels", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+
+                // Existing Saved Playlists
+                if (sources.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Saved Playlists (${sources.size})", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    sources.forEach { src ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x28FFFFFF))
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(src.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("${src.type.label}  •  ${src.lastChannelCount} ch", color = palette.textMuted, fontSize = 10.sp)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                        onDeleteSource(src.id)
+                                    }
+                                    .padding(6.dp)
+                            ) {
+                                VectorIcon("TRASH", palette.danger, Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassInputField(
+    placeholder: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    palette: NexusPalette
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+        cursorBrush = SolidColor(palette.accent),
+        decorationBox = { inner ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x45000000))
+                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                if (value.isEmpty()) {
+                    Text(placeholder, color = palette.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                inner()
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+private fun formatClock(epochMs: Long): String {
+    return runCatching {
+        SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(epochMs))
+    }.getOrDefault("")
+}

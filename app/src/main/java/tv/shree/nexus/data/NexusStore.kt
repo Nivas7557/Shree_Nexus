@@ -5,10 +5,16 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import tv.shree.nexus.model.BrowserBookmark
+import tv.shree.nexus.model.DecoderPriority
+import tv.shree.nexus.model.DownloadValidity
+import tv.shree.nexus.model.DownloadedStreamRecord
+import tv.shree.nexus.model.IptvPlaylistSource
+import tv.shree.nexus.model.IptvSourceType
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.SearchEnginePreset
+import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.WatchHistoryItem
 
 /**
@@ -19,13 +25,15 @@ class NexusStore(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("shree_nexus_prefs_v2", Context.MODE_PRIVATE)
 
-    // Load all user preferences (layout, theme, shield, AI+ enhance, UA mode) with safe defaults
+    // Load all user preferences (layout, theme, shield, AI+ enhance, UA mode, and ExoPlayer tuning) with safe defaults
     fun loadSettings(): NexusSettingsState {
         return NexusSettingsState(
             sidebarRatio = prefs.getFloat("sidebar_ratio", 0.21f).coerceIn(0.18f, 0.30f),
             autoHideSidebarInFullscreen = prefs.getBoolean("auto_hide_sidebar", true),
             themePresetId = prefs.getString("theme_preset", NexusThemePreset.EMERALD_GARDEN.id)
                 ?: NexusThemePreset.EMERALD_GARDEN.id,
+            themeSurfaceStyleId = prefs.getString("theme_surface_style", ThemeSurfaceStyle.AURORA_GRADIENT.id)
+                ?: ThemeSurfaceStyle.AURORA_GRADIENT.id,
             searchEngineId = prefs.getString("search_engine", SearchEnginePreset.DUCKDUCKGO.id)
                 ?: SearchEnginePreset.DUCKDUCKGO.id,
             shieldEnabled = prefs.getBoolean("shield_enabled", true),
@@ -35,7 +43,18 @@ class NexusStore(context: Context) {
             virtualCursorEnabled = prefs.getBoolean("virtual_cursor", true),
             cursorSpeed = prefs.getFloat("cursor_speed", 18f).coerceIn(10f, 32f),
             aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", true),
-            desktopUserAgent = prefs.getBoolean("desktop_user_agent", false)
+            desktopUserAgent = prefs.getBoolean("desktop_user_agent", false),
+            minBufferSec = prefs.getInt("player_min_buffer_sec", 15).coerceIn(5, 120),
+            maxBufferSec = prefs.getInt("player_max_buffer_sec", 50).coerceIn(15, 300),
+            startBufferMs = prefs.getInt("player_start_buffer_ms", 1200).coerceIn(500, 10_000),
+            rebufferMs = prefs.getInt("player_rebuffer_ms", 2200).coerceIn(1000, 15_000),
+            bufferSizeMb = prefs.getInt("player_buffer_size_mb", 0).coerceIn(0, 512),
+            seekStepSec = prefs.getInt("player_seek_step_sec", 10).coerceIn(5, 60),
+            decoderPriorityId = prefs.getString("player_decoder_priority", DecoderPriority.HW_FIRST.id)
+                ?: DecoderPriority.HW_FIRST.id,
+            subtitleScale = prefs.getFloat("player_subtitle_scale", 1.05f).coerceIn(0.75f, 1.8f),
+            autoResumeEnabled = prefs.getBoolean("player_auto_resume", true),
+            fullscreenBrightness = prefs.getFloat("player_fullscreen_brightness", -1f)
         )
     }
 
@@ -45,6 +64,7 @@ class NexusStore(context: Context) {
             .putFloat("sidebar_ratio", state.sidebarRatio)
             .putBoolean("auto_hide_sidebar", state.autoHideSidebarInFullscreen)
             .putString("theme_preset", state.themePresetId)
+            .putString("theme_surface_style", state.themeSurfaceStyleId)
             .putString("search_engine", state.searchEngineId)
             .putBoolean("shield_enabled", state.shieldEnabled)
             .putBoolean("aggressive_ad_block", state.aggressiveAdBlock)
@@ -54,6 +74,16 @@ class NexusStore(context: Context) {
             .putFloat("cursor_speed", state.cursorSpeed)
             .putBoolean("ai_enhance_enabled", state.aiEnhanceEnabled)
             .putBoolean("desktop_user_agent", state.desktopUserAgent)
+            .putInt("player_min_buffer_sec", state.minBufferSec)
+            .putInt("player_max_buffer_sec", state.maxBufferSec)
+            .putInt("player_start_buffer_ms", state.startBufferMs)
+            .putInt("player_rebuffer_ms", state.rebufferMs)
+            .putInt("player_buffer_size_mb", state.bufferSizeMb)
+            .putInt("player_seek_step_sec", state.seekStepSec)
+            .putString("player_decoder_priority", state.decoderPriorityId)
+            .putFloat("player_subtitle_scale", state.subtitleScale)
+            .putBoolean("player_auto_resume", state.autoResumeEnabled)
+            .putFloat("player_fullscreen_brightness", state.fullscreenBrightness)
             .apply()
     }
 
@@ -193,6 +223,120 @@ class NexusStore(context: Context) {
             )
         }
         prefs.edit().putString("watch_history_json", arr.toString()).apply()
+    }
+
+    // Load offline downloaded stream records along with their validity & watch-count metadata
+    fun loadDownloadedStreams(): List<DownloadedStreamRecord> {
+        val raw = prefs.getString("downloaded_streams_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val path = obj.optString("localFilePath")
+                    if (path.isNotBlank()) {
+                        add(
+                            DownloadedStreamRecord(
+                                id = obj.optString("id"),
+                                sourceUrl = obj.optString("sourceUrl"),
+                                localFilePath = path,
+                                title = obj.optString("title", "Downloaded Video"),
+                                format = obj.optString("format", "MP4"),
+                                validityId = obj.optString("validityId", DownloadValidity.ONE_WEEK.id),
+                                downloadedAt = obj.optLong("downloadedAt", System.currentTimeMillis()),
+                                expiresAt = if (obj.has("expiresAt") && !obj.isNull("expiresAt")) obj.optLong("expiresAt") else null,
+                                maxWatches = if (obj.has("maxWatches") && !obj.isNull("maxWatches")) obj.optInt("maxWatches") else null,
+                                completedWatches = obj.optInt("completedWatches", 0),
+                                fileSizeBytes = obj.optLong("fileSizeBytes", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // Persist offline downloaded stream records as JSON
+    fun saveDownloadedStreams(records: List<DownloadedStreamRecord>) {
+        val arr = JSONArray()
+        records.take(100).forEach { r ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", r.id)
+                    put("sourceUrl", r.sourceUrl)
+                    put("localFilePath", r.localFilePath)
+                    put("title", r.title)
+                    put("format", r.format)
+                    put("validityId", r.validityId)
+                    put("downloadedAt", r.downloadedAt)
+                    if (r.expiresAt != null) put("expiresAt", r.expiresAt) else put("expiresAt", JSONObject.NULL)
+                    if (r.maxWatches != null) put("maxWatches", r.maxWatches) else put("maxWatches", JSONObject.NULL)
+                    put("completedWatches", r.completedWatches)
+                    put("fileSizeBytes", r.fileSizeBytes)
+                }
+            )
+        }
+        prefs.edit().putString("downloaded_streams_json", arr.toString()).apply()
+    }
+
+    // Load user-configured IPTV playlist sources (M3U URL, Local M3U file, Xtream Codes)
+    fun loadIptvSources(): List<IptvPlaylistSource> {
+        val raw = prefs.getString("iptv_sources_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id")
+                    if (id.isNotBlank()) {
+                        add(
+                            IptvPlaylistSource(
+                                id = id,
+                                name = obj.optString("name", "My IPTV"),
+                                typeId = obj.optString("typeId", IptvSourceType.M3U_URL.id),
+                                url = obj.optString("url"),
+                                username = obj.optString("username"),
+                                password = obj.optString("password"),
+                                epgUrl = obj.optString("epgUrl"),
+                                localFilePath = obj.optString("localFilePath"),
+                                lastChannelCount = obj.optInt("lastChannelCount", 0),
+                                updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // Persist user-configured IPTV playlist sources as JSON
+    fun saveIptvSources(sources: List<IptvPlaylistSource>) {
+        val arr = JSONArray()
+        sources.take(25).forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("name", s.name)
+                    put("typeId", s.typeId)
+                    put("url", s.url)
+                    put("username", s.username)
+                    put("password", s.password)
+                    put("epgUrl", s.epgUrl)
+                    put("localFilePath", s.localFilePath)
+                    put("lastChannelCount", s.lastChannelCount)
+                    put("updatedAt", s.updatedAt)
+                }
+            )
+        }
+        prefs.edit().putString("iptv_sources_json", arr.toString()).apply()
+    }
+
+    // Load & persist Live TV favorite channel stream URLs
+    fun loadLiveTvFavorites(): Set<String> =
+        prefs.getStringSet("live_tv_favorites", emptySet())?.toSet() ?: emptySet()
+
+    fun saveLiveTvFavorites(favorites: Set<String>) {
+        prefs.edit().putStringSet("live_tv_favorites", favorites.toSet()).apply()
     }
 
     // Retrieve custom CSS selectors blocked by the user for a specific website host
