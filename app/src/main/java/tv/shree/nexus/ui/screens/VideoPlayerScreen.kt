@@ -1189,7 +1189,7 @@ private fun VideoThumbnailCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .height(106.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Brush.linearGradient(listOf(Color(0x28FFFFFF), Color(0x10000000)))),
             contentAlignment = Alignment.Center

@@ -8,18 +8,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.model.NavDestination
 
-// Frameless, percentage-scaled left navigation rail with transparent glossy shining-rim buttons (zero opaque panel box)
+// Persistent left navigation rail displaying brand header, main module tabs, settings, and build badge
 @Composable
 fun NexusSidebar(
     modifier: Modifier = Modifier,
@@ -28,66 +25,146 @@ fun NexusSidebar(
     savedStreamsCount: Int,
     onSelect: (NavDestination) -> Unit
 ) {
-    BoxWithConstraints(modifier = modifier) {
-        // Dynamic percentage-derived spacing & typography so items never clip across phones, tablets, or Android TVs
-        val padH = (maxWidth * 0.055f).coerceIn(7.dp, 16.dp)
-        val padV = (maxHeight * 0.032f).coerceIn(10.dp, 20.dp)
-        val navGap = (maxHeight * 0.018f).coerceIn(5.dp, 12.dp)
-        val itemPadH = (maxWidth * 0.052f).coerceIn(7.dp, 14.dp)
-        val itemPadV = (maxHeight * 0.022f).coerceIn(7.dp, 13.dp)
-        val iconSize = (maxWidth * 0.105f).coerceIn(15.dp, 22.dp)
-        val itemSpacing = (maxWidth * 0.048f).coerceIn(6.dp, 12.dp)
-        val labelSp = (maxWidth.value * 0.068f).coerceIn(10.5f, 14.5f).sp
-        val versionSp = (maxWidth.value * 0.052f).coerceIn(8.5f, 11f).sp
+    Row(modifier = modifier.background(palette.railGradient)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(horizontal = 14.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.Start
+        ) {
+            // Custom Animated "Srinivas" Signature Logo Header (Colorful Edge-Glow + Diagonal Light Beam)
+            SrinivasSignatureLogo(
+                palette = palette,
+                subtitle = "TV WORKSPACE",
+                modifier = Modifier.fillMaxWidth()
+            )
 
-        Row(modifier = Modifier.fillMaxSize()) {
+            // Primary Workspace Modules (Live TV leads above Video Player, File Manager & ShreeSurf)
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(horizontal = padH, vertical = padV),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.Start
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SrinivasSignatureLogo(palette = palette, subtitle = "TV WORKSPACE", modifier = Modifier.fillMaxWidth())
-
-                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(navGap)) {
-                    SidebarNavItem(NavDestination.LIVE_TV, currentDestination == NavDestination.LIVE_TV, palette, null, itemPadH, itemPadV, iconSize, itemSpacing, labelSp) { onSelect(NavDestination.LIVE_TV) }
-                    SidebarNavItem(NavDestination.VIDEO, currentDestination == NavDestination.VIDEO, palette, if (savedStreamsCount > 0) savedStreamsCount.toString() else null, itemPadH, itemPadV, iconSize, itemSpacing, labelSp) { onSelect(NavDestination.VIDEO) }
-                    SidebarNavItem(NavDestination.FILES, currentDestination == NavDestination.FILES, palette, null, itemPadH, itemPadV, iconSize, itemSpacing, labelSp) { onSelect(NavDestination.FILES) }
-                    SidebarNavItem(NavDestination.BROWSER, currentDestination == NavDestination.BROWSER, palette, null, itemPadH, itemPadV, iconSize, itemSpacing, labelSp) { onSelect(NavDestination.BROWSER) }
-                }
-
-                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(navGap)) {
-                    SidebarNavItem(NavDestination.SETTINGS, currentDestination == NavDestination.SETTINGS, palette, null, itemPadH, itemPadV, iconSize, itemSpacing, labelSp) { onSelect(NavDestination.SETTINGS) }
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME}  •  Build ${BuildConfig.VERSION_CODE}",
-                        color = palette.textMuted,
-                        fontSize = versionSp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = itemPadH)
-                    )
-                }
+                SidebarNavItem(
+                    destination = NavDestination.LIVE_TV,
+                    isSelected = currentDestination == NavDestination.LIVE_TV,
+                    palette = palette,
+                    badge = null,
+                    onClick = { onSelect(NavDestination.LIVE_TV) }
+                )
+                SidebarNavItem(
+                    destination = NavDestination.VIDEO,
+                    isSelected = currentDestination == NavDestination.VIDEO,
+                    palette = palette,
+                    badge = if (savedStreamsCount > 0) savedStreamsCount.toString() else null,
+                    onClick = { onSelect(NavDestination.VIDEO) }
+                )
+                SidebarNavItem(
+                    destination = NavDestination.FILES,
+                    isSelected = currentDestination == NavDestination.FILES,
+                    palette = palette,
+                    badge = null,
+                    onClick = { onSelect(NavDestination.FILES) }
+                )
+                SidebarNavItem(
+                    destination = NavDestination.BROWSER,
+                    isSelected = currentDestination == NavDestination.BROWSER,
+                    palette = palette,
+                    badge = null,
+                    onClick = { onSelect(NavDestination.BROWSER) }
+                )
             }
 
-            Box(modifier = Modifier.width(0.75.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.16f), palette.accent.copy(alpha = 0.22f), Color.White.copy(alpha = 0.12f), Color.Transparent))))
+            // Footer: Settings + Incremental Version Badge
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SidebarNavItem(
+                    destination = NavDestination.SETTINGS,
+                    isSelected = currentDestination == NavDestination.SETTINGS,
+                    palette = palette,
+                    badge = null,
+                    onClick = { onSelect(NavDestination.SETTINGS) }
+                )
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}  •  Build ${BuildConfig.VERSION_CODE}",
+                    color = palette.textMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 10.dp)
+                )
+            }
         }
+
+        // Ultra-subtle glass right hairline divider
+        Box(
+            modifier = Modifier
+                .width(0.75.dp)
+                .fillMaxHeight()
+                .background(palette.glassHairline)
+        )
     }
 }
 
+// Single D-Pad focusable navigation item with active left accent indicator and optional badge count
 @Composable
-private fun SidebarNavItem(destination: NavDestination, isSelected: Boolean, palette: NexusPalette, badge: String?, padH: Dp, padV: Dp, iconSize: Dp, itemSpacing: Dp, labelSp: TextUnit, onClick: () -> Unit) {
+private fun SidebarNavItem(
+    destination: NavDestination,
+    isSelected: Boolean,
+    palette: NexusPalette,
+    badge: String?,
+    onClick: () -> Unit
+) {
     var isFocused by remember { mutableStateOf(false) }
+
     Row(
-        modifier = Modifier.fillMaxWidth().tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 13.dp, borderlessWhenIdle = false, onFocusStateChanged = { isFocused = it }, onClick = onClick).padding(horizontal = padH, vertical = padV),
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvGlassFocusable(
+                palette = palette,
+                isSelected = isSelected,
+                cornerRadius = 12.dp,
+                borderlessWhenIdle = true,
+                onFocusStateChanged = { isFocused = it },
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(itemSpacing)
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
     ) {
-        if (isSelected || isFocused) Box(modifier = Modifier.width(2.5.dp).height(iconSize).clip(RoundedCornerShape(4.dp)).background(Brush.verticalGradient(listOf(Color.White, palette.accent, palette.secondary))))
-        VectorIcon(destination.iconType, if (isSelected || isFocused) palette.accent else palette.textSecondary, Modifier.size(iconSize))
-        Text(destination.title, color = if (isSelected || isFocused) palette.textPrimary else palette.textSecondary, fontSize = labelSp, fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (badge != null) Text(badge, color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.background(palette.accent, RoundedCornerShape(10.dp)).padding(horizontal = 5.dp, vertical = 1.5.dp))
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (isSelected || isFocused) palette.accent else Color.Transparent)
+        )
+        VectorIcon(
+            type = destination.iconType,
+            tint = if (isSelected || isFocused) palette.accent else palette.textSecondary,
+            modifier = Modifier.size(19.dp)
+        )
+        Text(
+            text = destination.title,
+            color = if (isSelected || isFocused) palette.textPrimary else palette.textSecondary,
+            fontSize = 13.sp,
+            fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (badge != null) {
+            Text(
+                text = badge,
+                color = Color.Black,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .background(palette.accent, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
     }
 }

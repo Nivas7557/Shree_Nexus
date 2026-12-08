@@ -432,15 +432,14 @@ fun VlcPlaybackOverlay(
         }
 
         if (!isFullscreen) {
-            val metrics = LocalNexusMetrics.current
             // NORMAL MODE (Inside Right Pane): Clean top title + slim progress + crisp controls (including Download for streams)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(metrics.miniBarHeight)
+                    .height(60.dp)
                     .align(Alignment.TopCenter)
                     .background(Brush.verticalGradient(listOf(Color(0xA6000000), Color.Transparent)))
-                    .padding(horizontal = metrics.padH, vertical = metrics.gapSm)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -876,17 +875,16 @@ fun VlcPlaybackOverlay(
                             val isAudio = panelMode == OverlayPanelMode.AUDIO
                             val tracks = collectTracks(if (isAudio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
 
-                            val trackMetrics = LocalNexusMetrics.current
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .padding(end = trackMetrics.padH, bottom = trackMetrics.pctH(0.10f))
-                                    .width(trackMetrics.drawerWidthNarrow)
+                                    .padding(end = 24.dp, bottom = 50.dp)
+                                    .width(275.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(Color(0xEB081312))
                                     .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
-                                    .padding(trackMetrics.gapMd),
-                                verticalArrangement = Arrangement.spacedBy(trackMetrics.gapSm)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 SheetHeader(
                                     title = if (isAudio) "Audio Tracks" else "Subtitles (CC)",
@@ -1086,17 +1084,16 @@ private fun BoxScope.BrightnessControlSheet(
         0.75f to "75%",
         1.0f to "MAX 100%"
     )
-    val metrics = LocalNexusMetrics.current
     Column(
         modifier = Modifier
             .align(Alignment.BottomStart)
-            .padding(start = metrics.padH, bottom = metrics.pctH(0.20f))
-            .width(metrics.drawerWidthMedium)
+            .padding(start = 24.dp, bottom = 102.dp)
+            .width(330.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xEE071412))
             .border(0.85.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-            .padding(metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         SheetHeader(
             title = if (pct < 0) "Screen Brightness • Auto" else "Screen Brightness • $pct%",
@@ -1183,17 +1180,16 @@ private fun BoxScope.PlayerSettingsDrawer(
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onClose: () -> Unit
 ) {
-    val metrics = LocalNexusMetrics.current
     Column(
         modifier = Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = metrics.padH, top = metrics.pctH(0.11f), bottom = metrics.pctH(0.18f))
-            .width(metrics.drawerWidthMedium)
+            .padding(end = 20.dp, top = 58.dp, bottom = 92.dp)
+            .width(340.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF0071312))
             .border(0.85.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
-            .padding(metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         SheetHeader(title = "Player Settings", palette = palette, onClose = onClose)
 
@@ -1367,17 +1363,16 @@ fun BoxScope.StreamDownloadValiditySheet(
     onDeleteDownload: (String) -> Unit,
     onClose: () -> Unit
 ) {
-    val metrics = LocalNexusMetrics.current
     Column(
         modifier = Modifier
             .align(Alignment.Center)
-            .width(metrics.modalWidth)
-            .padding(horizontal = metrics.padH, vertical = metrics.padV)
+            .widthIn(min = 310.dp, max = 420.dp)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xF5071412))
             .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
-            .padding(metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SheetHeader(
             title = if (downloadedRecord != null) "Offline Copy • ${downloadedRecord.remainingLabel()}" else "Download Stream Offline",
@@ -1711,17 +1706,16 @@ private fun NormalControlPill(
     accentColor: Color,
     onClick: () -> Unit
 ) {
-    val metrics = LocalNexusMetrics.current
     Row(
         modifier = Modifier
-            .height(metrics.controlPillHeight)
+            .height(36.dp)
             .cinemaCircleFocusable(accentColor) { onClick() }
-            .padding(horizontal = metrics.gapMd),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         VectorIcon(icon, Color.White, Modifier.size(14.dp))
-        Text(label, color = Color.White, fontSize = metrics.labelSp, fontWeight = FontWeight.Medium)
+        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -1752,17 +1746,16 @@ fun BoxScope.StreamQualitySheet(
     val activeWidth = player.videoFormat?.width ?: 0
     val activeBitrate = player.videoFormat?.bitrate ?: 0
 
-    val metrics = LocalNexusMetrics.current
     Column(
         modifier = Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = metrics.padH, top = metrics.pctH(0.11f), bottom = metrics.pctH(0.17f))
-            .width(metrics.drawerWidthMedium)
+            .padding(end = 20.dp, top = 56.dp, bottom = 88.dp)
+            .width(340.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF2071312))
             .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .padding(metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         SheetHeader(title = "Stream Quality (Data Saver)", palette = palette, onClose = onClose)
 
