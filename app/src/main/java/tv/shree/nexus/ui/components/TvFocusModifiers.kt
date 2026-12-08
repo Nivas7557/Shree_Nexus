@@ -1,5 +1,6 @@
 package tv.shree.nexus.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -11,10 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tv.shree.nexus.model.NexusThemePreset
@@ -98,7 +99,7 @@ fun NexusThemePreset.toPalette(): NexusPalette = NexusPalette(
     secondary = Color(secondaryHex)
 )
 
-// Glossy Glass TV Focus Modifier: applies smooth frosted sheen, hairline border, and gentle focus scale
+// GPU-accelerated Glossy Glass TV Focus Modifier (uses graphicsLayer to avoid layout recomposition jank)
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
     isSelected: Boolean = false,
@@ -111,14 +112,17 @@ fun Modifier.tvGlassFocusable(
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) scaleOnFocus else 1f,
-        animationSpec = tween(durationMillis = 130),
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "tvGlassScale"
     )
     val shape = RoundedCornerShape(cornerRadius)
     val showBorder = isFocused || isSelected || !borderlessWhenIdle
 
     val baseModifier = this
-        .scale(scale)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
         .clip(shape)
         .background(
             brush = if (borderlessWhenIdle && !isFocused && !isSelected) {
@@ -148,7 +152,7 @@ fun Modifier.tvGlassFocusable(
         .clickable { onClick() }
 }
 
-// Floating circular translucent glass focus modifier used for Cinema Video Player controls
+// GPU-accelerated circular translucent glass focus modifier used for Cinema Video Player controls
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
     isActive: Boolean = false,
@@ -157,12 +161,15 @@ fun Modifier.cinemaCircleFocusable(
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.12f else 1f,
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
         label = "cinemaCircleScale"
     )
     val shape = RoundedCornerShape(50)
     this
-        .scale(scale)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
         .clip(shape)
         .background(
             color = when {

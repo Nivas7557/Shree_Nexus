@@ -26,6 +26,20 @@ object MediaSnifferEngine {
         "doubleclick", "googlesyndication", "analytics", "pixel", "beacon"
     )
 
+    // Ultra-fast O(1) pre-check used inside WebView.shouldInterceptRequest to avoid expensive CookieManager IPC on images/JS/CSS
+    fun isPotentialMediaUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.lowercase()
+        val pathOnly = lower.substringBefore("?").substringBefore("#")
+        if (ignoredPathMarkers.any { pathOnly.endsWith(it) }) return false
+        if (validExtensions.any { (ext, _) -> pathOnly.endsWith(ext) || lower.contains("$ext?") || lower.contains("$ext&") }) {
+            return true
+        }
+        return lower.contains("mime=video") ||
+            lower.contains("videoplayback") ||
+            lower.contains("application/vnd.apple.mpegurl")
+    }
+
     // Validate a network/DOM URL, preserve auth/referer headers, and return DetectedMedia if playable
     fun detectFromUrl(
         url: String?,

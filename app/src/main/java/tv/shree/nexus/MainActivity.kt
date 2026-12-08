@@ -11,7 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
@@ -20,10 +21,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -73,7 +77,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// Root composable managing shared app state, storage permissions, sidebar, and screen routing
+// Root composable managing shared state, permissions, sidebar, and Keep-Alive zero-stutter workspace routing
 @Composable
 fun ShreeNexusApp() {
     val context = LocalContext.current
@@ -81,12 +85,15 @@ fun ShreeNexusApp() {
 
     // Core reactive states loaded dynamically from persistent local storage
     var currentDestination by remember { mutableStateOf(NavDestination.VIDEO) }
+    // Track visited screens so each screen mounts lazily on first visit and stays alive forever (0ms re-switching!)
+    var mountedDestinations by remember { mutableStateOf(setOf(NavDestination.VIDEO)) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
     var bookmarks by remember { mutableStateOf(store.loadBookmarks()) }
     var savedStreams by remember { mutableStateOf(store.loadSavedStreams()) }
     var watchHistory by remember { mutableStateOf(store.loadWatchHistory()) }
     var activeSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
     var isVideoFullscreen by remember { mutableStateOf(false) }
+    var isBrowserFullWidth by remember { mutableStateOf(false) }
 
     val palette = remember(settings.themePresetId) { settings.theme.toPalette() }
 
@@ -114,7 +121,15 @@ fun ShreeNexusApp() {
         hasStoragePermission = result.values.all { it }
     }
 
-    // TV remote Back key: exit fullscreen first, then exit active video playback session
+    // Helper to switch destination smoothly while keeping previously visited modules warm in memory
+    fun selectDestination(dest: NavDestination) {
+        if (dest != NavDestination.VIDEO) isVideoFullscreen = false
+        if (dest != NavDestination.BROWSER) isBrowserFullWidth = false
+        mountedDestinations = mountedDestinations + dest
+        currentDestination = dest
+    }
+
+    // TV remote Back key for Video Player: exit fullscreen first, then exit active video playback session
     BackHandler(enabled = currentDestination == NavDestination.VIDEO && activeSession != null) {
         if (isVideoFullscreen) {
             isVideoFullscreen = false
@@ -138,14 +153,16 @@ fun ShreeNexusApp() {
         }
         activeSession = session.copy(resumePositionMs = resumeMs)
         isVideoFullscreen = false
+        isBrowserFullWidth = false
+        mountedDestinations = mountedDestinations + NavDestination.VIDEO
         currentDestination = NavDestination.VIDEO
     }
 
-    // Auto-hide left navigation rail during fullscreen TV playback when enabled
-    val showSidebar = !(currentDestination == NavDestination.VIDEO &&
-        activeSession != null &&
-        isVideoFullscreen &&
-        settings.autoHideSidebarInFullscreen)
+    // Hide left navigation rail in fullscreen cinema playback OR when user toggles full-width browsing
+    val showSidebar = !(
+        (currentDestination == NavDestination.VIDEO && activeSession != null && isVideoFullscreen && settings.autoHideSidebarInFullscreen) ||
+            (currentDestination == NavDestination.BROWSER && isBrowserFullWidth)
+        )
 
     Box(
         modifier = Modifier
@@ -178,8 +195,8 @@ fun ShreeNexusApp() {
             Row(modifier = Modifier.fillMaxSize()) {
                 AnimatedVisibility(
                     visible = showSidebar,
-                    enter = expandHorizontally(tween(200)),
-                    exit = shrinkHorizontally(tween(180))
+                    enter = expandHorizontally(tween(180, easing = FastOutSlowInEasing)),
+                    exit = shrinkHorizontally(tween(160, easing = FastOutSlowInEasing))
                 ) {
                     NexusSidebar(
                         modifier = Modifier
@@ -188,138 +205,178 @@ fun ShreeNexusApp() {
                         currentDestination = currentDestination,
                         palette = palette,
                         savedStreamsCount = savedStreams.size,
-                        onSelect = { dest ->
-                            if (dest != NavDestination.VIDEO) {
-                                isVideoFullscreen = false
-                            }
-                            currentDestination = dest
-                        }
+                        onSelect = { dest -> selectDestination(dest) }
                     )
                 }
 
-                // Fluid Crossfade Screen Transitions across all modules
-                Crossfade(
-                    targetState = currentDestination,
-                    animationSpec = tween(durationMillis = 170),
-                    label = "workspaceCrossfade",
+                // Keep-Alive GPU-Animated Workspace Stack:
+                // Never destroys BrowserScreen/WebView or FileManager on tab switch -> 0ms instant navigation!
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                ) { destination ->
-                    when (destination) {
-                        NavDestination.VIDEO -> VideoPlayerScreen(
-                            activeSession = activeSession,
-                            isFullscreen = isVideoFullscreen,
-                            hasStoragePermission = hasStoragePermission,
-                            onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
-                            savedStreams = savedStreams,
-                            watchHistory = watchHistory,
-                            settings = settings,
-                            palette = palette,
-                            onToggleAiEnhance = {
-                                updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
-                            },
-                            onPlaySession = { session -> launchInUnifiedPlayer(session) },
-                            onExitPlayback = {
-                                isVideoFullscreen = false
-                                activeSession = null
-                            },
-                            onToggleFullscreen = {
-                                isVideoFullscreen = !isVideoFullscreen
-                            },
-                            onDeleteSavedStream = { streamId ->
-                                val updated = savedStreams.filterNot { it.id == streamId }
-                                savedStreams = updated
-                                store.saveSavedStreams(updated)
-                            },
-                            onProgressUpdate = { uri, title, format, headers, posMs, durMs ->
-                                val entry = WatchHistoryItem(
-                                    uri = uri,
-                                    title = title,
-                                    format = format,
-                                    headers = headers,
-                                    positionMs = posMs,
-                                    durationMs = durMs,
-                                    updatedAt = System.currentTimeMillis()
-                                )
-                                val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
-                                watchHistory = updated
-                                store.saveWatchHistory(updated)
-                            }
-                        )
-
-                        NavDestination.FILES -> FileManagerScreen(
-                            palette = palette,
-                            hasStoragePermission = hasStoragePermission,
-                            onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
-                            onPlayVideo = { uri, title ->
-                                launchInUnifiedPlayer(
-                                    ActiveMediaSession(
+                ) {
+                    if (NavDestination.VIDEO in mountedDestinations) {
+                        KeepAlivePane(isActive = currentDestination == NavDestination.VIDEO) {
+                            VideoPlayerScreen(
+                                activeSession = activeSession,
+                                isFullscreen = isVideoFullscreen,
+                                hasStoragePermission = hasStoragePermission,
+                                onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
+                                savedStreams = savedStreams,
+                                watchHistory = watchHistory,
+                                settings = settings,
+                                palette = palette,
+                                onToggleAiEnhance = {
+                                    updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
+                                },
+                                onPlaySession = { session -> launchInUnifiedPlayer(session) },
+                                onExitPlayback = {
+                                    isVideoFullscreen = false
+                                    activeSession = null
+                                },
+                                onToggleFullscreen = {
+                                    isVideoFullscreen = !isVideoFullscreen
+                                },
+                                onDeleteSavedStream = { streamId ->
+                                    val updated = savedStreams.filterNot { it.id == streamId }
+                                    savedStreams = updated
+                                    store.saveSavedStreams(updated)
+                                },
+                                onProgressUpdate = { uri, title, format, headers, posMs, durMs ->
+                                    val entry = WatchHistoryItem(
                                         uri = uri,
                                         title = title,
-                                        format = "LOCAL"
+                                        format = format,
+                                        headers = headers,
+                                        positionMs = posMs,
+                                        durationMs = durMs,
+                                        updatedAt = System.currentTimeMillis()
                                     )
-                                )
-                            }
-                        )
+                                    val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
+                                    watchHistory = updated
+                                    store.saveWatchHistory(updated)
+                                }
+                            )
+                        }
+                    }
 
-                        NavDestination.BROWSER -> BrowserScreen(
-                            settings = settings,
-                            palette = palette,
-                            store = store,
-                            bookmarks = bookmarks,
-                            onAddBookmark = { title, url ->
-                                if (bookmarks.none { it.url == url }) {
-                                    val updated = listOf(BrowserBookmark(title = title.take(24), url = url)) + bookmarks
+                    if (NavDestination.FILES in mountedDestinations) {
+                        KeepAlivePane(isActive = currentDestination == NavDestination.FILES) {
+                            FileManagerScreen(
+                                palette = palette,
+                                hasStoragePermission = hasStoragePermission,
+                                onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
+                                onPlayVideo = { uri, title ->
+                                    launchInUnifiedPlayer(
+                                        ActiveMediaSession(
+                                            uri = uri,
+                                            title = title,
+                                            format = "LOCAL"
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    if (NavDestination.BROWSER in mountedDestinations) {
+                        KeepAlivePane(isActive = currentDestination == NavDestination.BROWSER) {
+                            BrowserScreen(
+                                isScreenActive = currentDestination == NavDestination.BROWSER,
+                                isBrowserFullWidth = isBrowserFullWidth,
+                                settings = settings,
+                                palette = palette,
+                                store = store,
+                                bookmarks = bookmarks,
+                                onToggleFullWidth = { isBrowserFullWidth = !isBrowserFullWidth },
+                                onAddBookmark = { title, url ->
+                                    if (bookmarks.none { it.url == url }) {
+                                        val updated = listOf(BrowserBookmark(title = title.take(24), url = url)) + bookmarks
+                                        bookmarks = updated
+                                        store.saveBookmarks(updated)
+                                    }
+                                },
+                                onRemoveBookmark = { id ->
+                                    val updated = bookmarks.filterNot { it.id == id }
                                     bookmarks = updated
                                     store.saveBookmarks(updated)
-                                }
-                            },
-                            onRemoveBookmark = { id ->
-                                val updated = bookmarks.filterNot { it.id == id }
-                                bookmarks = updated
-                                store.saveBookmarks(updated)
-                            },
-                            onToggleShield = { updateSettings(settings.copy(shieldEnabled = !settings.shieldEnabled)) },
-                            onToggleAggressive = { updateSettings(settings.copy(aggressiveAdBlock = !settings.aggressiveAdBlock)) },
-                            onTogglePopupBlock = { updateSettings(settings.copy(popupBlockEnabled = !settings.popupBlockEnabled)) },
-                            onToggleElementBlock = { updateSettings(settings.copy(elementBlockMode = !settings.elementBlockMode)) },
-                            onToggleDesktopUa = { updateSettings(settings.copy(desktopUserAgent = !settings.desktopUserAgent)) },
-                            onToggleCursor = { updateSettings(settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled)) },
-                            onPlayStreamInPlayer = { media ->
-                                launchInUnifiedPlayer(
-                                    ActiveMediaSession(
-                                        uri = media.url,
-                                        title = media.title,
-                                        format = media.format,
-                                        headers = media.headers
-                                    )
-                                )
-                            },
-                            onSaveStreamToPlayer = { media ->
-                                if (savedStreams.none { it.url == media.url }) {
-                                    val updated = listOf(
-                                        SavedStream(
+                                },
+                                onToggleShield = { updateSettings(settings.copy(shieldEnabled = !settings.shieldEnabled)) },
+                                onToggleAggressive = { updateSettings(settings.copy(aggressiveAdBlock = !settings.aggressiveAdBlock)) },
+                                onTogglePopupBlock = { updateSettings(settings.copy(popupBlockEnabled = !settings.popupBlockEnabled)) },
+                                onToggleElementBlock = { updateSettings(settings.copy(elementBlockMode = !settings.elementBlockMode)) },
+                                onToggleDesktopUa = { updateSettings(settings.copy(desktopUserAgent = !settings.desktopUserAgent)) },
+                                onToggleCursor = { updateSettings(settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled)) },
+                                onPlayStreamInPlayer = { media ->
+                                    launchInUnifiedPlayer(
+                                        ActiveMediaSession(
+                                            uri = media.url,
                                             title = media.title,
-                                            url = media.url,
                                             format = media.format,
                                             headers = media.headers
                                         )
-                                    ) + savedStreams
-                                    savedStreams = updated
-                                    store.saveSavedStreams(updated)
+                                    )
+                                },
+                                onSaveStreamToPlayer = { media ->
+                                    if (savedStreams.none { it.url == media.url }) {
+                                        val updated = listOf(
+                                            SavedStream(
+                                                title = media.title,
+                                                url = media.url,
+                                                format = media.format,
+                                                headers = media.headers
+                                            )
+                                        ) + savedStreams
+                                        savedStreams = updated
+                                        store.saveSavedStreams(updated)
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
+                    }
 
-                        NavDestination.SETTINGS -> SettingsScreen(
-                            settings = settings,
-                            palette = palette,
-                            onUpdateSettings = { updateSettings(it) }
-                        )
+                    if (NavDestination.SETTINGS in mountedDestinations) {
+                        KeepAlivePane(isActive = currentDestination == NavDestination.SETTINGS) {
+                            SettingsScreen(
+                                settings = settings,
+                                palette = palette,
+                                onUpdateSettings = { updateSettings(it) }
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+// GPU-accelerated Keep-Alive pane container: stays warm in memory (zero state loss),
+// smoothly fades on GPU, and skips placement when hidden (zero overdraw & zero touch leak)
+@Composable
+private fun KeepAlivePane(
+    isActive: Boolean,
+    content: @Composable () -> Unit
+) {
+    val alpha by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "paneAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(if (isActive) 10f else 0f)
+            .focusProperties { canFocus = isActive }
+            .graphicsLayer { this.alpha = alpha }
+            .then(
+                if (alpha <= 0.01f) {
+                    Modifier.graphicsLayer { translationX = 100_000f }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        content()
     }
 }

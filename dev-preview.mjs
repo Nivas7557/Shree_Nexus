@@ -9,18 +9,44 @@ const html = `<!doctype html>
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>ShreeNexus TV (Kotlin)</title>
   <style>
-    body { margin: 0; font-family: system-ui, sans-serif; background: #090C11; color: #F3F6FA; display: grid; place-items: center; min-height: 100vh; }
-    .card { background: #121720; border: 1px solid #283142; border-radius: 14px; padding: 28px 32px; max-width: 480px; text-align: center; }
-    .badge { display: inline-block; background: #FF5A1F; color: #000; font-weight: 700; font-size: 12px; padding: 4px 10px; border-radius: 999px; margin-bottom: 12px; }
-    h1 { margin: 0 0 8px; font-size: 22px; }
-    p { margin: 0; color: #9AA5B8; font-size: 14px; line-height: 1.5; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #0D2018 0%, #07110D 65%, #040907 100%);
+      color: #ECFDF5;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+    }
+    .card {
+      background: rgba(16, 36, 27, 0.85);
+      border: 1px solid rgba(52, 211, 153, 0.25);
+      border-radius: 18px;
+      padding: 32px 36px;
+      max-width: 500px;
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .badge {
+      display: inline-block;
+      background: #10B981;
+      color: #032216;
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      padding: 5px 12px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 10px; font-size: 24px; color: #F0FDF4; }
+    p { margin: 0; color: #A7F3D0; font-size: 14px; line-height: 1.6; opacity: 0.88; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="badge">ANDROID TV • 100% KOTLIN</div>
     <h1>ShreeNexus (tv.shree.nexus)</h1>
-    <p>AI Studio preview keep-alive stub. Safe to delete in GitHub — does not affect the Kotlin/Gradle Android APK build.</p>
+    <p>Preview server is active on port ${PORT}. Your full Android TV APK (Video Player, File Manager &amp; ShreeSurf Browser) is built via Gradle in <code>app/</code>.</p>
   </div>
 </body>
 </html>`;
@@ -28,6 +54,15 @@ const html = `<!doctype html>
 const server = http.createServer((_req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end(html);
+});
+
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    console.log(`Port ${PORT} is already serving ShreeNexus preview.`);
+    process.exit(0);
+  }
+  console.error('Preview server error:', err);
+  process.exit(1);
 });
 
 server.listen(PORT, '0.0.0.0', () => {

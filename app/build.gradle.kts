@@ -6,18 +6,44 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Compute incremental build number (e.g., 5 -> 0.0.5, 57 -> 0.5.7) from -PNEXUS_BUILD_NUMBER or CI run number
+// Compute incremental build number (e.g., 5 -> 0.0.5, 57 -> 0.5.7) from -PNEXUS_BUILD_NUMBER, APP_VERSION_CODE, or CI run number
 val nexusBuildNumber: Int = (
     project.findProperty("NEXUS_BUILD_NUMBER")?.toString()?.toIntOrNull()
+        ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
         ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
         ?: 6
     ).coerceAtLeast(1)
 
+// Resolve app versionName from CI APP_VERSION_NAME when present, otherwise format from nexusBuildNumber
 val nexusVersionName: String =
-    "${nexusBuildNumber / 100}.${(nexusBuildNumber / 10) % 10}.${nexusBuildNumber % 10}"
+    System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+        ?: "${nexusBuildNumber / 100}.${(nexusBuildNumber / 10) % 10}.${nexusBuildNumber % 10}"
 
-// Resolve permanent signing keystore deterministically from tracked app/shreenexus_signing_cert.txt
-fun resolvePermanentKeystore(): File {
+// Resolve permanent signing keystore from CI private-storage env vars first, then tracked local fallback
+data class ResolvedSigning(
+    val storeFile: File,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String
+)
+
+fun resolvePermanentSigning(): ResolvedSigning {
+    val ciKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val ciStorePass = System.getenv("RELEASE_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    if (ciKeystorePath != null && ciStorePass != null) {
+        val ciFile = file(ciKeystorePath)
+        if (ciFile.exists()) {
+            val ciAlias = System.getenv("RELEASE_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "shreenexus"
+            val ciKeyPass = System.getenv("RELEASE_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: ciStorePass
+            return ResolvedSigning(
+                storeFile = ciFile,
+                storePassword = ciStorePass,
+                keyAlias = ciAlias,
+                keyPassword = ciKeyPass
+            )
+        }
+    }
+
     val certTextFile = listOf(
         file("${projectDir}/shreenexus_signing_cert.txt"),
         file("${rootDir}/debug.keystore.base64")
@@ -30,14 +56,16 @@ fun resolvePermanentKeystore(): File {
         if (!decodedFile.exists() || !decodedFile.readBytes().contentEquals(decodedBytes)) {
             decodedFile.writeBytes(decodedBytes)
         }
-        return decodedFile
+        return ResolvedSigning(decodedFile, "android", "androiddebugkey", "android")
     }
     val rawKeystore = file("${rootDir}/debug.keystore")
-    if (rawKeystore.exists()) return rawKeystore
-    error("Permanent signing cert (app/shreenexus_signing_cert.txt) is missing! Cannot sign incremental update.")
+    if (rawKeystore.exists()) {
+        return ResolvedSigning(rawKeystore, "android", "androiddebugkey", "android")
+    }
+    error("Permanent signing cert (RELEASE_KEYSTORE_PATH or app/shreenexus_signing_cert.txt) is missing! Cannot sign build.")
 }
 
-val permanentKeystoreFile: File = resolvePermanentKeystore()
+val resolvedSigning: ResolvedSigning = resolvePermanentSigning()
 
 android {
     namespace = "tv.shree.nexus"
@@ -60,10 +88,10 @@ android {
     // Single permanent signing certificate used across both debug and release builds for seamless in-place updates
     signingConfigs {
         create("nexusSigning") {
-            storeFile = permanentKeystoreFile
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            storeFile = resolvedSigning.storeFile
+            storePassword = resolvedSigning.storePassword
+            keyAlias = resolvedSigning.keyAlias
+            keyPassword = resolvedSigning.keyPassword
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
