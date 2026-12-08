@@ -51,17 +51,19 @@ fun BrowserVpnPanel(
     var dohProbeStatus by remember { mutableStateOf<String?>(null) }
     val proxySupported = remember { BrowserVpnManager.isProxyOverrideSupported() }
 
+    val metrics = LocalNexusMetrics.current
+
     Column(
         modifier = modifier
-            .widthIn(min = 310.dp, max = 380.dp)
+            .width(metrics.drawerWidthMedium)
             .fillMaxHeight()
-            .padding(8.dp)
+            .padding(metrics.gapSm)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xF20A121C))
             .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-            .padding(14.dp)
+            .padding(metrics.gapMd)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         // Header with crisp Vector VPN icon & Close button
         Row(

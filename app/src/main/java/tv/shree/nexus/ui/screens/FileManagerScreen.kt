@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.tvGlassFocusable
@@ -177,15 +178,27 @@ fun FileManagerScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 1. Clean Top Header: Title + Dynamic Storage Volumes + Inline Storage Gauge
-        Row(
-            modifier = Modifier.fillMaxWidth(),
+    // Responsive percentage-scaled workspace layout (adapts cleanly across phones, tablets, and Android TVs)
+    val metrics = LocalNexusMetrics.current
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val padH = (maxWidth * 0.028f).coerceIn(12.dp, 24.dp)
+        val padV = (maxHeight * 0.032f).coerceIn(10.dp, 20.dp)
+        val storageBarWidth = (maxWidth * 0.24f).coerceIn(120.dp, 210.dp)
+        val gridCols = when {
+            maxWidth >= 820.dp -> 4
+            maxWidth >= 500.dp -> 3
+            else -> 2
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = padH, vertical = padV),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+        ) {
+            // 1. Clean Top Header: Title + Dynamic Storage Volumes + Inline Storage Gauge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -197,7 +210,7 @@ fun FileManagerScreen(
                 Text(
                     text = "Files",
                     color = palette.textPrimary,
-                    fontSize = 21.sp,
+                    fontSize = metrics.titleSp,
                     fontWeight = FontWeight.Bold
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -225,7 +238,7 @@ fun FileManagerScreen(
             }
 
             Column(
-                modifier = Modifier.width(170.dp),
+                modifier = Modifier.width(storageBarWidth),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.End
             ) {
@@ -305,7 +318,7 @@ fun FileManagerScreen(
                             palette = palette,
                             isSelected = selectedCategory == key,
                             cornerRadius = 9.dp,
-                            borderlessWhenIdle = true
+                            borderlessWhenIdle = false
                         ) { selectedCategory = key }
                         .padding(horizontal = 11.dp, vertical = 6.dp)
                 ) {
@@ -422,9 +435,9 @@ fun FileManagerScreen(
             }
         } else if (isGridView) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 190.dp),
-                horizontalArrangement = Arrangement.spacedBy(11.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp),
+                columns = GridCells.Fixed(gridCols),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(files, key = { it.path }) { entry ->
@@ -453,6 +466,7 @@ fun FileManagerScreen(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -494,9 +508,9 @@ private fun GlossyFileGridCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(34.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(tint.copy(alpha = 0.16f)),
+                    .border(0.85.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 VectorIcon(iconType, tint, Modifier.size(19.dp))
@@ -515,11 +529,12 @@ private fun GlossyFileGridCard(
             }
         }
 
+        val cardMetrics = LocalNexusMetrics.current
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = entry.name,
                 color = palette.textPrimary,
-                fontSize = 13.sp,
+                fontSize = cardMetrics.bodySp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -527,7 +542,7 @@ private fun GlossyFileGridCard(
             Text(
                 text = if (entry.isDirectory) "Folder" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
                 color = palette.textMuted,
-                fontSize = 10.sp,
+                fontSize = cardMetrics.microSp,
                 maxLines = 1
             )
         }

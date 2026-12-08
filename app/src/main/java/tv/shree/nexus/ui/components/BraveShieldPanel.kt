@@ -117,14 +117,15 @@ fun RollingSnifferContainer(
             enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(240)) + fadeIn(tween(180)),
             exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(200)) + fadeOut(tween(140))
         ) {
+            val metrics = LocalNexusMetrics.current
             Column(
                 modifier = Modifier
-                    .width(324.dp)
+                    .width(metrics.drawerWidthMedium)
                     .fillMaxHeight()
                     .background(palette.bgTop.copy(alpha = 0.96f))
                     .border(0.75.dp, palette.glassHairline)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(metrics.gapMd),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
             ) {
                 // Header Tabs + Roll-Out Button
                 Row(

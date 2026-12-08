@@ -71,6 +71,7 @@ import tv.shree.nexus.model.LiveTvUserAgentPreset
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
+import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.StreamQualitySheet
@@ -785,15 +786,16 @@ fun LiveTvScreen(
 
             // Floating Quick Channel Switcher Drawer over Live Fullscreen
             if (showFullscreenDrawer) {
+                val liveMetrics = LocalNexusMetrics.current
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxHeight()
-                        .width(300.dp)
+                        .width(liveMetrics.drawerWidthNarrow)
                         .background(Color(0xEB071312))
                         .border(0.8.dp, palette.glassHairline)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(liveMetrics.gapMd),
+                    verticalArrangement = Arrangement.spacedBy(liveMetrics.gapSm)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1636,15 +1638,16 @@ private fun IptvSourcesManagerSheet(
             .background(Color(0xA6000000)),
         contentAlignment = Alignment.Center
     ) {
+        val modalMetrics = LocalNexusMetrics.current
         Column(
             modifier = Modifier
-                .widthIn(min = 380.dp, max = 520.dp)
-                .heightIn(max = 520.dp)
+                .width(modalMetrics.modalWidth)
+                .heightIn(max = modalMetrics.pctH(0.88f))
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xF5071412))
                 .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(modalMetrics.padH),
+            verticalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1884,18 +1887,18 @@ private fun BoxScope.LiveTvSettingsDrawer(
             .clickable { onClose() },
         contentAlignment = Alignment.CenterEnd
     ) {
+        val drawerMetrics = LocalNexusMetrics.current
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .widthIn(min = 340.dp, max = 440.dp)
-                .fillMaxWidth(0.46f)
-                .padding(14.dp)
+                .width(drawerMetrics.drawerWidthWide)
+                .padding(drawerMetrics.gapMd)
                 .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xF2071413))
                 .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
                 .clickable(enabled = false) {}
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(drawerMetrics.padH),
+            verticalArrangement = Arrangement.spacedBy(drawerMetrics.gapMd)
         ) {
             // Drawer Header with crisp Vector Gear icon
             Row(

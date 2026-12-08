@@ -69,7 +69,9 @@ class MainActivity : ComponentActivity() {
         insetsController.hide(WindowInsetsCompat.Type.systemBars())
 
         setContent {
-            ShreeNexusApp()
+            tv.shree.nexus.ui.components.ProvideNexusResponsiveScale {
+                ShreeNexusApp()
+            }
         }
     }
 
@@ -190,9 +192,7 @@ fun ShreeNexusApp() {
         )
 
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (!isVideoFullscreen && !isLiveTvFullscreen) Modifier.displayCutoutPadding() else Modifier)
+            modifier = Modifier.fillMaxSize()
         ) {
             val sidebarWidth = maxWidth * settings.sidebarRatio
             Row(modifier = Modifier.fillMaxSize()) {

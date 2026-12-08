@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.ThemeSurfaceStyle
 
-// Immutable color & glossy gradient palette derived dynamically from theme preset + surface style (Solid vs Multi-Gradient)
+// Immutable color & glossy shining-rim glass palette derived dynamically from theme preset + surface style
 @Immutable
 data class NexusPalette(
     val bgTop: Color,
@@ -33,13 +33,13 @@ data class NexusPalette(
     val accent: Color,
     val secondary: Color,
     val isMultiGradient: Boolean = true,
-    val glassSurface: Color = Color(0x14FFFFFF),
-    val glassSurfaceElevated: Color = Color(0x22FFFFFF),
-    val glassTopHighlight: Color = Color(0x30FFFFFF),
-    val glassHairline: Color = Color(0x1EFFFFFF),
+    val glassSurface: Color = Color(0x0AFFFFFF),
+    val glassSurfaceElevated: Color = Color(0x14FFFFFF),
+    val glassTopHighlight: Color = Color(0x45FFFFFF),
+    val glassHairline: Color = Color(0x28FFFFFF),
     val textPrimary: Color = Color(0xFFF4F8F7),
-    val textSecondary: Color = Color(0xFFA8BDB8),
-    val textMuted: Color = Color(0xFF6E847F),
+    val textSecondary: Color = Color(0xFFB4C8C3),
+    val textMuted: Color = Color(0xFF7A918B),
     val danger: Color = Color(0xFFFF5E6C)
 ) {
     // Full-screen low-strain backdrop: rich 3-stop diagonal aurora gradient OR clean pure solid obsidian glass
@@ -54,81 +54,61 @@ data class NexusPalette(
             )
         }
 
-    // Left navigation rail vertical glass backdrop synchronized with active surface mode
+    // Transparent rail backdrop so the left menu floats seamlessly on the aurora canvas (zero dark panel block)
     val railGradient: Brush
-        get() = if (isMultiGradient) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    bgTop.copy(alpha = 0.94f),
-                    bgMid.copy(alpha = 0.96f),
-                    bgBottom.copy(alpha = 0.98f)
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    solidBg.copy(alpha = 0.98f),
-                    solidBg.copy(alpha = 0.98f)
-                )
-            )
-        }
+        get() = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, Color.Transparent)
+        )
 
-    // Compute translucent glossy surface brush based on D-Pad focus, selection state, and surface mode
+    // Ultra-sheer glossy fill: transparent when idle, feather-light crystal sheen when selected/focused (no opaque box look)
     fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush = when {
-        focused -> if (isMultiGradient) {
-            Brush.linearGradient(
-                colors = listOf(
-                    accent.copy(alpha = 0.26f),
-                    secondary.copy(alpha = 0.14f)
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    accent.copy(alpha = 0.22f),
-                    accent.copy(alpha = 0.12f)
-                )
-            )
-        }
-        selected -> if (isMultiGradient) {
-            Brush.linearGradient(
-                colors = listOf(
-                    accent.copy(alpha = 0.19f),
-                    secondary.copy(alpha = 0.08f)
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    accent.copy(alpha = 0.16f),
-                    Color(0x0DFFFFFF)
-                )
-            )
-        }
-        else -> Brush.verticalGradient(
+        focused -> Brush.linearGradient(
             colors = listOf(
-                Color(0x16FFFFFF),
-                Color(0x09FFFFFF)
+                Color.White.copy(alpha = 0.11f),
+                accent.copy(alpha = 0.14f),
+                secondary.copy(alpha = 0.06f)
+            )
+        )
+        selected -> Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.07f),
+                accent.copy(alpha = 0.09f),
+                Color.Transparent
+            )
+        )
+        else -> Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.035f),
+                Color.Transparent
             )
         )
     }
 
-    // Compute subtle luminous top-to-bottom border highlight based on focus and selection state
+    // Glossy shining glass rim highlight (specular top-left gleam + luminous accent sheen around every button)
     fun glossyBorderBrush(focused: Boolean, selected: Boolean): Brush = when {
-        focused -> if (isMultiGradient) {
-            Brush.linearGradient(
-                colors = listOf(accent, secondary.copy(alpha = 0.72f))
+        focused -> Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.95f),
+                accent,
+                secondary.copy(alpha = 0.90f),
+                Color.White.copy(alpha = 0.60f)
             )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(accent, accent.copy(alpha = 0.55f))
-            )
-        }
-        selected -> Brush.verticalGradient(
-            colors = listOf(accent.copy(alpha = 0.55f), Color(0x18FFFFFF))
         )
-        else -> Brush.verticalGradient(
-            colors = listOf(Color(0x28FFFFFF), Color(0x08FFFFFF))
+        selected -> Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.78f),
+                accent.copy(alpha = 0.88f),
+                secondary.copy(alpha = 0.62f),
+                Color.White.copy(alpha = 0.30f)
+            )
+        )
+        else -> Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.38f),
+                accent.copy(alpha = 0.22f),
+                Color.White.copy(alpha = 0.09f),
+                secondary.copy(alpha = 0.24f)
+            )
         )
     }
 }
@@ -148,7 +128,7 @@ fun NexusThemePreset.toPalette(
     isMultiGradient = surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
 )
 
-// GPU-accelerated Glossy Glass TV Focus Modifier (uses graphicsLayer to avoid layout recomposition jank)
+// GPU-accelerated Glossy Shining-Rim Glass Focus Modifier (zero heavy opaque backgrounds)
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
     isSelected: Boolean = false,
@@ -184,7 +164,11 @@ fun Modifier.tvGlassFocusable(
 
     val bordered = if (showBorder) {
         baseModifier.border(
-            width = if (isFocused) 1.5.dp else 0.75.dp,
+            width = when {
+                isFocused -> 1.55.dp
+                isSelected -> 1.15.dp
+                else -> 0.85.dp
+            },
             brush = palette.glossyBorderBrush(isFocused, isSelected),
             shape = shape
         )
@@ -201,7 +185,7 @@ fun Modifier.tvGlassFocusable(
         .clickable { onClick() }
 }
 
-// GPU-accelerated circular translucent glass focus modifier used for Cinema Video Player controls
+// GPU-accelerated circular shining-rim focus modifier used for Cinema Video Player controls
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
     isActive: Boolean = false,
@@ -222,15 +206,21 @@ fun Modifier.cinemaCircleFocusable(
         .clip(shape)
         .background(
             color = when {
-                isFocused -> accentColor.copy(alpha = 0.34f)
-                isActive -> accentColor.copy(alpha = 0.24f)
-                else -> Color(0x66000000)
+                isFocused -> accentColor.copy(alpha = 0.24f)
+                isActive -> accentColor.copy(alpha = 0.14f)
+                else -> Color(0x38000000)
             },
             shape = shape
         )
         .border(
-            width = if (isFocused) 1.8.dp else 0.8.dp,
-            color = if (isFocused) accentColor else Color(0x38FFFFFF),
+            width = if (isFocused) 1.7.dp else 0.95.dp,
+            brush = Brush.linearGradient(
+                colors = if (isFocused || isActive) {
+                    listOf(Color.White.copy(alpha = 0.9f), accentColor, Color.White.copy(alpha = 0.45f))
+                } else {
+                    listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.32f))
+                }
+            ),
             shape = shape
         )
         .onFocusChanged { isFocused = it.isFocused }
