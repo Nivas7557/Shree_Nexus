@@ -2,14 +2,12 @@ package tv.shree.nexus.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,41 +34,12 @@ fun NexusSidebar(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.Start
         ) {
-            // Glossy Brand Header (Zero status-bar overlap thanks to immersive cutouts)
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(11.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(listOf(palette.accent, palette.secondary))
-                            )
-                    )
-                    Text(
-                        text = "ShreeNexus",
-                        color = palette.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Text(
-                    text = "TV WORKSPACE",
-                    color = palette.accent.copy(alpha = 0.85f),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 2.2.sp,
-                    modifier = Modifier.padding(start = 20.dp)
-                )
-            }
+            // Custom Animated "Srinivas" Signature Logo Header (Colorful Edge-Glow + Diagonal Light Beam)
+            SrinivasSignatureLogo(
+                palette = palette,
+                subtitle = "TV WORKSPACE",
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // Primary Workspace Modules (Live TV leads above Video Player, File Manager & ShreeSurf)
             Column(
