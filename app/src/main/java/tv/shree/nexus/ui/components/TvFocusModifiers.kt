@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -45,70 +44,36 @@ data class NexusPalette(
     // Full-screen low-strain backdrop: rich 3-stop diagonal aurora gradient OR clean pure solid obsidian glass
     val rootGradient: Brush
         get() = if (isMultiGradient) {
-            Brush.linearGradient(
-                colors = listOf(bgTop, bgMid, bgBottom)
-            )
+            Brush.linearGradient(colors = listOf(bgTop, bgMid, bgBottom))
         } else {
-            Brush.verticalGradient(
-                colors = listOf(solidBg, solidBg)
-            )
+            Brush.verticalGradient(colors = listOf(solidBg, solidBg))
         }
 
     // Transparent rail backdrop so the left menu floats seamlessly on the aurora canvas (zero dark panel block)
     val railGradient: Brush
-        get() = Brush.verticalGradient(
-            colors = listOf(Color.Transparent, Color.Transparent)
-        )
+        get() = Brush.verticalGradient(colors = listOf(Color.Transparent, Color.Transparent))
 
     // Ultra-sheer glossy fill: transparent when idle, feather-light crystal sheen when selected/focused (no opaque box look)
     fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush = when {
         focused -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.11f),
-                accent.copy(alpha = 0.14f),
-                secondary.copy(alpha = 0.06f)
-            )
+            colors = listOf(Color.White.copy(alpha = 0.11f), accent.copy(alpha = 0.14f), secondary.copy(alpha = 0.06f))
         )
         selected -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.07f),
-                accent.copy(alpha = 0.09f),
-                Color.Transparent
-            )
+            colors = listOf(Color.White.copy(alpha = 0.07f), accent.copy(alpha = 0.09f), Color.Transparent)
         )
-        else -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.035f),
-                Color.Transparent
-            )
-        )
+        else -> Brush.linearGradient(colors = listOf(Color.White.copy(alpha = 0.035f), Color.Transparent))
     }
 
     // Glossy shining glass rim highlight (specular top-left gleam + luminous accent sheen around every button)
     fun glossyBorderBrush(focused: Boolean, selected: Boolean): Brush = when {
         focused -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.95f),
-                accent,
-                secondary.copy(alpha = 0.90f),
-                Color.White.copy(alpha = 0.60f)
-            )
+            colors = listOf(Color.White.copy(alpha = 0.95f), accent, secondary.copy(alpha = 0.90f), Color.White.copy(alpha = 0.60f))
         )
         selected -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.78f),
-                accent.copy(alpha = 0.88f),
-                secondary.copy(alpha = 0.62f),
-                Color.White.copy(alpha = 0.30f)
-            )
+            colors = listOf(Color.White.copy(alpha = 0.78f), accent.copy(alpha = 0.88f), secondary.copy(alpha = 0.62f), Color.White.copy(alpha = 0.30f))
         )
         else -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.38f),
-                accent.copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.09f),
-                secondary.copy(alpha = 0.24f)
-            )
+            colors = listOf(Color.White.copy(alpha = 0.38f), accent.copy(alpha = 0.22f), Color.White.copy(alpha = 0.09f), secondary.copy(alpha = 0.24f))
         )
     }
 }
@@ -128,7 +93,9 @@ fun NexusThemePreset.toPalette(
     isMultiGradient = surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
 )
 
-// GPU-accelerated Glossy Shining-Rim Glass Focus Modifier (zero heavy opaque backgrounds)
+// Shared TV focus styling for clickable controls. Compose clickable is itself focusable, so do not add
+// a second focusable modifier here: two adjacent focus targets on each control cause duplicate stops,
+// skipped items, and unreliable D-pad selection across every screen that uses this helper.
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
     isSelected: Boolean = false,
@@ -181,8 +148,8 @@ fun Modifier.tvGlassFocusable(
             isFocused = state.isFocused
             onFocusStateChanged?.invoke(state.isFocused)
         }
-        .focusable()
-        .clickable { onClick() }
+        // clickable supplies the single focus target and handles DPAD center/enter activation.
+        .clickable(onClick = onClick)
 }
 
 // GPU-accelerated circular shining-rim focus modifier used for Cinema Video Player controls
@@ -224,6 +191,6 @@ fun Modifier.cinemaCircleFocusable(
             shape = shape
         )
         .onFocusChanged { isFocused = it.isFocused }
-        .focusable()
-        .clickable { onClick() }
+        // clickable already participates in Compose focus traversal; avoid a duplicate focus target.
+        .clickable(onClick = onClick)
 }
