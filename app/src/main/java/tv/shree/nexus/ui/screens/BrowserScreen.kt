@@ -50,12 +50,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.engine.EasyListEngine
 import tv.shree.nexus.engine.MediaSnifferEngine
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserTab
+import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.ui.components.BrowserVpnPanel
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.RightPanelTab
 import tv.shree.nexus.ui.components.RollingSnifferContainer
@@ -83,8 +86,10 @@ fun BrowserScreen(
     store: NexusStore,
     bookmarks: List<BrowserBookmark>,
     onToggleFullWidth: () -> Unit,
-    onAddBookmark: (title: String, url: String) -> Unit,
+    onAddBookmark: (title: String, url: String, useVpn: Boolean) -> Unit,
+    onToggleBookmarkVpn: (id: String) -> Unit,
     onRemoveBookmark: (id: String) -> Unit,
+    onUpdateSettings: (NexusSettingsState) -> Unit,
     onToggleShield: () -> Unit,
     onToggleAggressive: () -> Unit,
     onTogglePopupBlock: () -> Unit,
@@ -126,6 +131,13 @@ fun BrowserScreen(
     var detectedMedia by remember { mutableStateOf<List<DetectedMedia>>(emptyList()) }
     var pageHasVideoTag by remember { mutableStateOf(false) }
     var isRightPanelExpanded by remember { mutableStateOf(false) }
+    var showVpnPanel by remember { mutableStateOf(false) }
+    var isSystemVpnActive by remember { mutableStateOf(BrowserVpnManager.isSystemVpnActive(context)) }
+    var vpnStatusText by remember {
+        mutableStateOf(
+            if (settings.browserVpnEnabled) "${settings.browserVpnMode.label} active" else "ShreeVPN Off"
+        )
+    }
     var userDismissedSnifferOnPage by remember { mutableStateOf(false) }
     var activeRightTab by remember { mutableStateOf(RightPanelTab.STREAM_RADAR) }
 
@@ -433,6 +445,9 @@ fun BrowserScreen(
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     if (url.isNullOrBlank() || url == "about:blank") return
+                    if (latestSettings.browserVpnEnabled && latestSettings.browserVpnBlockWebRtc) {
+                        view?.evaluateJavascript(BrowserVpnManager.WEB_RTC_LEAK_GUARD_JS, null)
+                    }
                     val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
                     mainHandler.post {
                         tabs = tabs.map {
@@ -515,6 +530,9 @@ fun BrowserScreen(
                             syncNavButtons(view)
                         }
                     }
+                    if (latestSettings.browserVpnEnabled && latestSettings.browserVpnBlockWebRtc) {
+                        view?.evaluateJavascript(BrowserVpnManager.WEB_RTC_LEAK_GUARD_JS, null)
+                    }
                     if (latestSettings.shieldEnabled) {
                         view?.evaluateJavascript(
                             EasyListEngine.getBlockerScript(
@@ -567,15 +585,57 @@ fun BrowserScreen(
             }
             val wv = getOrCreateWebView(tabId)
             wv.visibility = if (isScreenActive && tabId == activeTabId) View.VISIBLE else View.GONE
-            wv.loadUrl(target)
+            val privacyHeaders = BrowserVpnManager.privacyRequestHeaders(latestSettings.browserVpnEnabled)
+            if (privacyHeaders.isNotEmpty()) {
+                wv.loadUrl(target, privacyHeaders)
+            } else {
+                wv.loadUrl(target)
+            }
         }
     }
 
     fun navigateTo(raw: String) = navigateInTab(activeTabId, raw)
 
+    // Open a Speed Dial bookmark, automatically activating ShreeVPN if the bookmark has VPN enabled or Auto-VPN for Bookmarks is ON
+    fun openBookmarkSmart(bookmark: BrowserBookmark) {
+        val shouldAutoVpn = bookmark.useVpn || latestSettings.browserVpnAutoBookmarks
+        if (shouldAutoVpn && !latestSettings.browserVpnEnabled) {
+            val nextSettings = latestSettings.copy(browserVpnEnabled = true)
+            onUpdateSettings(nextSettings)
+            BrowserVpnManager.syncWebViewProxy(
+                enabled = true,
+                mode = nextSettings.browserVpnMode,
+                proxyHost = nextSettings.browserVpnProxyHost,
+                proxyPort = nextSettings.browserVpnProxyPort
+            ) { status -> mainHandler.post { vpnStatusText = status } }
+            Toast.makeText(context, "ShreeVPN auto-enabled for ${bookmark.title}", Toast.LENGTH_SHORT).show()
+        }
+        showVpnPanel = false
+        navigateTo(bookmark.url)
+    }
+
     // Sync EasyList background cache once when ShreeShield is active
     LaunchedEffect(settings.shieldEnabled) {
         if (settings.shieldEnabled) EasyListEngine.syncEasyListLight(context)
+    }
+
+    // Apply or clear real WebView ProxyController routing whenever ShreeVPN settings change
+    LaunchedEffect(
+        settings.browserVpnEnabled,
+        settings.browserVpnModeId,
+        settings.browserVpnProxyHost,
+        settings.browserVpnProxyPort,
+        isScreenActive
+    ) {
+        isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
+        BrowserVpnManager.syncWebViewProxy(
+            enabled = settings.browserVpnEnabled,
+            mode = settings.browserVpnMode,
+            proxyHost = settings.browserVpnProxyHost,
+            proxyPort = settings.browserVpnProxyPort
+        ) { status ->
+            mainHandler.post { vpnStatusText = status }
+        }
     }
 
     // Manage native WebView visibility & pause/resume when switching tabs OR switching workspace modules!
@@ -636,9 +696,10 @@ fun BrowserScreen(
         }
     }
 
-    // Real Browser Back Button: closes drawer -> navigates tab history back -> returns to Start Dashboard
-    BackHandler(enabled = isScreenActive && (isRightPanelExpanded || !isStartPage)) {
+    // Real Browser Back Button: closes VPN/right drawer -> navigates tab history back -> returns to Start Dashboard
+    BackHandler(enabled = isScreenActive && (showVpnPanel || isRightPanelExpanded || !isStartPage)) {
         when {
+            showVpnPanel -> showVpnPanel = false
             isRightPanelExpanded -> {
                 isRightPanelExpanded = false
                 if (activeRightTab == RightPanelTab.STREAM_RADAR) {
@@ -847,8 +908,12 @@ fun BrowserScreen(
                             modifier = Modifier
                                 .tvGlassFocusable(palette = palette, isSelected = bookmarked, cornerRadius = 6.dp, borderlessWhenIdle = true) {
                                     if (!bookmarked) {
-                                        onAddBookmark(activeTab.title, activeTab.url)
-                                        Toast.makeText(context, "Pinned to ShreeSurf Speed Dial", Toast.LENGTH_SHORT).show()
+                                        onAddBookmark(activeTab.title, activeTab.url, settings.browserVpnEnabled)
+                                        Toast.makeText(
+                                            context,
+                                            if (settings.browserVpnEnabled) "Pinned to Speed Dial (VPN enabled)" else "Pinned to ShreeSurf Speed Dial",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                 }
                                 .padding(3.dp)
@@ -866,6 +931,36 @@ fun BrowserScreen(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text("Go", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
+
+                // ShreeVPN Privacy Tunnel Pill (Vector VPN Icon)
+                val vpnGlowing = settings.browserVpnEnabled || isSystemVpnActive
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = showVpnPanel || vpnGlowing,
+                            cornerRadius = 8.dp
+                        ) {
+                            isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
+                            showVpnPanel = !showVpnPanel
+                            if (showVpnPanel) isRightPanelExpanded = false
+                        }
+                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    VectorIcon(
+                        type = "VPN",
+                        tint = if (vpnGlowing) palette.accent else palette.textMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (vpnGlowing) "VPN" else "VPN",
+                        color = if (vpnGlowing) palette.accent else palette.textSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 // ShreeShield Counter Pill
@@ -1044,7 +1139,15 @@ fun BrowserScreen(
                         lifetimeBlocked = lifetimeBlockedCount,
                         lifetimeStreams = lifetimeStreamsCount,
                         bookmarks = bookmarks,
+                        isVpnActive = settings.browserVpnEnabled || isSystemVpnActive,
                         onSearchOrNavigate = { navigateTo(it) },
+                        onOpenBookmark = { bm -> openBookmarkSmart(bm) },
+                        onToggleBookmarkVpn = onToggleBookmarkVpn,
+                        onOpenVpnPanel = {
+                            isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
+                            showVpnPanel = true
+                            isRightPanelExpanded = false
+                        },
                         onAddBookmark = onAddBookmark,
                         onRemoveBookmark = onRemoveBookmark
                     )
@@ -1125,10 +1228,33 @@ fun BrowserScreen(
                 }
             }
         )
+
+        // Floating ShreeVPN Drawer (anchored to right edge when VPN icon is tapped)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showVpnPanel,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            BrowserVpnPanel(
+                settings = settings,
+                palette = palette,
+                bookmarks = bookmarks,
+                tunnelStatusText = vpnStatusText,
+                isSystemVpnActive = isSystemVpnActive,
+                onUpdateSettings = onUpdateSettings,
+                onToggleBookmarkVpn = onToggleBookmarkVpn,
+                onOpenBookmarkWithVpn = { bm -> openBookmarkSmart(bm) },
+                onRefreshSystemVpn = {
+                    isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
+                },
+                onClose = { showVpnPanel = false }
+            )
+        }
     }
 }
 
-// Glossy ShreeSurf Start Dashboard with lifetime privacy/stream stats, search bar, and Speed Dial pins
+// Glossy ShreeSurf Start Dashboard with lifetime privacy/stream stats, search bar, and VPN-aware Speed Dial pins
 @Composable
 private fun ShreeSurfStartDashboard(
     palette: NexusPalette,
@@ -1136,14 +1262,19 @@ private fun ShreeSurfStartDashboard(
     lifetimeBlocked: Int,
     lifetimeStreams: Int,
     bookmarks: List<BrowserBookmark>,
+    isVpnActive: Boolean,
     onSearchOrNavigate: (String) -> Unit,
-    onAddBookmark: (title: String, url: String) -> Unit,
+    onOpenBookmark: (BrowserBookmark) -> Unit,
+    onToggleBookmarkVpn: (String) -> Unit,
+    onOpenVpnPanel: () -> Unit,
+    onAddBookmark: (title: String, url: String, useVpn: Boolean) -> Unit,
     onRemoveBookmark: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var showAddPin by remember { mutableStateOf(false) }
     var newPinTitle by remember { mutableStateOf("") }
     var newPinUrl by remember { mutableStateOf("") }
+    var newPinUseVpn by remember { mutableStateOf(true) }
     val estimatedMbSaved = "%.1f MB".format(lifetimeBlocked * 0.14f)
 
     Column(
@@ -1211,7 +1342,7 @@ private fun ShreeSurfStartDashboard(
             }
         }
 
-        // Speed Dial Header + Inline Add Site Button
+        // Speed Dial Header + VPN Settings & Inline Add Site Buttons
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1219,16 +1350,38 @@ private fun ShreeSurfStartDashboard(
         ) {
             Text("Speed Dial", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Row(
-                modifier = Modifier
-                    .tvGlassFocusable(palette = palette, isSelected = showAddPin, cornerRadius = 9.dp) {
-                        showAddPin = !showAddPin
-                    }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                VectorIcon("PLUS", palette.accent, Modifier.size(12.dp))
-                Text(if (showAddPin) "Cancel" else "Add Site", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = isVpnActive, cornerRadius = 9.dp) {
+                            onOpenVpnPanel()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    VectorIcon("VPN", if (isVpnActive) palette.accent else palette.textSecondary, Modifier.size(13.dp))
+                    Text(
+                        text = if (isVpnActive) "VPN Active" else "VPN Tunnel",
+                        color = if (isVpnActive) palette.accent else palette.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = showAddPin, cornerRadius = 9.dp) {
+                            showAddPin = !showAddPin
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    VectorIcon("PLUS", palette.accent, Modifier.size(12.dp))
+                    Text(if (showAddPin) "Cancel" else "Add Site", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
@@ -1243,8 +1396,25 @@ private fun ShreeSurfStartDashboard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                InlineGlassField(newPinTitle, "Title (e.g. Movies)", palette, Modifier.weight(0.35f)) { newPinTitle = it }
-                InlineGlassField(newPinUrl, "URL (e.g. example.com)", palette, Modifier.weight(0.50f)) { newPinUrl = it }
+                InlineGlassField(newPinTitle, "Title (e.g. Movies)", palette, Modifier.weight(0.30f)) { newPinTitle = it }
+                InlineGlassField(newPinUrl, "URL (e.g. example.com)", palette, Modifier.weight(0.45f)) { newPinUrl = it }
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = newPinUseVpn, cornerRadius = 8.dp) {
+                            newPinUseVpn = !newPinUseVpn
+                        }
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    VectorIcon("VPN", if (newPinUseVpn) palette.accent else palette.textMuted, Modifier.size(12.dp))
+                    Text(
+                        text = if (newPinUseVpn) "VPN" else "Direct",
+                        color = if (newPinUseVpn) palette.accent else palette.textMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
@@ -1258,7 +1428,7 @@ private fun ShreeSurfStartDashboard(
                                 val title = newPinTitle.trim().ifBlank {
                                     runCatching { Uri.parse(normalized).host.orEmpty() }.getOrDefault(cleanUrl)
                                 }
-                                onAddBookmark(title, normalized)
+                                onAddBookmark(title, normalized, newPinUseVpn)
                                 newPinTitle = ""
                                 newPinUrl = ""
                                 showAddPin = false
@@ -1288,7 +1458,7 @@ private fun ShreeSurfStartDashboard(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 160.dp),
+                columns = GridCells.Adaptive(minSize = 195.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
@@ -1298,11 +1468,11 @@ private fun ShreeSurfStartDashboard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvGlassFocusable(palette = palette, cornerRadius = 12.dp) {
-                                onSearchOrNavigate(bm.url)
+                                onOpenBookmark(bm)
                             }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 11.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -1333,6 +1503,25 @@ private fun ShreeSurfStartDashboard(
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        // Per-Bookmark Vector VPN Badge Toggle
+                        Box(
+                            modifier = Modifier
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = bm.useVpn,
+                                    cornerRadius = 7.dp,
+                                    borderlessWhenIdle = !bm.useVpn
+                                ) {
+                                    onToggleBookmarkVpn(bm.id)
+                                }
+                                .padding(5.dp)
+                        ) {
+                            VectorIcon(
+                                type = "VPN",
+                                tint = if (bm.useVpn) palette.accent else palette.textMuted,
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                         Box(

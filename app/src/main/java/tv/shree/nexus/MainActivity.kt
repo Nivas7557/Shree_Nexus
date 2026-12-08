@@ -314,18 +314,28 @@ fun ShreeNexusApp() {
                                 store = store,
                                 bookmarks = bookmarks,
                                 onToggleFullWidth = { isBrowserFullWidth = !isBrowserFullWidth },
-                                onAddBookmark = { title, url ->
+                                onAddBookmark = { title, url, useVpn ->
                                     if (bookmarks.none { it.url == url }) {
-                                        val updated = listOf(BrowserBookmark(title = title.take(24), url = url)) + bookmarks
+                                        val updated = listOf(
+                                            BrowserBookmark(title = title.take(24), url = url, useVpn = useVpn)
+                                        ) + bookmarks
                                         bookmarks = updated
                                         store.saveBookmarks(updated)
                                     }
+                                },
+                                onToggleBookmarkVpn = { id ->
+                                    val updated = bookmarks.map { bm ->
+                                        if (bm.id == id) bm.copy(useVpn = !bm.useVpn) else bm
+                                    }
+                                    bookmarks = updated
+                                    store.saveBookmarks(updated)
                                 },
                                 onRemoveBookmark = { id ->
                                     val updated = bookmarks.filterNot { it.id == id }
                                     bookmarks = updated
                                     store.saveBookmarks(updated)
                                 },
+                                onUpdateSettings = { updated -> updateSettings(updated) },
                                 onToggleShield = { updateSettings(settings.copy(shieldEnabled = !settings.shieldEnabled)) },
                                 onToggleAggressive = { updateSettings(settings.copy(aggressiveAdBlock = !settings.aggressiveAdBlock)) },
                                 onTogglePopupBlock = { updateSettings(settings.copy(popupBlockEnabled = !settings.popupBlockEnabled)) },

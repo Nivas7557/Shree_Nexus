@@ -1,12 +1,7 @@
 package tv.shree.nexus.ui.screens
 
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Paint
 import android.net.Uri
 import android.view.Gravity
-import android.view.TextureView
-import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -64,6 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.LiveTvEngine
+import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.EpgProgram
 import tv.shree.nexus.model.IptvPlaylistSource
@@ -73,7 +69,11 @@ import tv.shree.nexus.model.LiveTvBufferProfile
 import tv.shree.nexus.model.LiveTvChannel
 import tv.shree.nexus.model.LiveTvUserAgentPreset
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.StreamQualityController
+import tv.shree.nexus.ui.components.StreamQualitySheet
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
 import tv.shree.nexus.ui.components.tvGlassFocusable
@@ -81,25 +81,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-
-// Build lightweight GPU ColorMatrix paint for Live TV AI+ Vivid Clarity toggle
-private fun buildLiveAiPaint(): Paint {
-    val contrast = 1.12f
-    val translate = ((-0.5f * contrast + 0.5f) * 255f) + 5f
-    val cm = ColorMatrix(
-        floatArrayOf(
-            contrast, 0f, 0f, 0f, translate,
-            0f, contrast, 0f, 0f, translate,
-            0f, 0f, contrast, 0f, translate,
-            0f, 0f, 0f, 1f, 0f
-        )
-    )
-    val sat = ColorMatrix().apply { setSaturation(1.16f) }
-    cm.postConcat(sat)
-    return Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
-        colorFilter = ColorMatrixColorFilter(cm)
-    }
-}
 
 /**
  * OwnTV-inspired Live TV Hub (Zero Hardcoded Channels):
@@ -127,10 +108,11 @@ fun LiveTvScreen(
     var activeSourceId by remember { mutableStateOf(sources.firstOrNull()?.id) }
     var favorites by remember { mutableStateOf(store.loadLiveTvFavorites()) }
 
-    // Loaded live channels, XMLTV EPG map, and filter state
+    // Loaded live channels, XMLTV EPG map, and filter state (including top-level Favorites Only tab)
     var allChannels by remember { mutableStateOf<List<LiveTvChannel>>(emptyList()) }
     var epgMap by remember { mutableStateOf<Map<String, List<EpgProgram>>>(emptyMap()) }
     var selectedCategory by remember { mutableStateOf("All") }
+    var favoritesOnlyTab by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var activeChannel by remember { mutableStateOf<LiveTvChannel?>(null) }
 
@@ -139,6 +121,7 @@ fun LiveTvScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var showSourcesSheet by remember { mutableStateOf(false) }
     var showLiveSettingsSheet by remember { mutableStateOf(false) }
+    var showQualitySheet by remember { mutableStateOf(false) }
     var showFullscreenDrawer by remember { mutableStateOf(false) }
     var fullscreenOsdVisible by remember { mutableStateOf(true) }
     var lastOsdTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -233,12 +216,16 @@ fun LiveTvScreen(
         }
     }
 
-    // Filter visible channels smoothly by active category and search query
-    val filteredChannels = remember(allChannels, selectedCategory, searchQuery, favorites) {
-        val byCat = when (selectedCategory) {
-            "All" -> allChannels
-            "Favorites" -> allChannels.filter { it.streamUrl in favorites }
-            else -> allChannels.filter { it.groupTitle.equals(selectedCategory, ignoreCase = true) }
+    // Filter visible channels smoothly by Favorites Only tab, active category, and search query (name OR category)
+    val filteredChannels = remember(allChannels, selectedCategory, favoritesOnlyTab, searchQuery, favorites) {
+        val baseList = if (favoritesOnlyTab || selectedCategory == "Favorites") {
+            allChannels.filter { it.streamUrl in favorites }
+        } else {
+            allChannels
+        }
+        val byCat = when {
+            selectedCategory == "All" || selectedCategory == "Favorites" -> baseList
+            else -> baseList.filter { it.groupTitle.equals(selectedCategory, ignoreCase = true) }
         }
         val q = searchQuery.trim()
         if (q.isEmpty()) byCat else byCat.filter {
@@ -292,8 +279,8 @@ fun LiveTvScreen(
     }
 
     // Auto-hide fullscreen Live TV OSD using the user's configured Live TV OSD timeout
-    LaunchedEffect(isFullscreen, fullscreenOsdVisible, lastOsdTouchMs, showFullscreenDrawer, showLiveSettingsSheet, settings.liveTvOsdTimeoutSec) {
-        if (isFullscreen && fullscreenOsdVisible && !showFullscreenDrawer && !showLiveSettingsSheet) {
+    LaunchedEffect(isFullscreen, fullscreenOsdVisible, lastOsdTouchMs, showFullscreenDrawer, showLiveSettingsSheet, showQualitySheet, settings.liveTvOsdTimeoutSec) {
+        if (isFullscreen && fullscreenOsdVisible && !showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet) {
             val timeoutMs = settings.liveTvOsdTimeoutSec.coerceIn(3, 15) * 1000L
             delay(timeoutMs)
             if (System.currentTimeMillis() - lastOsdTouchMs >= timeoutMs - 100L) {
@@ -302,9 +289,10 @@ fun LiveTvScreen(
         }
     }
 
-    // Back button closes Live TV Settings / Sources / Channel drawer first, then exits Live TV fullscreen
-    BackHandler(enabled = isScreenActive && (showLiveSettingsSheet || showSourcesSheet || showFullscreenDrawer || isFullscreen)) {
+    // Back button closes Live TV Quality / Settings / Sources / Channel drawer first, then exits Live TV fullscreen
+    BackHandler(enabled = isScreenActive && (showQualitySheet || showLiveSettingsSheet || showSourcesSheet || showFullscreenDrawer || isFullscreen)) {
         when {
+            showQualitySheet -> showQualitySheet = false
             showLiveSettingsSheet -> showLiveSettingsSheet = false
             showSourcesSheet -> showSourcesSheet = false
             showFullscreenDrawer -> showFullscreenDrawer = false
@@ -315,8 +303,7 @@ fun LiveTvScreen(
     // Whether Live TV video should actively stream right now (respects tab visibility + Mini-Preview setting)
     val shouldPlayLive = isScreenActive && (isFullscreen || settings.liveTvMiniPreviewEnabled)
 
-    // Unified fast-zapping ExoPlayer dynamically driven by Live TV Settings (buffer profile, decoder, User-Agent)
-    val aiPaint = remember { buildLiveAiPaint() }
+    // Unified fast-zapping ExoPlayer dynamically driven by Live TV Settings & Adaptive Stream Quality Cap
     val livePlayer = remember(
         activeChannel?.id,
         settings.liveTvBufferProfileId,
@@ -363,6 +350,7 @@ fun LiveTvScreen(
             .build()
             .apply {
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                StreamQualityController.applyQualityCap(this, settings.streamQualityCap)
                 setMediaItem(MediaItem.fromUri(Uri.parse(ch.streamUrl)))
                 volume = if (isMuted) 0f else 1f
                 prepare()
@@ -395,7 +383,7 @@ fun LiveTvScreen(
     var isBuffering by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
     var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
-    var textureRef by remember { mutableStateOf<TextureView?>(null) }
+    var aiSurfaceRef by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
 
     LaunchedEffect(livePlayer) {
         while (livePlayer != null) {
@@ -405,13 +393,14 @@ fun LiveTvScreen(
         }
     }
 
-    DisposableEffect(livePlayer, aspectFrameRef, settings.liveTvAutoReconnect) {
+    DisposableEffect(livePlayer, aspectFrameRef, aiSurfaceRef, settings.liveTvAutoReconnect) {
         val player = livePlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
                     aspectFrameRef?.setAspectRatio(ratio)
+                    aiSurfaceRef?.updateVideoDimensions(videoSize.width, videoSize.height)
                 }
             }
 
@@ -430,11 +419,19 @@ fun LiveTvScreen(
         onDispose { player.removeListener(listener) }
     }
 
-    LaunchedEffect(settings.aiEnhanceEnabled, textureRef) {
-        textureRef?.setLayerType(
-            View.LAYER_TYPE_HARDWARE,
-            if (settings.aiEnhanceEnabled) aiPaint else null
-        )
+    // Re-bind GPU GLSL video surface cleanly whenever livePlayer changes
+    LaunchedEffect(livePlayer, aiSurfaceRef) {
+        aiSurfaceRef?.attachPlayer(livePlayer)
+    }
+
+    // Instant <1ms GPU GLSL shader update for Live TV AI+ modes
+    LaunchedEffect(settings.aiEnhanceEnabled, settings.aiEnhanceModeId, aiSurfaceRef) {
+        aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
+    }
+
+    // Apply streaming quality cap live to the active Live TV stream without restarting player
+    LaunchedEffect(livePlayer, settings.streamQualityCapId) {
+        livePlayer?.let { StreamQualityController.applyQualityCap(it, settings.streamQualityCap) }
     }
 
     // 1. FULLSCREEN LIVE TV CINEMA ZAPPING MODE
@@ -485,11 +482,10 @@ fun LiveTvScreen(
                 LiveVideoSurface(
                     player = livePlayer,
                     resizeMode = resizeMode,
-                    aiEnhanceEnabled = settings.aiEnhanceEnabled,
-                    aiPaint = aiPaint,
-                    onRefsReady = { af, tv ->
+                    aiEnhanceMode = settings.effectiveAiEnhanceMode,
+                    onRefsReady = { af, glView ->
                         aspectFrameRef = af
-                        textureRef = tv
+                        aiSurfaceRef = glView
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -692,21 +688,49 @@ fun LiveTvScreen(
                                 }
                             }
 
-                            // Right Cluster: AI+ Enhance, Aspect, Exit Fullscreen
+                            // Right Cluster: Real GPU GLSL AI+ Cycler, Stream Quality, Aspect, Vector Gear Settings, Exit Fullscreen
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val aiMode = settings.effectiveAiEnhanceMode
+                                val isAiOn = aiMode != AiEnhanceMode.OFF
                                 Row(
                                     modifier = Modifier
                                         .height(36.dp)
-                                        .cinemaCircleFocusable(palette.accent, isActive = settings.aiEnhanceEnabled) {
+                                        .cinemaCircleFocusable(palette.accent, isActive = isAiOn) {
                                             lastOsdTouchMs = System.currentTimeMillis()
-                                            onToggleAiEnhance()
+                                            val next = aiMode.next()
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    aiEnhanceEnabled = next != AiEnhanceMode.OFF,
+                                                    aiEnhanceModeId = next.id
+                                                )
+                                            )
+                                            zapBannerText = next.label
                                         }
                                         .padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    VectorIcon("SPARKLE", if (settings.aiEnhanceEnabled) palette.accent else Color.White, Modifier.size(13.dp))
-                                    Text(if (settings.aiEnhanceEnabled) "AI+ ON" else "AI+ OFF", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    VectorIcon("SPARKLE", if (isAiOn) palette.accent else Color.White, Modifier.size(13.dp))
+                                    Text(aiMode.shortLabel, color = if (isAiOn) palette.accent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                                // Adaptive Streaming Quality Pill (1080p / 720p / 540p / 480p / Auto)
+                                val qBadge = StreamQualityController.activeResolutionBadge(livePlayer, settings.streamQualityCap)
+                                Box(
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .cinemaCircleFocusable(palette.accent, isActive = showQualitySheet) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            showQualitySheet = !showQualitySheet
+                                        }
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = qBadge,
+                                        color = if (settings.streamQualityCap != StreamQualityCap.AUTO) palette.accent else Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                                 Box(
                                     modifier = Modifier
@@ -827,6 +851,27 @@ fun LiveTvScreen(
                 }
             }
 
+            // LIVE TV STREAMING QUALITY SHEET OVER FULLSCREEN
+            if (showQualitySheet && livePlayer != null) {
+                StreamQualitySheet(
+                    player = livePlayer,
+                    currentCap = settings.streamQualityCap,
+                    palette = palette,
+                    onSelectCap = { cap ->
+                        StreamQualityController.applyQualityCap(livePlayer, cap)
+                        onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
+                        zapBannerText = "Live Quality: ${cap.label}"
+                        showQualitySheet = false
+                    },
+                    onSelectExactTrack = { tr ->
+                        StreamQualityController.selectExactVideoTrack(livePlayer, tr.groupIndex, tr.trackIndex)
+                        zapBannerText = "Locked Live Quality: ${tr.height}p"
+                        showQualitySheet = false
+                    },
+                    onClose = { showQualitySheet = false }
+                )
+            }
+
             // LIVE TV CUSTOM SETTINGS SHEET OVER FULLSCREEN
             if (showLiveSettingsSheet) {
                 LiveTvSettingsDrawer(
@@ -877,7 +922,7 @@ fun LiveTvScreen(
                 // Quick Playlist Chips (when multiple playlists are saved)
                 if (sources.size > 1) {
                     LazyRow(
-                        modifier = Modifier.weight(0.9f),
+                        modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(sources, key = { it.id }) { src ->
@@ -901,38 +946,6 @@ fun LiveTvScreen(
                     }
                 } else {
                     Spacer(Modifier.weight(1f))
-                }
-
-                // Channel Search Box
-                if (allChannels.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .width(195.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x3D000000))
-                            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        VectorIcon("SEARCH", palette.textMuted, Modifier.size(14.dp))
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-                            cursorBrush = SolidColor(palette.accent),
-                            decorationBox = { inner ->
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text("Search channels...", color = palette.textMuted, fontSize = 12.sp)
-                                    }
-                                    inner()
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                 }
 
                 // Refresh Active Playlist
@@ -971,6 +984,117 @@ fun LiveTvScreen(
                 ) {
                     VectorIcon("PLUS", palette.accent, Modifier.size(14.dp))
                     Text("Playlists", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Prominent Top Search Bar (filters by channel name OR category) + 'All Channels' & 'Favorites Only' Tabs
+            if (sources.isNotEmpty()) {
+                val favCount = remember(allChannels, favorites) {
+                    allChannels.count { it.streamUrl in favorites }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Prominent Channel & Category Search Bar
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x45000000))
+                            .border(0.85.dp, palette.glassHairline, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VectorIcon("SEARCH", palette.accent, Modifier.size(15.dp))
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                            cursorBrush = SolidColor(palette.accent),
+                            decorationBox = { inner ->
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search channels by name or category...",
+                                            color = palette.textMuted,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (searchQuery.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
+                                        searchQuery = ""
+                                    }
+                                    .padding(4.dp)
+                            ) {
+                                VectorIcon("CLOSE", palette.textSecondary, Modifier.size(12.dp))
+                            }
+                        }
+                    }
+
+                    // 'All Channels' Tab
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = !favoritesOnlyTab,
+                                cornerRadius = 11.dp
+                            ) {
+                                favoritesOnlyTab = false
+                                if (selectedCategory == "Favorites") selectedCategory = "All"
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon("LIVE_TV", if (!favoritesOnlyTab) palette.accent else palette.textSecondary, Modifier.size(14.dp))
+                        Text(
+                            text = "All (${allChannels.size})",
+                            color = if (!favoritesOnlyTab) palette.accent else palette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    // Dedicated 'Favorites Only' Filter Tab (Persisted Favorites)
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = favoritesOnlyTab,
+                                cornerRadius = 11.dp
+                            ) {
+                                favoritesOnlyTab = !favoritesOnlyTab
+                                if (favoritesOnlyTab) selectedCategory = "All"
+                            }
+                            .padding(horizontal = 13.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon(
+                            type = if (favoritesOnlyTab || favCount > 0) "STAR_FILLED" else "STAR",
+                            tint = if (favoritesOnlyTab) Color(0xFFF5D687) else palette.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Favorites Only ($favCount)",
+                            color = if (favoritesOnlyTab) Color(0xFFF5D687) else palette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -1237,11 +1361,10 @@ fun LiveTvScreen(
                                 LiveVideoSurface(
                                     player = livePlayer,
                                     resizeMode = resizeMode,
-                                    aiEnhanceEnabled = settings.aiEnhanceEnabled,
-                                    aiPaint = aiPaint,
-                                    onRefsReady = { af, tv ->
+                                    aiEnhanceMode = settings.effectiveAiEnhanceMode,
+                                    onRefsReady = { af, glView ->
                                         aspectFrameRef = af
-                                        textureRef = tv
+                                        aiSurfaceRef = glView
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -1418,18 +1541,18 @@ fun LiveTvScreen(
     }
 }
 
-// Reusable GPU-accelerated ExoPlayer TextureView host for both Mini-Preview and Fullscreen Live TV
+// Reusable GPU GLSL AI-Enhance ExoPlayer surface host for both Mini-Preview and Fullscreen Live TV
 @OptIn(UnstableApi::class)
 @Composable
 private fun LiveVideoSurface(
     player: ExoPlayer,
     resizeMode: Int,
-    aiEnhanceEnabled: Boolean,
-    aiPaint: Paint,
-    onRefsReady: (AspectRatioFrameLayout, TextureView) -> Unit,
+    aiEnhanceMode: AiEnhanceMode,
+    onRefsReady: (AspectRatioFrameLayout, AiEnhanceVideoView) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var localAspect by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
+    var localGlView by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -1444,22 +1567,25 @@ private fun LiveVideoSurface(
                     )
                     this.resizeMode = resizeMode
                 }
-                val texture = TextureView(ctx).apply {
+                val glVideo = AiEnhanceVideoView(ctx).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT
                     )
-                    setLayerType(View.LAYER_TYPE_HARDWARE, if (aiEnhanceEnabled) aiPaint else null)
+                    setEnhanceMode(aiEnhanceMode)
+                    attachPlayer(player)
                 }
-                aspectFrame.addView(texture)
+                aspectFrame.addView(glVideo)
                 addView(aspectFrame)
-                player.setVideoTextureView(texture)
                 localAspect = aspectFrame
-                onRefsReady(aspectFrame, texture)
+                localGlView = glVideo
+                onRefsReady(aspectFrame, glVideo)
             }
         },
         update = {
             localAspect?.resizeMode = resizeMode
+            localGlView?.setEnhanceMode(aiEnhanceMode)
+            localGlView?.attachPlayer(player)
         }
     )
 }
@@ -1959,8 +2085,64 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     }
                 }
 
-                // 6. Smart Live TV Behavior Toggles
-                LiveSettingsSection("6. Live TV Behavior", palette) {
+                // 5.5 Stream Quality Cap (Data Saver for Multi-Quality Live HLS Streams)
+                LiveSettingsSection("5.5 Stream Quality Cap (Zero Data Waste)", palette) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        StreamQualityCap.entries.forEach { cap ->
+                            val active = settings.streamQualityCap == cap
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 8.dp) {
+                                        onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = cap.shortLabel,
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 6. Real GPU GLSL AI+ Picture Mode & Smart Live TV Behavior Toggles
+                LiveSettingsSection("6. AI+ GPU Video Enhancement", palette) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AiEnhanceMode.entries.forEach { mode ->
+                            val active = settings.effectiveAiEnhanceMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                        onUpdateSettings(
+                                            settings.copy(
+                                                aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
+                                                aiEnhanceModeId = mode.id
+                                            )
+                                        )
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = mode.shortLabel.replace("AI+ ", ""),
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                LiveSettingsSection("7. Live TV Behavior", palette) {
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         LiveSettingToggleRow(
                             title = "Auto-Reconnect Dropped Streams",
@@ -1989,13 +2171,6 @@ private fun BoxScope.LiveTvSettingsDrawer(
                             checked = settings.liveTvShowChannelNumbers,
                             palette = palette
                         ) { onUpdateSettings(settings.copy(liveTvShowChannelNumbers = !settings.liveTvShowChannelNumbers)) }
-
-                        LiveSettingToggleRow(
-                            title = "AI+ Vivid Clarity on Live TV",
-                            subtitle = "Real-time GPU contrast & saturation enhancement",
-                            checked = settings.aiEnhanceEnabled,
-                            palette = palette
-                        ) { onUpdateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled)) }
                     }
                 }
             }

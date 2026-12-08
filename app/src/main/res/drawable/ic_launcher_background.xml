@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Architectural Obsidian-Emerald background with subtle precision blueprint lines -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
@@ -7,60 +6,80 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Deep architectural obsidian-slate to dark emerald backdrop -->
+    <!-- Deep Midnight Indigo-Violet Base Canvas -->
     <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
+                android:type="linear"
                 android:startX="0"
                 android:startY="0"
                 android:endX="108"
-                android:endY="108"
-                android:type="linear">
-                <item android:color="#FF0E211D" android:offset="0.0" />
-                <item android:color="#FF081412" android:offset="0.52" />
-                <item android:color="#FF040908" android:offset="1.0" />
+                android:endY="108">
+                <item android:color="#FF0E1138" android:offset="0.0" />
+                <item android:color="#FF1E1048" android:offset="0.52" />
+                <item android:color="#FF0B1C3E" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Subtle top-left architectural directional spotlight -->
-    <path android:pathData="M54,54 m-52,0 a52,52 0 1,0 104,0 a52,52 0 1,0 -104,0">
+    <!-- Top-Left Electric Cyan-Aqua Radial Aurora Glow -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:centerX="36"
-                android:centerY="30"
-                android:gradientRadius="62"
-                android:type="radial">
-                <item android:color="#2E2EE58D" android:offset="0.0" />
-                <item android:color="#1219B37A" android:offset="0.52" />
-                <item android:color="#00040908" android:offset="1.0" />
+                android:type="radial"
+                android:centerX="18"
+                android:centerY="18"
+                android:gradientRadius="68">
+                <item android:color="#B800F5D4" android:offset="0.0" />
+                <item android:color="#5500BBF9" android:offset="0.48" />
+                <item android:color="#0000BBF9" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Ultra-fine architectural drafting blueprint lines (isometric + orthogonal guides) -->
-    <path
-        android:pathData="M0,27 L108,27 M0,54 L108,54 M0,81 L108,81 M27,0 L27,108 M54,0 L54,108 M81,0 L81,108"
-        android:strokeWidth="0.45"
-        android:strokeAlpha="0.10"
-        android:strokeColor="#FF88F5C8" />
-    <path
-        android:pathData="M0,108 L108,0 M0,54 L54,0 M54,108 L108,54"
-        android:strokeWidth="0.45"
-        android:strokeAlpha="0.08"
-        android:strokeColor="#FFF4D58D" />
-
-    <!-- Subtle diagonal architectural glass reflection across upper plane -->
-    <path android:pathData="M0,0 L108,0 L108,24 L0,64 Z">
+    <!-- Bottom-Right Warm Magenta-Coral-Gold Radial Aurora Glow -->
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="10"
+                android:type="radial"
+                android:centerX="92"
+                android:centerY="92"
+                android:gradientRadius="72">
+                <item android:color="#CCFF5E7E" android:offset="0.0" />
+                <item android:color="#77F15BB5" android:offset="0.45" />
+                <item android:color="#009B5DE5" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Sweeping Luminous Diagonal Silk Wave -->
+    <path android:pathData="M-8,76 C22,42 56,64 116,18 L116,54 C64,88 26,74 -8,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="92"
+                android:endX="108"
+                android:endY="20">
+                <item android:color="#4000F5D4" android:offset="0.0" />
+                <item android:color="#558338EC" android:offset="0.5" />
+                <item android:color="#44FFBE0B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle Prism Top-Right Crown Shimmer -->
+    <path android:pathData="M34,-8 C56,22 86,16 116,38 L116,-8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="40"
                 android:startY="0"
-                android:endX="68"
-                android:endY="54"
-                android:type="linear">
-                <item android:color="#16FFFFFF" android:offset="0.0" />
-                <item android:color="#00FFFFFF" android:offset="1.0" />
+                android:endX="108"
+                android:endY="36">
+                <item android:color="#4400BBF9" android:offset="0.0" />
+                <item android:color="#559B5DE5" android:offset="0.6" />
+                <item android:color="#00F15BB5" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>

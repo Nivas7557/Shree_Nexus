@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.BrowserBookmark
+import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.DownloadedStreamRecord
@@ -17,6 +19,7 @@ import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.SearchEnginePreset
+import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.WatchHistoryItem
 
@@ -46,6 +49,10 @@ class NexusStore(context: Context) {
             virtualCursorEnabled = prefs.getBoolean("virtual_cursor", true),
             cursorSpeed = prefs.getFloat("cursor_speed", 18f).coerceIn(10f, 32f),
             aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", true),
+            aiEnhanceModeId = prefs.getString("ai_enhance_mode", AiEnhanceMode.CINEMA_CLARITY.id)
+                ?: AiEnhanceMode.CINEMA_CLARITY.id,
+            streamQualityCapId = prefs.getString("stream_quality_cap", StreamQualityCap.AUTO.id)
+                ?: StreamQualityCap.AUTO.id,
             desktopUserAgent = prefs.getBoolean("desktop_user_agent", false),
             minBufferSec = prefs.getInt("player_min_buffer_sec", 15).coerceIn(5, 120),
             maxBufferSec = prefs.getInt("player_max_buffer_sec", 50).coerceIn(15, 300),
@@ -71,7 +78,17 @@ class NexusStore(context: Context) {
             liveTvMiniPreviewEnabled = prefs.getBoolean("livetv_mini_preview", true),
             liveTvOsdTimeoutSec = prefs.getInt("livetv_osd_timeout_sec", 5).coerceIn(3, 15),
             liveTvShowChannelNumbers = prefs.getBoolean("livetv_show_ch_numbers", true),
-            liveTvLastChannelUrl = prefs.getString("livetv_last_channel_url", "") ?: ""
+            liveTvLastChannelUrl = prefs.getString("livetv_last_channel_url", "") ?: "",
+            transcoderEnabled = prefs.getBoolean("exp_transcoder_enabled", false),
+            transcoderServerUrl = prefs.getString("exp_transcoder_url", "") ?: "",
+            transcoderAccessToken = prefs.getString("exp_transcoder_token", "") ?: "",
+            browserVpnEnabled = prefs.getBoolean("browser_vpn_enabled", false),
+            browserVpnModeId = prefs.getString("browser_vpn_mode", BrowserVpnMode.SMART_DOH.id)
+                ?: BrowserVpnMode.SMART_DOH.id,
+            browserVpnProxyHost = prefs.getString("browser_vpn_proxy_host", "127.0.0.1") ?: "127.0.0.1",
+            browserVpnProxyPort = prefs.getInt("browser_vpn_proxy_port", 8118).coerceIn(1, 65535),
+            browserVpnAutoBookmarks = prefs.getBoolean("browser_vpn_auto_bookmarks", true),
+            browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true)
         )
     }
 
@@ -90,6 +107,8 @@ class NexusStore(context: Context) {
             .putBoolean("virtual_cursor", state.virtualCursorEnabled)
             .putFloat("cursor_speed", state.cursorSpeed)
             .putBoolean("ai_enhance_enabled", state.aiEnhanceEnabled)
+            .putString("ai_enhance_mode", state.aiEnhanceModeId)
+            .putString("stream_quality_cap", state.streamQualityCapId)
             .putBoolean("desktop_user_agent", state.desktopUserAgent)
             .putInt("player_min_buffer_sec", state.minBufferSec)
             .putInt("player_max_buffer_sec", state.maxBufferSec)
@@ -111,6 +130,15 @@ class NexusStore(context: Context) {
             .putInt("livetv_osd_timeout_sec", state.liveTvOsdTimeoutSec)
             .putBoolean("livetv_show_ch_numbers", state.liveTvShowChannelNumbers)
             .putString("livetv_last_channel_url", state.liveTvLastChannelUrl)
+            .putBoolean("exp_transcoder_enabled", state.transcoderEnabled)
+            .putString("exp_transcoder_url", state.transcoderServerUrl)
+            .putString("exp_transcoder_token", state.transcoderAccessToken)
+            .putBoolean("browser_vpn_enabled", state.browserVpnEnabled)
+            .putString("browser_vpn_mode", state.browserVpnModeId)
+            .putString("browser_vpn_proxy_host", state.browserVpnProxyHost)
+            .putInt("browser_vpn_proxy_port", state.browserVpnProxyPort)
+            .putBoolean("browser_vpn_auto_bookmarks", state.browserVpnAutoBookmarks)
+            .putBoolean("browser_vpn_block_webrtc", state.browserVpnBlockWebRtc)
             .apply()
     }
 
@@ -144,7 +172,8 @@ class NexusStore(context: Context) {
                             BrowserBookmark(
                                 id = obj.optString("id"),
                                 title = obj.optString("title", url),
-                                url = url
+                                url = url,
+                                useVpn = obj.optBoolean("useVpn", false)
                             )
                         )
                     }
@@ -153,7 +182,7 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Save up to 40 browser bookmarks as JSON
+    // Save up to 40 browser bookmarks as JSON (including per-bookmark VPN flag)
     fun saveBookmarks(bookmarks: List<BrowserBookmark>) {
         val arr = JSONArray()
         bookmarks.take(40).forEach { b ->
@@ -162,6 +191,7 @@ class NexusStore(context: Context) {
                     put("id", b.id)
                     put("title", b.title)
                     put("url", b.url)
+                    put("useVpn", b.useVpn)
                 }
             )
         }

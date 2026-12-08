@@ -51,11 +51,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
 import tv.shree.nexus.engine.ActiveDownloadProgress
 import tv.shree.nexus.engine.StreamDownloadManager
+import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.BufferProfile
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.DownloadedStreamRecord
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.StreamQualityCap
 import kotlin.math.roundToInt
 
 // Active floating panel mode inside the cinema playback overlay
@@ -63,6 +65,7 @@ private enum class OverlayPanelMode {
     NONE,
     AUDIO,
     SUBTITLE,
+    QUALITY,
     PLAYER_SETTINGS,
     DOWNLOAD,
     BRIGHTNESS
@@ -98,6 +101,7 @@ fun VlcPlaybackOverlay(
     palette: NexusPalette,
     settings: NexusSettingsState,
     isFullscreen: Boolean,
+    isNetworkStream: Boolean,
     isDownloadableStream: Boolean,
     activeDownload: ActiveDownloadProgress?,
     downloadedRecord: DownloadedStreamRecord?,
@@ -488,6 +492,12 @@ fun VlcPlaybackOverlay(
                     ) {
                         VectorIcon(if (isPlaying) "PAUSE" else "PLAY", Color.White, Modifier.size(19.dp))
                     }
+                    if (isNetworkStream) {
+                        val activeQ = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                        NormalControlPill("SLIDERS", activeQ, palette.accent) {
+                            panelMode = if (panelMode == OverlayPanelMode.QUALITY) OverlayPanelMode.NONE else OverlayPanelMode.QUALITY
+                        }
+                    }
                     if (isDownloadableStream || downloadedRecord != null) {
                         val dlLabel = when {
                             activeDownload != null && activeDownload.errorMessage == null -> "${(activeDownload.fraction * 100).roundToInt()}%"
@@ -641,18 +651,22 @@ fun VlcPlaybackOverlay(
                                             OverlayPanelMode.BRIGHTNESS
                                         }
                                     }
-                                    // AI+ Quality Enhance Toggle Pill (On/Off)
+                                    // Real GPU GLSL AI+ Picture Mode Cycler (Off -> Cinema Clarity -> Night Detail -> Crisp HD)
+                                    val aiMode = settings.effectiveAiEnhanceMode
+                                    val isAiOn = aiMode != AiEnhanceMode.OFF
                                     Row(
                                         modifier = Modifier
                                             .height(35.dp)
-                                            .cinemaCircleFocusable(palette.accent, isActive = settings.aiEnhanceEnabled) {
+                                            .cinemaCircleFocusable(palette.accent, isActive = isAiOn) {
                                                 touchOsd()
-                                                onToggleAiEnhance()
-                                                hudToast = if (!settings.aiEnhanceEnabled) {
-                                                    "AI+ Enhance ON  •  Vivid Clarity"
-                                                } else {
-                                                    "AI+ Enhance OFF  •  Original"
-                                                }
+                                                val next = aiMode.next()
+                                                onUpdateSettings(
+                                                    settings.copy(
+                                                        aiEnhanceEnabled = next != AiEnhanceMode.OFF,
+                                                        aiEnhanceModeId = next.id
+                                                    )
+                                                )
+                                                hudToast = next.label
                                             }
                                             .padding(horizontal = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -660,12 +674,12 @@ fun VlcPlaybackOverlay(
                                     ) {
                                         VectorIcon(
                                             type = "SPARKLE",
-                                            tint = if (settings.aiEnhanceEnabled) palette.accent else Color(0xAAFFFFFF),
+                                            tint = if (isAiOn) palette.accent else Color(0xAAFFFFFF),
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Text(
-                                            text = if (settings.aiEnhanceEnabled) "AI+ ON" else "AI+ OFF",
-                                            color = if (settings.aiEnhanceEnabled) palette.accent else Color.White,
+                                            text = aiMode.shortLabel,
+                                            color = if (isAiOn) palette.accent else Color.White,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -784,6 +798,27 @@ fun VlcPlaybackOverlay(
                                         touchOsd()
                                         panelMode = if (panelMode == OverlayPanelMode.SUBTITLE) OverlayPanelMode.NONE else OverlayPanelMode.SUBTITLE
                                     }
+                                    // Streaming-Only Video Quality Selector Pill (1080p / 720p / 540p / 480p / Auto)
+                                    if (isNetworkStream) {
+                                        val qLabel = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                                        Box(
+                                            modifier = Modifier
+                                                .height(35.dp)
+                                                .cinemaCircleFocusable(palette.accent, isActive = panelMode == OverlayPanelMode.QUALITY) {
+                                                    touchOsd()
+                                                    panelMode = if (panelMode == OverlayPanelMode.QUALITY) OverlayPanelMode.NONE else OverlayPanelMode.QUALITY
+                                                }
+                                                .padding(horizontal = 9.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = qLabel,
+                                                color = if (settings.streamQualityCap != StreamQualityCap.AUTO) palette.accent else Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .height(35.dp)
@@ -797,7 +832,7 @@ fun VlcPlaybackOverlay(
                                         Text(aspectLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                     CircleIconControl(
-                                        icon = "SLIDERS",
+                                        icon = "GEAR",
                                         accentColor = palette.accent,
                                         isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
                                         sizeDp = 35
@@ -917,6 +952,29 @@ fun VlcPlaybackOverlay(
                     }
                 }
             }
+        }
+
+        // STREAMING QUALITY SELECTOR SHEET (Strictly for Network Streams — Zero Data Waste Adaptive Selection)
+        if (panelMode == OverlayPanelMode.QUALITY && isNetworkStream) {
+            StreamQualitySheet(
+                player = player,
+                currentCap = settings.streamQualityCap,
+                palette = palette,
+                onSelectCap = { cap ->
+                    touchOsd()
+                    StreamQualityController.applyQualityCap(player, cap)
+                    onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
+                    hudToast = "Stream Quality: ${cap.label}"
+                    panelMode = OverlayPanelMode.NONE
+                },
+                onSelectExactTrack = { track ->
+                    touchOsd()
+                    StreamQualityController.selectExactVideoTrack(player, track.groupIndex, track.trackIndex)
+                    hudToast = "Locked Quality: ${track.height}p"
+                    panelMode = OverlayPanelMode.NONE
+                },
+                onClose = { panelMode = OverlayPanelMode.NONE }
+            )
         }
 
         // FLOATING IN-PLAYER SETTINGS DRAWER (Available in BOTH Mini-View and Fullscreen Mode)
@@ -1142,6 +1200,27 @@ private fun BoxScope.PlayerSettingsDrawer(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 0. Real GPU GLSL AI+ Picture Enhance Mode
+            SettingSectionLabel("AI+ GPU Video Enhancement", palette)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                AiEnhanceMode.entries.forEach { mode ->
+                    val active = settings.effectiveAiEnhanceMode == mode
+                    OptionChip(
+                        label = mode.shortLabel.replace("AI+ ", ""),
+                        isSelected = active,
+                        palette = palette,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onUpdateSettings(
+                            settings.copy(
+                                aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
+                                aiEnhanceModeId = mode.id
+                            )
+                        )
+                    }
+                }
+            }
+
             // 1. Buffer Profile Presets
             SettingSectionLabel("Buffer Preset (Stream Stability)", palette)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1648,3 +1727,147 @@ fun formatTime(ms: Long): String {
     val sec = totalSec % 60L
     return if (hrs > 0) "%02d:%02d:%02d".format(hrs, min, sec) else "%02d:%02d".format(min, sec)
 }
+
+// Reusable Streaming Quality Selector Sheet (Strictly for Network Streams — Zero Data Waste Adaptive Selection)
+@OptIn(UnstableApi::class)
+@Composable
+fun BoxScope.StreamQualitySheet(
+    player: ExoPlayer,
+    currentCap: StreamQualityCap,
+    palette: NexusPalette,
+    onSelectCap: (StreamQualityCap) -> Unit,
+    onSelectExactTrack: (DetectedVideoQuality) -> Unit,
+    onClose: () -> Unit
+) {
+    val detectedTracks = remember(player.currentTracks) {
+        StreamQualityController.collectVideoQualities(player)
+    }
+    val activeHeight = player.videoFormat?.height ?: 0
+    val activeWidth = player.videoFormat?.width ?: 0
+    val activeBitrate = player.videoFormat?.bitrate ?: 0
+
+    Column(
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .padding(end = 20.dp, top = 56.dp, bottom = 88.dp)
+            .width(340.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xF2071312))
+            .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        SheetHeader(title = "Stream Quality (Data Saver)", palette = palette, onClose = onClose)
+
+        // Live active resolution & stream bitrate readout
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.accent.copy(alpha = 0.12f))
+                .border(0.7.dp, palette.accent.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 11.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = if (activeHeight > 0) "Playing: ${activeWidth}×${activeHeight} (${activeHeight}p)" else "Playing: Adaptive Stream",
+                    color = palette.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (detectedTracks.size > 1) {
+                        "${detectedTracks.size} adaptive server streams available • Zero data waste"
+                    } else {
+                        "Adaptive cap fetches lower chunks automatically on HLS/DASH"
+                    },
+                    color = palette.textMuted,
+                    fontSize = 9.sp
+                )
+            }
+            if (activeBitrate > 0) {
+                Text(
+                    text = if (activeBitrate >= 1_000_000) String.format("%.1fM", activeBitrate / 1_000_000f) else "${activeBitrate / 1000}K",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // 1. Custom Resolution Cap Tiers (1080p / 720p / 540p / 480p / 360p / Auto)
+            SettingSectionLabel("Custom Stream Quality Limit", palette)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StreamQualityCap.entries.forEach { cap ->
+                    val isSelected = currentCap == cap
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 10.dp) {
+                                onSelectCap(cap)
+                            }
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = cap.label,
+                                color = if (isSelected) palette.accent else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Text(
+                                text = cap.subtitle,
+                                color = palette.textMuted,
+                                fontSize = 9.sp
+                            )
+                        }
+                        if (isSelected) {
+                            VectorIcon("CHECK", palette.accent, Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+
+            // 2. Exact Adaptive Server Variants (when HLS/DASH manifest exposes multiple tracks)
+            if (detectedTracks.size > 1) {
+                SettingSectionLabel("Server Adaptive Variants", palette)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    detectedTracks.forEach { tr ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvGlassFocusable(palette = palette, isSelected = tr.isSelected, cornerRadius = 10.dp) {
+                                    onSelectExactTrack(tr)
+                                }
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tr.label,
+                                color = if (tr.isSelected) palette.accent else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (tr.isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                            if (tr.isSelected) {
+                                Text("ACTIVE", color = palette.accent, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

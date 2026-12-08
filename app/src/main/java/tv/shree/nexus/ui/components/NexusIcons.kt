@@ -428,6 +428,25 @@ fun VectorIcon(type: String, tint: Color, modifier: Modifier = Modifier.size(20.
                 drawPath(gearPath, tint, style = stroke)
                 drawCircle(tint, radius = w * 0.14f, center = Offset(cx, cy), style = stroke)
             }
+            "VPN" -> {
+                // Crisp vector VPN Shield + Tunnel Keyhole emblem (zero emoji dependency)
+                val shield = Path().apply {
+                    moveTo(w * 0.50f, h * 0.08f)
+                    lineTo(w * 0.86f, h * 0.22f)
+                    lineTo(w * 0.81f, h * 0.60f)
+                    quadraticTo(w * 0.74f, h * 0.81f, w * 0.50f, h * 0.92f)
+                    quadraticTo(w * 0.26f, h * 0.81f, w * 0.19f, h * 0.60f)
+                    lineTo(w * 0.14f, h * 0.22f)
+                    close()
+                }
+                drawPath(shield, tint, style = stroke)
+                // Inner tunnel lock ring + keyhole stem
+                drawCircle(tint, radius = w * 0.12f, center = Offset(w * 0.50f, h * 0.43f), style = stroke)
+                drawLine(tint, Offset(w * 0.50f, h * 0.55f), Offset(w * 0.50f, h * 0.72f), strokeWidth = sw * 1.05f, cap = StrokeCap.Round)
+                // Subtle encrypted signal arcs flanking the keyhole
+                drawArc(tint, 150f, 60f, false, Offset(w * 0.26f, h * 0.30f), Size(w * 0.48f, h * 0.34f), style = Stroke(width = sw * 0.75f, cap = StrokeCap.Round))
+                drawArc(tint, -30f, 60f, false, Offset(w * 0.26f, h * 0.30f), Size(w * 0.48f, h * 0.34f), style = Stroke(width = sw * 0.75f, cap = StrokeCap.Round))
+            }
             else -> {
                 drawRoundRect(tint, Offset(w * 0.22f, h * 0.14f), Size(w * 0.56f, h * 0.72f), CornerRadius(w * 0.08f), style = stroke)
             }

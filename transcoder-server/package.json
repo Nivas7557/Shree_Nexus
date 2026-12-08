@@ -1,0 +1,12 @@
+{
+  "name": "shreenexus-live-transcoder",
+  "version": "1.0.0",
+  "description": "Lightweight on-the-fly FFmpeg quality transcoder relay for ShreeNexus Experiments",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0"
+  }
+}

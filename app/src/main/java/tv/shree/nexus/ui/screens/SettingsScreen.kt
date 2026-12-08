@@ -1,30 +1,37 @@
 package tv.shree.nexus.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tv.shree.nexus.BuildConfig
+import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SearchEnginePreset
+import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.tvGlassFocusable
@@ -157,68 +164,79 @@ fun SettingsScreen(
             }
         }
 
-        // Multi-stop pleasant glossy color themes (preview adapts to Multi-Tone Aurora or Pure Solid Glass)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(NexusThemePreset.entries) { preset ->
-                val isSelected = settings.themePresetId == preset.id
-                val showAuroraSwatch = settings.surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
+        // Multi-stop pleasant glossy color themes in 2 clean rows x 4 columns (no horizontal side-scroll!)
+        val showAuroraSwatch = settings.surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            NexusThemePreset.entries.chunked(4).forEach { rowPresets ->
                 Row(
-                    modifier = Modifier
-                        .tvGlassFocusable(
-                            palette = palette,
-                            isSelected = isSelected,
-                            cornerRadius = 13.dp
-                        ) { onUpdateSettings(settings.copy(themePresetId = preset.id)) }
-                        .padding(horizontal = 13.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 32.dp, height = 22.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (showAuroraSwatch) {
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color(preset.bgTopHex),
-                                            Color(preset.glowHex),
-                                            Color(preset.tertiaryGlowHex),
-                                            Color(preset.secondaryHex)
-                                        )
-                                    )
-                                } else {
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color(preset.solidBgHex),
-                                            Color(preset.solidBgHex)
-                                        )
-                                    )
-                                }
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (isSelected) Color(preset.accentHex) else Color(0x55FFFFFF),
-                                shape = RoundedCornerShape(8.dp)
-                            ),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
-                        if (!showAuroraSwatch) {
+                    rowPresets.forEach { preset ->
+                        val isSelected = settings.themePresetId == preset.id
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = isSelected,
+                                    cornerRadius = 13.dp
+                                ) { onUpdateSettings(settings.copy(themePresetId = preset.id)) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .padding(end = 5.dp)
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(preset.accentHex))
+                                    .size(width = 30.dp, height = 22.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (showAuroraSwatch) {
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    Color(preset.bgTopHex),
+                                                    Color(preset.glowHex),
+                                                    Color(preset.tertiaryGlowHex),
+                                                    Color(preset.secondaryHex)
+                                                )
+                                            )
+                                        } else {
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    Color(preset.solidBgHex),
+                                                    Color(preset.solidBgHex)
+                                                )
+                                            )
+                                        }
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) Color(preset.accentHex) else Color(0x55FFFFFF),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                if (!showAuroraSwatch) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 5.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(preset.accentHex))
+                                    )
+                                }
+                            }
+                            Text(
+                                text = preset.label,
+                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
-                    Text(
-                        text = preset.label,
-                        color = if (isSelected) palette.accent else palette.textPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                    )
                 }
             }
         }
@@ -239,15 +257,58 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Cinema Video Player & AI+ Quality Enhance
-        SettingsGroupHeader("3. Video Player & AI+ Quality Enhance", palette)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassToggleRow(
-                label = "AI+ Quality Enhance (Vivid Contrast & Clarity)",
-                subtitle = "GPU real-time picture boost for sharper, brighter video — toggleable anytime in player",
-                checked = settings.aiEnhanceEnabled,
-                palette = palette
-            ) { onUpdateSettings(settings.copy(aiEnhanceEnabled = it)) }
+        // 3. Cinema Video Player, Real GPU GLSL AI+ Enhance & Streaming Quality Cap
+        SettingsGroupHeader("3. Video Player, AI+ GPU Enhance & Stream Quality", palette)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AiEnhanceMode.entries.forEach { mode ->
+                    val active = settings.effectiveAiEnhanceMode == mode
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 12.dp) {
+                                onUpdateSettings(
+                                    settings.copy(
+                                        aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
+                                        aiEnhanceModeId = mode.id
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = mode.shortLabel,
+                            color = if (active) palette.accent else palette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = mode.subtitle,
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Default Stream Quality:", color = palette.textSecondary, fontSize = 12.sp)
+                StreamQualityCap.entries.forEach { cap ->
+                    GlassOptionPill(cap.shortLabel, settings.streamQualityCap == cap, palette) {
+                        onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
+                    }
+                }
+            }
 
             GlassToggleRow(
                 label = "Hide Left Banner in Fullscreen Cinema Mode",
@@ -307,6 +368,181 @@ fun SettingsScreen(
             }
             GlassOptionPill("Fast", settings.cursorSpeed >= 22f, palette) {
                 onUpdateSettings(settings.copy(cursorSpeed = 26f))
+            }
+        }
+
+        // 5. Experiments (Beta Labs) — Strictly OFF by default with zero effect on existing playback
+        SettingsGroupHeader("5. Experiments (Beta Labs)", palette)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0x28000000))
+                .border(
+                    width = 0.85.dp,
+                    color = if (settings.transcoderEnabled) palette.accent.copy(alpha = 0.55f) else palette.glassHairline,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "LIVE CLOUD TRANSCODER RELAY",
+                        color = if (settings.transcoderEnabled) palette.accent else palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp
+                    )
+                    Text(
+                        text = if (settings.transcoderEnabled) "ACTIVE" else "OFF",
+                        color = if (settings.transcoderEnabled) Color.Black else palette.textMuted,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (settings.transcoderEnabled) palette.accent else Color(0x33FFFFFF))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = "Zero-Card HF Space / VPS Compatible",
+                    color = palette.textMuted,
+                    fontSize = 10.sp
+                )
+            }
+
+            GlassToggleRow(
+                label = "Enable Custom Quality Cloud Transcoder",
+                subtitle = if (settings.transcoderEnabled) {
+                    "When Quality is set to 1080p/720p/540p/480p/360p, streams route via your personal relay server"
+                } else {
+                    "OFF by default — zero impact on normal streaming, Live TV, or downloads"
+                },
+                checked = settings.transcoderEnabled,
+                palette = palette
+            ) { enabled ->
+                onUpdateSettings(settings.copy(transcoderEnabled = enabled))
+            }
+
+            AnimatedVisibility(visible = settings.transcoderEnabled) {
+                var showToken by remember { mutableStateOf(false) }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Transcoder Server URL Field
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Personal Transcoder Server URL (Hugging Face Private Space or Oracle VPS)",
+                            color = palette.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        BasicTextField(
+                            value = settings.transcoderServerUrl,
+                            onValueChange = { raw ->
+                                onUpdateSettings(settings.copy(transcoderServerUrl = raw.trim()))
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                            cursorBrush = SolidColor(palette.accent),
+                            decorationBox = { inner ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0x55000000))
+                                        .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                ) {
+                                    if (settings.transcoderServerUrl.isEmpty()) {
+                                        Text(
+                                            text = "https://your-name-shree-transcoder.hf.space",
+                                            color = palette.textMuted,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    inner()
+                                }
+                            }
+                        )
+                    }
+
+                    // Optional Bearer Access Token Field (used for Private Hugging Face Space or custom token lock)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Private Access / HF Token (Optional — sent via Authorization Bearer header)",
+                                color = palette.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            GlassOptionPill(if (showToken) "Hide" else "Show", showToken, palette) {
+                                showToken = !showToken
+                            }
+                        }
+                        BasicTextField(
+                            value = settings.transcoderAccessToken,
+                            onValueChange = { raw ->
+                                onUpdateSettings(settings.copy(transcoderAccessToken = raw.trim()))
+                            },
+                            singleLine = true,
+                            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
+                            cursorBrush = SolidColor(palette.accent),
+                            decorationBox = { inner ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0x55000000))
+                                        .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                ) {
+                                    if (settings.transcoderAccessToken.isEmpty()) {
+                                        Text(
+                                            text = "hf_xxxxxxxxxxxx or custom ACCESS_TOKEN (leave blank if open)",
+                                            color = palette.textMuted,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    inner()
+                                }
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Tip: Leave Quality on 'Auto' for direct original playback; pick 720p/540p/480p in Player to transcode live.",
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                        )
+                        GlassOptionPill("Clear Fields", false, palette) {
+                            onUpdateSettings(
+                                settings.copy(
+                                    transcoderServerUrl = "",
+                                    transcoderAccessToken = ""
+                                )
+                            )
+                        }
+                    }
+                }
             }
         }
     }

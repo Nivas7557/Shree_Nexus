@@ -2,17 +2,12 @@ package tv.shree.nexus.ui.screens
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size as AndroidSize
 import android.view.Gravity
-import android.view.TextureView
-import android.view.View
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -76,15 +71,19 @@ import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.SavedStream
+import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
+import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.StreamDownloadValiditySheet
+import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VlcPlaybackOverlay
 import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.io.File
+import java.net.URLEncoder
 import kotlin.math.roundToInt
 
 // Represents a local video discovered via Android MediaStore
@@ -99,25 +98,6 @@ data class LocalVideoEntry(
 // In-memory LRU cache (max 24 bitmaps) to avoid regenerating video thumbnails on scroll
 private object VideoThumbCache {
     val cache = LruCache<Long, Bitmap>(24)
-}
-
-// Build GPU ColorMatrix paint for real-time AI+ Quality Enhance (+13% contrast, +18% vibrance, +6 shadow lift)
-private fun buildAiEnhancePaint(): Paint {
-    val contrast = 1.13f
-    val translate = ((-0.5f * contrast + 0.5f) * 255f) + 6f
-    val contrastMatrix = ColorMatrix(
-        floatArrayOf(
-            contrast, 0f, 0f, 0f, translate,
-            0f, contrast, 0f, 0f, translate,
-            0f, 0f, contrast, 0f, translate,
-            0f, 0f, 0f, 1f, 0f
-        )
-    )
-    val saturationMatrix = ColorMatrix().apply { setSaturation(1.18f) }
-    contrastMatrix.postConcat(saturationMatrix)
-    return Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
-        colorFilter = ColorMatrixColorFilter(contrastMatrix)
-    }
 }
 
 // Main Video Player screen: handles unified ExoPlayer playback (with Player Settings & Downloads) and the 4-section media library hub
@@ -194,13 +174,15 @@ fun VideoPlayerScreen(
         isScanning = false
     }
 
-    // 1. UNIFIED HARDWARE-ACCELERATED CINEMA PLAYBACK WITH REAL-TIME AI+, PLAYER SETTINGS & STREAM DOWNLOADS
+    // 1. UNIFIED HARDWARE-ACCELERATED CINEMA PLAYBACK WITH REAL-TIME GLSL AI+, STREAM QUALITY, PLAYER SETTINGS & DOWNLOADS
     if (activeSession != null) {
         var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
         var speedIdx by remember { mutableIntStateOf(0) }
         var osdVisible by remember { mutableStateOf(true) }
         val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
-        val aiEnhancePaint = remember { buildAiEnhancePaint() }
+
+        // Streaming quality controls apply STRICTLY to active network streams (never local/offline files!)
+        val isNetworkStream = activeSession.uri.startsWith("http", ignoreCase = true)
 
         // Resolve original stream URL for download/validity tracking (works even when playing local offline copy)
         val canonicalStreamUrl = activeSession.sourceStreamUrl
@@ -217,28 +199,66 @@ fun VideoPlayerScreen(
         }
         var watchCountRecorded by remember(activeSession.uri) { mutableStateOf(false) }
 
-        val playerConfigKey = remember(
+        // Experiments Cloud Transcoder Relay: strictly inactive when OFF; active ONLY when enabled + valid URL + non-Auto quality
+        val useCloudTranscoder = isNetworkStream &&
+            settings.transcoderEnabled &&
+            settings.transcoderServerUrl.startsWith("http", ignoreCase = true) &&
+            settings.streamQualityCap != StreamQualityCap.AUTO
+
+        val effectiveStreamUri = remember(
             activeSession.uri,
+            useCloudTranscoder,
+            settings.transcoderServerUrl,
+            settings.streamQualityCapId
+        ) {
+            if (!useCloudTranscoder) {
+                activeSession.uri
+            } else {
+                val base = settings.transcoderServerUrl.trim().trimEnd('/')
+                val encodedSrc = runCatching { URLEncoder.encode(activeSession.uri, "UTF-8") }
+                    .getOrDefault(activeSession.uri)
+                "$base/stream?url=$encodedSrc&q=${settings.streamQualityCap.id}"
+            }
+        }
+
+        val playerConfigKey = remember(
+            effectiveStreamUri,
             settings.minBufferSec,
             settings.maxBufferSec,
             settings.startBufferMs,
             settings.rebufferMs,
             settings.bufferSizeMb,
-            settings.decoderPriorityId
+            settings.decoderPriorityId,
+            if (useCloudTranscoder) settings.transcoderAccessToken else ""
         ) {
-            "${activeSession.uri}|${settings.minBufferSec}|${settings.maxBufferSec}|${settings.startBufferMs}|${settings.rebufferMs}|${settings.bufferSizeMb}|${settings.decoderPriorityId}"
+            "$effectiveStreamUri|${settings.minBufferSec}|${settings.maxBufferSec}|${settings.startBufferMs}|${settings.rebufferMs}|${settings.bufferSizeMb}|${settings.decoderPriorityId}"
         }
 
         // Build ExoPlayer using user's persisted Player Settings (buffer duration, buffer MB size, decoder priority)
         val exoPlayer = remember(playerConfigKey) {
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(12_000)
-                .setReadTimeoutMs(18_000)
+                .setConnectTimeoutMs(if (useCloudTranscoder) 20_000 else 12_000)
+                .setReadTimeoutMs(if (useCloudTranscoder) 30_000 else 18_000)
 
             val headers = activeSession.headers.toMutableMap()
             if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
                 headers["User-Agent"] = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+            }
+            // Forward original headers + optional Bearer token only when Experiments Cloud Transcoder Relay is active
+            if (useCloudTranscoder) {
+                headers.entries.find { it.key.equals("Referer", ignoreCase = true) }?.value?.let {
+                    headers["X-Original-Referer"] = it
+                }
+                headers.entries.find { it.key.equals("Cookie", ignoreCase = true) }?.value?.let {
+                    headers["X-Original-Cookie"] = it
+                }
+                headers.entries.find { it.key.equals("User-Agent", ignoreCase = true) }?.value?.let {
+                    headers["X-Original-UA"] = it
+                }
+                if (settings.transcoderAccessToken.isNotBlank()) {
+                    headers["Authorization"] = "Bearer ${settings.transcoderAccessToken.trim()}"
+                }
             }
             httpFactory.setDefaultRequestProperties(headers)
 
@@ -274,10 +294,13 @@ fun VideoPlayerScreen(
                 .build()
                 .apply {
                     videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                    setMediaItem(MediaItem.fromUri(Uri.parse(activeSession.uri)))
+                    if (isNetworkStream && !useCloudTranscoder) {
+                        StreamQualityController.applyQualityCap(this, settings.streamQualityCap)
+                    }
+                    setMediaItem(MediaItem.fromUri(Uri.parse(effectiveStreamUri)))
                     prepare()
                     val resumeAt = livePositionRef.longValue
-                    if (resumeAt > 3000L) {
+                    if (resumeAt > 3000L && !useCloudTranscoder) {
                         seekTo(resumeAt)
                     }
                     playWhenReady = true
@@ -334,17 +357,18 @@ fun VideoPlayerScreen(
             }
         }
 
-        // AspectRatioFrameLayout + GPU TextureView (for real-time AI+ ColorMatrix enhance) + Clean Shadow SubtitleView
+        // AspectRatioFrameLayout + Real GPU GLSL AiEnhanceVideoView + Clean Shadow SubtitleView
         var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
-        var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+        var aiSurfaceRef by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
         var subtitleViewRef by remember { mutableStateOf<SubtitleView?>(null) }
 
-        DisposableEffect(exoPlayer, aspectFrameRef, subtitleViewRef) {
+        DisposableEffect(exoPlayer, aspectFrameRef, aiSurfaceRef, subtitleViewRef) {
             val listener = object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     if (videoSize.width > 0 && videoSize.height > 0) {
                         val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
                         aspectFrameRef?.setAspectRatio(ratio)
+                        aiSurfaceRef?.updateVideoDimensions(videoSize.width, videoSize.height)
                     }
                 }
 
@@ -356,17 +380,21 @@ fun VideoPlayerScreen(
             onDispose { exoPlayer.removeListener(listener) }
         }
 
-        // Re-bind TextureView cleanly whenever ExoPlayer is rebuilt due to live Player Settings changes
-        LaunchedEffect(exoPlayer, textureViewRef) {
-            textureViewRef?.let { exoPlayer.setVideoTextureView(it) }
+        // Re-bind GPU GLSL surface cleanly whenever ExoPlayer is rebuilt due to live Player Settings changes
+        LaunchedEffect(exoPlayer, aiSurfaceRef) {
+            aiSurfaceRef?.attachPlayer(exoPlayer)
         }
 
-        // Instant zero-stutter GPU AI+ Quality Enhance toggle (ON/OFF)
-        LaunchedEffect(settings.aiEnhanceEnabled, textureViewRef) {
-            textureViewRef?.setLayerType(
-                View.LAYER_TYPE_HARDWARE,
-                if (settings.aiEnhanceEnabled) aiEnhancePaint else null
-            )
+        // Instant <1ms GPU GLSL shader uniform update when cycling AI+ Cinema / Night / Crisp / Off
+        LaunchedEffect(settings.aiEnhanceEnabled, settings.aiEnhanceModeId, aiSurfaceRef) {
+            aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
+        }
+
+        // Apply streaming quality cap immediately on active network streams (zero data waste)
+        LaunchedEffect(exoPlayer, settings.streamQualityCapId, isNetworkStream) {
+            if (isNetworkStream) {
+                StreamQualityController.applyQualityCap(exoPlayer, settings.streamQualityCap)
+            }
         }
 
         // Apply live subtitle font scale from Player Settings
@@ -397,18 +425,16 @@ fun VideoPlayerScreen(
                             this.resizeMode = resizeMode
                         }
 
-                        val texture = TextureView(ctx).apply {
+                        // Real-time OpenGL ES 2.0 Cinema AI+ Shader Video View (edge sharpening + shadow lift + highlight guard)
+                        val glVideo = AiEnhanceVideoView(ctx).apply {
                             layoutParams = FrameLayout.LayoutParams(
                                 FrameLayout.LayoutParams.MATCH_PARENT,
                                 FrameLayout.LayoutParams.MATCH_PARENT
                             )
-                            setLayerType(
-                                View.LAYER_TYPE_HARDWARE,
-                                if (settings.aiEnhanceEnabled) aiEnhancePaint else null
-                            )
+                            setEnhanceMode(settings.effectiveAiEnhanceMode)
+                            attachPlayer(exoPlayer)
                         }
-                        aspectFrame.addView(texture)
-                        exoPlayer.setVideoTextureView(texture)
+                        aspectFrame.addView(glVideo)
 
                         // Crisp Cinema Subtitles (transparent background + soft drop shadow — zero ugly black box!)
                         val subs = SubtitleView(ctx).apply {
@@ -436,12 +462,13 @@ fun VideoPlayerScreen(
                         addView(subs)
 
                         aspectFrameRef = aspectFrame
-                        textureViewRef = texture
+                        aiSurfaceRef = glVideo
                         subtitleViewRef = subs
                     }
                 },
                 update = {
                     aspectFrameRef?.resizeMode = resizeMode
+                    aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
                 }
             )
 
@@ -451,6 +478,7 @@ fun VideoPlayerScreen(
                 palette = palette,
                 settings = settings,
                 isFullscreen = isFullscreen,
+                isNetworkStream = isNetworkStream,
                 isDownloadableStream = isDownloadableStream,
                 activeDownload = activeDownload,
                 downloadedRecord = downloadedRecord,

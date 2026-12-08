@@ -189,6 +189,86 @@ enum class DecoderPriority(val id: String, val label: String) {
     }
 }
 
+// Real-time GPU GLSL video enhancement profiles (edge-aware sharpening + filmic shadow lift + highlight protection)
+enum class AiEnhanceMode(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val sharpness: Float,
+    val shadowLift: Float,
+    val highlightRoll: Float,
+    val vibrance: Float,
+    val clarity: Float
+) {
+    OFF("off", "Off (Original)", "AI+ OFF", "Unprocessed source video", 0f, 0f, 0f, 0f, 0f),
+    CINEMA_CLARITY(
+        id = "cinema_clarity",
+        label = "AI+ Cinema Clarity",
+        shortLabel = "AI+ Cinema",
+        subtitle = "Adaptive edge sharpening, natural shadow recovery & highlight protection",
+        sharpness = 0.44f,
+        shadowLift = 0.24f,
+        highlightRoll = 0.30f,
+        vibrance = 0.20f,
+        clarity = 0.12f
+    ),
+    NIGHT_SHADOW(
+        id = "night_shadow",
+        label = "AI+ Night Detail",
+        shortLabel = "AI+ Night",
+        subtitle = "Extra shadow detail reveal for dark movies without blowing bright lights",
+        sharpness = 0.38f,
+        shadowLift = 0.40f,
+        highlightRoll = 0.38f,
+        vibrance = 0.16f,
+        clarity = 0.08f
+    ),
+    VIVID_HD(
+        id = "vivid_hd",
+        label = "AI+ Crisp HD",
+        shortLabel = "AI+ Crisp",
+        subtitle = "Stronger micro-detail sharpness & lively dynamic range for TV/HD",
+        sharpness = 0.60f,
+        shadowLift = 0.20f,
+        highlightRoll = 0.26f,
+        vibrance = 0.28f,
+        clarity = 0.16f
+    );
+
+    // Cycle smoothly through enhancement modes when tapping the quick AI+ button
+    fun next(): AiEnhanceMode {
+        val all = entries
+        return all[(ordinal + 1) % all.size]
+    }
+
+    companion object {
+        fun fromId(id: String?): AiEnhanceMode = entries.find { it.id == id } ?: CINEMA_CLARITY
+    }
+}
+
+// Network-layer adaptive streaming quality caps (fetches lower HLS/DASH chunks directly to prevent data waste)
+enum class StreamQualityCap(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val maxWidth: Int,
+    val maxHeight: Int,
+    val maxBitrateBps: Int
+) {
+    AUTO("auto", "Auto (Best)", "Auto", "Adaptive bitrate based on Wi-Fi speed", Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE),
+    P1080("1080p", "1080p Full HD", "1080p", "Up to Full HD (~4–6 Mbps)", 1920, 1080, 6_500_000),
+    P720("720p", "720p HD", "720p", "Crisp HD with moderate data (~2–3 Mbps)", 1280, 720, 3_200_000),
+    P540("540p", "540p Balanced", "540p", "Smooth playback & low data (~1.5 Mbps)", 960, 540, 1_800_000),
+    P480("480p", "480p Data Saver", "480p", "Saves ~65% data on mobile/hotspot", 854, 480, 1_200_000),
+    P360("360p", "360p Low Data", "360p", "Ultra-low bandwidth for weak networks", 640, 360, 750_000);
+
+    companion object {
+        fun fromId(id: String?): StreamQualityCap = entries.find { it.id == id } ?: AUTO
+    }
+}
+
 // Retention / auto-expiry policies for streams downloaded from the Video Player or Saved Streams
 enum class DownloadValidity(
     val id: String,
@@ -318,7 +398,30 @@ enum class LiveTvUserAgentPreset(val id: String, val label: String, val userAgen
     }
 }
 
-// Persisted user configuration across layout, theme, surface style, shield, cursor, AI+ enhance, and ExoPlayer tuning
+// ShreeSurf built-in privacy tunnel & VPN routing modes
+enum class BrowserVpnMode(val id: String, val label: String, val subtitle: String) {
+    SMART_DOH(
+        id = "smart_doh",
+        label = "Smart DoH Shield",
+        subtitle = "Cloudflare DNS-over-HTTPS bypass + WebRTC IP leak guard (Zero config)"
+    ),
+    CUSTOM_PROXY(
+        id = "custom_proxy",
+        label = "Proxy / VPN Tunnel",
+        subtitle = "Route ShreeSurf WebView via HTTP/SOCKS5 or local Orbot/VPN gateway"
+    ),
+    SYSTEM_VPN(
+        id = "system_vpn",
+        label = "Device System VPN",
+        subtitle = "Verify & launch Android system-wide VPN tunnel"
+    );
+
+    companion object {
+        fun fromId(id: String?): BrowserVpnMode = entries.find { it.id == id } ?: SMART_DOH
+    }
+}
+
+// Persisted user configuration across layout, theme, surface style, shield, cursor, AI+ enhance, VPN, Experiments, and ExoPlayer tuning
 data class NexusSettingsState(
     val sidebarRatio: Float = 0.21f,
     val autoHideSidebarInFullscreen: Boolean = true,
@@ -332,6 +435,8 @@ data class NexusSettingsState(
     val virtualCursorEnabled: Boolean = true,
     val cursorSpeed: Float = 18f,
     val aiEnhanceEnabled: Boolean = true,
+    val aiEnhanceModeId: String = AiEnhanceMode.CINEMA_CLARITY.id,
+    val streamQualityCapId: String = StreamQualityCap.AUTO.id,
     val desktopUserAgent: Boolean = false,
     // In-player ExoPlayer buffer, decoder, seek, subtitle & fullscreen brightness preferences
     val minBufferSec: Int = 15,
@@ -354,23 +459,39 @@ data class NexusSettingsState(
     val liveTvMiniPreviewEnabled: Boolean = true,
     val liveTvOsdTimeoutSec: Int = 5,
     val liveTvShowChannelNumbers: Boolean = true,
-    val liveTvLastChannelUrl: String = ""
+    val liveTvLastChannelUrl: String = "",
+    // Experiments (OFF by default — zero impact on standard playback unless explicitly enabled)
+    val transcoderEnabled: Boolean = false,
+    val transcoderServerUrl: String = "",
+    val transcoderAccessToken: String = "",
+    // ShreeSurf Browser VPN & Per-Bookmark Privacy Tunnel configuration
+    val browserVpnEnabled: Boolean = false,
+    val browserVpnModeId: String = BrowserVpnMode.SMART_DOH.id,
+    val browserVpnProxyHost: String = "127.0.0.1",
+    val browserVpnProxyPort: Int = 8118,
+    val browserVpnAutoBookmarks: Boolean = true,
+    val browserVpnBlockWebRtc: Boolean = true
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
     val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
     val decoderPriority: DecoderPriority get() = DecoderPriority.fromId(decoderPriorityId)
+    val effectiveAiEnhanceMode: AiEnhanceMode
+        get() = if (!aiEnhanceEnabled) AiEnhanceMode.OFF else AiEnhanceMode.fromId(aiEnhanceModeId)
+    val streamQualityCap: StreamQualityCap get() = StreamQualityCap.fromId(streamQualityCapId)
     val liveTvBufferProfile: LiveTvBufferProfile get() = LiveTvBufferProfile.fromId(liveTvBufferProfileId)
     val liveTvAspectPreset: LiveTvAspectPreset get() = LiveTvAspectPreset.fromId(liveTvAspectPresetId)
     val liveTvDecoderPriority: DecoderPriority get() = DecoderPriority.fromId(liveTvDecoderPriorityId)
     val liveTvUserAgent: LiveTvUserAgentPreset get() = LiveTvUserAgentPreset.fromId(liveTvUserAgentId)
+    val browserVpnMode: BrowserVpnMode get() = BrowserVpnMode.fromId(browserVpnModeId)
 }
 
-// User-saved Speed Dial bookmark item for the ShreeSurf start dashboard
+// User-saved Speed Dial bookmark item for the ShreeSurf start dashboard (supports per-bookmark VPN routing)
 data class BrowserBookmark(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
-    val url: String
+    val url: String,
+    val useVpn: Boolean = false
 )
 
 // Represents a single browser tab state inside ShreeSurf
