@@ -16,17 +16,21 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -179,32 +183,11 @@ fun ShreeNexusApp() {
             .fillMaxSize()
             .background(palette.rootGradient)
     ) {
-        // Ambient multi-hue aurora depth orbs render only in Multi-Tone Aurora mode (Pure Solid Glass stays calm)
-        if (palette.isMultiGradient) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(palette.glow.copy(alpha = 0.16f), Color.Transparent),
-                        center = Offset(size.width * 0.84f, size.height * 0.12f),
-                        radius = size.maxDimension * 0.56f
-                    )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(palette.tertiaryGlow.copy(alpha = 0.12f), Color.Transparent),
-                        center = Offset(size.width * 0.52f, size.height * 0.48f),
-                        radius = size.maxDimension * 0.48f
-                    )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(palette.secondary.copy(alpha = 0.10f), Color.Transparent),
-                        center = Offset(size.width * 0.16f, size.height * 0.88f),
-                        radius = size.maxDimension * 0.46f
-                    )
-                )
-            }
-        }
+        // Feel-good architectural silk aurora wave & fine contour vector background (zero circles, GPU-cached paths)
+        FeelGoodAuroraVectorBackground(
+            palette = palette,
+            modifier = Modifier.fillMaxSize()
+        )
 
         BoxWithConstraints(
             modifier = Modifier
@@ -247,6 +230,7 @@ fun ShreeNexusApp() {
                                 onToggleAiEnhance = {
                                     updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
                                 },
+                                onUpdateSettings = { updated -> updateSettings(updated) },
                                 onToggleFullscreen = { full ->
                                     isLiveTvFullscreen = full
                                 }
@@ -419,4 +403,160 @@ private fun KeepAlivePane(
     ) {
         content()
     }
+}
+
+// GPU-cached feel-good vector wallpaper: flowing layered silk aurora waves, fine luminous contour ribbons,
+// diagonal prism light veil, and tiny 4-point starlight diamonds (zero harsh circles, ultra-low eye strain)
+@Composable
+private fun FeelGoodAuroraVectorBackground(
+    palette: tv.shree.nexus.ui.components.NexusPalette,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+
+            // Flowing upper-sky silk ribbon sweeping gracefully from left to right
+            val upperWaveRibbon = Path().apply {
+                moveTo(0f, h * 0.24f)
+                cubicTo(w * 0.26f, h * 0.06f, w * 0.56f, h * 0.34f, w, h * 0.14f)
+            }
+            val upperWaveFill = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(w, 0f)
+                lineTo(w, h * 0.28f)
+                cubicTo(w * 0.68f, h * 0.42f, w * 0.34f, h * 0.14f, 0f, h * 0.32f)
+                close()
+            }
+
+            // Serene rolling mid-horizon mountain/aurora silk wave
+            val midWaveRibbon = Path().apply {
+                moveTo(0f, h * 0.70f)
+                cubicTo(w * 0.28f, h * 0.48f, w * 0.64f, h * 0.80f, w, h * 0.56f)
+            }
+            val midWaveFill = Path().apply {
+                moveTo(0f, h * 0.70f)
+                cubicTo(w * 0.28f, h * 0.48f, w * 0.64f, h * 0.80f, w, h * 0.56f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+
+            // Deep foreground velvet wave horizon for rich multi-plane depth
+            val lowerWaveRibbon = Path().apply {
+                moveTo(0f, h * 0.84f)
+                cubicTo(w * 0.35f, h * 0.94f, w * 0.66f, h * 0.66f, w, h * 0.78f)
+            }
+            val lowerWaveFill = Path().apply {
+                moveTo(0f, h * 0.84f)
+                cubicTo(w * 0.35f, h * 0.94f, w * 0.66f, h * 0.66f, w, h * 0.78f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+
+            // Soft diagonal architectural prism light beam from top-right
+            val prismBeam = Path().apply {
+                moveTo(w * 0.52f, 0f)
+                lineTo(w * 0.88f, 0f)
+                lineTo(w * 0.56f, h)
+                lineTo(w * 0.22f, h)
+                close()
+            }
+
+            // Helper to build a crisp 4-point starlight micro-diamond (no circles!)
+            fun starDiamond(cx: Float, cy: Float, r: Float): Path = Path().apply {
+                moveTo(cx, cy - r)
+                quadraticTo(cx + r * 0.16f, cy - r * 0.16f, cx + r, cy)
+                quadraticTo(cx + r * 0.16f, cy + r * 0.16f, cx, cy + r)
+                quadraticTo(cx - r * 0.16f, cy + r * 0.16f, cx - r, cy)
+                quadraticTo(cx - r * 0.16f, cy - r * 0.16f, cx, cy - r)
+                close()
+            }
+
+            val starPaths = listOf(
+                starDiamond(w * 0.18f, h * 0.14f, 6.dp.toPx()),
+                starDiamond(w * 0.44f, h * 0.22f, 4.dp.toPx()),
+                starDiamond(w * 0.74f, h * 0.13f, 7.dp.toPx()),
+                starDiamond(w * 0.88f, h * 0.32f, 4.5.dp.toPx()),
+                starDiamond(w * 0.62f, h * 0.38f, 3.8.dp.toPx()),
+                starDiamond(w * 0.28f, h * 0.44f, 4.2.dp.toPx())
+            )
+
+            val upperFillBrush = Brush.linearGradient(
+                colors = listOf(
+                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.03f),
+                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.08f else 0.015f),
+                    Color.Transparent
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(w, h * 0.42f)
+            )
+            val midFillBrush = Brush.verticalGradient(
+                colors = listOf(
+                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.13f else 0.035f),
+                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.06f else 0.015f),
+                    Color.Transparent
+                ),
+                startY = h * 0.48f,
+                endY = h
+            )
+            val lowerFillBrush = Brush.linearGradient(
+                colors = listOf(
+                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.03f),
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.05f else 0.01f),
+                    Color.Transparent
+                ),
+                start = Offset(w * 0.1f, h * 0.72f),
+                end = Offset(w * 0.9f, h)
+            )
+            val prismBrush = Brush.linearGradient(
+                colors = listOf(
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.055f else 0.015f),
+                    Color.Transparent
+                ),
+                start = Offset(w * 0.70f, 0f),
+                end = Offset(w * 0.38f, h * 0.85f)
+            )
+            val contourBrushA = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.22f else 0.07f),
+                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.05f),
+                    Color.Transparent
+                )
+            )
+            val contourBrushB = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.06f),
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.24f else 0.07f),
+                    Color.Transparent
+                )
+            )
+            val ribbonStroke = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
+            val fineStroke = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round)
+
+            onDrawBehind {
+                // Soft architectural prism light veil
+                drawPath(prismBeam, brush = prismBrush)
+                // Layered feel-good aurora silk wave planes
+                drawPath(upperWaveFill, brush = upperFillBrush)
+                drawPath(midWaveFill, brush = midFillBrush)
+                drawPath(lowerWaveFill, brush = lowerFillBrush)
+                // Fine glowing vector contour threads along the wave ridges
+                drawPath(upperWaveRibbon, brush = contourBrushA, style = fineStroke)
+                drawPath(midWaveRibbon, brush = contourBrushB, style = ribbonStroke)
+                drawPath(lowerWaveRibbon, brush = contourBrushA, style = fineStroke)
+                // Subtle starlight micro-diamonds in Multi-Tone Aurora mode
+                if (palette.isMultiGradient) {
+                    starPaths.forEachIndexed { idx, star ->
+                        val starColor = if (idx % 2 == 0) palette.accent else palette.secondary
+                        drawPath(star, color = starColor.copy(alpha = 0.18f))
+                    }
+                }
+            }
+        }
+    )
 }

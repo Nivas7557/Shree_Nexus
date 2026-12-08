@@ -396,6 +396,38 @@ fun VectorIcon(type: String, tint: Color, modifier: Modifier = Modifier.size(20.
                 drawCircle(tint, radius = w * 0.28f, center = Offset(w * 0.44f, h * 0.44f), style = stroke)
                 drawLine(tint, Offset(w * 0.65f, h * 0.65f), Offset(w * 0.86f, h * 0.86f), strokeWidth = sw * 1.1f)
             }
+            "GEAR" -> {
+                // Precision 8-tooth architectural vector gear drawn mathematically (zero emoji dependency)
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val outerR = w * 0.44f
+                val rootR = w * 0.31f
+                val teeth = 8
+                val step = (2.0 * kotlin.math.PI) / teeth
+                val gearPath = Path()
+                for (i in 0 until teeth) {
+                    val baseAngle = i * step - kotlin.math.PI / 2.0
+                    val a1 = baseAngle - step * 0.24
+                    val a2 = baseAngle - step * 0.14
+                    val a3 = baseAngle + step * 0.14
+                    val a4 = baseAngle + step * 0.24
+                    val x1 = cx + (rootR * kotlin.math.cos(a1)).toFloat()
+                    val y1 = cy + (rootR * kotlin.math.sin(a1)).toFloat()
+                    val x2 = cx + (outerR * kotlin.math.cos(a2)).toFloat()
+                    val y2 = cy + (outerR * kotlin.math.sin(a2)).toFloat()
+                    val x3 = cx + (outerR * kotlin.math.cos(a3)).toFloat()
+                    val y3 = cy + (outerR * kotlin.math.sin(a3)).toFloat()
+                    val x4 = cx + (rootR * kotlin.math.cos(a4)).toFloat()
+                    val y4 = cy + (rootR * kotlin.math.sin(a4)).toFloat()
+                    if (i == 0) gearPath.moveTo(x1, y1) else gearPath.lineTo(x1, y1)
+                    gearPath.lineTo(x2, y2)
+                    gearPath.lineTo(x3, y3)
+                    gearPath.lineTo(x4, y4)
+                }
+                gearPath.close()
+                drawPath(gearPath, tint, style = stroke)
+                drawCircle(tint, radius = w * 0.14f, center = Offset(cx, cy), style = stroke)
+            }
             else -> {
                 drawRoundRect(tint, Offset(w * 0.22f, h * 0.14f), Size(w * 0.56f, h * 0.72f), CornerRadius(w * 0.08f), style = stroke)
             }

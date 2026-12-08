@@ -49,6 +49,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
@@ -63,10 +64,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.LiveTvEngine
+import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.EpgProgram
 import tv.shree.nexus.model.IptvPlaylistSource
 import tv.shree.nexus.model.IptvSourceType
+import tv.shree.nexus.model.LiveTvAspectPreset
+import tv.shree.nexus.model.LiveTvBufferProfile
 import tv.shree.nexus.model.LiveTvChannel
+import tv.shree.nexus.model.LiveTvUserAgentPreset
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.VectorIcon
@@ -111,6 +116,7 @@ fun LiveTvScreen(
     palette: NexusPalette,
     store: NexusStore,
     onToggleAiEnhance: () -> Unit,
+    onUpdateSettings: (NexusSettingsState) -> Unit,
     onToggleFullscreen: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -132,12 +138,39 @@ fun LiveTvScreen(
     var isLoadingPlaylist by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var showSourcesSheet by remember { mutableStateOf(false) }
+    var showLiveSettingsSheet by remember { mutableStateOf(false) }
     var showFullscreenDrawer by remember { mutableStateOf(false) }
     var fullscreenOsdVisible by remember { mutableStateOf(true) }
     var lastOsdTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var zapBannerText by remember { mutableStateOf<String?>(null) }
-    var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var reconnectTick by remember { mutableIntStateOf(0) }
+    var resizeMode by remember {
+        mutableIntStateOf(
+            when (settings.liveTvAspectPreset) {
+                LiveTvAspectPreset.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                LiveTvAspectPreset.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
+        )
+    }
     var isMuted by remember { mutableStateOf(false) }
+
+    // Sync default Live TV aspect ratio whenever changed inside Live TV Settings
+    LaunchedEffect(settings.liveTvAspectPresetId) {
+        resizeMode = when (settings.liveTvAspectPreset) {
+            LiveTvAspectPreset.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            LiveTvAspectPreset.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+    }
+
+    // Persist last watched channel URL whenever activeChannel changes (if Auto-Play Last is enabled)
+    LaunchedEffect(activeChannel?.streamUrl, settings.liveTvAutoPlayLast) {
+        val url = activeChannel?.streamUrl.orEmpty()
+        if (settings.liveTvAutoPlayLast && url.isNotBlank() && url != settings.liveTvLastChannelUrl) {
+            onUpdateSettings(settings.copy(liveTvLastChannelUrl = url))
+        }
+    }
 
     val activeSource = remember(sources, activeSourceId) {
         sources.find { it.id == activeSourceId } ?: sources.firstOrNull()
@@ -163,7 +196,10 @@ fun LiveTvScreen(
                 sources = updatedList
                 store.saveIptvSources(updatedList)
                 if (activeChannel == null || activeChannel?.sourceId != source.id) {
-                    activeChannel = parsed.channels.firstOrNull()
+                    val remembered = if (settings.liveTvAutoPlayLast && settings.liveTvLastChannelUrl.isNotBlank()) {
+                        parsed.channels.find { it.streamUrl == settings.liveTvLastChannelUrl }
+                    } else null
+                    activeChannel = remembered ?: parsed.channels.firstOrNull()
                 }
                 selectedCategory = "All"
                 statusMessage = null
@@ -255,29 +291,41 @@ fun LiveTvScreen(
         }
     }
 
-    // Auto-hide fullscreen Live TV OSD after 4 seconds
-    LaunchedEffect(isFullscreen, fullscreenOsdVisible, lastOsdTouchMs, showFullscreenDrawer) {
-        if (isFullscreen && fullscreenOsdVisible && !showFullscreenDrawer) {
-            delay(4000)
-            if (System.currentTimeMillis() - lastOsdTouchMs >= 3900) {
+    // Auto-hide fullscreen Live TV OSD using the user's configured Live TV OSD timeout
+    LaunchedEffect(isFullscreen, fullscreenOsdVisible, lastOsdTouchMs, showFullscreenDrawer, showLiveSettingsSheet, settings.liveTvOsdTimeoutSec) {
+        if (isFullscreen && fullscreenOsdVisible && !showFullscreenDrawer && !showLiveSettingsSheet) {
+            val timeoutMs = settings.liveTvOsdTimeoutSec.coerceIn(3, 15) * 1000L
+            delay(timeoutMs)
+            if (System.currentTimeMillis() - lastOsdTouchMs >= timeoutMs - 100L) {
                 fullscreenOsdVisible = false
             }
         }
     }
 
-    // Back button closes channel drawer first, then exits Live TV fullscreen
-    BackHandler(enabled = isScreenActive && (showSourcesSheet || showFullscreenDrawer || isFullscreen)) {
+    // Back button closes Live TV Settings / Sources / Channel drawer first, then exits Live TV fullscreen
+    BackHandler(enabled = isScreenActive && (showLiveSettingsSheet || showSourcesSheet || showFullscreenDrawer || isFullscreen)) {
         when {
+            showLiveSettingsSheet -> showLiveSettingsSheet = false
             showSourcesSheet -> showSourcesSheet = false
             showFullscreenDrawer -> showFullscreenDrawer = false
             isFullscreen -> onToggleFullscreen(false)
         }
     }
 
-    // Unified fast-zapping ExoPlayer dedicated to Live TV (low latency start buffer for instant channel switching)
+    // Whether Live TV video should actively stream right now (respects tab visibility + Mini-Preview setting)
+    val shouldPlayLive = isScreenActive && (isFullscreen || settings.liveTvMiniPreviewEnabled)
+
+    // Unified fast-zapping ExoPlayer dynamically driven by Live TV Settings (buffer profile, decoder, User-Agent)
     val aiPaint = remember { buildLiveAiPaint() }
-    val livePlayer = remember(activeChannel?.id) {
+    val livePlayer = remember(
+        activeChannel?.id,
+        settings.liveTvBufferProfileId,
+        settings.liveTvDecoderPriorityId,
+        settings.liveTvUserAgentId,
+        reconnectTick
+    ) {
         val ch = activeChannel ?: return@remember null
+        val bufProfile = settings.liveTvBufferProfile
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(10_000)
@@ -285,7 +333,7 @@ fun LiveTvScreen(
 
         val headers = ch.headers.toMutableMap()
         if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-            headers["User-Agent"] = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+            headers["User-Agent"] = settings.liveTvUserAgent.userAgentValue
         }
         httpFactory.setDefaultRequestProperties(headers)
 
@@ -293,10 +341,20 @@ fun LiveTvScreen(
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         val renderersFactory = DefaultRenderersFactory(context).apply {
             setEnableDecoderFallback(true)
-            setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            val extMode = when (settings.liveTvDecoderPriority) {
+                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+            }
+            setExtensionRendererMode(extMode)
         }
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(10_000, 35_000, 900, 1_800)
+            .setBufferDurationsMs(
+                bufProfile.minBufferMs,
+                bufProfile.maxBufferMs,
+                bufProfile.startBufferMs,
+                bufProfile.rebufferMs
+            )
             .build()
 
         ExoPlayer.Builder(context, renderersFactory)
@@ -308,20 +366,26 @@ fun LiveTvScreen(
                 setMediaItem(MediaItem.fromUri(Uri.parse(ch.streamUrl)))
                 volume = if (isMuted) 0f else 1f
                 prepare()
-                playWhenReady = isScreenActive
+                playWhenReady = shouldPlayLive
             }
     }
 
-    // Pause Live TV automatically when user navigates to another workspace tab (zero background bandwidth/audio)
-    LaunchedEffect(livePlayer, isScreenActive) {
-        livePlayer?.playWhenReady = isScreenActive
+    // Pause Live TV automatically when switching tabs OR when Mini-Preview is disabled outside Fullscreen
+    LaunchedEffect(livePlayer, shouldPlayLive) {
+        livePlayer?.playWhenReady = shouldPlayLive
     }
 
     LaunchedEffect(livePlayer, isMuted) {
         livePlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    DisposableEffect(activeChannel?.id) {
+    DisposableEffect(
+        activeChannel?.id,
+        settings.liveTvBufferProfileId,
+        settings.liveTvDecoderPriorityId,
+        settings.liveTvUserAgentId,
+        reconnectTick
+    ) {
         onDispose {
             livePlayer?.release()
         }
@@ -341,13 +405,24 @@ fun LiveTvScreen(
         }
     }
 
-    DisposableEffect(livePlayer, aspectFrameRef) {
+    DisposableEffect(livePlayer, aspectFrameRef, settings.liveTvAutoReconnect) {
         val player = livePlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
                     aspectFrameRef?.setAspectRatio(ratio)
+                }
+            }
+
+            // Auto-reconnect dropped live streams smoothly when Auto-Reconnect is enabled in Live TV Settings
+            override fun onPlayerError(error: PlaybackException) {
+                if (settings.liveTvAutoReconnect && shouldPlayLive) {
+                    zapBannerText = "Stream interrupted — reconnecting..."
+                    scope.launch {
+                        delay(2200)
+                        reconnectTick++
+                    }
                 }
             }
         }
@@ -465,7 +540,11 @@ fun LiveTvScreen(
                             VectorIcon("BACK", Color.White, Modifier.size(18.dp))
                         }
                         Text(
-                            text = "${ch.channelNumber.toString().padStart(3, '0')}  ${ch.name}",
+                            text = if (settings.liveTvShowChannelNumbers) {
+                                "${ch.channelNumber.toString().padStart(3, '0')}  ${ch.name}"
+                            } else {
+                                ch.name
+                            },
                             color = Color.White,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -654,6 +733,18 @@ fun LiveTvScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
+                                // Vector Gear Live TV Settings button inside Fullscreen HUD
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .cinemaCircleFocusable(palette.accent, isActive = showLiveSettingsSheet) {
+                                            lastOsdTouchMs = System.currentTimeMillis()
+                                            showLiveSettingsSheet = !showLiveSettingsSheet
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VectorIcon("GEAR", if (showLiveSettingsSheet) palette.accent else Color.White, Modifier.size(16.dp))
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
@@ -734,6 +825,19 @@ fun LiveTvScreen(
                         }
                     }
                 }
+            }
+
+            // LIVE TV CUSTOM SETTINGS SHEET OVER FULLSCREEN
+            if (showLiveSettingsSheet) {
+                LiveTvSettingsDrawer(
+                    settings = settings,
+                    palette = palette,
+                    onUpdateSettings = { updated ->
+                        onUpdateSettings(updated)
+                        zapBannerText = "Live TV Settings Applied"
+                    },
+                    onClose = { showLiveSettingsSheet = false }
+                )
             }
         }
         return
@@ -842,6 +946,17 @@ fun LiveTvScreen(
                     ) {
                         VectorIcon("REFRESH", palette.accent, Modifier.size(15.dp))
                     }
+                }
+
+                // Live TV Custom Settings Button (Crisp Vector Gear drawn in Canvas)
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = showLiveSettingsSheet, cornerRadius = 10.dp) {
+                            showLiveSettingsSheet = true
+                        }
+                        .padding(9.dp)
+                ) {
+                    VectorIcon("GEAR", palette.accent, Modifier.size(16.dp))
                 }
 
                 // Add / Manage IPTV Sources Button
@@ -1050,12 +1165,14 @@ fun LiveTvScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Text(
-                                            text = channel.channelNumber.toString().padStart(3, '0'),
-                                            color = if (isCurrent) palette.accent else palette.textMuted,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        if (settings.liveTvShowChannelNumbers) {
+                                            Text(
+                                                text = channel.channelNumber.toString().padStart(3, '0'),
+                                                color = if (isCurrent) palette.accent else palette.textMuted,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                             Text(
                                                 text = channel.name,
@@ -1116,7 +1233,7 @@ fun LiveTvScreen(
                                 .clickable(enabled = ch != null) { onToggleFullscreen(true) },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (ch != null && livePlayer != null) {
+                            if (ch != null && livePlayer != null && settings.liveTvMiniPreviewEnabled) {
                                 LiveVideoSurface(
                                     player = livePlayer,
                                     resizeMode = resizeMode,
@@ -1152,6 +1269,16 @@ fun LiveTvScreen(
                                     Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color.White))
                                     Text("LIVE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                                 }
+                            } else if (ch != null && !settings.liveTvMiniPreviewEnabled) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(14.dp)
+                                ) {
+                                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(28.dp))
+                                    Text("Mini-Preview Paused (Data Saver)", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("Tap Fullscreen to stream ${ch.name}", color = palette.textMuted, fontSize = 11.sp)
+                                }
                             } else {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     VectorIcon("LIVE_TV", palette.textMuted, Modifier.size(28.dp))
@@ -1184,6 +1311,15 @@ fun LiveTvScreen(
                                         )
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                                    showLiveSettingsSheet = true
+                                                }
+                                                .padding(8.dp)
+                                        ) {
+                                            VectorIcon("GEAR", palette.accent, Modifier.size(15.dp))
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { isMuted = !isMuted }
@@ -1267,6 +1403,16 @@ fun LiveTvScreen(
                     }
                 },
                 onClose = { showSourcesSheet = false }
+            )
+        }
+
+        // LIVE TV CUSTOM SETTINGS MODAL SHEET (Buffer, Decoder, Aspect, Auto-Reconnect, Mini-Preview, User-Agent, OSD)
+        if (showLiveSettingsSheet) {
+            LiveTvSettingsDrawer(
+                settings = settings,
+                palette = palette,
+                onUpdateSettings = { updated -> onUpdateSettings(updated) },
+                onClose = { showLiveSettingsSheet = false }
             )
         }
     }
@@ -1594,4 +1740,316 @@ private fun formatClock(epochMs: Long): String {
     return runCatching {
         SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(epochMs))
     }.getOrDefault("")
+}
+
+// Dedicated Live TV Settings Drawer (Buffer/Zap Speed, Decoder, Aspect, User-Agent, Auto-Reconnect, Mini-Preview, OSD)
+@Composable
+private fun BoxScope.LiveTvSettingsDrawer(
+    settings: NexusSettingsState,
+    palette: NexusPalette,
+    onUpdateSettings: (NexusSettingsState) -> Unit,
+    onClose: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(28f)
+            .background(Color(0x9E000000))
+            .clickable { onClose() },
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .widthIn(min = 340.dp, max = 440.dp)
+                .fillMaxWidth(0.46f)
+                .padding(14.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xF2071413))
+                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                .clickable(enabled = false) {}
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Drawer Header with crisp Vector Gear icon
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.accent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VectorIcon("GEAR", palette.accent, Modifier.size(18.dp))
+                    }
+                    Column {
+                        Text(
+                            text = "Live TV Settings",
+                            color = palette.textPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Zapping speed, decoder, stream headers & HUD",
+                            color = palette.textMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .cinemaCircleFocusable(palette.accent) { onClose() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("CLOSE", Color.White, Modifier.size(14.dp))
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // 1. Live Stream Buffer & Channel Zapping Speed
+                LiveSettingsSection("1. Live Buffer & Zapping Speed", palette) {
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        LiveTvBufferProfile.entries.forEach { prof ->
+                            val active = settings.liveTvBufferProfile == prof
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
+                                        onUpdateSettings(settings.copy(liveTvBufferProfileId = prof.id))
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = prof.label,
+                                        color = if (active) palette.accent else palette.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = prof.subtitle,
+                                        color = palette.textMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                if (active) {
+                                    VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Hardware / Software Video Decoder Priority
+                LiveSettingsSection("2. Live Video Decoder", palette) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        DecoderPriority.entries.forEach { dec ->
+                            val active = settings.liveTvDecoderPriority == dec
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                        onUpdateSettings(settings.copy(liveTvDecoderPriorityId = dec.id))
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = dec.label.replace(" Fallback", "").replace(" Balanced", ""),
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. Default Live Aspect Ratio
+                LiveSettingsSection("3. Default Live Aspect Ratio", palette) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LiveTvAspectPreset.entries.forEach { asp ->
+                            val active = settings.liveTvAspectPreset == asp
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                        onUpdateSettings(settings.copy(liveTvAspectPresetId = asp.id))
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = asp.label,
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4. Stream Compatibility User-Agent
+                LiveSettingsSection("4. IPTV Stream User-Agent", palette) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        LiveTvUserAgentPreset.entries.forEach { ua ->
+                            val active = settings.liveTvUserAgent == ua
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                        onUpdateSettings(settings.copy(liveTvUserAgentId = ua.id))
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = ua.label,
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 5. Fullscreen Controls Auto-Hide Delay
+                LiveSettingsSection("5. Fullscreen Overlay Auto-Hide", palette) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf(3, 5, 8, 12).forEach { sec ->
+                            val active = settings.liveTvOsdTimeoutSec == sec
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                        onUpdateSettings(settings.copy(liveTvOsdTimeoutSec = sec))
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${sec}s",
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 6. Smart Live TV Behavior Toggles
+                LiveSettingsSection("6. Live TV Behavior", palette) {
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        LiveSettingToggleRow(
+                            title = "Auto-Reconnect Dropped Streams",
+                            subtitle = "Automatically retries stalled or broken live feeds",
+                            checked = settings.liveTvAutoReconnect,
+                            palette = palette
+                        ) { onUpdateSettings(settings.copy(liveTvAutoReconnect = !settings.liveTvAutoReconnect)) }
+
+                        LiveSettingToggleRow(
+                            title = "Live Mini-Preview While Browsing",
+                            subtitle = "Turn off to save Wi-Fi data until opening Fullscreen",
+                            checked = settings.liveTvMiniPreviewEnabled,
+                            palette = palette
+                        ) { onUpdateSettings(settings.copy(liveTvMiniPreviewEnabled = !settings.liveTvMiniPreviewEnabled)) }
+
+                        LiveSettingToggleRow(
+                            title = "Auto-Play Last Watched Channel",
+                            subtitle = "Automatically tune your last channel on launch",
+                            checked = settings.liveTvAutoPlayLast,
+                            palette = palette
+                        ) { onUpdateSettings(settings.copy(liveTvAutoPlayLast = !settings.liveTvAutoPlayLast)) }
+
+                        LiveSettingToggleRow(
+                            title = "Show Channel Numbers (001, 002...)",
+                            subtitle = "Display channel index numbers in lists & fullscreen",
+                            checked = settings.liveTvShowChannelNumbers,
+                            palette = palette
+                        ) { onUpdateSettings(settings.copy(liveTvShowChannelNumbers = !settings.liveTvShowChannelNumbers)) }
+
+                        LiveSettingToggleRow(
+                            title = "AI+ Vivid Clarity on Live TV",
+                            subtitle = "Real-time GPU contrast & saturation enhancement",
+                            checked = settings.aiEnhanceEnabled,
+                            palette = palette
+                        ) { onUpdateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveSettingsSection(
+    title: String,
+    palette: NexusPalette,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(
+            text = title,
+            color = palette.accent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp
+        )
+        content()
+    }
+}
+
+@Composable
+private fun LiveSettingToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    palette: NexusPalette,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvGlassFocusable(palette = palette, isSelected = checked, cornerRadius = 11.dp) { onToggle() }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(text = title, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(text = subtitle, color = palette.textMuted, fontSize = 10.sp)
+        }
+        Text(
+            text = if (checked) "ON" else "OFF",
+            color = if (checked) Color.Black else palette.textMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (checked) palette.accent else Color(0x33FFFFFF))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
 }

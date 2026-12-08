@@ -10,6 +10,9 @@ import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.DownloadedStreamRecord
 import tv.shree.nexus.model.IptvPlaylistSource
 import tv.shree.nexus.model.IptvSourceType
+import tv.shree.nexus.model.LiveTvAspectPreset
+import tv.shree.nexus.model.LiveTvBufferProfile
+import tv.shree.nexus.model.LiveTvUserAgentPreset
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SavedStream
@@ -54,7 +57,21 @@ class NexusStore(context: Context) {
                 ?: DecoderPriority.HW_FIRST.id,
             subtitleScale = prefs.getFloat("player_subtitle_scale", 1.05f).coerceIn(0.75f, 1.8f),
             autoResumeEnabled = prefs.getBoolean("player_auto_resume", true),
-            fullscreenBrightness = prefs.getFloat("player_fullscreen_brightness", -1f)
+            fullscreenBrightness = prefs.getFloat("player_fullscreen_brightness", -1f),
+            liveTvBufferProfileId = prefs.getString("livetv_buffer_profile", LiveTvBufferProfile.BALANCED.id)
+                ?: LiveTvBufferProfile.BALANCED.id,
+            liveTvAspectPresetId = prefs.getString("livetv_aspect_preset", LiveTvAspectPreset.FIT.id)
+                ?: LiveTvAspectPreset.FIT.id,
+            liveTvDecoderPriorityId = prefs.getString("livetv_decoder_priority", DecoderPriority.HW_FIRST.id)
+                ?: DecoderPriority.HW_FIRST.id,
+            liveTvUserAgentId = prefs.getString("livetv_user_agent", LiveTvUserAgentPreset.CHROME_DESKTOP.id)
+                ?: LiveTvUserAgentPreset.CHROME_DESKTOP.id,
+            liveTvAutoReconnect = prefs.getBoolean("livetv_auto_reconnect", true),
+            liveTvAutoPlayLast = prefs.getBoolean("livetv_auto_play_last", true),
+            liveTvMiniPreviewEnabled = prefs.getBoolean("livetv_mini_preview", true),
+            liveTvOsdTimeoutSec = prefs.getInt("livetv_osd_timeout_sec", 5).coerceIn(3, 15),
+            liveTvShowChannelNumbers = prefs.getBoolean("livetv_show_ch_numbers", true),
+            liveTvLastChannelUrl = prefs.getString("livetv_last_channel_url", "") ?: ""
         )
     }
 
@@ -84,6 +101,16 @@ class NexusStore(context: Context) {
             .putFloat("player_subtitle_scale", state.subtitleScale)
             .putBoolean("player_auto_resume", state.autoResumeEnabled)
             .putFloat("player_fullscreen_brightness", state.fullscreenBrightness)
+            .putString("livetv_buffer_profile", state.liveTvBufferProfileId)
+            .putString("livetv_aspect_preset", state.liveTvAspectPresetId)
+            .putString("livetv_decoder_priority", state.liveTvDecoderPriorityId)
+            .putString("livetv_user_agent", state.liveTvUserAgentId)
+            .putBoolean("livetv_auto_reconnect", state.liveTvAutoReconnect)
+            .putBoolean("livetv_auto_play_last", state.liveTvAutoPlayLast)
+            .putBoolean("livetv_mini_preview", state.liveTvMiniPreviewEnabled)
+            .putInt("livetv_osd_timeout_sec", state.liveTvOsdTimeoutSec)
+            .putBoolean("livetv_show_ch_numbers", state.liveTvShowChannelNumbers)
+            .putString("livetv_last_channel_url", state.liveTvLastChannelUrl)
             .apply()
     }
 

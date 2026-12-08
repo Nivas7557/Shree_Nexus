@@ -265,6 +265,59 @@ data class EpgProgram(
     }
 }
 
+// Live TV zapping latency & stream stability buffer profiles
+enum class LiveTvBufferProfile(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val startBufferMs: Int,
+    val rebufferMs: Int
+) {
+    ULTRA_FAST("ultra_fast", "Ultra-Fast Zap", "Instant channel zapping (6s buffer)", 6_000, 20_000, 600, 1_200),
+    BALANCED("balanced", "Balanced Live", "Smooth stream & quick zap (12s buffer)", 12_000, 35_000, 1_000, 2_000),
+    ANTI_FREEZE("anti_freeze", "Anti-Freeze", "Extra cushion for weak Wi-Fi (25s buffer)", 25_000, 65_000, 2_000, 3_500);
+
+    companion object {
+        fun fromId(id: String?): LiveTvBufferProfile = entries.find { it.id == id } ?: BALANCED
+    }
+}
+
+// Default video aspect ratio preset for Live TV playback
+enum class LiveTvAspectPreset(val id: String, val label: String) {
+    FIT("fit", "Fit"),
+    FILL("fill", "Fill"),
+    ZOOM("zoom", "Zoom");
+
+    companion object {
+        fun fromId(id: String?): LiveTvAspectPreset = entries.find { it.id == id } ?: FIT
+    }
+}
+
+// Custom HTTP User-Agent header presets for IPTV server compatibility
+enum class LiveTvUserAgentPreset(val id: String, val label: String, val userAgentValue: String) {
+    CHROME_DESKTOP(
+        id = "chrome",
+        label = "Desktop Web",
+        userAgentValue = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+    ),
+    MEDIA_COMPAT(
+        id = "media_compat",
+        label = "Media Compat",
+        userAgentValue = "Lavf/60.16.100"
+    ),
+    NEXUS_TV(
+        id = "nexus_tv",
+        label = "ShreeNexus TV",
+        userAgentValue = "ShreeNexusTV/1.0 (AndroidTV)"
+    );
+
+    companion object {
+        fun fromId(id: String?): LiveTvUserAgentPreset = entries.find { it.id == id } ?: CHROME_DESKTOP
+    }
+}
+
 // Persisted user configuration across layout, theme, surface style, shield, cursor, AI+ enhance, and ExoPlayer tuning
 data class NexusSettingsState(
     val sidebarRatio: Float = 0.21f,
@@ -290,12 +343,27 @@ data class NexusSettingsState(
     val decoderPriorityId: String = DecoderPriority.HW_FIRST.id,
     val subtitleScale: Float = 1.05f,
     val autoResumeEnabled: Boolean = true,
-    val fullscreenBrightness: Float = -1f
+    val fullscreenBrightness: Float = -1f,
+    // Live TV custom module settings (buffer mode, decoder, aspect, reconnect, mini-preview, OSD & UA)
+    val liveTvBufferProfileId: String = LiveTvBufferProfile.BALANCED.id,
+    val liveTvAspectPresetId: String = LiveTvAspectPreset.FIT.id,
+    val liveTvDecoderPriorityId: String = DecoderPriority.HW_FIRST.id,
+    val liveTvUserAgentId: String = LiveTvUserAgentPreset.CHROME_DESKTOP.id,
+    val liveTvAutoReconnect: Boolean = true,
+    val liveTvAutoPlayLast: Boolean = true,
+    val liveTvMiniPreviewEnabled: Boolean = true,
+    val liveTvOsdTimeoutSec: Int = 5,
+    val liveTvShowChannelNumbers: Boolean = true,
+    val liveTvLastChannelUrl: String = ""
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
     val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
     val decoderPriority: DecoderPriority get() = DecoderPriority.fromId(decoderPriorityId)
+    val liveTvBufferProfile: LiveTvBufferProfile get() = LiveTvBufferProfile.fromId(liveTvBufferProfileId)
+    val liveTvAspectPreset: LiveTvAspectPreset get() = LiveTvAspectPreset.fromId(liveTvAspectPresetId)
+    val liveTvDecoderPriority: DecoderPriority get() = DecoderPriority.fromId(liveTvDecoderPriorityId)
+    val liveTvUserAgent: LiveTvUserAgentPreset get() = LiveTvUserAgentPreset.fromId(liveTvUserAgentId)
 }
 
 // User-saved Speed Dial bookmark item for the ShreeSurf start dashboard

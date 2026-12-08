@@ -502,6 +502,10 @@ fun VlcPlaybackOverlay(
                             panelMode = if (panelMode == OverlayPanelMode.DOWNLOAD) OverlayPanelMode.NONE else OverlayPanelMode.DOWNLOAD
                         }
                     }
+                    // Player Settings accessible directly from Mini-View as well as Fullscreen
+                    NormalControlPill("GEAR", "Settings", palette.accent) {
+                        panelMode = if (panelMode == OverlayPanelMode.PLAYER_SETTINGS) OverlayPanelMode.NONE else OverlayPanelMode.PLAYER_SETTINGS
+                    }
                     NormalControlPill("STOP", "Stop", palette.danger) { onStopAndExit() }
                     NormalControlPill("FULLSCREEN", "Fullscreen", palette.accent) { onToggleFullscreen() }
                 }
@@ -910,23 +914,23 @@ fun VlcPlaybackOverlay(
                                 }
                             }
                         }
-
-                        // FLOATING IN-PLAYER SETTINGS DRAWER (Buffer Time, Buffer Size, Seek Step, Decoder, Subtitles)
-                        if (panelMode == OverlayPanelMode.PLAYER_SETTINGS) {
-                            PlayerSettingsDrawer(
-                                settings = settings,
-                                palette = palette,
-                                onUpdateSettings = { updated ->
-                                    touchOsd()
-                                    onUpdateSettings(updated)
-                                    hudToast = "Player Settings Applied"
-                                },
-                                onClose = { panelMode = OverlayPanelMode.NONE }
-                            )
-                        }
                     }
                 }
             }
+        }
+
+        // FLOATING IN-PLAYER SETTINGS DRAWER (Available in BOTH Mini-View and Fullscreen Mode)
+        if (panelMode == OverlayPanelMode.PLAYER_SETTINGS) {
+            PlayerSettingsDrawer(
+                settings = settings,
+                palette = palette,
+                onUpdateSettings = { updated ->
+                    touchOsd()
+                    onUpdateSettings(updated)
+                    hudToast = "Player Settings Applied"
+                },
+                onClose = { panelMode = OverlayPanelMode.NONE }
+            )
         }
 
         // DOWNLOAD & VALIDITY RETENTION SHEET (Available in BOTH Fullscreen and Normal Pane Mode)
