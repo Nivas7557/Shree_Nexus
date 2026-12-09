@@ -598,7 +598,7 @@ data class NexusSettingsState(
     val browserVpnCountryCode: String = "AUTO",
     val browserVpnProxyHost: String = "127.0.0.1",
     val browserVpnProxyPort: Int = 8118,
-    val browserVpnAutoBookmarks: Boolean = true,
+    val browserVpnAutoBookmarks: Boolean = false,
     val browserVpnBlockWebRtc: Boolean = true,
     val browserBlockThirdPartyRedirects: Boolean = true
 ) {

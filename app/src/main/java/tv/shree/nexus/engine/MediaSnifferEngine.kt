@@ -40,12 +40,11 @@ object MediaSnifferEngine {
         "fonts.googleapis", "fonts.gstatic", "recaptcha", "cloudflareinsights"
     )
 
-    // Disguised stream URL hints (streaming hosts often serve .m3u8/.mp4 disguised as .txt/.png or extensionless endpoints)
+    // Disguised stream URL hints (strictly streaming-specific so normal web APIs/images are never probed)
     private val disguisedStreamHints = listOf(
-        "master", "playlist", "chunklist", "manifest", "hls", "m3u8", "index-v",
-        "stream", "video", "media", "playback", "filemoon", "vidsrc", "dood",
-        "mixdrop", "streamtape", "voe", "mp4upload", "lulustream", "vidplay",
-        "/v2/", "/v1/", "/play/", "/get_file/", "/download/", "mime=video"
+        "master.m3u", "playlist.m3u", "chunklist", "manifest.mpd", "/hls/", ".m3u8", "index-v",
+        "videoplayback", "mime=video", "/get_file/", "filemoon", "vidsrc", "dood",
+        "mixdrop", "streamtape", "lulustream", "vidplay", "/hls2/", "/m3u8/"
     )
 
     // Fast O(1) network pre-check inside WebView.shouldInterceptRequest
@@ -89,12 +88,16 @@ object MediaSnifferEngine {
         if (hardSkipKeywords.any { lower.contains(it) } || EasyListEngine.isBlockedUrl(url)) return false
         val pathOnly = lower.substringBefore("?").substringBefore("#")
         if (ignoredExtensions.any { pathOnly.endsWith(it) }) return false
-        if (pathOnly.endsWith(".html") || pathOnly.endsWith(".htm") || pathOnly.endsWith(".php") && !lower.contains("video")) return false
+        if (pathOnly.endsWith(".html") || pathOnly.endsWith(".htm") || pathOnly.endsWith(".json") ||
+            pathOnly.endsWith(".jpg") || pathOnly.endsWith(".jpeg") || pathOnly.endsWith(".png") ||
+            pathOnly.endsWith(".xml") && !lower.contains("mpd") && !lower.contains("manifest")
+        ) return false
 
-        val hasRange = requestHeaders.entries.any { (k, _) -> k.equals("range", ignoreCase = true) }
+        val hasRange = requestHeaders.entries.any { (k, v) ->
+            k.equals("range", ignoreCase = true) && v.startsWith("bytes=", ignoreCase = true)
+        }
         if (hasRange) return true
 
-        // Check streaming path hints (catches disguised .txt / .jpg / .png / extensionless HLS playlists & direct videos)
         return disguisedStreamHints.any { lower.contains(it) }
     }
 

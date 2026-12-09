@@ -164,6 +164,7 @@ fun BrowserScreen(
     // 1DM/Brave 3rd-Party Redirect Guard state (shows floating Allow Once banner instead of hijacking tab)
     var blockedRedirectBanner by remember { mutableStateOf<Pair<String, String>?>(null) }
     var allowedOnceRedirectHost by remember { mutableStateOf<String?>(null) }
+    var pageHasFinishedInitialLoad by remember { mutableStateOf(false) }
 
     // Interactive Element Picker Pro live selection state
     var pickerSelector by remember { mutableStateOf("") }
@@ -605,12 +606,18 @@ fun BrowserScreen(
             }
 
             webViewClient = object : WebViewClient() {
-                // Brave/1DM Main-Frame Navigation Guard: stops ad domains & invisible-overlay 3rd-party redirect hijacks!
+                // Brave/1DM Main-Frame Navigation Guard:
+                // - Never breaks <iframe> embeds, normal user clicks, or initial HTTP 301/302 site mirror redirects
+                // - Blocks strict ad/popunder URLs and unsolicited post-load 3rd-party JS redirects with [Allow Once]
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
-                    val uri = request?.url ?: return false
+                    val req = request ?: return false
+                    // Never interfere with cross-origin <iframe> video players or sub-frame navigations
+                    if (!req.isForMainFrame) return false
+
+                    val uri = req.url ?: return false
                     val urlStr = uri.toString()
                     val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
                     if (scheme == "http" || scheme == "https") {
@@ -621,12 +628,17 @@ fun BrowserScreen(
                                 recordBlock()
                                 return true
                             }
-                            val shouldGuard3pRedirect = st.browserBlockThirdPartyRedirects &&
+                            // Only guard unsolicited background JS redirects AFTER initial page load has finished
+                            val isUnsolicitedJsRedirect = pageHasFinishedInitialLoad &&
+                                !req.hasGesture() &&
+                                !req.isRedirect &&
+                                st.browserBlockThirdPartyRedirects &&
                                 currentHost.isNotBlank() &&
+                                !EasyListEngine.isProtectedCoreHost(destHost) &&
                                 !EasyListEngine.isTrustedNavigationOrigin(currentHost) &&
                                 !MediaSnifferEngine.isPotentialMediaUrl(urlStr) &&
                                 destHost != allowedOnceRedirectHost
-                            if (shouldGuard3pRedirect) {
+                            if (isUnsolicitedJsRedirect) {
                                 recordBlock()
                                 mainHandler.post { blockedRedirectBanner = urlStr to destHost.ifBlank { urlStr.take(36) } }
                                 return true
@@ -644,6 +656,7 @@ fun BrowserScreen(
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     if (url.isNullOrBlank() || url == "about:blank") return
+                    pageHasFinishedInitialLoad = false
                     // Fallback injection only if ROM lacks DOCUMENT_START_SCRIPT support
                     if (!docStartSupported) {
                         if (latestSettings.browserVpnEnabled && latestSettings.browserVpnBlockWebRtc) {
@@ -681,8 +694,46 @@ fun BrowserScreen(
                     error: WebResourceError?
                 ) {
                     if (request?.isForMainFrame == true && tabId == latestActiveTabId) {
+                        val desc = error?.description?.toString().orEmpty()
+                        val isProxyFailure = desc.contains("PROXY", ignoreCase = true) ||
+                            desc.contains("TUNNEL", ignoreCase = true) ||
+                            error?.errorCode == WebViewClient.ERROR_PROXY_AUTHENTICATION ||
+                            error?.errorCode == WebViewClient.ERROR_CONNECT ||
+                            error?.errorCode == WebViewClient.ERROR_TIMEOUT
+                        val st = latestSettings
+                        if (isProxyFailure && st.browserVpnEnabled && st.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+                            mainHandler.post {
+                                val nextNode = BrowserVpnManager.failoverNextNode(st.browserVpnCountryCode)
+                                if (nextNode != null) {
+                                    activeVpnNode = nextNode
+                                    BrowserVpnManager.syncWebViewProxy(
+                                        enabled = true,
+                                        mode = BrowserVpnMode.AUTO_COUNTRY,
+                                        countryCode = st.browserVpnCountryCode,
+                                        explicitNode = nextNode
+                                    ) { status ->
+                                        mainHandler.post {
+                                            vpnStatusText = status
+                                            view?.reload()
+                                        }
+                                    }
+                                    Toast.makeText(context, "Relay timed out — switching to ${nextNode.flag} ${nextNode.countryName}", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    activeVpnNode = null
+                                    onUpdateSettings(st.copy(browserVpnEnabled = false))
+                                    BrowserVpnManager.syncWebViewProxy(enabled = false, mode = st.browserVpnMode) { status ->
+                                        mainHandler.post {
+                                            vpnStatusText = status
+                                            view?.reload()
+                                        }
+                                    }
+                                    Toast.makeText(context, "VPN relay unreachable — switched to Direct so page loads", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            return
+                        }
                         mainHandler.post {
-                            loadErrorMessage = error?.description?.toString() ?: "Unable to load this page"
+                            loadErrorMessage = desc.ifBlank { "Unable to load this page" }
                         }
                     }
                 }
@@ -726,7 +777,7 @@ fun BrowserScreen(
                         )
                         if (direct != null) {
                             registerDetectedMedia(direct)
-                        } else if (probedUrls.size < 120 && probedUrls.add(reqUrl)) {
+                        } else if (probedUrls.size < 25 && probedUrls.add(reqUrl)) {
                             // Range-header URL without explicit extension -> verify via lightweight 2KB async magic-byte probe!
                             val titleSnap = latestActiveTab.title
                             scope.launch(Dispatchers.IO) {
@@ -736,11 +787,11 @@ fun BrowserScreen(
                             }
                         }
                     } else if (!request.isForMainFrame &&
-                        probedUrls.size < 120 &&
+                        probedUrls.size < 25 &&
                         MediaSnifferEngine.isDisguisedMediaCandidate(reqUrl, reqHeadersMap) &&
                         probedUrls.add(reqUrl)
                     ) {
-                        // Fast Path B: Disguised embed URL (.txt / .png / extensionless XHR) -> non-blocking 2KB #EXTM3U/MP4 probe!
+                        // Fast Path B: Disguised embed URL -> non-blocking 2KB #EXTM3U/MP4 probe!
                         val enrichedHeaders = reqHeadersMap.toMutableMap()
                         val cookie = CookieManager.getInstance().getCookie(reqUrl)
                         if (!cookie.isNullOrBlank() && !enrichedHeaders.containsKey("Cookie")) {
@@ -763,6 +814,7 @@ fun BrowserScreen(
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (url.isNullOrBlank() || url == "about:blank") return
+                    pageHasFinishedInitialLoad = true
                     val finalTitle = view?.title?.takeIf { it.isNotBlank() } ?: currentHost.ifBlank { "Web" }
                     val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
                     mainHandler.post {

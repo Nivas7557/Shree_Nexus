@@ -20,7 +20,6 @@ import tv.shree.nexus.model.VpnServerNode
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.Socket
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
@@ -228,35 +227,28 @@ object BrowserVpnManager {
         reachableSorted
     }
 
-    // Measure real TCP socket connect latency + quick HTTP proxy handshake check (returns -1 if unreachable)
+    // Verify true end-to-end HTTPS forwarding through the proxy relay (never marks dead/TLS-broken relays as reachable!)
     private fun measureRealNodePingMs(node: VpnServerNode): Int {
         val start = System.currentTimeMillis()
         return runCatching {
-            Socket().use { sock ->
-                sock.connect(InetSocketAddress(node.host, node.port), 2200)
-                sock.soTimeout = 2000
-                val tcpMs = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
-                if (node.protocol == "SOCKS5") {
-                    // Send real SOCKS5 greeting (version 5, 1 auth method: no-auth) and verify 0x05 reply
-                    sock.getOutputStream().write(byteArrayOf(0x05, 0x01, 0x00))
-                    sock.getOutputStream().flush()
-                    val reply = ByteArray(2)
-                    val read = sock.getInputStream().read(reply)
-                    if (read == 2 && reply[0] == 0x05.toByte()) {
-                        (System.currentTimeMillis() - start).toInt().coerceAtLeast(tcpMs)
+            val proxyType = if (node.protocol.equals("SOCKS5", ignoreCase = true)) Proxy.Type.SOCKS else Proxy.Type.HTTP
+            val javaProxy = Proxy(proxyType, InetSocketAddress(node.host, node.port))
+            val conn = (URL("https://cloudflare.com/cdn-cgi/trace").openConnection(javaProxy) as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2600
+                readTimeout = 2600
+                useCaches = false
+                setRequestProperty("User-Agent", "Mozilla/5.0 ShreeNexusTV")
+            }
+            try {
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    if (body.contains("ip=")) {
+                        (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
                     } else -1
-                } else {
-                    // Verify HTTP proxy responds cleanly to a lightweight CONNECT probe to 1.1.1.1:443
-                    val probe = "CONNECT 1.1.1.1:443 HTTP/1.1\r\nHost: 1.1.1.1:443\r\n\r\n"
-                    sock.getOutputStream().write(probe.toByteArray())
-                    sock.getOutputStream().flush()
-                    val buf = ByteArray(64)
-                    val read = sock.getInputStream().read(buf)
-                    val statusLine = if (read > 0) String(buf, 0, read) else ""
-                    if (statusLine.startsWith("HTTP/1.1 200") || statusLine.startsWith("HTTP/1.0 200")) {
-                        (System.currentTimeMillis() - start).toInt().coerceAtLeast(tcpMs)
-                    } else -1
-                }
+                } else -1
+            } finally {
+                conn.disconnect()
             }
         }.getOrDefault(-1)
     }

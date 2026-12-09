@@ -101,7 +101,7 @@ class NexusStore(context: Context) {
             browserVpnCountryCode = prefs.getString("browser_vpn_country", "AUTO") ?: "AUTO",
             browserVpnProxyHost = prefs.getString("browser_vpn_proxy_host", "127.0.0.1") ?: "127.0.0.1",
             browserVpnProxyPort = prefs.getInt("browser_vpn_proxy_port", 8118).coerceIn(1, 65535),
-            browserVpnAutoBookmarks = prefs.getBoolean("browser_vpn_auto_bookmarks", true),
+            browserVpnAutoBookmarks = prefs.getBoolean("browser_vpn_auto_bookmarks", false),
             browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true),
             browserBlockThirdPartyRedirects = prefs.getBoolean("browser_block_3p_redirects", true)
         )

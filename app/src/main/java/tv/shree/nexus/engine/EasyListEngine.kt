@@ -12,19 +12,36 @@ import java.net.URL
 import java.util.Collections
 
 // ShreeShield Pro (Brave + 1DM Grade Engine):
-// 1. Multi-list pre-flight network filter (EasyList + EasyPrivacy + Peter Lowe + streaming popunder domains + URL patterns)
+// 1. Safe multi-list pre-flight network filter (pure unconditional domain rules only + protected core CDN whitelist!)
 // 2. DOCUMENT_START pre-load scriptlet injection (executes BEFORE page scripts in main frame + all cross-origin iframes)
 // 3. Touch-sensitive invisible overlay click-hijack neutralizer + window.open/synthetic-click popunder killer
 // 4. Brave/uBlock-grade interactive Element Picker Pro with isolated capture shield + Wider/Narrower parent-child selection
 object EasyListEngine {
-    private const val CACHE_FILE = "shree_shield_pro_domains_v2.txt"
+    private const val OLD_CACHE_FILE_V2 = "shree_shield_pro_domains_v2.txt"
+    private const val CACHE_FILE = "shree_shield_pro_domains_v3.txt"
     private const val CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
-    private const val MAX_DOMAINS = 35_000
+    private const val MAX_DOMAINS = 25_000
 
     private val remoteFilterLists = listOf(
-        "https://easylist.to/easylist/easylist.txt",
-        "https://easylist.to/easylist/easyprivacy.txt",
-        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"
+        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
+        "https://easylist.to/easylist/easylist.txt"
+    )
+
+    // Core web infrastructure, CDNs, auth, search & video hosts that MUST NEVER be blocked by any filter list!
+    private val protectedCoreHosts: Set<String> = hashSetOf(
+        "google.com", "google.co.in", "googleapis.com", "gstatic.com", "googleusercontent.com",
+        "googlevideo.com", "youtube.com", "youtu.be", "ytimg.com", "ggpht.com",
+        "cloudflare.com", "cloudflareinsights.com", "challenges.cloudflare.com", "cf-ipfs.com",
+        "cloudfront.net", "amazonaws.com", "s3.amazonaws.com",
+        "jsdelivr.net", "unpkg.com", "cdnjs.com", "bootstrapcdn.com", "jquery.com",
+        "akamaihd.net", "akamaized.net", "fastly.net", "fastlylb.net", "edgecastcdn.net", "stackpathcdn.com",
+        "duckduckgo.com", "bing.com", "startpage.com", "yahoo.com", "wikipedia.org", "wikimedia.org",
+        "github.com", "githubusercontent.com", "gitlab.com", "reddit.com", "redd.it", "redditstatic.com",
+        "vimeo.com", "vimeocdn.com", "dailymotion.com", "dmcdn.net", "twitch.tv", "jtvnw.net",
+        "imdb.com", "media-amazon.com", "tmdb.org", "themoviedb.org",
+        "apple.com", "icloud.com", "microsoft.com", "live.com", "msn.com", "azureedge.net",
+        "hcaptcha.com", "recaptcha.net", "stripe.com", "paypal.com", "gravatar.com", "wp.com",
+        "instagram.com", "cdninstagram.com", "fbcdn.net", "twitter.com", "x.com", "twimg.com"
     )
 
     // Strict ad, popunder, push-spam, and streaming-redirect networks safe to block everywhere
@@ -52,23 +69,22 @@ object EasyListEngine {
         "adspyglass.com", "onclkds.com", "clkmon.com", "o333o.com",
         "mybestclick.net", "notifpush.com", "pushame.com", "pushwhy.com",
         "alwingulla.com", "glizauvo.net", "whugesto.net", "dolohen.com",
-        "aucdn.net", "syndication.realsrv.com", "tsyndicate.com", "mndsrv.com",
-        "exosrv.com", "adtng.com", "juicyads.in", "adxadserv.com"
+        "aucdn.net", "mndsrv.com", "exosrv.com", "adtng.com", "juicyads.in", "adxadserv.com"
     )
 
     // Standard ad subresource URL markers (never matched against media files)
     private val standardAdUrlPatterns = listOf(
         "/pagead/", "/popunder", "popunder.js", "/adserver/", "/vast.xml",
         "/vpaid", "googlesyndication", "doubleclick", "banner_ad", "/ad_banner",
-        "/popads", "/adsterra", "/exoclick", "/clickadu", "pu.js", "/pop.js"
+        "/popads", "/adsterra", "/exoclick", "/clickadu", "/pu.js", "/pop.js"
     )
 
     // Extra aggressive tracker, telemetry & click-hijack URL patterns
     private val aggressiveAdUrlPatterns = listOf(
-        "/ads.js", "/ad.js", "/advert", "/prebid", "/analytics.js", "fbevents.js",
+        "/ads.js", "/ad.js", "/prebid", "/analytics.js", "fbevents.js",
         "gtm.js", "/pixel?", "/beacon", "/collect?", "/telemetry", "/click.php",
-        "/out.php", "/redirect.php", "/go.php?", "/interstitial", "/push-sw",
-        "serviceworker-push", "/pop?", "zoneid=", "popunder", "clickid="
+        "/out.php", "/redirect.php", "/interstitial", "/push-sw",
+        "serviceworker-push", "zoneid=", "popunder"
     )
 
     // Trusted search engines & portals where cross-domain outbound links are intentional user clicks
@@ -78,22 +94,29 @@ object EasyListEngine {
         "github.com", "reddit.com", "youtube.com", "youtu.be", "imdb.com"
     )
 
-    // Merged EasyList + EasyPrivacy + Peter Lowe domain filter set
+    // Merged pure-domain ad filter set (strictly unconditional ||domain^ entries only!)
     private val blockedSubresourceHosts: MutableSet<String> =
         Collections.synchronizedSet(HashSet(strictAdHosts))
 
     @Volatile
     private var isSynced = false
 
-    // Sync & cache up to 35,000 ad & tracker domains from EasyList, EasyPrivacy, and Peter Lowe
+    // Sync & cache strictly unconditional pure ad domains (||domain^ ONLY — never strips conditional $domain rules!)
     suspend fun syncEasyListLight(context: Context) = withContext(Dispatchers.IO) {
         if (isSynced) return@withContext
-        val cacheFile = File(context.applicationContext.filesDir, CACHE_FILE)
+        val dir = context.applicationContext.filesDir
+        // Clean up any legacy v2 cache file automatically
+        runCatching { File(dir, OLD_CACHE_FILE_V2).delete() }
+
+        val cacheFile = File(dir, CACHE_FILE)
         try {
             if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified() < CACHE_TTL_MS)) {
                 cacheFile.bufferedReader().useLines { lines ->
                     lines.forEach { domain ->
-                        if (domain.isNotBlank()) blockedSubresourceHosts.add(domain)
+                        val clean = domain.trim().lowercase()
+                        if (clean.isNotBlank() && !matchesSet(clean, protectedCoreHosts)) {
+                            blockedSubresourceHosts.add(clean)
+                        }
                     }
                 }
                 isSynced = true
@@ -114,9 +137,16 @@ object EasyListEngine {
                             conn.inputStream.bufferedReader().useLines { lines ->
                                 for (line in lines) {
                                     if (parsed.size >= MAX_DOMAINS) break
-                                    if (line.startsWith("||") && line.contains("^")) {
-                                        val domain = line.substring(2).substringBefore("^").substringBefore("$").lowercase().trim()
-                                        if (domain.length in 4..64 && !domain.contains("/") && !domain.contains("*") && domain.contains(".")) {
+                                    val trimmed = line.trim()
+                                    // CRITICAL: ONLY pure unconditional whole-domain rules (||domain^ with NO $ options!)
+                                    if (trimmed.startsWith("||") && trimmed.endsWith("^") && !trimmed.contains("$")) {
+                                        val domain = trimmed.substring(2, trimmed.length - 1).lowercase()
+                                        if (domain.length in 4..64 &&
+                                            !domain.contains("/") &&
+                                            !domain.contains("*") &&
+                                            domain.contains(".") &&
+                                            !matchesSet(domain, protectedCoreHosts)
+                                        ) {
                                             blockedSubresourceHosts.add(domain)
                                             parsed.add(domain)
                                         }
@@ -161,16 +191,22 @@ object EasyListEngine {
         return rootA.isNotBlank() && rootA == rootB
     }
 
+    // Check if host is a protected core web/CDN/search/auth site that must never be blocked
+    fun isProtectedCoreHost(host: String?): Boolean = matchesSet(host, protectedCoreHosts)
+
     // Check if the current page is a search engine / portal where external outbound clicks are expected
     fun isTrustedNavigationOrigin(pageHost: String?): Boolean = matchesSet(pageHost, searchAndPortalRoots)
 
     // Strict check for known pop-under / ad-redirect networks
-    fun isStrictAdHost(host: String?): Boolean = matchesSet(host, strictAdHosts)
+    fun isStrictAdHost(host: String?): Boolean {
+        if (isProtectedCoreHost(host)) return false
+        return matchesSet(host, strictAdHosts)
+    }
 
-    // Check if a URL navigation looks like a spam redirect / ad tracker URL
+    // Check if a navigation URL is strictly an ad / popunder redirect (never blocks normal sites or CDNs!)
     fun isSuspiciousRedirectUrl(url: String?, destHost: String?): Boolean {
+        if (isProtectedCoreHost(destHost)) return false
         if (isStrictAdHost(destHost)) return true
-        if (matchesSet(destHost, blockedSubresourceHosts)) return true
         val lower = url.orEmpty().lowercase()
         return lower.contains("/popunder") ||
             lower.contains("/click.php") ||
@@ -178,8 +214,7 @@ object EasyListEngine {
             lower.contains("/redirect.php") ||
             lower.contains("zoneid=") ||
             lower.contains("clickid=") ||
-            lower.contains("aff_id=") ||
-            lower.contains("subid=")
+            lower.contains("aff_id=")
     }
 
     // Check if a third-party sub-resource request should be blocked BEFORE network load
@@ -190,7 +225,8 @@ object EasyListEngine {
         aggressive: Boolean
     ): Boolean {
         if (requestHost.isNullOrBlank()) return false
-        // Never block playable media files, adaptive manifests, or stream chunks
+        // Never block core web infrastructure/CDNs or playable media files
+        if (isProtectedCoreHost(requestHost)) return false
         if (isMediaResourceUrl(requestUrl)) return false
 
         val sameSite = isSameSite(requestHost, pageHost)
@@ -201,7 +237,6 @@ object EasyListEngine {
 
         if (aggressive) {
             if (!sameSite && aggressiveAdUrlPatterns.any { lowerUrl.contains(it) }) return true
-            // Even on first-party, block explicit popunder/vast scripts in aggressive mode
             if (sameSite && (lowerUrl.contains("popunder") || lowerUrl.contains("/vast.xml") || lowerUrl.contains("/pu.js"))) {
                 return true
             }
@@ -238,10 +273,6 @@ object EasyListEngine {
         WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
 
     // BRAVE + 1DM PRE-LOAD SHIELD SCRIPTLET (Injected at DOCUMENT_START via WebViewCompat.addDocumentStartJavaScript!)
-    // Runs BEFORE the page's very first <script> executes in BOTH top frame and EVERY cross-origin <iframe>:
-    // 1. Pre-load cosmetic CSS + saved per-host custom selectors (ZERO element flash on reload)
-    // 2. Popunder window.open & synthetic hidden-anchor click killer
-    // 3. Touch-sensitive invisible overlay click-hijack neutralizer (strips transparent fixed/absolute traps over players)
     fun getDocumentStartShieldJs(
         blockPopups: Boolean,
         savedSelectorsByHost: Map<String, Set<String>>
@@ -294,11 +325,10 @@ object EasyListEngine {
                 }
             }
 
-            // Apply immediately before first paint, and re-verify on DOMContentLoaded
             applyEarlyCosmetics();
             document.addEventListener('DOMContentLoaded', applyEarlyCosmetics, true);
 
-            // 1. Kill popunder window.open & synthetic hidden <a target="_blank">.click() traps BEFORE page scripts load
+            // 1. Kill popunder window.open & synthetic off-screen <a target="_blank">.click() traps BEFORE page scripts load
             if (BLOCK_POPUPS) {
                 try {
                     var origOpen = window.open;
@@ -365,8 +395,7 @@ object EasyListEngine {
                     var vh = window.innerHeight || 1;
                     var coversBigArea = (rect.width >= vw * 0.42 && rect.height >= vh * 0.30);
                     if (!coversBigArea) return false;
-                    // Never kill real video player wrappers that actually contain a <video> or embed <iframe> or real readable UI
-                    if (el.querySelector && el.querySelector('video, iframe[src*="player"], iframe[src*="embed"], input, form')) return false;
+                    if (el.querySelector && el.querySelector('video, iframe[src*="player"], iframe[src*="embed"], input, form, button, nav')) return false;
                     var opacity = parseFloat(cs.opacity || '1');
                     var bg = cs.backgroundColor || '';
                     var isTransparentBg = (bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || opacity <= 0.12);
@@ -375,7 +404,6 @@ object EasyListEngine {
                     if (isTransparentBg && (textLen === 0 || hasExternalHref)) {
                         return true;
                     }
-                    // Also kill high-z empty click-catcher divs (e.g. z-index 2147483647) with no visible children
                     if (z >= 999999 && textLen === 0 && el.children.length <= 1) {
                         return true;
                     }
@@ -397,7 +425,6 @@ object EasyListEngine {
                 } catch (e) {}
             }
 
-            // Pre-tap capture guard: if user touches an invisible click-trap overlay, neutralize it on the spot!
             function guardPointerTrap(e) {
                 if (window.__shreePickerActive) return;
                 try {
@@ -417,7 +444,6 @@ object EasyListEngine {
             document.addEventListener('pointerdown', guardPointerTrap, true);
             document.addEventListener('click', guardPointerTrap, true);
 
-            // Observe dynamic DOM injections (streaming sites inject overlays 1-3 seconds after load!)
             var sweepTimer = null;
             function scheduleSweep() {
                 if (sweepTimer) return;
@@ -437,7 +463,7 @@ object EasyListEngine {
         """.trimIndent()
     }
 
-    // Apply live custom cosmetic CSS immediately when user blocks an element (without needing reload)
+    // Apply live custom cosmetic CSS immediately when user blocks an element
     fun getApplyCustomSelectorsJs(savedSelectors: Set<String>): String {
         val joined = savedSelectors.joinToString(",")
         return """
@@ -456,9 +482,6 @@ object EasyListEngine {
     }
 
     // BRAVE / uBLOCK-GRADE INTERACTIVE ELEMENT PICKER PRO
-    // - Isolated full-viewport capture shield stops page redirects/clicks while picking
-    // - Works smoothly on Touch screens AND TV Virtual Cursor via elementsFromPoint()
-    // - Supports Parent (Wider) / Child (Narrower) stepping + matched element count preview + instant Block & Save
     fun getInteractiveElementPickerJs(active: Boolean): String {
         if (!active) {
             return "if (window.__shreePickerStop) window.__shreePickerStop();"
