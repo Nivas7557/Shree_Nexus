@@ -33,22 +33,26 @@ import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
+import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvNonFocusableChild
 
-// Dynamic Settings screen controlling themes, split ratio, AI+ video enhance, search engine, and ShreeShield
+// Dynamic Settings screen controlling themes, split ratio, AI+ video enhance, search engine, ShreeShield & Experiments
 @Composable
 fun SettingsScreen(
     settings: NexusSettingsState,
     palette: NexusPalette,
     onUpdateSettings: (NexusSettingsState) -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+            .padding(horizontal = metrics.padH, vertical = metrics.padV),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         // Header + Dynamic Incremental Build Badge
         Row(
@@ -60,19 +64,19 @@ fun SettingsScreen(
                 Text(
                     text = "Settings",
                     color = palette.textPrimary,
-                    fontSize = 22.sp,
+                    fontSize = metrics.titleSp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = "Dynamic appearance, hardware decoding, ShreeSurf & ShreeShield controls",
                     color = palette.textSecondary,
-                    fontSize = 12.sp
+                    fontSize = metrics.labelSp
                 )
             }
             Text(
                 text = "v${BuildConfig.VERSION_NAME}  •  Build #${BuildConfig.VERSION_CODE}",
                 color = palette.accent,
-                fontSize = 11.sp,
+                fontSize = metrics.captionSp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
@@ -444,33 +448,17 @@ fun SettingsScreen(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
-                        BasicTextField(
+                        TvGlassTextField(
                             value = settings.transcoderServerUrl,
                             onValueChange = { raw ->
                                 onUpdateSettings(settings.copy(transcoderServerUrl = raw.trim()))
                             },
-                            singleLine = true,
-                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-                            cursorBrush = SolidColor(palette.accent),
-                            decorationBox = { inner ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0x55000000))
-                                        .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                                ) {
-                                    if (settings.transcoderServerUrl.isEmpty()) {
-                                        Text(
-                                            text = "https://your-name-shree-transcoder.hf.space",
-                                            color = palette.textMuted,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                    inner()
-                                }
-                            }
+                            placeholder = "https://your-name-shree-transcoder.hf.space",
+                            palette = palette,
+                            fontSize = 12.sp,
+                            cornerRadius = 10.dp,
+                            backgroundColor = Color(0x55000000),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 
@@ -491,34 +479,18 @@ fun SettingsScreen(
                                 showToken = !showToken
                             }
                         }
-                        BasicTextField(
+                        TvGlassTextField(
                             value = settings.transcoderAccessToken,
                             onValueChange = { raw ->
                                 onUpdateSettings(settings.copy(transcoderAccessToken = raw.trim()))
                             },
-                            singleLine = true,
+                            placeholder = "hf_xxxxxxxxxxxx or custom ACCESS_TOKEN (leave blank if open)",
+                            palette = palette,
+                            fontSize = 12.sp,
+                            cornerRadius = 10.dp,
+                            backgroundColor = Color(0x55000000),
                             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-                            cursorBrush = SolidColor(palette.accent),
-                            decorationBox = { inner ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0x55000000))
-                                        .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                                ) {
-                                    if (settings.transcoderAccessToken.isEmpty()) {
-                                        Text(
-                                            text = "hf_xxxxxxxxxxxx or custom ACCESS_TOKEN (leave blank if open)",
-                                            color = palette.textMuted,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                    inner()
-                                }
-                            }
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 
@@ -551,10 +523,11 @@ fun SettingsScreen(
 // Styled section header label for Settings groups
 @Composable
 private fun SettingsGroupHeader(title: String, palette: NexusPalette) {
+    val metrics = LocalNexusMetrics.current
     Text(
         text = title,
         color = palette.accent,
-        fontSize = 13.sp,
+        fontSize = metrics.bodySp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.5.sp
     )
@@ -568,26 +541,29 @@ private fun GlassOptionPill(
     palette: NexusPalette,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Box(
         modifier = Modifier
+            .defaultMinSize(minHeight = metrics.controlPillHeight)
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = isSelected,
                 cornerRadius = 10.dp,
                 onClick = onClick
             )
-            .padding(horizontal = 13.dp, vertical = 8.dp)
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = if (isSelected) palette.accent else palette.textPrimary,
-            fontSize = 12.sp,
+            fontSize = metrics.labelSp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
         )
     }
 }
 
-// Reusable D-Pad focusable toggle row with title, subtitle, and Material3 Switch
+// Reusable D-Pad focusable toggle row with dynamic row height, title, subtitle, and Material3 Switch
 @Composable
 private fun GlassToggleRow(
     label: String,
@@ -596,23 +572,26 @@ private fun GlassToggleRow(
     palette: NexusPalette,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = metrics.rowHeightStandard)
             .tvGlassFocusable(palette = palette, cornerRadius = 12.dp) {
                 onCheckedChange(!checked)
             }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(text = label, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Text(text = subtitle, color = palette.textMuted, fontSize = 11.sp)
+        Column(modifier = Modifier.weight(1f).padding(end = metrics.gapMd), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = label, color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+            Text(text = subtitle, color = palette.textMuted, fontSize = metrics.captionSp)
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            modifier = Modifier.tvNonFocusableChild(),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.Black,
                 checkedTrackColor = palette.accent

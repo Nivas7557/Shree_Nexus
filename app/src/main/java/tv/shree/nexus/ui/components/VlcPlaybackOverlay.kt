@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -31,6 +30,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -350,10 +352,41 @@ fun VlcPlaybackOverlay(
                     touchOsd()
                     return@onPreviewKeyEvent false
                 }
-                if (panelMode != OverlayPanelMode.NONE && event.key == Key.Back) {
+                if (panelMode != OverlayPanelMode.NONE && (event.key == Key.Back || event.key == Key.Escape)) {
                     panelMode = OverlayPanelMode.NONE
                     touchOsd()
                     return@onPreviewKeyEvent true
+                }
+                // Universal Android TV hardware remote media keys (work whether OSD is shown or hidden)
+                when (event.key) {
+                    Key.MediaPlayPause -> {
+                        if (player.isPlaying) player.pause() else player.play()
+                        touchOsd()
+                        return@onPreviewKeyEvent true
+                    }
+                    Key.MediaPlay -> {
+                        player.play()
+                        touchOsd()
+                        return@onPreviewKeyEvent true
+                    }
+                    Key.MediaPause -> {
+                        player.pause()
+                        touchOsd()
+                        return@onPreviewKeyEvent true
+                    }
+                    Key.MediaRewind -> {
+                        val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
+                        player.seekTo(target)
+                        hudToast = "-${settings.seekStepSec}s  •  ${formatTime(target)}"
+                        return@onPreviewKeyEvent true
+                    }
+                    Key.MediaFastForward -> {
+                        val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
+                        player.seekTo(target)
+                        hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
+                        return@onPreviewKeyEvent true
+                    }
+                    else -> Unit
                 }
                 if (isFullscreen && !osdVisible && panelMode == OverlayPanelMode.NONE) {
                     when (event.key) {
@@ -369,7 +402,7 @@ fun VlcPlaybackOverlay(
                             hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
                             true
                         }
-                        Key.DirectionCenter, Key.Enter -> {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                             if (player.isPlaying) player.pause() else player.play()
                             touchOsd()
                             true
@@ -385,7 +418,15 @@ fun VlcPlaybackOverlay(
                     false
                 }
             }
-            .focusable()
+            .let { mod ->
+                val overlayRootRequester = remember { FocusRequester() }
+                TvAutoFocusEffect(
+                    focusRequester = overlayRootRequester,
+                    enabled = isFullscreen && !osdVisible && panelMode == OverlayPanelMode.NONE,
+                    keys = arrayOf(isFullscreen, osdVisible, panelMode)
+                )
+                mod.focusRequester(overlayRootRequester).focusable()
+            }
     ) {
         // Floating Left Vertical Brightness Gesture HUD (Mobile Video Player style)
         gestureBrightnessHud?.let { level ->
@@ -432,14 +473,15 @@ fun VlcPlaybackOverlay(
         }
 
         if (!isFullscreen) {
+            val metrics = LocalNexusMetrics.current
             // NORMAL MODE (Inside Right Pane): Clean top title + slim progress + crisp controls (including Download for streams)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(60.dp)
+                    .height(metrics.miniBarHeight)
                     .align(Alignment.TopCenter)
                     .background(Brush.verticalGradient(listOf(Color(0xA6000000), Color.Transparent)))
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = metrics.padH, vertical = metrics.gapSm)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -711,9 +753,16 @@ fun VlcPlaybackOverlay(
                                         hudToast = "-${settings.seekStepSec}s"
                                     }
 
+                                    val playPauseRequester = remember { FocusRequester() }
+                                    TvAutoFocusEffect(
+                                        focusRequester = playPauseRequester,
+                                        enabled = isFullscreen && osdVisible && !isLocked && panelMode == OverlayPanelMode.NONE,
+                                        keys = arrayOf(isFullscreen, osdVisible, panelMode)
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .size(50.dp)
+                                            .focusRequester(playPauseRequester)
                                             .clip(CircleShape)
                                             .cinemaCircleFocusable(palette.accent) {
                                                 touchOsd()
@@ -875,16 +924,20 @@ fun VlcPlaybackOverlay(
                             val isAudio = panelMode == OverlayPanelMode.AUDIO
                             val tracks = collectTracks(if (isAudio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
 
+                            val trackMetrics = LocalNexusMetrics.current
+                            val trackFocusRequester = remember { FocusRequester() }
+                            TvAutoFocusEffect(focusRequester = trackFocusRequester, enabled = true, keys = arrayOf(panelMode))
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .padding(end = 24.dp, bottom = 50.dp)
-                                    .width(275.dp)
+                                    .padding(end = trackMetrics.padH, bottom = trackMetrics.pctH(0.10f))
+                                    .width(trackMetrics.drawerWidthNarrow)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(Color(0xEB081312))
                                     .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .tvModalCardContainer(focusRequester = trackFocusRequester, onDismiss = { panelMode = OverlayPanelMode.NONE })
+                                    .padding(trackMetrics.gapMd),
+                                verticalArrangement = Arrangement.spacedBy(trackMetrics.gapSm)
                             ) {
                                 SheetHeader(
                                     title = if (isAudio) "Audio Tracks" else "Subtitles (CC)",
@@ -1084,16 +1137,20 @@ private fun BoxScope.BrightnessControlSheet(
         0.75f to "75%",
         1.0f to "MAX 100%"
     )
+    val metrics = LocalNexusMetrics.current
+    val brightnessFocusRequester = remember { FocusRequester() }
+    TvAutoFocusEffect(focusRequester = brightnessFocusRequester, enabled = true, keys = arrayOf("brightnessSheet"))
     Column(
         modifier = Modifier
             .align(Alignment.BottomStart)
-            .padding(start = 24.dp, bottom = 102.dp)
-            .width(330.dp)
+            .padding(start = metrics.padH, bottom = metrics.pctH(0.20f))
+            .width(metrics.drawerWidthMedium)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xEE071412))
             .border(0.85.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .tvModalCardContainer(focusRequester = brightnessFocusRequester, onDismiss = onClose)
+            .padding(metrics.gapMd),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         SheetHeader(
             title = if (pct < 0) "Screen Brightness • Auto" else "Screen Brightness • $pct%",
@@ -1180,16 +1237,20 @@ private fun BoxScope.PlayerSettingsDrawer(
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onClose: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val settingsFocusRequester = remember { FocusRequester() }
+    TvAutoFocusEffect(focusRequester = settingsFocusRequester, enabled = true, keys = arrayOf("playerSettingsDrawer"))
     Column(
         modifier = Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = 20.dp, top = 58.dp, bottom = 92.dp)
-            .width(340.dp)
+            .padding(end = metrics.padH, top = metrics.pctH(0.11f), bottom = metrics.pctH(0.18f))
+            .width(metrics.drawerWidthMedium)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF0071312))
             .border(0.85.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .tvModalCardContainer(focusRequester = settingsFocusRequester, onDismiss = onClose)
+            .padding(metrics.gapMd),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         SheetHeader(title = "Player Settings", palette = palette, onClose = onClose)
 
@@ -1363,16 +1424,20 @@ fun BoxScope.StreamDownloadValiditySheet(
     onDeleteDownload: (String) -> Unit,
     onClose: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val downloadFocusRequester = remember { FocusRequester() }
+    TvAutoFocusEffect(focusRequester = downloadFocusRequester, enabled = true, keys = arrayOf("downloadSheet", title))
     Column(
         modifier = Modifier
             .align(Alignment.Center)
-            .widthIn(min = 310.dp, max = 420.dp)
-            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .width(metrics.modalWidth)
+            .padding(horizontal = metrics.padH, vertical = metrics.padV)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xF5071412))
             .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .tvModalCardContainer(focusRequester = downloadFocusRequester, onDismiss = onClose)
+            .padding(metrics.gapMd),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         SheetHeader(
             title = if (downloadedRecord != null) "Offline Copy • ${downloadedRecord.remainingLabel()}" else "Download Stream Offline",
@@ -1613,7 +1678,7 @@ private fun OptionChip(
 }
 
 /**
- * Custom Ultra-Slim 3.5dp Glowing Cinema Seekbar (replaces chunky Material3 Slider).
+ * Custom Ultra-Slim Glowing Cinema Seekbar — 100% Hybrid Touch (tap/drag) + Android TV D-Pad (Left/Right seek).
  */
 @Composable
 private fun CinemaSeekBar(
@@ -1623,9 +1688,38 @@ private fun CinemaSeekBar(
     onSeekFraction: (Float) -> Unit
 ) {
     val clamped = progress.coerceIn(0f, 1f)
+    var isFocused by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
-            .height(22.dp)
+            .height(26.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .then(
+                if (isFocused) {
+                    Modifier
+                        .background(accentColor.copy(alpha = 0.14f))
+                        .border(1.4.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(13.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 6.dp)
+            .onFocusChanged { isFocused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        onSeekFraction((clamped - 0.025f).coerceIn(0f, 1f))
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        onSeekFraction((clamped + 0.025f).coerceIn(0f, 1f))
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable()
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     if (size.width > 0) {
@@ -1643,8 +1737,8 @@ private fun CinemaSeekBar(
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
-            val trackH = 3.5.dp.toPx()
+        Canvas(modifier = Modifier.fillMaxWidth().height(18.dp)) {
+            val trackH = if (isFocused) 5.dp.toPx() else 3.5.dp.toPx()
             val cy = size.height / 2f
             val thumbX = size.width * clamped
 
@@ -1664,15 +1758,15 @@ private fun CinemaSeekBar(
                     cornerRadius = CornerRadius(trackH, trackH)
                 )
             }
-            // Subtle outer glow halo + crisp white circular thumb
+            // Subtle outer glow halo + crisp white circular thumb (enlarged when D-Pad focused)
             drawCircle(
-                color = accentColor.copy(alpha = 0.35f),
-                radius = 9.dp.toPx(),
+                color = accentColor.copy(alpha = if (isFocused) 0.55f else 0.35f),
+                radius = if (isFocused) 11.dp.toPx() else 9.dp.toPx(),
                 center = Offset(thumbX, cy)
             )
             drawCircle(
                 color = Color.White,
-                radius = 5.5.dp.toPx(),
+                radius = if (isFocused) 6.5.dp.toPx() else 5.5.dp.toPx(),
                 center = Offset(thumbX, cy)
             )
         }
@@ -1706,16 +1800,17 @@ private fun NormalControlPill(
     accentColor: Color,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Row(
         modifier = Modifier
-            .height(36.dp)
+            .height(metrics.controlPillHeight)
             .cinemaCircleFocusable(accentColor) { onClick() }
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = metrics.gapMd),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         VectorIcon(icon, Color.White, Modifier.size(14.dp))
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = Color.White, fontSize = metrics.labelSp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -1746,16 +1841,20 @@ fun BoxScope.StreamQualitySheet(
     val activeWidth = player.videoFormat?.width ?: 0
     val activeBitrate = player.videoFormat?.bitrate ?: 0
 
+    val metrics = LocalNexusMetrics.current
+    val qualityFocusRequester = remember { FocusRequester() }
+    TvAutoFocusEffect(focusRequester = qualityFocusRequester, enabled = true, keys = arrayOf("qualitySheet"))
     Column(
         modifier = Modifier
             .align(Alignment.CenterEnd)
-            .padding(end = 20.dp, top = 56.dp, bottom = 88.dp)
-            .width(340.dp)
+            .padding(end = metrics.padH, top = metrics.pctH(0.11f), bottom = metrics.pctH(0.17f))
+            .width(metrics.drawerWidthMedium)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF2071312))
             .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .tvModalCardContainer(focusRequester = qualityFocusRequester, onDismiss = onClose)
+            .padding(metrics.gapMd),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         SheetHeader(title = "Stream Quality (Data Saver)", palette = palette, onClose = onClose)
 

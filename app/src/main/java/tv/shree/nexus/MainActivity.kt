@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.focus.focusProperties
+import tv.shree.nexus.ui.components.tvKeepAliveFocusIsolation
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -69,7 +69,9 @@ class MainActivity : ComponentActivity() {
         insetsController.hide(WindowInsetsCompat.Type.systemBars())
 
         setContent {
-            ShreeNexusApp()
+            tv.shree.nexus.ui.components.ProvideNexusResponsiveScale {
+                ShreeNexusApp()
+            }
         }
     }
 
@@ -190,9 +192,7 @@ fun ShreeNexusApp() {
         )
 
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (!isVideoFullscreen && !isLiveTvFullscreen) Modifier.displayCutoutPadding() else Modifier)
+            modifier = Modifier.fillMaxSize()
         ) {
             val sidebarWidth = maxWidth * settings.sidebarRatio
             Row(modifier = Modifier.fillMaxSize()) {
@@ -288,6 +288,7 @@ fun ShreeNexusApp() {
                     if (NavDestination.FILES in mountedDestinations) {
                         KeepAlivePane(isActive = currentDestination == NavDestination.FILES) {
                             FileManagerScreen(
+                                isScreenActive = currentDestination == NavDestination.FILES,
                                 palette = palette,
                                 hasStoragePermission = hasStoragePermission,
                                 onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
@@ -401,7 +402,7 @@ private fun KeepAlivePane(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(if (isActive) 10f else 0f)
-            .focusProperties { canFocus = isActive }
+            .tvKeepAliveFocusIsolation(isActive = isActive)
             .graphicsLayer { this.alpha = alpha }
             .then(
                 if (alpha <= 0.01f) {

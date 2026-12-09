@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,14 +119,19 @@ fun RollingSnifferContainer(
             enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(240)) + fadeIn(tween(180)),
             exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(200)) + fadeOut(tween(140))
         ) {
+            val metrics = LocalNexusMetrics.current
+            val drawerFocusRequester = remember { FocusRequester() }
+            TvAutoFocusEffect(focusRequester = drawerFocusRequester, enabled = isExpanded, keys = arrayOf(activeTab))
+
             Column(
                 modifier = Modifier
-                    .width(324.dp)
+                    .width(metrics.drawerWidthMedium)
                     .fillMaxHeight()
                     .background(palette.bgTop.copy(alpha = 0.96f))
                     .border(0.75.dp, palette.glassHairline)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .tvModalCardContainer(focusRequester = drawerFocusRequester, onDismiss = onCollapse)
+                    .padding(metrics.gapMd),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
             ) {
                 // Header Tabs + Roll-Out Button
                 Row(
@@ -306,9 +313,16 @@ fun RollingSnifferContainer(
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Top Site Status + Master Shield Toggle
+                            // Top Site Status + Master Shield Toggle (single unified D-Pad stop)
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(
+                                        palette = palette,
+                                        isSelected = settings.shieldEnabled,
+                                        cornerRadius = 11.dp
+                                    ) { onToggleShield() }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -330,6 +344,7 @@ fun RollingSnifferContainer(
                                 Switch(
                                     checked = settings.shieldEnabled,
                                     onCheckedChange = { onToggleShield() },
+                                    modifier = Modifier.tvNonFocusableChild(),
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = Color.Black,
                                         checkedTrackColor = palette.accent
@@ -502,6 +517,7 @@ private fun ShieldOptionRow(
         Switch(
             checked = checked,
             onCheckedChange = { onToggle() },
+            modifier = Modifier.tvNonFocusableChild(),
             colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = palette.accent)
         )
     }

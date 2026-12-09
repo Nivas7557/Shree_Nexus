@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -15,10 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,17 +49,22 @@ fun BrowserVpnPanel(
     var dohProbeStatus by remember { mutableStateOf<String?>(null) }
     val proxySupported = remember { BrowserVpnManager.isProxyOverrideSupported() }
 
+    val metrics = LocalNexusMetrics.current
+    val panelFocusRequester = remember { FocusRequester() }
+    TvAutoFocusEffect(focusRequester = panelFocusRequester, enabled = true, keys = arrayOf("vpnPanel"))
+
     Column(
         modifier = modifier
-            .widthIn(min = 310.dp, max = 380.dp)
+            .width(metrics.drawerWidthMedium)
             .fillMaxHeight()
-            .padding(8.dp)
+            .padding(metrics.gapSm)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xF20A121C))
             .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-            .padding(14.dp)
+            .tvModalCardContainer(focusRequester = panelFocusRequester, onDismiss = onClose)
+            .padding(metrics.gapMd)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         // Header with crisp Vector VPN icon & Close button
         Row(
@@ -145,6 +148,7 @@ fun BrowserVpnPanel(
             Switch(
                 checked = settings.browserVpnEnabled,
                 onCheckedChange = { onUpdateSettings(settings.copy(browserVpnEnabled = it)) },
+                modifier = Modifier.tvNonFocusableChild(),
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.Black,
                     checkedTrackColor = palette.accent
@@ -473,6 +477,7 @@ private fun VpnMiniToggle(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            modifier = Modifier.tvNonFocusableChild(),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.Black,
                 checkedTrackColor = palette.accent
@@ -500,25 +505,16 @@ private fun VpnMiniField(
     modifier: Modifier = Modifier,
     onValueChange: (String) -> Unit
 ) {
-    BasicTextField(
+    TvGlassTextField(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = 11.sp),
-        cursorBrush = SolidColor(palette.accent),
-        decorationBox = { inner ->
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x52000000))
-                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                if (value.isEmpty()) Text(placeholder, color = palette.textMuted, fontSize = 10.sp)
-                inner()
-            }
-        },
+        placeholder = placeholder,
+        palette = palette,
+        fontSize = 11.sp,
+        cornerRadius = 8.dp,
+        horizontalPadding = 8.dp,
+        verticalPadding = 6.dp,
+        backgroundColor = Color(0x52000000),
         modifier = modifier
     )
 }

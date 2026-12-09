@@ -62,6 +62,7 @@ import tv.shree.nexus.ui.components.BrowserVpnPanel
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.RightPanelTab
 import tv.shree.nexus.ui.components.RollingSnifferContainer
+import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VirtualCursorOverlay
 import tv.shree.nexus.ui.components.tvGlassFocusable
@@ -323,7 +324,6 @@ fun BrowserScreen(
             this.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                databaseEnabled = true
                 cacheMode = WebSettings.LOAD_DEFAULT
                 allowContentAccess = true
                 allowFileAccess = true
@@ -737,37 +737,55 @@ fun BrowserScreen(
                 ) {
                     items(tabs, key = { it.id }) { tab ->
                         val isActive = tab.id == activeTabId
+                        // Non-nested sibling focus container: tab selector + close button are clean separate TV stops
                         Row(
                             modifier = Modifier
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    isSelected = isActive,
-                                    cornerRadius = 9.dp,
-                                    borderlessWhenIdle = !isActive
-                                ) {
-                                    if (activeTabId != tab.id) {
-                                        activeTabId = tab.id
-                                        resetSnifferForNewNavigation()
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    brush = if (isActive) palette.glossyCardBrush(false, true)
+                                    else SolidColor(Color(0x22000000))
+                                )
+                                .border(
+                                    width = if (isActive) 1.dp else 0.6.dp,
+                                    brush = palette.glossyBorderBrush(false, isActive),
+                                    shape = RoundedCornerShape(9.dp)
+                                )
+                                .padding(horizontal = 3.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isActive) palette.accent else palette.textMuted)
-                            )
-                            Text(
-                                text = tab.title.take(20),
-                                color = if (isActive) palette.textPrimary else palette.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                                    .tvGlassFocusable(
+                                        palette = palette,
+                                        isSelected = isActive,
+                                        cornerRadius = 7.dp,
+                                        borderlessWhenIdle = true
+                                    ) {
+                                        if (activeTabId != tab.id) {
+                                            activeTabId = tab.id
+                                            resetSnifferForNewNavigation()
+                                        }
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isActive) palette.accent else palette.textMuted)
+                                )
+                                Text(
+                                    text = tab.title.take(20),
+                                    color = if (isActive) palette.textPrimary else palette.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             if (tabs.size > 1) {
                                 Box(
                                     modifier = Modifier
@@ -785,7 +803,7 @@ fun BrowserScreen(
                                                 resetSnifferForNewNavigation()
                                             }
                                         }
-                                        .padding(3.dp)
+                                        .padding(4.dp)
                                 ) {
                                     VectorIcon("CLOSE", palette.textMuted, Modifier.size(9.dp))
                                 }
@@ -869,26 +887,18 @@ fun BrowserScreen(
                         tint = if (urlInput.startsWith("https://")) palette.accent else palette.textMuted,
                         modifier = Modifier.size(12.dp)
                     )
-                    BasicTextField(
+                    TvGlassTextField(
                         value = urlInput,
                         onValueChange = { urlInput = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-                        cursorBrush = SolidColor(palette.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { navigateTo(urlInput) }),
-                        decorationBox = { inner ->
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                if (urlInput.isEmpty()) {
-                                    Text(
-                                        text = "Search ${settings.searchEngine.label} or enter URL...",
-                                        color = palette.textMuted,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                                inner()
-                            }
-                        },
+                        placeholder = "Search ${settings.searchEngine.label} or enter URL...",
+                        palette = palette,
+                        fontSize = 12.sp,
+                        cornerRadius = 8.dp,
+                        horizontalPadding = 6.dp,
+                        verticalPadding = 3.dp,
+                        backgroundColor = Color.Transparent,
+                        imeAction = ImeAction.Go,
+                        onSubmit = { navigateTo(urlInput) },
                         modifier = Modifier.weight(1f)
                     )
                     if (urlInput.isNotEmpty()) {
@@ -1307,28 +1317,18 @@ private fun ShreeSurfStartDashboard(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             VectorIcon("BROWSER", palette.accent, Modifier.size(17.dp))
-            BasicTextField(
+            TvGlassTextField(
                 value = query,
                 onValueChange = { query = it },
-                singleLine = true,
-                textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
-                cursorBrush = SolidColor(palette.accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    if (query.isNotBlank()) onSearchOrNavigate(query)
-                }),
-                decorationBox = { inner ->
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Search $searchEngineLabel or enter website URL...",
-                                color = palette.textMuted,
-                                fontSize = 13.sp
-                            )
-                        }
-                        inner()
-                    }
-                },
+                placeholder = "Search $searchEngineLabel or enter website URL...",
+                palette = palette,
+                fontSize = 14.sp,
+                cornerRadius = 9.dp,
+                horizontalPadding = 8.dp,
+                verticalPadding = 4.dp,
+                backgroundColor = Color.Transparent,
+                imeAction = ImeAction.Search,
+                onSubmit = { if (query.isNotBlank()) onSearchOrNavigate(query) },
                 modifier = Modifier.weight(1f)
             )
             Box(
@@ -1464,46 +1464,58 @@ private fun ShreeSurfStartDashboard(
                 modifier = Modifier.weight(1f)
             ) {
                 items(bookmarks, key = { it.id }) { bm ->
+                    // Non-nested sibling focus container: open site, toggle VPN, and remove pin are clean D-Pad stops
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvGlassFocusable(palette = palette, cornerRadius = 12.dp) {
-                                onOpenBookmark(bm)
-                            }
-                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.glossyCardBrush(false, false))
+                            .border(0.8.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.accent.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center
+                                .weight(1f)
+                                .tvGlassFocusable(palette = palette, cornerRadius = 9.dp, borderlessWhenIdle = true) {
+                                    onOpenBookmark(bm)
+                                }
+                                .padding(horizontal = 5.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = bm.title.firstOrNull()?.uppercase() ?: "S",
-                                color = palette.accent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = bm.title,
-                                color = palette.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = bm.url.removePrefix("https://").removePrefix("http://"),
-                                color = palette.textMuted,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.accent.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = bm.title.firstOrNull()?.uppercase() ?: "S",
+                                    color = palette.accent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bm.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = bm.url.removePrefix("https://").removePrefix("http://"),
+                                    color = palette.textMuted,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         // Per-Bookmark Vector VPN Badge Toggle
                         Box(
@@ -1571,25 +1583,16 @@ private fun InlineGlassField(
     modifier: Modifier = Modifier,
     onValueChange: (String) -> Unit
 ) {
-    BasicTextField(
+    TvGlassTextField(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-        cursorBrush = SolidColor(palette.accent),
-        decorationBox = { inner ->
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x45000000))
-                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-            ) {
-                if (value.isEmpty()) Text(placeholder, color = palette.textMuted, fontSize = 11.sp)
-                inner()
-            }
-        },
+        placeholder = placeholder,
+        palette = palette,
+        fontSize = 12.sp,
+        cornerRadius = 8.dp,
+        horizontalPadding = 10.dp,
+        verticalPadding = 7.dp,
+        backgroundColor = Color(0x45000000),
         modifier = modifier
     )
 }

@@ -74,10 +74,12 @@ import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
+import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.StreamDownloadValiditySheet
 import tv.shree.nexus.ui.components.StreamQualityController
+import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VlcPlaybackOverlay
 import tv.shree.nexus.ui.components.formatTime
@@ -929,25 +931,26 @@ fun VideoPlayerScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            BasicTextField(
+                            TvGlassTextField(
                                 value = customStreamUrl,
                                 onValueChange = { customStreamUrl = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
-                                cursorBrush = SolidColor(palette.accent),
-                                decorationBox = { inner ->
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(0x40000000))
-                                            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 14.dp, vertical = 11.dp)
-                                    ) {
-                                        if (customStreamUrl.isEmpty()) {
-                                            Text("Paste .m3u8, .mpd, or direct video link...", color = palette.textMuted, fontSize = 13.sp)
-                                        }
-                                        inner()
+                                placeholder = "Paste .m3u8, .mpd, or direct video link...",
+                                palette = palette,
+                                fontSize = 13.sp,
+                                cornerRadius = 10.dp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 11.dp,
+                                backgroundColor = Color(0x40000000),
+                                imeAction = ImeAction.Go,
+                                onSubmit = {
+                                    if (customStreamUrl.isNotBlank()) {
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = customStreamUrl.trim(),
+                                                title = "Network Stream",
+                                                format = "STREAM"
+                                            )
+                                        )
                                     }
                                 },
                                 modifier = Modifier.weight(1f)
@@ -1189,7 +1192,7 @@ private fun VideoThumbnailCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(106.dp)
+                .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Brush.linearGradient(listOf(Color(0x28FFFFFF), Color(0x10000000)))),
             contentAlignment = Alignment.Center

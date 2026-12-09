@@ -70,13 +70,23 @@ import tv.shree.nexus.model.LiveTvChannel
 import tv.shree.nexus.model.LiveTvUserAgentPreset
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.StreamQualityCap
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
+import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.StreamQualitySheet
+import tv.shree.nexus.ui.components.TvAutoFocusEffect
+import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvModalBackdrop
+import tv.shree.nexus.ui.components.tvModalCardContainer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -439,32 +449,71 @@ fun LiveTvScreen(
         val ch = activeChannel!!
         val (nowProg, nextProg) = resolveNowNext(ch)
         val isFav = ch.streamUrl in favorites
+        val fullscreenRootRequester = remember { FocusRequester() }
+        val fullscreenPlayRequester = remember { FocusRequester() }
+
+        // Keep TV D-Pad focus naturally anchored on the fullscreen surface whenever OSD/drawers hide
+        TvAutoFocusEffect(
+            focusRequester = fullscreenRootRequester,
+            enabled = !fullscreenOsdVisible && !showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet,
+            keys = arrayOf(isFullscreen, fullscreenOsdVisible, showFullscreenDrawer, showLiveSettingsSheet, showQualitySheet)
+        )
+        // When OSD reveals cleanly without drawers, focus the central Play/Pause control
+        TvAutoFocusEffect(
+            focusRequester = fullscreenPlayRequester,
+            enabled = fullscreenOsdVisible && !showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet,
+            keys = arrayOf(fullscreenOsdVisible, showFullscreenDrawer, showLiveSettingsSheet, showQualitySheet)
+        )
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .clickable {
-                    if (showFullscreenDrawer) {
-                        showFullscreenDrawer = false
-                    } else {
-                        fullscreenOsdVisible = !fullscreenOsdVisible
-                        lastOsdTouchMs = System.currentTimeMillis()
+                .pointerInput(showFullscreenDrawer) {
+                    detectTapGestures {
+                        if (showFullscreenDrawer) {
+                            showFullscreenDrawer = false
+                        } else {
+                            fullscreenOsdVisible = !fullscreenOsdVisible
+                            lastOsdTouchMs = System.currentTimeMillis()
+                        }
                     }
                 }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    if (!showFullscreenDrawer && !fullscreenOsdVisible) {
+                    // Always honor hardware ChannelUp/Down & MediaPlayPause keys anywhere in fullscreen
+                    when (event.key) {
+                        Key.ChannelUp -> {
+                            zapChannel(-1)
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.ChannelDown -> {
+                            zapChannel(+1)
+                            return@onPreviewKeyEvent true
+                        }
+                        Key.MediaPlayPause -> {
+                            livePlayer?.let { if (it.isPlaying) it.pause() else it.play() }
+                            lastOsdTouchMs = System.currentTimeMillis()
+                            return@onPreviewKeyEvent true
+                        }
+                        else -> Unit
+                    }
+                    if (!showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet && !fullscreenOsdVisible) {
                         when (event.key) {
-                            Key.DirectionUp, Key.ChannelUp -> {
+                            Key.DirectionUp -> {
                                 zapChannel(-1)
                                 true
                             }
-                            Key.DirectionDown, Key.ChannelDown -> {
+                            Key.DirectionDown -> {
                                 zapChannel(+1)
                                 true
                             }
-                            Key.DirectionCenter, Key.Enter -> {
+                            Key.DirectionLeft -> {
+                                showFullscreenDrawer = true
+                                lastOsdTouchMs = System.currentTimeMillis()
+                                true
+                            }
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.DirectionRight, Key.Menu, Key.Info -> {
                                 fullscreenOsdVisible = true
                                 lastOsdTouchMs = System.currentTimeMillis()
                                 true
@@ -476,6 +525,7 @@ fun LiveTvScreen(
                         false
                     }
                 }
+                .focusRequester(fullscreenRootRequester)
                 .focusable()
         ) {
             if (livePlayer != null) {
@@ -665,6 +715,7 @@ fun LiveTvScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(48.dp)
+                                        .focusRequester(fullscreenPlayRequester)
                                         .clip(CircleShape)
                                         .cinemaCircleFocusable(palette.accent) {
                                             lastOsdTouchMs = System.currentTimeMillis()
@@ -785,15 +836,19 @@ fun LiveTvScreen(
 
             // Floating Quick Channel Switcher Drawer over Live Fullscreen
             if (showFullscreenDrawer) {
+                val liveMetrics = LocalNexusMetrics.current
+                val channelDrawerRequester = remember { FocusRequester() }
+                TvAutoFocusEffect(focusRequester = channelDrawerRequester, enabled = true, keys = arrayOf("liveDrawer"))
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxHeight()
-                        .width(300.dp)
+                        .width(liveMetrics.drawerWidthNarrow)
                         .background(Color(0xEB071312))
                         .border(0.8.dp, palette.glassHairline)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .tvModalCardContainer(focusRequester = channelDrawerRequester, onDismiss = { showFullscreenDrawer = false })
+                        .padding(liveMetrics.gapMd),
+                    verticalArrangement = Arrangement.spacedBy(liveMetrics.gapSm)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1009,26 +1064,17 @@ fun LiveTvScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         VectorIcon("SEARCH", palette.accent, Modifier.size(15.dp))
-                        BasicTextField(
+                        TvGlassTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
-                            cursorBrush = SolidColor(palette.accent),
-                            decorationBox = { inner ->
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = "Search channels by name or category...",
-                                            color = palette.textMuted,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    inner()
-                                }
-                            },
+                            placeholder = "Search channels by name or category...",
+                            palette = palette,
+                            fontSize = 13.sp,
+                            cornerRadius = 8.dp,
+                            horizontalPadding = 6.dp,
+                            verticalPadding = 3.dp,
+                            backgroundColor = Color.Transparent,
+                            imeAction = ImeAction.Search,
                             modifier = Modifier.weight(1f)
                         )
                         if (searchQuery.isNotEmpty()) {
@@ -1347,14 +1393,21 @@ fun LiveTvScreen(
                         val ch = activeChannel
                         val (nowProg, nextProg) = resolveNowNext(ch)
 
-                        // Live Mini-Preview Viewport
+                        // Live Mini-Preview Viewport (100% TV D-Pad Focusable + Touch Tap to Fullscreen)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color.Black)
-                                .clickable(enabled = ch != null) { onToggleFullscreen(true) },
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    cornerRadius = 12.dp,
+                                    borderlessWhenIdle = true,
+                                    scaleOnFocus = 1.02f
+                                ) {
+                                    if (ch != null) onToggleFullscreen(true)
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             if (ch != null && livePlayer != null && settings.liveTvMiniPreviewEnabled) {
@@ -1629,22 +1682,28 @@ private fun IptvSourcesManagerSheet(
         }
     }
 
+    val sourcesModalRequester = remember { FocusRequester() }
+    TvAutoFocusEffect(focusRequester = sourcesModalRequester, enabled = true, keys = arrayOf("iptvSourcesModal"))
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(40f)
-            .background(Color(0xA6000000)),
+            .background(Color(0xA6000000))
+            .tvModalBackdrop { onClose() },
         contentAlignment = Alignment.Center
     ) {
+        val modalMetrics = LocalNexusMetrics.current
         Column(
             modifier = Modifier
-                .widthIn(min = 380.dp, max = 520.dp)
-                .heightIn(max = 520.dp)
+                .width(modalMetrics.modalWidth)
+                .heightIn(max = modalMetrics.pctH(0.88f))
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xF5071412))
                 .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .tvModalCardContainer(focusRequester = sourcesModalRequester, onDismiss = onClose)
+                .padding(modalMetrics.padH),
+            verticalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1837,27 +1896,16 @@ private fun GlassInputField(
     onValueChange: (String) -> Unit,
     palette: NexusPalette
 ) {
-    BasicTextField(
+    TvGlassTextField(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = TextStyle(color = palette.textPrimary, fontSize = 12.sp),
-        cursorBrush = SolidColor(palette.accent),
-        decorationBox = { inner ->
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x45000000))
-                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            ) {
-                if (value.isEmpty()) {
-                    Text(placeholder, color = palette.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                inner()
-            }
-        },
+        placeholder = placeholder,
+        palette = palette,
+        fontSize = 12.sp,
+        cornerRadius = 10.dp,
+        horizontalPadding = 12.dp,
+        verticalPadding = 10.dp,
+        backgroundColor = Color(0x45000000),
         modifier = Modifier.fillMaxWidth()
     )
 }
@@ -1876,26 +1924,29 @@ private fun BoxScope.LiveTvSettingsDrawer(
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onClose: () -> Unit
 ) {
+    val settingsDrawerRequester = remember { FocusRequester() }
+    TvAutoFocusEffect(focusRequester = settingsDrawerRequester, enabled = true, keys = arrayOf("liveTvSettingsDrawer"))
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(28f)
             .background(Color(0x9E000000))
-            .clickable { onClose() },
+            .tvModalBackdrop { onClose() },
         contentAlignment = Alignment.CenterEnd
     ) {
+        val drawerMetrics = LocalNexusMetrics.current
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .widthIn(min = 340.dp, max = 440.dp)
-                .fillMaxWidth(0.46f)
-                .padding(14.dp)
+                .width(drawerMetrics.drawerWidthWide)
+                .padding(drawerMetrics.gapMd)
                 .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xF2071413))
                 .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                .clickable(enabled = false) {}
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .tvModalCardContainer(focusRequester = settingsDrawerRequester, onDismiss = onClose)
+                .padding(drawerMetrics.padH),
+            verticalArrangement = Arrangement.spacedBy(drawerMetrics.gapMd)
         ) {
             // Drawer Header with crisp Vector Gear icon
             Row(

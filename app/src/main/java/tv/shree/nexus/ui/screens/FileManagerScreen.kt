@@ -29,7 +29,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.TvAutoFocusEffect
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.io.File
@@ -59,6 +64,7 @@ private data class FileEntryUi(
 // 100% Async Glossy File Manager — ZERO disk I/O on Main UI thread for instant screen transitions
 @Composable
 fun FileManagerScreen(
+    isScreenActive: Boolean = true,
     palette: NexusPalette,
     hasStoragePermission: Boolean,
     onRequestStoragePermission: () -> Unit,
@@ -72,6 +78,21 @@ fun FileManagerScreen(
     var isGridView by remember { mutableStateOf(true) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var pendingDeleteFile by remember { mutableStateOf<FileEntryUi?>(null) }
+
+    val canNavigateBack = pendingDeleteFile != null ||
+        selectedCategory == "DOWNLOADS" ||
+        (currentDir.parentFile != null && currentDir.absolutePath != internalRoot.absolutePath)
+
+    // Natural TV remote Back navigation: dismiss delete prompt -> exit Downloads -> go up to parent folder
+    BackHandler(enabled = isScreenActive && canNavigateBack) {
+        when {
+            pendingDeleteFile != null -> pendingDeleteFile = null
+            selectedCategory == "DOWNLOADS" -> selectedCategory = "ALL"
+            currentDir.parentFile != null && currentDir.absolutePath != internalRoot.absolutePath -> {
+                currentDir = currentDir.parentFile!!
+            }
+        }
+    }
 
     var storageRoots by remember { mutableStateOf(listOf("Internal" to internalRoot)) }
     var storageStats by remember { mutableStateOf(Triple(0f, 0f, 0f)) }
@@ -177,15 +198,27 @@ fun FileManagerScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 1. Clean Top Header: Title + Dynamic Storage Volumes + Inline Storage Gauge
-        Row(
-            modifier = Modifier.fillMaxWidth(),
+    // Responsive percentage-scaled workspace layout (adapts cleanly across phones, tablets, and Android TVs)
+    val metrics = LocalNexusMetrics.current
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val padH = (maxWidth * 0.028f).coerceIn(12.dp, 24.dp)
+        val padV = (maxHeight * 0.032f).coerceIn(10.dp, 20.dp)
+        val storageBarWidth = (maxWidth * 0.24f).coerceIn(120.dp, 210.dp)
+        val gridCols = when {
+            maxWidth >= 820.dp -> 4
+            maxWidth >= 500.dp -> 3
+            else -> 2
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = padH, vertical = padV),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+        ) {
+            // 1. Clean Top Header: Title + Dynamic Storage Volumes + Inline Storage Gauge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -197,7 +230,7 @@ fun FileManagerScreen(
                 Text(
                     text = "Files",
                     color = palette.textPrimary,
-                    fontSize = 21.sp,
+                    fontSize = metrics.titleSp,
                     fontWeight = FontWeight.Bold
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -225,7 +258,7 @@ fun FileManagerScreen(
             }
 
             Column(
-                modifier = Modifier.width(170.dp),
+                modifier = Modifier.width(storageBarWidth),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.End
             ) {
@@ -305,7 +338,7 @@ fun FileManagerScreen(
                             palette = palette,
                             isSelected = selectedCategory == key,
                             cornerRadius = 9.dp,
-                            borderlessWhenIdle = true
+                            borderlessWhenIdle = false
                         ) { selectedCategory = key }
                         .padding(horizontal = 11.dp, vertical = 6.dp)
                 ) {
@@ -355,6 +388,8 @@ fun FileManagerScreen(
         )
 
         pendingDeleteFile?.let { target ->
+            val cancelFocusRequester = remember { FocusRequester() }
+            TvAutoFocusEffect(focusRequester = cancelFocusRequester, enabled = true, keys = arrayOf(target.path))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -377,6 +412,7 @@ fun FileManagerScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
                         modifier = Modifier
+                            .focusRequester(cancelFocusRequester)
                             .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) { pendingDeleteFile = null }
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                     ) {
@@ -422,9 +458,9 @@ fun FileManagerScreen(
             }
         } else if (isGridView) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 190.dp),
-                horizontalArrangement = Arrangement.spacedBy(11.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp),
+                columns = GridCells.Fixed(gridCols),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(files, key = { it.path }) { entry ->
@@ -454,6 +490,7 @@ fun FileManagerScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -480,61 +517,69 @@ private fun GlossyFileGridCard(
         else -> palette.textSecondary
     }
 
-    Column(
+    val cardMetrics = LocalNexusMetrics.current
+    val cardShape = RoundedCornerShape(14.dp)
+
+    // Non-nested sibling focus structure: main tile opens file/folder, top-right trash icon deletes cleanly via D-Pad
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .tvGlassFocusable(palette = palette, cornerRadius = 14.dp, onClick = onOpen)
-            .padding(13.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .clip(cardShape)
+            .background(palette.glossyCardBrush(false, false))
+            .border(0.8.dp, palette.glossyBorderBrush(false, false), cardShape)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvGlassFocusable(palette = palette, cornerRadius = 14.dp, borderlessWhenIdle = true, onClick = onOpen)
+                .padding(13.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(34.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(tint.copy(alpha = 0.16f)),
+                    .border(0.85.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 VectorIcon(iconType, tint, Modifier.size(19.dp))
             }
 
-            if (!entry.isDirectory) {
-                Box(
-                    modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
-                            onRequestDelete()
-                        }
-                        .padding(6.dp)
-                ) {
-                    VectorIcon("TRASH", palette.textMuted, Modifier.size(13.dp))
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = entry.name,
+                    color = palette.textPrimary,
+                    fontSize = cardMetrics.bodySp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (entry.isDirectory) "Folder" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
+                    color = palette.textMuted,
+                    fontSize = cardMetrics.microSp,
+                    maxLines = 1
+                )
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = entry.name,
-                color = palette.textPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = if (entry.isDirectory) "Folder" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
-                color = palette.textMuted,
-                fontSize = 10.sp,
-                maxLines = 1
-            )
+        if (!entry.isDirectory) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
+                        onRequestDelete()
+                    }
+                    .padding(6.dp)
+            ) {
+                VectorIcon("TRASH", palette.textMuted, Modifier.size(13.dp))
+            }
         }
     }
 }
 
-// Clean compact list row for a single directory or file entry
+// Clean compact list row for a single directory or file entry (zero nested focus targets)
 @Composable
 private fun GlossyFileListRow(
     entry: FileEntryUi,
@@ -558,49 +603,55 @@ private fun GlossyFileListRow(
     }
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .tvGlassFocusable(
-                palette = palette,
-                cornerRadius = 10.dp,
-                borderlessWhenIdle = true,
-                scaleOnFocus = 1.01f,
-                onClick = onOpen
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(tint.copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
+                .weight(1f)
+                .tvGlassFocusable(
+                    palette = palette,
+                    cornerRadius = 10.dp,
+                    borderlessWhenIdle = true,
+                    scaleOnFocus = 1.01f,
+                    onClick = onOpen
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            VectorIcon(iconType, tint, Modifier.size(16.dp))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(tint.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                VectorIcon(iconType, tint, Modifier.size(16.dp))
+            }
+            Text(
+                text = entry.name,
+                color = palette.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (entry.isDirectory) "Folder" else formatFileSize(entry.sizeBytes),
+                color = palette.textMuted,
+                fontSize = 11.sp
+            )
         }
-        Text(
-            text = entry.name,
-            color = palette.textPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = if (entry.isDirectory) "Folder" else formatFileSize(entry.sizeBytes),
-            color = palette.textMuted,
-            fontSize = 11.sp
-        )
         if (!entry.isDirectory) {
             Box(
                 modifier = Modifier
                     .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
                         onRequestDelete()
                     }
-                    .padding(6.dp)
+                    .padding(8.dp)
             ) {
                 VectorIcon("TRASH", palette.danger.copy(alpha = 0.8f), Modifier.size(14.dp))
             }

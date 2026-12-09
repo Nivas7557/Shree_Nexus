@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -20,8 +21,8 @@ import androidx.compose.ui.unit.IntSize
 
 // Smart Hybrid TV Virtual Mouse Cursor:
 // - Stays invisible & completely passive during finger/touchscreen browsing (zero interference with scrolling/taps).
-// - Appears smoothly on D-Pad arrow input with acceleration & edge auto-scroll for TV remotes.
-// - Releases focus cleanly at left/top/right edges so TV remote reaches Sidebar, Omnibox & StreamRadar easily.
+// - Appears smoothly as soon as TV D-Pad focuses the WebView area, with acceleration & edge auto-scroll.
+// - Releases focus cleanly at left/top/right edges so TV remote reaches Sidebar, Omnibox & StreamRadar naturally.
 @Composable
 fun VirtualCursorOverlay(
     enabled: Boolean,
@@ -35,8 +36,16 @@ fun VirtualCursorOverlay(
     var cursorY by remember { mutableFloatStateOf(280f) }
     var repeatSteps by remember { mutableIntStateOf(0) }
     var lastMoveTime by remember { mutableLongStateOf(0L) }
-    // Only draw the cursor pointer after D-Pad activity; hide immediately when user touches the screen
+    var isTouchActive by remember { mutableStateOf(false) }
     var showCursorVisual by remember { mutableStateOf(false) }
+
+    // Keep cursor centered inside viewport when size first resolves
+    LaunchedEffect(boxSize) {
+        if (boxSize.width > 0 && boxSize.height > 0) {
+            cursorX = cursorX.coerceIn(24f, (boxSize.width - 24f).coerceAtLeast(24f))
+            cursorY = cursorY.coerceIn(24f, (boxSize.height - 24f).coerceAtLeast(24f))
+        }
+    }
 
     // Compute accelerated pointer step when holding down D-Pad directions continuously
     fun computeStep(): Float {
@@ -57,6 +66,7 @@ fun VirtualCursorOverlay(
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (event.changes.any { it.pressed }) {
+                            isTouchActive = true
                             showCursorVisual = false
                         }
                     }
@@ -72,9 +82,10 @@ fun VirtualCursorOverlay(
 
                 when (event.key) {
                     Key.DirectionUp -> {
+                        isTouchActive = false
                         showCursorVisual = true
                         val step = computeStep()
-                        if (cursorY <= 8f) {
+                        if (cursorY <= 10f) {
                             val canScrollUp = webView?.canScrollVertically(-1) == true
                             if (canScrollUp) {
                                 webView?.scrollBy(0, -(step * 4).toInt())
@@ -89,6 +100,7 @@ fun VirtualCursorOverlay(
                         }
                     }
                     Key.DirectionDown -> {
+                        isTouchActive = false
                         showCursorVisual = true
                         val step = computeStep()
                         if (cursorY >= boxSize.height - 16f) {
@@ -99,9 +111,10 @@ fun VirtualCursorOverlay(
                         true
                     }
                     Key.DirectionLeft -> {
+                        isTouchActive = false
                         showCursorVisual = true
                         val step = computeStep()
-                        if (cursorX <= 6f) {
+                        if (cursorX <= 8f) {
                             showCursorVisual = false
                             return@onPreviewKeyEvent false // Escape focus to Left Sidebar
                         }
@@ -109,16 +122,17 @@ fun VirtualCursorOverlay(
                         true
                     }
                     Key.DirectionRight -> {
+                        isTouchActive = false
                         showCursorVisual = true
                         val step = computeStep()
-                        if (cursorX >= boxSize.width - 8f) {
+                        if (cursorX >= boxSize.width - 10f) {
                             showCursorVisual = false
                             return@onPreviewKeyEvent false // Escape focus to Right StreamRadar
                         }
                         cursorX = (cursorX + step).coerceAtMost(boxSize.width.toFloat())
                         true
                     }
-                    Key.DirectionCenter, Key.Enter -> {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                         if (showCursorVisual) {
                             simulateTouchClick(webView, cursorX, cursorY)
                             true
@@ -127,6 +141,13 @@ fun VirtualCursorOverlay(
                         }
                     }
                     else -> false
+                }
+            }
+            .onFocusChanged { state ->
+                if (enabled && state.isFocused && !isTouchActive) {
+                    showCursorVisual = true
+                } else if (!state.hasFocus) {
+                    showCursorVisual = false
                 }
             }
             .then(if (enabled) Modifier.focusable() else Modifier)
