@@ -76,6 +76,8 @@ import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
 import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
+import tv.shree.nexus.ui.components.DialogueBoostEffect
+import tv.shree.nexus.ui.components.KeepScreenOnEffect
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.StreamDownloadValiditySheet
 import tv.shree.nexus.ui.components.StreamQualityController
@@ -363,6 +365,20 @@ fun VideoPlayerScreen(
         var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
         var aiSurfaceRef by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
         var subtitleViewRef by remember { mutableStateOf<SubtitleView?>(null) }
+        var splitCompareEnabled by remember { mutableStateOf(false) }
+        var videoIsPlaying by remember { mutableStateOf(true) }
+        var videoAudioSessionId by remember { mutableIntStateOf(0) }
+
+        KeepScreenOnEffect(keepOn = videoIsPlaying)
+        DialogueBoostEffect(audioSessionId = videoAudioSessionId, enabled = settings.dialogueBoostEnabled)
+
+        LaunchedEffect(exoPlayer) {
+            while (true) {
+                videoIsPlaying = exoPlayer.isPlaying
+                videoAudioSessionId = exoPlayer.audioSessionId
+                delay(500)
+            }
+        }
 
         DisposableEffect(exoPlayer, aspectFrameRef, aiSurfaceRef, subtitleViewRef) {
             val listener = object : Player.Listener {
@@ -387,9 +403,17 @@ fun VideoPlayerScreen(
             aiSurfaceRef?.attachPlayer(exoPlayer)
         }
 
-        // Instant <1ms GPU GLSL shader uniform update when cycling AI+ Cinema / Night / Crisp / Off
-        LaunchedEffect(settings.aiEnhanceEnabled, settings.aiEnhanceModeId, aiSurfaceRef) {
+        // Instant <1ms GPU GLSL shader uniform update for AI+ preset, strength & live Before | After split compare
+        LaunchedEffect(
+            settings.aiEnhanceEnabled,
+            settings.aiEnhanceModeId,
+            settings.aiEnhanceStrength,
+            splitCompareEnabled,
+            aiSurfaceRef
+        ) {
             aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
+            aiSurfaceRef?.setEnhanceStrength(settings.aiEnhanceStrength)
+            aiSurfaceRef?.setSplitCompare(splitCompareEnabled)
         }
 
         // Apply streaming quality cap immediately on active network streams (zero data waste)
@@ -427,13 +451,15 @@ fun VideoPlayerScreen(
                             this.resizeMode = resizeMode
                         }
 
-                        // Real-time OpenGL ES 2.0 Cinema AI+ Shader Video View (edge sharpening + shadow lift + highlight guard)
+                        // Real-time OpenGL ES 2.0 Cinema AI+ Super-Res Video View
                         val glVideo = AiEnhanceVideoView(ctx).apply {
                             layoutParams = FrameLayout.LayoutParams(
                                 FrameLayout.LayoutParams.MATCH_PARENT,
                                 FrameLayout.LayoutParams.MATCH_PARENT
                             )
                             setEnhanceMode(settings.effectiveAiEnhanceMode)
+                            setEnhanceStrength(settings.aiEnhanceStrength)
+                            setSplitCompare(splitCompareEnabled)
                             attachPlayer(exoPlayer)
                         }
                         aspectFrame.addView(glVideo)
@@ -471,8 +497,41 @@ fun VideoPlayerScreen(
                 update = {
                     aspectFrameRef?.resizeMode = resizeMode
                     aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
+                    aiSurfaceRef?.setEnhanceStrength(settings.aiEnhanceStrength)
+                    aiSurfaceRef?.setSplitCompare(splitCompareEnabled)
                 }
             )
+
+            // Floating Before | After badge when GPU Split-Screen Compare is enabled
+            if (splitCompareEnabled) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 64.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp)
+                ) {
+                    Text(
+                        text = "ORIGINAL",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xA6000000))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                    Text(
+                        text = settings.effectiveAiEnhanceMode.shortLabel.uppercase(),
+                        color = palette.accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xA6000000))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
 
             VlcPlaybackOverlay(
                 player = exoPlayer,
@@ -490,6 +549,8 @@ fun VideoPlayerScreen(
                     else -> "Fit"
                 },
                 speedLabel = "${speeds[speedIdx]}x",
+                splitCompareEnabled = splitCompareEnabled,
+                onToggleSplitCompare = { splitCompareEnabled = !splitCompareEnabled },
                 onToggleAiEnhance = onToggleAiEnhance,
                 onUpdateSettings = onUpdateSettings,
                 onStartDownload = { validity ->

@@ -14,6 +14,8 @@ import tv.shree.nexus.model.IptvPlaylistSource
 import tv.shree.nexus.model.IptvSourceType
 import tv.shree.nexus.model.LiveTvAspectPreset
 import tv.shree.nexus.model.LiveTvBufferProfile
+import tv.shree.nexus.model.LiveTvChannel
+import tv.shree.nexus.model.LiveTvStartupMode
 import tv.shree.nexus.model.LiveTvUserAgentPreset
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
@@ -22,14 +24,16 @@ import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.WatchHistoryItem
+import java.io.File
 
 /**
- * Lightweight zero-dependency persistence layer (SharedPreferences + org.json).
+ * Lightweight zero-dependency persistence layer (SharedPreferences + org.json + app cacheDir).
  * Everything user-facing is dynamic and persisted across sessions with zero APK bloat.
  */
 class NexusStore(context: Context) {
+    private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences("shree_nexus_prefs_v2", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("shree_nexus_prefs_v2", Context.MODE_PRIVATE)
 
     // Load all user preferences (layout, theme, shield, AI+ enhance, UA mode, and ExoPlayer tuning) with safe defaults
     fun loadSettings(): NexusSettingsState {
@@ -51,6 +55,8 @@ class NexusStore(context: Context) {
             aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", true),
             aiEnhanceModeId = prefs.getString("ai_enhance_mode", AiEnhanceMode.CINEMA_CLARITY.id)
                 ?: AiEnhanceMode.CINEMA_CLARITY.id,
+            aiEnhanceStrength = prefs.getFloat("ai_enhance_strength", 1.0f).coerceIn(0.55f, 1.45f),
+            dialogueBoostEnabled = prefs.getBoolean("dialogue_boost_enabled", false),
             streamQualityCapId = prefs.getString("stream_quality_cap", StreamQualityCap.AUTO.id)
                 ?: StreamQualityCap.AUTO.id,
             desktopUserAgent = prefs.getBoolean("desktop_user_agent", false),
@@ -73,22 +79,31 @@ class NexusStore(context: Context) {
                 ?: DecoderPriority.HW_FIRST.id,
             liveTvUserAgentId = prefs.getString("livetv_user_agent", LiveTvUserAgentPreset.CHROME_DESKTOP.id)
                 ?: LiveTvUserAgentPreset.CHROME_DESKTOP.id,
+            liveTvStartupModeId = prefs.getString("livetv_startup_mode", LiveTvStartupMode.MANUAL.id)
+                ?: LiveTvStartupMode.MANUAL.id,
+            liveTvTimeshiftMinutes = prefs.getInt("livetv_timeshift_minutes", 10).coerceIn(0, 20),
+            liveTvDirectFullscreenOnSelect = prefs.getBoolean("livetv_direct_fullscreen", false),
             liveTvAutoReconnect = prefs.getBoolean("livetv_auto_reconnect", true),
-            liveTvAutoPlayLast = prefs.getBoolean("livetv_auto_play_last", true),
+            liveTvAutoPlayLast = prefs.getBoolean("livetv_auto_play_last", false),
             liveTvMiniPreviewEnabled = prefs.getBoolean("livetv_mini_preview", true),
             liveTvOsdTimeoutSec = prefs.getInt("livetv_osd_timeout_sec", 5).coerceIn(3, 15),
             liveTvShowChannelNumbers = prefs.getBoolean("livetv_show_ch_numbers", true),
+            liveTvLastSourceId = prefs.getString("livetv_last_source_id", "") ?: "",
             liveTvLastChannelUrl = prefs.getString("livetv_last_channel_url", "") ?: "",
+            liveTvLastChannelName = prefs.getString("livetv_last_channel_name", "") ?: "",
+            liveTvLastCategory = prefs.getString("livetv_last_category", "All") ?: "All",
             transcoderEnabled = prefs.getBoolean("exp_transcoder_enabled", false),
             transcoderServerUrl = prefs.getString("exp_transcoder_url", "") ?: "",
             transcoderAccessToken = prefs.getString("exp_transcoder_token", "") ?: "",
             browserVpnEnabled = prefs.getBoolean("browser_vpn_enabled", false),
-            browserVpnModeId = prefs.getString("browser_vpn_mode", BrowserVpnMode.SMART_DOH.id)
-                ?: BrowserVpnMode.SMART_DOH.id,
+            browserVpnModeId = prefs.getString("browser_vpn_mode", BrowserVpnMode.AUTO_COUNTRY.id)
+                ?: BrowserVpnMode.AUTO_COUNTRY.id,
+            browserVpnCountryCode = prefs.getString("browser_vpn_country", "AUTO") ?: "AUTO",
             browserVpnProxyHost = prefs.getString("browser_vpn_proxy_host", "127.0.0.1") ?: "127.0.0.1",
             browserVpnProxyPort = prefs.getInt("browser_vpn_proxy_port", 8118).coerceIn(1, 65535),
             browserVpnAutoBookmarks = prefs.getBoolean("browser_vpn_auto_bookmarks", true),
-            browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true)
+            browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true),
+            browserBlockThirdPartyRedirects = prefs.getBoolean("browser_block_3p_redirects", true)
         )
     }
 
@@ -108,6 +123,8 @@ class NexusStore(context: Context) {
             .putFloat("cursor_speed", state.cursorSpeed)
             .putBoolean("ai_enhance_enabled", state.aiEnhanceEnabled)
             .putString("ai_enhance_mode", state.aiEnhanceModeId)
+            .putFloat("ai_enhance_strength", state.aiEnhanceStrength)
+            .putBoolean("dialogue_boost_enabled", state.dialogueBoostEnabled)
             .putString("stream_quality_cap", state.streamQualityCapId)
             .putBoolean("desktop_user_agent", state.desktopUserAgent)
             .putInt("player_min_buffer_sec", state.minBufferSec)
@@ -124,21 +141,29 @@ class NexusStore(context: Context) {
             .putString("livetv_aspect_preset", state.liveTvAspectPresetId)
             .putString("livetv_decoder_priority", state.liveTvDecoderPriorityId)
             .putString("livetv_user_agent", state.liveTvUserAgentId)
+            .putString("livetv_startup_mode", state.liveTvStartupModeId)
+            .putInt("livetv_timeshift_minutes", state.liveTvTimeshiftMinutes)
+            .putBoolean("livetv_direct_fullscreen", state.liveTvDirectFullscreenOnSelect)
             .putBoolean("livetv_auto_reconnect", state.liveTvAutoReconnect)
             .putBoolean("livetv_auto_play_last", state.liveTvAutoPlayLast)
             .putBoolean("livetv_mini_preview", state.liveTvMiniPreviewEnabled)
             .putInt("livetv_osd_timeout_sec", state.liveTvOsdTimeoutSec)
             .putBoolean("livetv_show_ch_numbers", state.liveTvShowChannelNumbers)
+            .putString("livetv_last_source_id", state.liveTvLastSourceId)
             .putString("livetv_last_channel_url", state.liveTvLastChannelUrl)
+            .putString("livetv_last_channel_name", state.liveTvLastChannelName)
+            .putString("livetv_last_category", state.liveTvLastCategory)
             .putBoolean("exp_transcoder_enabled", state.transcoderEnabled)
             .putString("exp_transcoder_url", state.transcoderServerUrl)
             .putString("exp_transcoder_token", state.transcoderAccessToken)
             .putBoolean("browser_vpn_enabled", state.browserVpnEnabled)
             .putString("browser_vpn_mode", state.browserVpnModeId)
+            .putString("browser_vpn_country", state.browserVpnCountryCode)
             .putString("browser_vpn_proxy_host", state.browserVpnProxyHost)
             .putInt("browser_vpn_proxy_port", state.browserVpnProxyPort)
             .putBoolean("browser_vpn_auto_bookmarks", state.browserVpnAutoBookmarks)
             .putBoolean("browser_vpn_block_webrtc", state.browserVpnBlockWebRtc)
+            .putBoolean("browser_block_3p_redirects", state.browserBlockThirdPartyRedirects)
             .apply()
     }
 
@@ -396,10 +421,88 @@ class NexusStore(context: Context) {
         prefs.edit().putStringSet("live_tv_favorites", favorites.toSet()).apply()
     }
 
+    // Fast app cacheDir snapshot of parsed IPTV channels so Live TV opens instantaneously on launch
+    private fun channelCacheFile(sourceId: String): File {
+        val safeId = sourceId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        return File(appContext.cacheDir, "iptv_channels_$safeId.json")
+    }
+
+    fun loadCachedChannels(sourceId: String): List<LiveTvChannel> {
+        if (sourceId.isBlank()) return emptyList()
+        val file = channelCacheFile(sourceId)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(file.readText())
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val streamUrl = obj.optString("u")
+                    if (streamUrl.isNotBlank()) {
+                        add(
+                            LiveTvChannel(
+                                id = obj.optString("i", "${sourceId}_$i"),
+                                name = obj.optString("n", "Channel ${i + 1}"),
+                                streamUrl = streamUrl,
+                                groupTitle = obj.optString("g", "General"),
+                                logoUrl = obj.optString("l"),
+                                tvgId = obj.optString("t"),
+                                headers = jsonToMap(obj.optJSONObject("h")),
+                                sourceId = sourceId,
+                                channelNumber = obj.optInt("c", i + 1)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCachedChannels(sourceId: String, channels: List<LiveTvChannel>) {
+        if (sourceId.isBlank()) return
+        runCatching {
+            val arr = JSONArray()
+            channels.take(12_000).forEach { ch ->
+                arr.put(
+                    JSONObject().apply {
+                        put("i", ch.id)
+                        put("n", ch.name)
+                        put("u", ch.streamUrl)
+                        put("g", ch.groupTitle)
+                        if (ch.logoUrl.isNotBlank()) put("l", ch.logoUrl)
+                        if (ch.tvgId.isNotBlank()) put("t", ch.tvgId)
+                        if (ch.headers.isNotEmpty()) put("h", mapToJson(ch.headers))
+                        put("c", ch.channelNumber)
+                    }
+                )
+            }
+            channelCacheFile(sourceId).writeText(arr.toString())
+        }
+    }
+
+    fun deleteCachedChannels(sourceId: String) {
+        if (sourceId.isBlank()) return
+        runCatching { channelCacheFile(sourceId).delete() }
+    }
+
     // Retrieve custom CSS selectors blocked by the user for a specific website host
     fun getBlockedSelectors(host: String): Set<String> {
         if (host.isBlank()) return emptySet()
         return prefs.getStringSet("blocked_css_${host.lowercase()}", emptySet()) ?: emptySet()
+    }
+
+    // Return all persisted per-host custom blocked CSS selectors for pre-load DOCUMENT_START injection
+    fun getAllBlockedSelectorsByHost(): Map<String, Set<String>> {
+        val result = mutableMapOf<String, Set<String>>()
+        prefs.all.forEach { (key, value) ->
+            if (key.startsWith("blocked_css_")) {
+                val host = key.removePrefix("blocked_css_")
+                val set = (value as? Set<*>)?.mapNotNull { it as? String }?.toSet().orEmpty()
+                if (host.isNotBlank() && set.isNotEmpty()) {
+                    result[host] = set
+                }
+            }
+        }
+        return result
     }
 
     // Permanently save a picked CSS element selector to hide on future visits to this host

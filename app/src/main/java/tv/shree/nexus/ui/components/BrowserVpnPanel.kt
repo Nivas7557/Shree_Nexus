@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
@@ -26,8 +27,13 @@ import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.VpnExitInfo
+import tv.shree.nexus.model.VpnServerNode
 
-// Floating ShreeVPN Privacy Tunnel drawer for ShreeSurf browsing and per-bookmark VPN routing rules
+// Floating ShreeVPN Pro Drawer:
+// - Auto (Fastest) + real multi-country server list with live measured TCP ping (ms)
+// - One-click Exit IP verification & Auto-Failover
+// - Custom Proxy / Orbot gateway + Device System VPN + Per-Bookmark VPN rules
 @Composable
 fun BrowserVpnPanel(
     settings: NexusSettingsState,
@@ -35,6 +41,12 @@ fun BrowserVpnPanel(
     bookmarks: List<BrowserBookmark>,
     tunnelStatusText: String,
     isSystemVpnActive: Boolean,
+    vpnNodes: List<VpnServerNode>,
+    isPingingNodes: Boolean,
+    activeNode: VpnServerNode?,
+    onRefreshNodes: () -> Unit,
+    onSelectCountry: (String) -> Unit,
+    onFailoverNode: () -> Unit,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onToggleBookmarkVpn: (String) -> Unit,
     onOpenBookmarkWithVpn: (BrowserBookmark) -> Unit,
@@ -46,8 +58,11 @@ fun BrowserVpnPanel(
     val scope = rememberCoroutineScope()
     var proxyHostText by remember(settings.browserVpnProxyHost) { mutableStateOf(settings.browserVpnProxyHost) }
     var proxyPortText by remember(settings.browserVpnProxyPort) { mutableStateOf(settings.browserVpnProxyPort.toString()) }
-    var dohProbeStatus by remember { mutableStateOf<String?>(null) }
+    var exitInfo by remember { mutableStateOf<VpnExitInfo?>(null) }
+    var checkingExitIp by remember { mutableStateOf(false) }
     val proxySupported = remember { BrowserVpnManager.isProxyOverrideSupported() }
+    val bestByCountry = remember(vpnNodes) { BrowserVpnManager.bestNodePerCountry(vpnNodes) }
+    val fastestOverall = remember(vpnNodes) { vpnNodes.filter { it.reachable }.minByOrNull { it.pingMs } }
 
     val metrics = LocalNexusMetrics.current
     val panelFocusRequester = remember { FocusRequester() }
@@ -59,7 +74,7 @@ fun BrowserVpnPanel(
             .fillMaxHeight()
             .padding(metrics.gapSm)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF20A121C))
+            .background(Color(0xF40A121C))
             .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
             .tvModalCardContainer(focusRequester = panelFocusRequester, onDismiss = onClose)
             .padding(metrics.gapMd)
@@ -74,11 +89,12 @@ fun BrowserVpnPanel(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(32.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(
                             if (settings.browserVpnEnabled || isSystemVpnActive) palette.accent.copy(alpha = 0.22f)
@@ -92,9 +108,9 @@ fun BrowserVpnPanel(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "ShreeVPN Tunnel",
+                        text = "ShreeVPN Pro",
                         color = palette.textPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -113,7 +129,7 @@ fun BrowserVpnPanel(
                     .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) { onClose() }
                     .padding(6.dp)
             ) {
-                VectorIcon("CLOSE", palette.textSecondary, Modifier.size(12.dp))
+                VectorIcon("CLOSE", palette.textSecondary, Modifier.size(13.dp))
             }
         }
 
@@ -140,9 +156,12 @@ fun BrowserVpnPanel(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Applies only to ShreeSurf tabs & VPN bookmarks",
+                    text = activeNode?.let { "${it.flag} ${it.countryName} • ${it.host} (${it.pingMs}ms)" }
+                        ?: "Routes ShreeSurf tabs via selected country or proxy",
                     color = palette.textMuted,
-                    fontSize = 10.sp
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Switch(
@@ -156,96 +175,164 @@ fun BrowserVpnPanel(
             )
         }
 
-        // Routing Mode Selector (Smart DoH / Proxy VPN Tunnel / Device System VPN)
-        Text(
-            text = "TUNNEL MODE",
-            color = palette.accent,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.7.sp
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            BrowserVpnMode.entries.forEach { mode ->
-                val selected = settings.browserVpnMode == mode
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 11.dp) {
-                            onUpdateSettings(
-                                settings.copy(
-                                    browserVpnModeId = mode.id,
-                                    browserVpnEnabled = true
-                                )
-                            )
-                        }
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = mode.label,
-                            color = if (selected) palette.accent else palette.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (mode == BrowserVpnMode.SYSTEM_VPN) {
-                            Text(
-                                text = if (isSystemVpnActive) "CONNECTED" else "NOT ACTIVE",
-                                color = if (isSystemVpnActive) Color(0xFF4ADE80) else palette.textMuted,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+        // Real Exit IP & Failover Utility Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0x33000000))
+                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = when {
+                        checkingExitIp -> "Verifying exit IP..."
+                        exitInfo != null -> "${exitInfo!!.ip} • ${exitInfo!!.locationLabel}"
+                        else -> "Tap Verify IP to check real exit country"
+                    },
+                    color = if (exitInfo?.viaTunnel == true) Color(0xFF4ADE80) else palette.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (exitInfo != null) {
                     Text(
-                        text = mode.subtitle,
+                        text = if (exitInfo!!.viaTunnel) "Tunnel verified (${exitInfo!!.latencyMs}ms)" else "Direct ISP IP (${exitInfo!!.latencyMs}ms)",
                         color = palette.textMuted,
-                        fontSize = 10.sp
+                        fontSize = 9.sp
+                    )
+                }
+            }
+            VpnChip("Verify IP", palette) {
+                checkingExitIp = true
+                scope.launch {
+                    exitInfo = BrowserVpnManager.verifyExitIp(
+                        useTunnel = settings.browserVpnEnabled,
+                        mode = settings.browserVpnMode,
+                        customHost = settings.browserVpnProxyHost,
+                        customPort = settings.browserVpnProxyPort
+                    )
+                    checkingExitIp = false
+                }
+            }
+            if (settings.browserVpnEnabled && settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+                VpnChip("Next Node", palette) {
+                    exitInfo = null
+                    onFailoverNode()
+                }
+            }
+        }
+
+        // Compact Mode Switcher Tabs
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                BrowserVpnMode.AUTO_COUNTRY to "Countries",
+                BrowserVpnMode.CUSTOM_PROXY to "Proxy",
+                BrowserVpnMode.SYSTEM_VPN to "System"
+            ).forEach { (mode, shortLabel) ->
+                val selected = settings.browserVpnMode == mode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 9.dp) {
+                            onUpdateSettings(settings.copy(browserVpnModeId = mode.id))
+                        }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = shortLabel,
+                        color = if (selected) palette.accent else palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
         }
 
-        // Mode-Specific Controls
-        AnimatedVisibility(visible = settings.browserVpnMode == BrowserVpnMode.SMART_DOH) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x33000000))
-                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = dohProbeStatus ?: "Cloudflare 1.1.1.1 DoH + WebRTC Shield ready",
-                    color = palette.textSecondary,
-                    fontSize = 10.sp,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
-                            dohProbeStatus = "Testing DoH..."
-                            scope.launch {
-                                val start = System.currentTimeMillis()
-                                val ip = BrowserVpnManager.resolveHostViaDoH("cloudflare.com")
-                                val ms = System.currentTimeMillis() - start
-                                dohProbeStatus = if (ip != null) "DoH OK ($ip • ${ms}ms)" else "DoH unreachable"
-                            }
-                        }
-                        .padding(horizontal = 9.dp, vertical = 5.dp)
+        // Mode 1: Auto (Fastest) + Live Multi-Country Server Selector with Real TCP Ping
+        AnimatedVisibility(visible = settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Test DoH", color = palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isPingingNodes) "PINGING LIVE SERVERS..." else "SERVER LOCATIONS (LIVE PING)",
+                        color = palette.accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    )
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = 7.dp) {
+                                onRefreshNodes()
+                            }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        VectorIcon("REFRESH", palette.accent, Modifier.size(11.dp))
+                        Text(
+                            text = if (isPingingNodes) "Testing" else "Ping All",
+                            color = palette.textPrimary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Auto (Fastest) Card
+                val autoSelected = settings.browserVpnCountryCode.equals("AUTO", ignoreCase = true)
+                CountryServerRow(
+                    flag = "\u26A1",
+                    title = "Auto (Fastest)",
+                    subtitle = fastestOverall?.let { "Best: ${it.flag} ${it.countryName} • ${it.protocol}" }
+                        ?: if (isPingingNodes) "Measuring real TCP latency..." else "Tap Ping All to discover relays",
+                    pingMs = fastestOverall?.pingMs ?: -1,
+                    isPinging = isPingingNodes,
+                    selected = autoSelected && settings.browserVpnEnabled,
+                    palette = palette
+                ) {
+                    onSelectCountry("AUTO")
+                }
+
+                // Individual Country Rows sorted with reachable fastest countries first
+                val orderedSpecs = remember(bestByCountry) {
+                    BrowserVpnManager.supportedCountries.sortedBy { spec ->
+                        bestByCountry[spec.code]?.pingMs ?: Int.MAX_VALUE
+                    }
+                }
+                orderedSpecs.forEach { spec ->
+                    val best = bestByCountry[spec.code]
+                    val isSelected = settings.browserVpnEnabled &&
+                        settings.browserVpnCountryCode.equals(spec.code, ignoreCase = true)
+                    CountryServerRow(
+                        flag = spec.flag,
+                        title = spec.name,
+                        subtitle = best?.let { "${it.protocol} • ${it.host}" }
+                            ?: if (isPingingNodes) "Testing relays..." else "No live relay right now",
+                        pingMs = best?.pingMs ?: -1,
+                        isPinging = isPingingNodes,
+                        selected = isSelected,
+                        palette = palette
+                    ) {
+                        onSelectCountry(spec.code)
+                    }
                 }
             }
         }
 
+        // Mode 2: Custom Proxy / Orbot Gateway
         AnimatedVisibility(visible = settings.browserVpnMode == BrowserVpnMode.CUSTOM_PROXY) {
             Column(
                 modifier = Modifier
@@ -257,7 +344,7 @@ fun BrowserVpnPanel(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = if (proxySupported) "Proxy / Local VPN Gateway (HTTP / SOCKS5)" else "Proxy override unsupported on this WebView",
+                    text = if (proxySupported) "Custom HTTP / SOCKS5 Proxy or Orbot" else "Proxy override unsupported on this WebView",
                     color = palette.textSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium
@@ -327,31 +414,51 @@ fun BrowserVpnPanel(
             }
         }
 
+        // Mode 3: Android System VPN (WireGuard / WARP / OpenVPN)
         AnimatedVisibility(visible = settings.browserVpnMode == BrowserVpnMode.SYSTEM_VPN) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
-                            BrowserVpnManager.openSystemVpnSettings(context)
-                        }
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x33000000))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Open Android VPN Settings", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Android VPN Status", color = palette.textSecondary, fontSize = 11.sp)
+                    Text(
+                        text = if (isSystemVpnActive) "CONNECTED" else "NOT ACTIVE",
+                        color = if (isSystemVpnActive) Color(0xFF4ADE80) else palette.textMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
-                Box(
-                    modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
-                            onRefreshSystemVpn()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    VectorIcon("REFRESH", palette.accent, Modifier.size(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
+                                BrowserVpnManager.openSystemVpnSettings(context)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Open Android VPN Settings", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                onRefreshSystemVpn()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VectorIcon("REFRESH", palette.accent, Modifier.size(14.dp))
+                    }
                 }
             }
         }
@@ -366,7 +473,7 @@ fun BrowserVpnPanel(
 
         VpnMiniToggle(
             label = "Block WebRTC IP Leaks & Trackers",
-            subtitle = "Prevents webpages from reading local IP via WebRTC + sends DNT/GPC",
+            subtitle = "Blocks local IP leak at document-start + sends DNT/GPC",
             checked = settings.browserVpnBlockWebRtc,
             palette = palette
         ) { onUpdateSettings(settings.copy(browserVpnBlockWebRtc = it)) }
@@ -450,6 +557,73 @@ fun BrowserVpnPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CountryServerRow(
+    flag: String,
+    title: String,
+    subtitle: String,
+    pingMs: Int,
+    isPinging: Boolean,
+    selected: Boolean,
+    palette: NexusPalette,
+    onClick: () -> Unit
+) {
+    val pingColor = when {
+        pingMs in 1..140 -> Color(0xFF4ADE80)
+        pingMs in 141..320 -> Color(0xFFFACC15)
+        pingMs > 320 -> Color(0xFFF97316)
+        else -> palette.textMuted
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 10.dp, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Text(text = flag, fontSize = 16.sp)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = if (selected) palette.accent else palette.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                color = palette.textMuted,
+                fontSize = 9.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (pingMs > 0) pingColor else Color(0x55FFFFFF))
+            )
+            Text(
+                text = when {
+                    pingMs > 0 -> "${pingMs}ms"
+                    isPinging -> "..."
+                    else -> "—"
+                },
+                color = pingColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

@@ -39,8 +39,12 @@ data class NexusResponsiveMetrics(
     val drawerWidthWide: Dp get() = pctW(0.42f, min = 290.dp, max = 450.dp)
     val modalWidth: Dp get() = pctW(0.48f, min = 310.dp, max = 520.dp)
 
-    // Percentage-scaled row heights, control pills, and bar heights
+    // Percentage-scaled row heights, control pills, browser bars, and player controls
     val controlPillHeight: Dp get() = pctH(0.072f, min = 30.dp, max = 40.dp)
+    val toolbarBtnHeight: Dp get() = pctH(0.080f, min = 34.dp, max = 44.dp)
+    val toolbarIconSize: Dp get() = pctH(0.039f, min = 17.dp, max = 23.dp)
+    val tabHeight: Dp get() = pctH(0.068f, min = 30.dp, max = 38.dp)
+    val playerControlSize: Dp get() = pctH(0.088f, min = 38.dp, max = 50.dp)
     val miniBarHeight: Dp get() = pctH(0.122f, min = 48.dp, max = 64.dp)
     val rowHeightCompact: Dp get() = pctH(0.082f, min = 34.dp, max = 46.dp)
     val rowHeightStandard: Dp get() = pctH(0.098f, min = 40.dp, max = 54.dp)

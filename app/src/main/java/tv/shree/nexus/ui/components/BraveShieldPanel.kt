@@ -57,6 +57,7 @@ fun RollingSnifferContainer(
     onToggleShield: () -> Unit,
     onToggleAggressive: () -> Unit,
     onTogglePopupBlock: () -> Unit,
+    onToggleThirdPartyRedirectBlock: () -> Unit,
     onToggleElementBlock: () -> Unit,
     onClearCustomBlocks: () -> Unit,
     onPlayStream: (DetectedMedia) -> Unit,
@@ -404,8 +405,11 @@ fun RollingSnifferContainer(
                                     ShieldOptionRow("Aggressive Ad Filtering", settings.aggressiveAdBlock, palette) {
                                         onToggleAggressive()
                                     }
-                                    ShieldOptionRow("Block Popups & Redirects", settings.popupBlockEnabled, palette) {
+                                    ShieldOptionRow("Block Popups & Overlays", settings.popupBlockEnabled, palette) {
                                         onTogglePopupBlock()
+                                    }
+                                    ShieldOptionRow("Block 3rd-Party Redirects", settings.browserBlockThirdPartyRedirects, palette) {
+                                        onToggleThirdPartyRedirectBlock()
                                     }
                                     ShieldOptionRow("Element Blocker Picker", settings.elementBlockMode, palette) {
                                         onToggleElementBlock()

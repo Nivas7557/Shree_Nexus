@@ -49,6 +49,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.engine.EasyListEngine
@@ -58,7 +63,9 @@ import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.VpnServerNode
 import tv.shree.nexus.ui.components.BrowserVpnPanel
+import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.RightPanelTab
 import tv.shree.nexus.ui.components.RollingSnifferContainer
@@ -67,6 +74,8 @@ import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VirtualCursorOverlay
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.net.URLEncoder
+import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 // Standard Mobile & Desktop Chrome User-Agent strings toggleable live via the toolbar PC/Mob button
@@ -102,6 +111,7 @@ fun BrowserScreen(
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     // Real multi-tab state + persistent per-tab WebView pool (0ms tab switch, preserved scroll & history)
@@ -111,8 +121,12 @@ fun BrowserScreen(
     val isStartPage = activeTab.url == BrowserTab.START_PAGE_URL
 
     val tabWebViews = remember { mutableStateMapOf<String, WebView>() }
+    val tabDocStartHandlers = remember { mutableStateMapOf<String, MutableList<ScriptHandler>>() }
     var webHostContainer by remember { mutableStateOf<FrameLayout?>(null) }
     val activeWebView = tabWebViews[activeTabId]
+    val docStartSupported = remember {
+        runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)
+    }
 
     var urlInput by remember(activeTab.id, activeTab.url) {
         mutableStateOf(if (isStartPage) "" else activeTab.url)
@@ -128,12 +142,17 @@ fun BrowserScreen(
     var customBlockVersion by remember { mutableIntStateOf(0) }
     var loadErrorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Per-tab StreamRadar captured media list & rolling drawer state
+    // Per-tab StreamRadar captured media list, deduplicated async probe set, & rolling drawer state
     var detectedMedia by remember { mutableStateOf<List<DetectedMedia>>(emptyList()) }
+    val probedUrls = remember { Collections.synchronizedSet(HashSet<String>()) }
+    val expandedHlsUrls = remember { Collections.synchronizedSet(HashSet<String>()) }
     var pageHasVideoTag by remember { mutableStateOf(false) }
     var isRightPanelExpanded by remember { mutableStateOf(false) }
     var showVpnPanel by remember { mutableStateOf(false) }
     var isSystemVpnActive by remember { mutableStateOf(BrowserVpnManager.isSystemVpnActive(context)) }
+    var vpnNodes by remember { mutableStateOf(BrowserVpnManager.cachedNodes) }
+    var isPingingVpnNodes by remember { mutableStateOf(false) }
+    var activeVpnNode by remember { mutableStateOf(BrowserVpnManager.activeRelayNode) }
     var vpnStatusText by remember {
         mutableStateOf(
             if (settings.browserVpnEnabled) "${settings.browserVpnMode.label} active" else "ShreeVPN Off"
@@ -141,6 +160,17 @@ fun BrowserScreen(
     }
     var userDismissedSnifferOnPage by remember { mutableStateOf(false) }
     var activeRightTab by remember { mutableStateOf(RightPanelTab.STREAM_RADAR) }
+
+    // 1DM/Brave 3rd-Party Redirect Guard state (shows floating Allow Once banner instead of hijacking tab)
+    var blockedRedirectBanner by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var allowedOnceRedirectHost by remember { mutableStateOf<String?>(null) }
+
+    // Interactive Element Picker Pro live selection state
+    var pickerSelector by remember { mutableStateOf("") }
+    var pickerTagLabel by remember { mutableStateOf("") }
+    var pickerMatchCount by remember { mutableIntStateOf(0) }
+    var pickerCanExpand by remember { mutableStateOf(false) }
+    var pickerCanShrink by remember { mutableStateOf(false) }
 
     val latestSettings by rememberUpdatedState(settings)
     val latestActiveTab by rememberUpdatedState(activeTab)
@@ -166,33 +196,112 @@ fun BrowserScreen(
         }
     }
 
+    // Attach/refresh DOCUMENT_START scripts across main frame AND EVERY cross-origin <iframe> BEFORE page JS runs!
+    fun syncDocumentStartScripts(tabId: String, wv: WebView) {
+        if (!docStartSupported) return
+        val existing = tabDocStartHandlers.remove(tabId)
+        existing?.forEach { runCatching { it.remove() } }
+        val handlers = mutableListOf<ScriptHandler>()
+        val st = latestSettings
+        runCatching {
+            // 1. Always inject 1DM-grade StreamRadar all-frame fetch/XHR/#EXTM3U sniffer at DOCUMENT_START
+            handlers.add(
+                WebViewCompat.addDocumentStartJavaScript(
+                    wv,
+                    MediaSnifferEngine.getDocumentStartSnifferJs(),
+                    setOf("*")
+                )
+            )
+            // 2. Inject Brave-grade Pre-Load Shield (cosmetic CSS + saved custom blocks + popunder/overlay killer)
+            if (st.shieldEnabled) {
+                handlers.add(
+                    WebViewCompat.addDocumentStartJavaScript(
+                        wv,
+                        EasyListEngine.getDocumentStartShieldJs(
+                            blockPopups = st.popupBlockEnabled,
+                            savedSelectorsByHost = store.getAllBlockedSelectorsByHost()
+                        ),
+                        setOf("*")
+                    )
+                )
+            }
+            // 3. Inject WebRTC local-IP leak guard at DOCUMENT_START when ShreeVPN privacy shield is active
+            if (st.browserVpnEnabled && st.browserVpnBlockWebRtc) {
+                handlers.add(
+                    WebViewCompat.addDocumentStartJavaScript(
+                        wv,
+                        BrowserVpnManager.WEB_RTC_LEAK_GUARD_JS,
+                        setOf("*")
+                    )
+                )
+            }
+        }
+        tabDocStartHandlers[tabId] = handlers
+    }
+
     // Refresh toolbar Back/Forward button states from the currently active WebView
     fun syncNavButtons(wv: WebView? = tabWebViews[latestActiveTabId]) {
         canGoBack = wv?.canGoBack() == true
         canGoForward = wv?.canGoForward() == true
     }
 
-    // Clear captured streams and dock StreamRadar cleanly whenever navigating to a new page
+    // Clear captured streams, probes, and redirect banners whenever navigating to a new page
     fun resetSnifferForNewNavigation() {
         detectedMedia = emptyList()
+        probedUrls.clear()
+        expandedHlsUrls.clear()
         pageHasVideoTag = false
         loadErrorMessage = null
+        blockedRedirectBanner = null
         userDismissedSnifferOnPage = false
         if (activeRightTab == RightPanelTab.STREAM_RADAR) {
             isRightPanelExpanded = false
         }
     }
 
-    // Add a newly captured unique stream and auto-roll in StreamRadar from the right edge
-    fun registerDetectedMedia(media: DetectedMedia) {
+    // Add a newly captured unique stream, auto-roll in StreamRadar, and expand HLS Master Playlist qualities (1080p/720p/480p)
+    fun registerDetectedMedia(media: DetectedMedia, expandHls: Boolean = true) {
         mainHandler.post {
             if (detectedMedia.none { it.url == media.url }) {
-                detectedMedia = (listOf(media) + detectedMedia).take(12)
+                detectedMedia = (listOf(media) + detectedMedia).take(18)
                 lifetimeStreamsCount = store.incrementTotalStreamsCaptured()
-                if (!userDismissedSnifferOnPage) {
+                if (!userDismissedSnifferOnPage && !latestSettings.elementBlockMode) {
                     activeRightTab = RightPanelTab.STREAM_RADAR
                     isRightPanelExpanded = true
                 }
+            }
+        }
+        if (expandHls && media.format.equals("HLS", ignoreCase = true) && expandedHlsUrls.add(media.url)) {
+            scope.launch(Dispatchers.IO) {
+                val variants = MediaSnifferEngine.parseHlsMasterVariants(media)
+                variants.forEach { variant ->
+                    registerDetectedMedia(variant, expandHls = false)
+                }
+            }
+        }
+    }
+
+    // Refresh live multi-country VPN relays with real concurrent TCP + HTTP CONNECT ping measurement
+    fun refreshVpnNodesAndConnect(autoConnectIfEnabled: Boolean = true) {
+        if (isPingingVpnNodes) return
+        isPingingVpnNodes = true
+        vpnStatusText = "Pinging live country relays..."
+        scope.launch {
+            val measured = BrowserVpnManager.discoverAndPingCountryNodes()
+            vpnNodes = measured
+            isPingingVpnNodes = false
+            val st = latestSettings
+            if (autoConnectIfEnabled && st.browserVpnEnabled && st.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+                val best = BrowserVpnManager.selectBestNodeForCountry(st.browserVpnCountryCode, measured)
+                activeVpnNode = best
+                BrowserVpnManager.syncWebViewProxy(
+                    enabled = true,
+                    mode = st.browserVpnMode,
+                    countryCode = st.browserVpnCountryCode,
+                    explicitNode = best
+                ) { status -> mainHandler.post { vpnStatusText = status } }
+            } else if (!st.browserVpnEnabled) {
+                vpnStatusText = if (measured.isNotEmpty()) "${measured.size} live relays ready" else "ShreeVPN Off"
             }
         }
     }
@@ -268,16 +377,29 @@ fun BrowserScreen(
         }
     }
 
-    // JS-to-Kotlin bridge receiving sniffed media URLs, <video> detection, and picked element rules
+    // JS-to-Kotlin bridge receiving sniffed media URLs (with MIME/size), blocked redirects, and Element Picker Pro events
     val jsBridge = remember {
         object {
             @JavascriptInterface
             fun onMediaFound(url: String, pageTitle: String) {
+                onMediaFoundWithMeta(url, pageTitle, "", -1L)
+            }
+
+            @JavascriptInterface
+            fun onMediaFoundWithMeta(url: String, pageTitle: String, mime: String, sizeBytes: Long) {
                 val ua = if (latestSettings.desktopUserAgent) DESKTOP_CHROME_UA else MOBILE_CHROME_UA
+                val cookie = CookieManager.getInstance().getCookie(url).orEmpty()
+                val headers = buildMap {
+                    put("User-Agent", ua)
+                    if (latestActiveTab.url.startsWith("http")) put("Referer", latestActiveTab.url)
+                    if (cookie.isNotBlank()) put("Cookie", cookie)
+                }
                 val media = MediaSnifferEngine.detectFromUrl(
                     url = url,
                     pageTitle = pageTitle.ifBlank { latestActiveTab.title },
-                    requestHeaders = mapOf("Referer" to latestActiveTab.url, "User-Agent" to ua)
+                    requestHeaders = headers,
+                    knownMime = mime,
+                    knownSizeBytes = sizeBytes
                 ) ?: return
                 registerDetectedMedia(media)
             }
@@ -288,12 +410,49 @@ fun BrowserScreen(
             }
 
             @JavascriptInterface
+            fun onRedirectBlocked(url: String, host: String) {
+                recordBlock()
+                if (url.startsWith("http") && !EasyListEngine.isSuspiciousRedirectUrl(url, host)) {
+                    mainHandler.post {
+                        blockedRedirectBanner = url to host.ifBlank { url.take(36) }
+                    }
+                }
+            }
+
+            @JavascriptInterface
+            fun onOverlayKilled() {
+                recordBlock()
+            }
+
+            @JavascriptInterface
+            fun onPickerSelection(
+                selector: String,
+                tagLabel: String,
+                matchCount: Int,
+                canExpand: Boolean,
+                canShrink: Boolean
+            ) {
+                mainHandler.post {
+                    pickerSelector = selector
+                    pickerTagLabel = tagLabel
+                    pickerMatchCount = matchCount
+                    pickerCanExpand = canExpand
+                    pickerCanShrink = canShrink
+                }
+            }
+
+            @JavascriptInterface
             fun onElementBlocked(host: String, selector: String) {
                 if (host.isNotBlank() && selector.isNotBlank()) {
                     store.addBlockedSelector(host, selector)
                     mainHandler.post {
                         customBlockVersion++
-                        Toast.makeText(context, "Blocked element saved for $host", Toast.LENGTH_SHORT).show()
+                        pickerSelector = ""
+                        pickerTagLabel = ""
+                        pickerMatchCount = 0
+                        pickerCanExpand = false
+                        pickerCanShrink = false
+                        Toast.makeText(context, "Blocked & saved for $host", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -320,6 +479,7 @@ fun BrowserScreen(
             addJavascriptInterface(jsBridge, "ShreeBridge")
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            syncDocumentStartScripts(tabId, this)
 
             this.settings.apply {
                 javaScriptEnabled = true
@@ -353,28 +513,41 @@ fun BrowserScreen(
                     }
                 }
 
-                // Handle user-clicked target="_blank" links & JS window.open() download buttons seamlessly
+                // Brave/1DM Popup & target="_blank" Guard: kills ad popunders & blocks unknown 3rd-party hijacks with [Allow Once]
                 override fun onCreateWindow(
                     view: WebView?,
                     isDialog: Boolean,
                     isUserGesture: Boolean,
                     resultMsg: Message?
                 ): Boolean {
-                    if (!isUserGesture && latestSettings.shieldEnabled && latestSettings.popupBlockEnabled) {
+                    val st = latestSettings
+                    if (!isUserGesture && st.shieldEnabled && st.popupBlockEnabled) {
                         recordBlock()
                         return false
                     }
                     val hitUrl = view?.hitTestResult?.extra
                     if (!hitUrl.isNullOrBlank() && (hitUrl.startsWith("http://") || hitUrl.startsWith("https://"))) {
-                        val host = runCatching { Uri.parse(hitUrl).host }.getOrNull()
-                        if (latestSettings.shieldEnabled && EasyListEngine.isStrictAdHost(host)) {
+                        val destHost = runCatching { Uri.parse(hitUrl).host }.getOrNull().orEmpty()
+                        if (st.shieldEnabled && EasyListEngine.isSuspiciousRedirectUrl(hitUrl, destHost)) {
                             recordBlock()
+                            return false
+                        }
+                        val isThirdPartyHijack = st.shieldEnabled &&
+                            st.browserBlockThirdPartyRedirects &&
+                            currentHost.isNotBlank() &&
+                            !EasyListEngine.isSameSite(destHost, currentHost) &&
+                            !EasyListEngine.isTrustedNavigationOrigin(currentHost) &&
+                            !MediaSnifferEngine.isPotentialMediaUrl(hitUrl) &&
+                            destHost != allowedOnceRedirectHost
+                        if (isThirdPartyHijack) {
+                            recordBlock()
+                            mainHandler.post { blockedRedirectBanner = hitUrl to destHost.ifBlank { hitUrl.take(36) } }
                             return false
                         }
                         mainHandler.post { navigateInTab(tabId, hitUrl) }
                         return false
                     }
-                    // Capture JS <button onclick="window.open(...)"> URLs and direct downloads via temporary WebView
+                    // Capture JS window.open() downloads cleanly while blocking ad/3rd-party redirect popups
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                     var handledPopup = false
                     val tempWebView = WebView(context).apply {
@@ -393,11 +566,22 @@ fun BrowserScreen(
                                 if (handledPopup || dest.isNullOrBlank() || dest == "about:blank") return
                                 if (dest.startsWith("http://") || dest.startsWith("https://")) {
                                     handledPopup = true
-                                    val host = runCatching { Uri.parse(dest).host }.getOrNull()
-                                    if (latestSettings.shieldEnabled && EasyListEngine.isStrictAdHost(host)) {
-                                        recordBlock()
-                                    } else {
-                                        mainHandler.post { navigateInTab(tabId, dest) }
+                                    val destHost = runCatching { Uri.parse(dest).host }.getOrNull().orEmpty()
+                                    val isSuspicious = st.shieldEnabled && EasyListEngine.isSuspiciousRedirectUrl(dest, destHost)
+                                    val isBlockedThirdParty = st.shieldEnabled &&
+                                        st.browserBlockThirdPartyRedirects &&
+                                        currentHost.isNotBlank() &&
+                                        !EasyListEngine.isSameSite(destHost, currentHost) &&
+                                        !EasyListEngine.isTrustedNavigationOrigin(currentHost) &&
+                                        !MediaSnifferEngine.isPotentialMediaUrl(dest) &&
+                                        destHost != allowedOnceRedirectHost
+                                    when {
+                                        isSuspicious -> recordBlock()
+                                        isBlockedThirdParty -> {
+                                            recordBlock()
+                                            mainHandler.post { blockedRedirectBanner = dest to destHost.ifBlank { dest.take(36) } }
+                                        }
+                                        else -> mainHandler.post { navigateInTab(tabId, dest) }
                                     }
                                     v?.stopLoading()
                                     v?.destroy()
@@ -421,32 +605,60 @@ fun BrowserScreen(
             }
 
             webViewClient = object : WebViewClient() {
-                // Allow all user http/https clicks & download links; drop only strict third-party ad redirects
+                // Brave/1DM Main-Frame Navigation Guard: stops ad domains & invisible-overlay 3rd-party redirect hijacks!
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
                     val uri = request?.url ?: return false
-                    val scheme = uri.scheme?.lowercase().orEmpty()
+                    val urlStr = uri.toString()
+                    val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
                     if (scheme == "http" || scheme == "https") {
-                        val isThirdPartyStrictAd = latestSettings.shieldEnabled &&
-                            EasyListEngine.isStrictAdHost(uri.host) &&
-                            !EasyListEngine.isSameSite(uri.host, currentHost)
-                        if (isThirdPartyStrictAd) {
-                            recordBlock()
-                            return true
+                        val st = latestSettings
+                        val destHost = uri.host.orEmpty()
+                        if (st.shieldEnabled && !EasyListEngine.isSameSite(destHost, currentHost)) {
+                            if (EasyListEngine.isSuspiciousRedirectUrl(urlStr, destHost)) {
+                                recordBlock()
+                                return true
+                            }
+                            val shouldGuard3pRedirect = st.browserBlockThirdPartyRedirects &&
+                                currentHost.isNotBlank() &&
+                                !EasyListEngine.isTrustedNavigationOrigin(currentHost) &&
+                                !MediaSnifferEngine.isPotentialMediaUrl(urlStr) &&
+                                destHost != allowedOnceRedirectHost
+                            if (shouldGuard3pRedirect) {
+                                recordBlock()
+                                mainHandler.post { blockedRedirectBanner = urlStr to destHost.ifBlank { urlStr.take(36) } }
+                                return true
+                            }
+                        }
+                        if (destHost == allowedOnceRedirectHost) {
+                            allowedOnceRedirectHost = null
                         }
                         return false
                     }
-                    // Ignore external app schemes (tg://, intent://, market://) cleanly without showing an error page
+                    // Ignore external app schemes (tg://, intent://, market://) cleanly
                     return true
                 }
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     if (url.isNullOrBlank() || url == "about:blank") return
-                    if (latestSettings.browserVpnEnabled && latestSettings.browserVpnBlockWebRtc) {
-                        view?.evaluateJavascript(BrowserVpnManager.WEB_RTC_LEAK_GUARD_JS, null)
+                    // Fallback injection only if ROM lacks DOCUMENT_START_SCRIPT support
+                    if (!docStartSupported) {
+                        if (latestSettings.browserVpnEnabled && latestSettings.browserVpnBlockWebRtc) {
+                            view?.evaluateJavascript(BrowserVpnManager.WEB_RTC_LEAK_GUARD_JS, null)
+                        }
+                        if (latestSettings.shieldEnabled) {
+                            view?.evaluateJavascript(
+                                EasyListEngine.getDocumentStartShieldJs(
+                                    blockPopups = latestSettings.popupBlockEnabled,
+                                    savedSelectorsByHost = store.getAllBlockedSelectorsByHost()
+                                ),
+                                null
+                            )
+                        }
+                        view?.evaluateJavascript(MediaSnifferEngine.getDocumentStartSnifferJs(), null)
                     }
                     val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
                     mainHandler.post {
@@ -475,13 +687,14 @@ fun BrowserScreen(
                     }
                 }
 
-                // Fast sub-resource filter & O(1) media pre-check (skips CookieManager IPC on images/CSS/JS!)
+                // Pre-Flight Ad Filter + 1DM-Grade Network & Async Disguised Stream Prober (covers all cross-origin iframes!)
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
                     val reqUrl = request?.url?.toString() ?: return null
                     val reqHost = request.url?.host
+                    val reqHeadersMap = request.requestHeaders.orEmpty()
 
                     if (latestSettings.shieldEnabled &&
                         !request.isForMainFrame &&
@@ -496,19 +709,51 @@ fun BrowserScreen(
                         return EasyListEngine.emptyResponse()
                     }
 
-                    // Fast O(1) check before touching CookieManager (10x faster page loads!)
-                    if (MediaSnifferEngine.isPotentialMediaUrl(reqUrl)) {
-                        val reqHeaders = request.requestHeaders.orEmpty().toMutableMap()
+                    // Fast Path A: Standard media extensions, streaming paths, or Range-header media requests
+                    if (MediaSnifferEngine.isPotentialMediaUrl(reqUrl, reqHeadersMap)) {
+                        val enrichedHeaders = reqHeadersMap.toMutableMap()
                         val cookie = CookieManager.getInstance().getCookie(reqUrl)
-                        if (!cookie.isNullOrBlank() && !reqHeaders.containsKey("Cookie")) {
-                            reqHeaders["Cookie"] = cookie
+                        if (!cookie.isNullOrBlank() && !enrichedHeaders.containsKey("Cookie")) {
+                            enrichedHeaders["Cookie"] = cookie
                         }
-                        MediaSnifferEngine.detectFromUrl(
+                        if (!enrichedHeaders.containsKey("Referer") && latestActiveTab.url.startsWith("http")) {
+                            enrichedHeaders["Referer"] = latestActiveTab.url
+                        }
+                        val direct = MediaSnifferEngine.detectFromUrl(
                             url = reqUrl,
                             pageTitle = latestActiveTab.title,
-                            requestHeaders = reqHeaders
-                        )?.let { media ->
-                            registerDetectedMedia(media)
+                            requestHeaders = enrichedHeaders
+                        )
+                        if (direct != null) {
+                            registerDetectedMedia(direct)
+                        } else if (probedUrls.size < 120 && probedUrls.add(reqUrl)) {
+                            // Range-header URL without explicit extension -> verify via lightweight 2KB async magic-byte probe!
+                            val titleSnap = latestActiveTab.title
+                            scope.launch(Dispatchers.IO) {
+                                MediaSnifferEngine.probeDisguisedMedia(reqUrl, titleSnap, enrichedHeaders)?.let { probed ->
+                                    registerDetectedMedia(probed)
+                                }
+                            }
+                        }
+                    } else if (!request.isForMainFrame &&
+                        probedUrls.size < 120 &&
+                        MediaSnifferEngine.isDisguisedMediaCandidate(reqUrl, reqHeadersMap) &&
+                        probedUrls.add(reqUrl)
+                    ) {
+                        // Fast Path B: Disguised embed URL (.txt / .png / extensionless XHR) -> non-blocking 2KB #EXTM3U/MP4 probe!
+                        val enrichedHeaders = reqHeadersMap.toMutableMap()
+                        val cookie = CookieManager.getInstance().getCookie(reqUrl)
+                        if (!cookie.isNullOrBlank() && !enrichedHeaders.containsKey("Cookie")) {
+                            enrichedHeaders["Cookie"] = cookie
+                        }
+                        if (!enrichedHeaders.containsKey("Referer") && latestActiveTab.url.startsWith("http")) {
+                            enrichedHeaders["Referer"] = latestActiveTab.url
+                        }
+                        val titleSnap = latestActiveTab.title
+                        scope.launch(Dispatchers.IO) {
+                            MediaSnifferEngine.probeDisguisedMedia(reqUrl, titleSnap, enrichedHeaders)?.let { probed ->
+                                registerDetectedMedia(probed)
+                            }
                         }
                     }
 
@@ -530,17 +775,14 @@ fun BrowserScreen(
                             syncNavButtons(view)
                         }
                     }
-                    if (latestSettings.browserVpnEnabled && latestSettings.browserVpnBlockWebRtc) {
-                        view?.evaluateJavascript(BrowserVpnManager.WEB_RTC_LEAK_GUARD_JS, null)
-                    }
                     if (latestSettings.shieldEnabled) {
                         view?.evaluateJavascript(
-                            EasyListEngine.getBlockerScript(
-                                interactiveElementMode = latestSettings.elementBlockMode,
-                                savedSelectors = store.getBlockedSelectors(host)
-                            ),
+                            EasyListEngine.getApplyCustomSelectorsJs(store.getBlockedSelectors(host)),
                             null
                         )
+                        if (latestSettings.elementBlockMode) {
+                            view?.evaluateJavascript(EasyListEngine.getInteractiveElementPickerJs(true), null)
+                        }
                     }
                     view?.evaluateJavascript(MediaSnifferEngine.getZeroAutoplayAndSnifferJs(), null)
                 }
@@ -602,39 +844,79 @@ fun BrowserScreen(
         if (shouldAutoVpn && !latestSettings.browserVpnEnabled) {
             val nextSettings = latestSettings.copy(browserVpnEnabled = true)
             onUpdateSettings(nextSettings)
-            BrowserVpnManager.syncWebViewProxy(
-                enabled = true,
-                mode = nextSettings.browserVpnMode,
-                proxyHost = nextSettings.browserVpnProxyHost,
-                proxyPort = nextSettings.browserVpnProxyPort
-            ) { status -> mainHandler.post { vpnStatusText = status } }
+            if (nextSettings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY && vpnNodes.isEmpty()) {
+                refreshVpnNodesAndConnect(autoConnectIfEnabled = true)
+            } else {
+                val chosen = BrowserVpnManager.selectBestNodeForCountry(nextSettings.browserVpnCountryCode, vpnNodes)
+                activeVpnNode = chosen
+                BrowserVpnManager.syncWebViewProxy(
+                    enabled = true,
+                    mode = nextSettings.browserVpnMode,
+                    countryCode = nextSettings.browserVpnCountryCode,
+                    proxyHost = nextSettings.browserVpnProxyHost,
+                    proxyPort = nextSettings.browserVpnProxyPort,
+                    explicitNode = chosen
+                ) { status -> mainHandler.post { vpnStatusText = status } }
+            }
             Toast.makeText(context, "ShreeVPN auto-enabled for ${bookmark.title}", Toast.LENGTH_SHORT).show()
         }
         showVpnPanel = false
         navigateTo(bookmark.url)
     }
 
-    // Sync EasyList background cache once when ShreeShield is active
+    // Sync EasyList + EasyPrivacy + Peter Lowe background cache once when ShreeShield is active
     LaunchedEffect(settings.shieldEnabled) {
         if (settings.shieldEnabled) EasyListEngine.syncEasyListLight(context)
+    }
+
+    // Re-sync DOCUMENT_START pre-load scripts across all pooled tabs whenever shield, custom blocks, or WebRTC rules change
+    LaunchedEffect(
+        settings.shieldEnabled,
+        settings.popupBlockEnabled,
+        settings.browserVpnEnabled,
+        settings.browserVpnBlockWebRtc,
+        customBlockVersion,
+        tabWebViews.size
+    ) {
+        tabWebViews.forEach { (id, wv) ->
+            syncDocumentStartScripts(id, wv)
+        }
     }
 
     // Apply or clear real WebView ProxyController routing whenever ShreeVPN settings change
     LaunchedEffect(
         settings.browserVpnEnabled,
         settings.browserVpnModeId,
+        settings.browserVpnCountryCode,
         settings.browserVpnProxyHost,
         settings.browserVpnProxyPort,
         isScreenActive
     ) {
         isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
-        BrowserVpnManager.syncWebViewProxy(
-            enabled = settings.browserVpnEnabled,
-            mode = settings.browserVpnMode,
-            proxyHost = settings.browserVpnProxyHost,
-            proxyPort = settings.browserVpnProxyPort
-        ) { status ->
-            mainHandler.post { vpnStatusText = status }
+        if (settings.browserVpnEnabled && settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY && vpnNodes.isEmpty()) {
+            refreshVpnNodesAndConnect(autoConnectIfEnabled = true)
+        } else {
+            val chosen = if (settings.browserVpnEnabled && settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+                BrowserVpnManager.selectBestNodeForCountry(settings.browserVpnCountryCode, vpnNodes)
+            } else null
+            activeVpnNode = chosen
+            BrowserVpnManager.syncWebViewProxy(
+                enabled = settings.browserVpnEnabled,
+                mode = settings.browserVpnMode,
+                countryCode = settings.browserVpnCountryCode,
+                proxyHost = settings.browserVpnProxyHost,
+                proxyPort = settings.browserVpnProxyPort,
+                explicitNode = chosen
+            ) { status ->
+                mainHandler.post { vpnStatusText = status }
+            }
+        }
+    }
+
+    // Auto-discover & live ping VPN countries the first time user opens the VPN drawer
+    LaunchedEffect(showVpnPanel) {
+        if (showVpnPanel && vpnNodes.isEmpty() && !isPingingVpnNodes) {
+            refreshVpnNodesAndConnect(autoConnectIfEnabled = settings.browserVpnEnabled)
         }
     }
 
@@ -670,23 +952,32 @@ fun BrowserScreen(
         if (!isStartPage) activeWebView?.reload()
     }
 
-    // Toggle interactive Element Blocker JS live on the active webpage
-    LaunchedEffect(settings.elementBlockMode) {
+    // Toggle interactive Element Picker Pro live on the active webpage (auto-hides drawer so page is clear!)
+    LaunchedEffect(settings.elementBlockMode, activeTabId) {
+        if (settings.elementBlockMode) {
+            isRightPanelExpanded = false
+            showVpnPanel = false
+        } else {
+            pickerSelector = ""
+            pickerTagLabel = ""
+            pickerMatchCount = 0
+            pickerCanExpand = false
+            pickerCanShrink = false
+        }
         if (!isStartPage) {
             activeWebView?.evaluateJavascript(
-                EasyListEngine.getBlockerScript(
-                    interactiveElementMode = settings.elementBlockMode,
-                    savedSelectors = store.getBlockedSelectors(currentHost)
-                ),
+                EasyListEngine.getInteractiveElementPickerJs(settings.elementBlockMode),
                 null
             )
         }
     }
 
-    // Cleanly destroy all pooled WebViews only when the app itself is disposed
+    // Cleanly destroy all pooled WebViews & script handlers only when the app itself is disposed
     DisposableEffect(Unit) {
         onDispose {
             flushBlockedStats()
+            tabDocStartHandlers.values.forEach { list -> list.forEach { runCatching { it.remove() } } }
+            tabDocStartHandlers.clear()
             tabWebViews.values.forEach { wv ->
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.stopLoading()
@@ -716,50 +1007,54 @@ fun BrowserScreen(
         }
     }
 
+    val browserMetrics = LocalNexusMetrics.current
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.rootGradient)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Compact Sleek Multi-Tab Strip
+            // 1. Dynamically Proportioned TV-Comfortable Multi-Tab Strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0x3D000000))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 LazyRow(
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     items(tabs, key = { it.id }) { tab ->
                         val isActive = tab.id == activeTabId
                         // Non-nested sibling focus container: tab selector + close button are clean separate TV stops
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(9.dp))
+                                .height(browserMetrics.tabHeight)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     brush = if (isActive) palette.glossyCardBrush(false, true)
                                     else SolidColor(Color(0x22000000))
                                 )
                                 .border(
-                                    width = if (isActive) 1.dp else 0.6.dp,
+                                    width = if (isActive) 1.1.dp else 0.65.dp,
                                     brush = palette.glossyBorderBrush(false, isActive),
-                                    shape = RoundedCornerShape(9.dp)
+                                    shape = RoundedCornerShape(10.dp)
                                 )
-                                .padding(horizontal = 3.dp, vertical = 2.dp),
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
                                 modifier = Modifier
+                                    .fillMaxHeight()
                                     .tvGlassFocusable(
                                         palette = palette,
                                         isSelected = isActive,
-                                        cornerRadius = 7.dp,
+                                        cornerRadius = 8.dp,
                                         borderlessWhenIdle = true
                                     ) {
                                         if (activeTabId != tab.id) {
@@ -767,20 +1062,20 @@ fun BrowserScreen(
                                             resetSnifferForNewNavigation()
                                         }
                                     }
-                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                    .padding(horizontal = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(6.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
                                         .background(if (isActive) palette.accent else palette.textMuted)
                                 )
                                 Text(
-                                    text = tab.title.take(20),
+                                    text = tab.title.take(22),
                                     color = if (isActive) palette.textPrimary else palette.textSecondary,
-                                    fontSize = 11.sp,
+                                    fontSize = browserMetrics.labelSp,
                                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -789,7 +1084,8 @@ fun BrowserScreen(
                             if (tabs.size > 1) {
                                 Box(
                                     modifier = Modifier
-                                        .tvGlassFocusable(palette = palette, cornerRadius = 5.dp, borderlessWhenIdle = true) {
+                                        .size(browserMetrics.tabHeight - 6.dp)
+                                        .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
                                             // Destroy closed tab's WebView immediately to free RAM
                                             tabWebViews.remove(tab.id)?.let { oldWv ->
                                                 (oldWv.parent as? ViewGroup)?.removeView(oldWv)
@@ -802,10 +1098,10 @@ fun BrowserScreen(
                                                 activeTabId = remaining.first().id
                                                 resetSnifferForNewNavigation()
                                             }
-                                        }
-                                        .padding(4.dp)
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    VectorIcon("CLOSE", palette.textMuted, Modifier.size(9.dp))
+                                    VectorIcon("CLOSE", palette.textMuted, Modifier.size(12.dp))
                                 }
                             }
                         }
@@ -815,7 +1111,8 @@ fun BrowserScreen(
                 // New Tab button (+)
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                        .size(browserMetrics.tabHeight)
+                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                             if (tabs.size < 6) {
                                 val newTab = BrowserTab()
                                 tabs = tabs + newTab
@@ -824,21 +1121,21 @@ fun BrowserScreen(
                             } else {
                                 Toast.makeText(context, "Max 6 tabs open for low-RAM speed", Toast.LENGTH_SHORT).show()
                             }
-                        }
-                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("PLUS", palette.accent, Modifier.size(13.dp))
+                    VectorIcon("PLUS", palette.accent, Modifier.size(browserMetrics.toolbarIconSize - 2.dp))
                 }
             }
 
-            // 2. Compact Real-Browser Glossy Toolbar
+            // 2. Dynamically Proportioned TV-Ready Glossy Toolbar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0x2B000000))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 GlassToolbarBtn("BACK", palette, enabledTint = !isStartPage) {
                     if (!isStartPage && activeWebView?.canGoBack() == true) {
@@ -875,27 +1172,28 @@ fun BrowserScreen(
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .height(browserMetrics.toolbarBtnHeight)
                         .clip(RoundedCornerShape(11.dp))
                         .background(Color(0x52000000))
-                        .border(0.75.dp, palette.glassHairline, RoundedCornerShape(11.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        .border(0.8.dp, palette.glassHairline, RoundedCornerShape(11.dp))
+                        .padding(horizontal = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     VectorIcon(
                         type = if (urlInput.startsWith("https://")) "LOCK" else "BROWSER",
                         tint = if (urlInput.startsWith("https://")) palette.accent else palette.textMuted,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(browserMetrics.toolbarIconSize - 3.dp)
                     )
                     TvGlassTextField(
                         value = urlInput,
                         onValueChange = { urlInput = it },
                         placeholder = "Search ${settings.searchEngine.label} or enter URL...",
                         palette = palette,
-                        fontSize = 12.sp,
+                        fontSize = browserMetrics.bodySp,
                         cornerRadius = 8.dp,
                         horizontalPadding = 6.dp,
-                        verticalPadding = 3.dp,
+                        verticalPadding = 4.dp,
                         backgroundColor = Color.Transparent,
                         imeAction = ImeAction.Go,
                         onSubmit = { navigateTo(urlInput) },
@@ -904,19 +1202,21 @@ fun BrowserScreen(
                     if (urlInput.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
+                                .size(browserMetrics.toolbarBtnHeight - 10.dp)
+                                .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
                                     urlInput = ""
-                                }
-                                .padding(3.dp)
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            VectorIcon("CLOSE", palette.textMuted, Modifier.size(10.dp))
+                            VectorIcon("CLOSE", palette.textMuted, Modifier.size(13.dp))
                         }
                     }
                     if (!isStartPage) {
                         val bookmarked = bookmarks.any { it.url == activeTab.url }
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = bookmarked, cornerRadius = 6.dp, borderlessWhenIdle = true) {
+                                .size(browserMetrics.toolbarBtnHeight - 8.dp)
+                                .tvGlassFocusable(palette = palette, isSelected = bookmarked, cornerRadius = 7.dp, borderlessWhenIdle = true) {
                                     if (!bookmarked) {
                                         onAddBookmark(activeTab.title, activeTab.url, settings.browserVpnEnabled)
                                         Toast.makeText(
@@ -925,50 +1225,59 @@ fun BrowserScreen(
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
-                                }
-                                .padding(3.dp)
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            VectorIcon("BOOKMARK", if (bookmarked) palette.accent else palette.textSecondary, Modifier.size(12.dp))
+                            VectorIcon("BOOKMARK", if (bookmarked) palette.accent else palette.textSecondary, Modifier.size(browserMetrics.toolbarIconSize - 2.dp))
                         }
                     }
                 }
 
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                        .height(browserMetrics.toolbarBtnHeight)
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
                             navigateTo(urlInput)
                         }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Go", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Text("Go", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = browserMetrics.labelSp)
                 }
 
-                // ShreeVPN Privacy Tunnel Pill (Vector VPN Icon)
+                // ShreeVPN Pro Pill (shows live Country Flag & TCP Ping when connected!)
                 val vpnGlowing = settings.browserVpnEnabled || isSystemVpnActive
+                val vpnBadgeLabel = when {
+                    settings.browserVpnEnabled && activeVpnNode != null ->
+                        "${activeVpnNode!!.flag} ${activeVpnNode!!.pingMs}ms"
+                    isSystemVpnActive -> "SYS VPN"
+                    else -> "VPN"
+                }
                 Row(
                     modifier = Modifier
+                        .height(browserMetrics.toolbarBtnHeight)
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = showVpnPanel || vpnGlowing,
-                            cornerRadius = 8.dp
+                            cornerRadius = 9.dp
                         ) {
                             isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
                             showVpnPanel = !showVpnPanel
                             if (showVpnPanel) isRightPanelExpanded = false
                         }
-                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                        .padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     VectorIcon(
                         type = "VPN",
                         tint = if (vpnGlowing) palette.accent else palette.textMuted,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(browserMetrics.toolbarIconSize)
                     )
                     Text(
-                        text = if (vpnGlowing) "VPN" else "VPN",
+                        text = vpnBadgeLabel,
                         color = if (vpnGlowing) palette.accent else palette.textSecondary,
-                        fontSize = 10.sp,
+                        fontSize = browserMetrics.captionSp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -976,10 +1285,11 @@ fun BrowserScreen(
                 // ShreeShield Counter Pill
                 Row(
                     modifier = Modifier
+                        .height(browserMetrics.toolbarBtnHeight)
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = isRightPanelExpanded && activeRightTab == RightPanelTab.SHREE_SHIELD,
-                            cornerRadius = 8.dp
+                            cornerRadius = 9.dp
                         ) {
                             if (isRightPanelExpanded && activeRightTab == RightPanelTab.SHREE_SHIELD) {
                                 isRightPanelExpanded = false
@@ -988,25 +1298,26 @@ fun BrowserScreen(
                                 isRightPanelExpanded = true
                             }
                         }
-                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                        .padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     VectorIcon(
                         type = "SHIELD",
                         tint = if (settings.shieldEnabled) palette.accent else palette.textMuted,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(browserMetrics.toolbarIconSize)
                     )
-                    Text("$sessionBlockedCount", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("$sessionBlockedCount", color = palette.textPrimary, fontSize = browserMetrics.labelSp, fontWeight = FontWeight.SemiBold)
                 }
 
                 // StreamRadar Counter Pill
                 Row(
                     modifier = Modifier
+                        .height(browserMetrics.toolbarBtnHeight)
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = detectedMedia.isNotEmpty(),
-                            cornerRadius = 8.dp
+                            cornerRadius = 9.dp
                         ) {
                             if (isRightPanelExpanded && activeRightTab == RightPanelTab.STREAM_RADAR) {
                                 isRightPanelExpanded = false
@@ -1016,30 +1327,32 @@ fun BrowserScreen(
                                 isRightPanelExpanded = true
                             }
                         }
-                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                        .padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     VectorIcon(
                         type = "STREAM",
                         tint = if (detectedMedia.isNotEmpty()) palette.secondary else palette.textMuted,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(browserMetrics.toolbarIconSize)
                     )
-                    Text("${detectedMedia.size}", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${detectedMedia.size}", color = palette.textPrimary, fontSize = browserMetrics.labelSp, fontWeight = FontWeight.SemiBold)
                 }
 
                 // Desktop / Mobile Mode Switch
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = settings.desktopUserAgent, cornerRadius = 8.dp) {
+                        .height(browserMetrics.toolbarBtnHeight)
+                        .tvGlassFocusable(palette = palette, isSelected = settings.desktopUserAgent, cornerRadius = 9.dp) {
                             onToggleDesktopUa()
                         }
-                        .padding(horizontal = 7.dp, vertical = 5.dp)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (settings.desktopUserAgent) "PC" else "Mob",
                         color = if (settings.desktopUserAgent) palette.accent else palette.textSecondary,
-                        fontSize = 10.sp,
+                        fontSize = browserMetrics.captionSp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1136,6 +1449,141 @@ fun BrowserScreen(
                     }
                 }
 
+                // Floating 1DM/Brave 3rd-Party Redirect Blocked Banner (prevents click-hijack with 1-tap Allow Once)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !isStartPage && blockedRedirectBanner != null && !settings.elementBlockMode,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(120)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    val banner = blockedRedirectBanner
+                    if (banner != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Color(0xF00B141D))
+                                .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(13.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            VectorIcon("SHIELD", palette.accent, Modifier.size(16.dp))
+                            Text(
+                                text = "Blocked redirect -> ${banner.second}",
+                                color = palette.textPrimary,
+                                fontSize = browserMetrics.labelSp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 320.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                                        allowedOnceRedirectHost = banner.second
+                                        val dest = banner.first
+                                        blockedRedirectBanner = null
+                                        navigateTo(dest)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text("Allow Once", color = palette.accent, fontSize = browserMetrics.captionSp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
+                                        blockedRedirectBanner = null
+                                    }
+                                    .padding(6.dp)
+                            ) {
+                                VectorIcon("CLOSE", palette.textMuted, Modifier.size(13.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Floating Brave/uBlock-Grade Interactive Element Picker Pro Control Bar
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !isStartPage && settings.elementBlockMode,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(120)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(Color(0xF509121B))
+                            .border(1.2.dp, palette.accent.copy(alpha = 0.72f), RoundedCornerShape(15.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.widthIn(min = 170.dp, max = 280.dp)) {
+                            Text(
+                                text = if (pickerSelector.isNotBlank()) pickerSelector else "Element Picker Active",
+                                color = palette.accent,
+                                fontSize = browserMetrics.labelSp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (pickerSelector.isNotBlank()) {
+                                    "$pickerTagLabel • Matches $pickerMatchCount"
+                                } else {
+                                    "Tap or click any ad / overlay on page to target it"
+                                },
+                                color = palette.textSecondary,
+                                fontSize = browserMetrics.captionSp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (pickerSelector.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, isSelected = pickerCanExpand, cornerRadius = 8.dp) {
+                                        activeWebView?.evaluateJavascript("if(window.__shreePickerExpand)window.__shreePickerExpand();", null)
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                            ) {
+                                Text("\u2191 Wider", color = if (pickerCanExpand) palette.textPrimary else palette.textMuted, fontSize = browserMetrics.captionSp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, isSelected = pickerCanShrink, cornerRadius = 8.dp) {
+                                        activeWebView?.evaluateJavascript("if(window.__shreePickerShrink)window.__shreePickerShrink();", null)
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                            ) {
+                                Text("\u2193 Narrower", color = if (pickerCanShrink) palette.textPrimary else palette.textMuted, fontSize = browserMetrics.captionSp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                                        activeWebView?.evaluateJavascript("if(window.__shreePickerBlockSelected)window.__shreePickerBlockSelected();", null)
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                            ) {
+                                Text("Block & Save", color = palette.accent, fontSize = browserMetrics.captionSp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                                    onToggleElementBlock()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("Done", color = palette.textPrimary, fontSize = browserMetrics.captionSp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
                 // Glossy ShreeSurf Start Dashboard Overlay
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isStartPage,
@@ -1197,6 +1645,9 @@ fun BrowserScreen(
             onToggleShield = onToggleShield,
             onToggleAggressive = onToggleAggressive,
             onTogglePopupBlock = onTogglePopupBlock,
+            onToggleThirdPartyRedirectBlock = {
+                onUpdateSettings(settings.copy(browserBlockThirdPartyRedirects = !settings.browserBlockThirdPartyRedirects))
+            },
             onToggleElementBlock = onToggleElementBlock,
             onClearCustomBlocks = {
                 store.clearBlockedSelectors(currentHost)
@@ -1213,11 +1664,11 @@ fun BrowserScreen(
             },
             onDownloadStream = { media ->
                 runCatching {
-                    val ext = media.format.lowercase().let {
-                        when (it) {
-                            "hls" -> "m3u8"
-                            "dash" -> "mpd"
-                            "video", "stream" -> "mp4"
+                    val ext = media.format.lowercase(Locale.US).let {
+                        when {
+                            it.startsWith("hls") -> "m3u8"
+                            it.startsWith("dash") -> "mpd"
+                            it == "video" || it == "stream" -> "mp4"
                             else -> it
                         }
                     }
@@ -1239,7 +1690,7 @@ fun BrowserScreen(
             }
         )
 
-        // Floating ShreeVPN Drawer (anchored to right edge when VPN icon is tapped)
+        // Floating ShreeVPN Pro Drawer (Auto + Country list with real TCP ping + Custom Proxy + System VPN)
         androidx.compose.animation.AnimatedVisibility(
             visible = showVpnPanel,
             enter = fadeIn(tween(140)),
@@ -1252,6 +1703,34 @@ fun BrowserScreen(
                 bookmarks = bookmarks,
                 tunnelStatusText = vpnStatusText,
                 isSystemVpnActive = isSystemVpnActive,
+                vpnNodes = vpnNodes,
+                isPingingNodes = isPingingVpnNodes,
+                activeNode = activeVpnNode,
+                onRefreshNodes = { refreshVpnNodesAndConnect(autoConnectIfEnabled = settings.browserVpnEnabled) },
+                onSelectCountry = { code ->
+                    onUpdateSettings(
+                        settings.copy(
+                            browserVpnEnabled = true,
+                            browserVpnModeId = BrowserVpnMode.AUTO_COUNTRY.id,
+                            browserVpnCountryCode = code
+                        )
+                    )
+                },
+                onFailoverNode = {
+                    val next = BrowserVpnManager.failoverNextNode(settings.browserVpnCountryCode)
+                    if (next != null) {
+                        activeVpnNode = next
+                        BrowserVpnManager.syncWebViewProxy(
+                            enabled = true,
+                            mode = BrowserVpnMode.AUTO_COUNTRY,
+                            countryCode = settings.browserVpnCountryCode,
+                            explicitNode = next
+                        ) { status -> mainHandler.post { vpnStatusText = status } }
+                        Toast.makeText(context, "Switched relay -> ${next.flag} ${next.countryName} (${next.pingMs}ms)", Toast.LENGTH_SHORT).show()
+                    } else {
+                        refreshVpnNodesAndConnect(autoConnectIfEnabled = true)
+                    }
+                },
                 onUpdateSettings = onUpdateSettings,
                 onToggleBookmarkVpn = onToggleBookmarkVpn,
                 onOpenBookmarkWithVpn = { bm -> openBookmarkSmart(bm) },
@@ -1597,7 +2076,7 @@ private fun InlineGlassField(
     )
 }
 
-// Compact glossy browser toolbar icon button with active/dimmed tint states
+// Dynamically proportioned glossy browser toolbar icon button with active/dimmed tint states
 @Composable
 private fun GlassToolbarBtn(
     icon: String,
@@ -1606,16 +2085,18 @@ private fun GlassToolbarBtn(
     enabledTint: Boolean = true,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Box(
         modifier = Modifier
+            .size(metrics.toolbarBtnHeight)
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = isActive,
-                cornerRadius = 8.dp,
+                cornerRadius = 9.dp,
                 borderlessWhenIdle = !isActive,
                 onClick = onClick
-            )
-            .padding(6.dp)
+            ),
+        contentAlignment = Alignment.Center
     ) {
         VectorIcon(
             type = icon,
@@ -1624,7 +2105,7 @@ private fun GlassToolbarBtn(
                 enabledTint -> palette.textPrimary
                 else -> palette.textMuted
             },
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(metrics.toolbarIconSize)
         )
     }
 }

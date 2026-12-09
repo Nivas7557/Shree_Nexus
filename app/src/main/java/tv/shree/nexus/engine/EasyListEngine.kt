@@ -4,7 +4,6 @@ import android.content.Context
 import android.webkit.WebResourceResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -12,16 +11,23 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Collections
 
-// ShreeShield Ad & Tracker Blocker + Persistent Per-Domain Element Blocker.
-// Matches Brave-style safety: blocks third-party ad/tracker sub-resources & spam popunders
-// WITHOUT ever breaking main-frame download links, first-party site assets, or media streams.
+// ShreeShield Pro (Brave + 1DM Grade Engine):
+// 1. Multi-list pre-flight network filter (EasyList + EasyPrivacy + Peter Lowe + streaming popunder domains + URL patterns)
+// 2. DOCUMENT_START pre-load scriptlet injection (executes BEFORE page scripts in main frame + all cross-origin iframes)
+// 3. Touch-sensitive invisible overlay click-hijack neutralizer + window.open/synthetic-click popunder killer
+// 4. Brave/uBlock-grade interactive Element Picker Pro with isolated capture shield + Wider/Narrower parent-child selection
 object EasyListEngine {
-    private const val CACHE_FILE = "easylist_domains_cache.txt"
+    private const val CACHE_FILE = "shree_shield_pro_domains_v2.txt"
     private const val CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
-    private const val MAX_DOMAINS = 15_000
-    private const val EASYLIST_URL = "https://easylist.to/easylist/easylist.txt"
+    private const val MAX_DOMAINS = 35_000
 
-    // Strict pure ad-network & pop-under domains safe to block even on popup/redirect navigations
+    private val remoteFilterLists = listOf(
+        "https://easylist.to/easylist/easylist.txt",
+        "https://easylist.to/easylist/easyprivacy.txt",
+        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"
+    )
+
+    // Strict ad, popunder, push-spam, and streaming-redirect networks safe to block everywhere
     private val strictAdHosts: Set<String> = hashSetOf(
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "googletagservices.com", "google-analytics.com", "adnxs.com",
@@ -36,22 +42,54 @@ object EasyListEngine {
         "casalemedia.com", "indexww.com", "sharethrough.com", "33across.com",
         "histats.com", "statcounter.com", "hotjar.com", "adskeeper.com",
         "hilltopads.net", "clickadu.com", "monetag.com", "acscdn.com",
-        "onclickmax.com", "realsrv.com", "tsyndicate.com", "wpadmngr.com"
+        "onclickmax.com", "realsrv.com", "tsyndicate.com", "wpadmngr.com",
+        "adcash.com", "admaven.com", "richpush.co", "pushub.net",
+        "betteradsystem.com", "highperformanceformat.com", "topcreativeformat.com",
+        "profitablegate.com", "effectivegatecpm.com", "pemsrv.com", "magsrv.com",
+        "bidgear.com", "galaksion.com", "evadav.com", "twinrdsrv.com",
+        "a-ads.com", "coinzilla.com", "dtscout.com", "trafficstars.com",
+        "ero-advertising.com", "plugrush.com", "zeroredirect1.com", "adsco.re",
+        "adspyglass.com", "onclkds.com", "clkmon.com", "o333o.com",
+        "mybestclick.net", "notifpush.com", "pushame.com", "pushwhy.com",
+        "alwingulla.com", "glizauvo.net", "whugesto.net", "dolohen.com",
+        "aucdn.net", "syndication.realsrv.com", "tsyndicate.com", "mndsrv.com",
+        "exosrv.com", "adtng.com", "juicyads.in", "adxadserv.com"
     )
 
-    // Expanded EasyList third-party sub-resource blocklist (loaded from 7-day disk cache)
+    // Standard ad subresource URL markers (never matched against media files)
+    private val standardAdUrlPatterns = listOf(
+        "/pagead/", "/popunder", "popunder.js", "/adserver/", "/vast.xml",
+        "/vpaid", "googlesyndication", "doubleclick", "banner_ad", "/ad_banner",
+        "/popads", "/adsterra", "/exoclick", "/clickadu", "pu.js", "/pop.js"
+    )
+
+    // Extra aggressive tracker, telemetry & click-hijack URL patterns
+    private val aggressiveAdUrlPatterns = listOf(
+        "/ads.js", "/ad.js", "/advert", "/prebid", "/analytics.js", "fbevents.js",
+        "gtm.js", "/pixel?", "/beacon", "/collect?", "/telemetry", "/click.php",
+        "/out.php", "/redirect.php", "/go.php?", "/interstitial", "/push-sw",
+        "serviceworker-push", "/pop?", "zoneid=", "popunder", "clickid="
+    )
+
+    // Trusted search engines & portals where cross-domain outbound links are intentional user clicks
+    private val searchAndPortalRoots: Set<String> = hashSetOf(
+        "google.com", "google.co.in", "duckduckgo.com", "bing.com",
+        "startpage.com", "yahoo.com", "brave.com", "wikipedia.org",
+        "github.com", "reddit.com", "youtube.com", "youtu.be", "imdb.com"
+    )
+
+    // Merged EasyList + EasyPrivacy + Peter Lowe domain filter set
     private val blockedSubresourceHosts: MutableSet<String> =
         Collections.synchronizedSet(HashSet(strictAdHosts))
 
     @Volatile
     private var isSynced = false
 
-    // Download and cache up to 15,000 EasyList third-party ad domains on background IO thread
+    // Sync & cache up to 35,000 ad & tracker domains from EasyList, EasyPrivacy, and Peter Lowe
     suspend fun syncEasyListLight(context: Context) = withContext(Dispatchers.IO) {
         if (isSynced) return@withContext
         val cacheFile = File(context.applicationContext.filesDir, CACHE_FILE)
         try {
-            // Load directly from disk cache if still fresh (< 7 days old)
             if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified() < CACHE_TTL_MS)) {
                 cacheFile.bufferedReader().useLines { lines ->
                     lines.forEach { domain ->
@@ -62,38 +100,44 @@ object EasyListEngine {
                 return@withContext
             }
 
-            // Fetch remote EasyList rules and extract pure domain-block entries (||domain^)
-            val conn = (URL(EASYLIST_URL).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6000
-                readTimeout = 8000
-                setRequestProperty("User-Agent", "Mozilla/5.0 ShreeNexusTV")
-            }
-            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                val parsed = ArrayList<String>(MAX_DOMAINS)
-                conn.inputStream.bufferedReader().useLines { lines ->
-                    for (line in lines) {
-                        if (parsed.size >= MAX_DOMAINS) break
-                        if (line.startsWith("||") && line.endsWith("^")) {
-                            val domain = line.substring(2, line.length - 1).lowercase()
-                            if (domain.length in 4..64 && !domain.contains("/") && !domain.contains("*") && domain.contains(".")) {
-                                blockedSubresourceHosts.add(domain)
-                                parsed.add(domain)
+            val parsed = LinkedHashSet<String>(MAX_DOMAINS)
+            for (listUrl in remoteFilterLists) {
+                if (parsed.size >= MAX_DOMAINS) break
+                runCatching {
+                    val conn = (URL(listUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000
+                        readTimeout = 7000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 ShreeNexusTV")
+                    }
+                    try {
+                        if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                            conn.inputStream.bufferedReader().useLines { lines ->
+                                for (line in lines) {
+                                    if (parsed.size >= MAX_DOMAINS) break
+                                    if (line.startsWith("||") && line.contains("^")) {
+                                        val domain = line.substring(2).substringBefore("^").substringBefore("$").lowercase().trim()
+                                        if (domain.length in 4..64 && !domain.contains("/") && !domain.contains("*") && domain.contains(".")) {
+                                            blockedSubresourceHosts.add(domain)
+                                            parsed.add(domain)
+                                        }
+                                    }
+                                }
                             }
                         }
+                    } finally {
+                        conn.disconnect()
                     }
                 }
-                if (parsed.isNotEmpty()) {
-                    cacheFile.writeText(parsed.joinToString("\n"))
-                }
             }
-            conn.disconnect()
+            if (parsed.isNotEmpty()) {
+                cacheFile.writeText(parsed.joinToString("\n"))
+            }
             isSynced = true
         } catch (_: Exception) {
-            // Fall back silently to built-in strict ad blocklist when offline
+            // Silently fall back to built-in strict ad host set when offline
         }
     }
 
-    // Check if host matches a set of domains (exact match or subdomain match)
     private fun matchesSet(host: String?, domainSet: Set<String>): Boolean {
         if (host.isNullOrBlank()) return false
         val clean = host.lowercase().removePrefix("www.")
@@ -106,7 +150,7 @@ object EasyListEngine {
         return false
     }
 
-    // Check if two hosts belong to the same registrable site (first-party check)
+    // Check if two hosts share the same registrable site (first-party check)
     fun isSameSite(hostA: String?, hostB: String?): Boolean {
         if (hostA.isNullOrBlank() || hostB.isNullOrBlank()) return false
         val a = hostA.lowercase().removePrefix("www.")
@@ -117,10 +161,28 @@ object EasyListEngine {
         return rootA.isNotBlank() && rootA == rootB
     }
 
-    // Strict check for known pop-under / ad-redirect networks (never blocks normal file hosts or CDNs)
+    // Check if the current page is a search engine / portal where external outbound clicks are expected
+    fun isTrustedNavigationOrigin(pageHost: String?): Boolean = matchesSet(pageHost, searchAndPortalRoots)
+
+    // Strict check for known pop-under / ad-redirect networks
     fun isStrictAdHost(host: String?): Boolean = matchesSet(host, strictAdHosts)
 
-    // Check if a third-party sub-resource host should be blocked by ShreeShield
+    // Check if a URL navigation looks like a spam redirect / ad tracker URL
+    fun isSuspiciousRedirectUrl(url: String?, destHost: String?): Boolean {
+        if (isStrictAdHost(destHost)) return true
+        if (matchesSet(destHost, blockedSubresourceHosts)) return true
+        val lower = url.orEmpty().lowercase()
+        return lower.contains("/popunder") ||
+            lower.contains("/click.php") ||
+            lower.contains("/out.php") ||
+            lower.contains("/redirect.php") ||
+            lower.contains("zoneid=") ||
+            lower.contains("clickid=") ||
+            lower.contains("aff_id=") ||
+            lower.contains("subid=")
+    }
+
+    // Check if a third-party sub-resource request should be blocked BEFORE network load
     fun isBlockedSubresource(
         requestHost: String?,
         requestUrl: String?,
@@ -128,16 +190,23 @@ object EasyListEngine {
         aggressive: Boolean
     ): Boolean {
         if (requestHost.isNullOrBlank()) return false
-        // Never block first-party resources belonging to the site the user is visiting
-        if (isSameSite(requestHost, pageHost)) return false
-        // Never block playable media files or adaptive streaming segments/manifests
+        // Never block playable media files, adaptive manifests, or stream chunks
         if (isMediaResourceUrl(requestUrl)) return false
-        return if (aggressive) {
-            matchesSet(requestHost, blockedSubresourceHosts)
-        } else {
-            // Standard mode uses strict ad hosts + EasyList sub-resources while keeping CDNs safe
-            matchesSet(requestHost, blockedSubresourceHosts)
+
+        val sameSite = isSameSite(requestHost, pageHost)
+        val lowerUrl = requestUrl.orEmpty().lowercase()
+
+        if (!sameSite && matchesSet(requestHost, blockedSubresourceHosts)) return true
+        if (!sameSite && standardAdUrlPatterns.any { lowerUrl.contains(it) }) return true
+
+        if (aggressive) {
+            if (!sameSite && aggressiveAdUrlPatterns.any { lowerUrl.contains(it) }) return true
+            // Even on first-party, block explicit popunder/vast scripts in aggressive mode
+            if (sameSite && (lowerUrl.contains("popunder") || lowerUrl.contains("/vast.xml") || lowerUrl.contains("/pu.js"))) {
+                return true
+            }
         }
+        return false
     }
 
     // Detect if a URL is a video/stream asset that must NEVER be blocked by ad filters
@@ -154,97 +223,402 @@ object EasyListEngine {
             path.endsWith(".ts") ||
             path.endsWith(".m4s") ||
             path.endsWith(".vtt") ||
-            path.endsWith(".srt")
+            path.endsWith(".srt") ||
+            url.lowercase().contains("videoplayback")
     }
 
-    // Convenience check used by StreamRadar to skip pure ad URLs
     fun isBlockedUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val host = runCatching { URL(url).host }.getOrNull()
         return isStrictAdHost(host)
     }
 
-    // Return an empty HTTP 200 text response to cleanly drop blocked third-party ad requests
+    // Return empty HTTP 200 response to instantaneously invalidate blocked ad/tracker requests
     fun emptyResponse(): WebResourceResponse =
         WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
 
-    // Build injected JS for cosmetic ad-hiding, saved per-site element rules, and interactive Element Picker
-    fun getBlockerScript(
-        interactiveElementMode: Boolean,
-        savedSelectors: Set<String>
+    // BRAVE + 1DM PRE-LOAD SHIELD SCRIPTLET (Injected at DOCUMENT_START via WebViewCompat.addDocumentStartJavaScript!)
+    // Runs BEFORE the page's very first <script> executes in BOTH top frame and EVERY cross-origin <iframe>:
+    // 1. Pre-load cosmetic CSS + saved per-host custom selectors (ZERO element flash on reload)
+    // 2. Popunder window.open & synthetic hidden-anchor click killer
+    // 3. Touch-sensitive invisible overlay click-hijack neutralizer (strips transparent fixed/absolute traps over players)
+    fun getDocumentStartShieldJs(
+        blockPopups: Boolean,
+        savedSelectorsByHost: Map<String, Set<String>>
     ): String {
-        val customCss = if (savedSelectors.isEmpty()) {
-            ""
-        } else {
-            val joined = savedSelectors.joinToString(",")
-            JSONArray(listOf(joined)).getString(0)
-        }
-
-        val customRuleJs = if (customCss.isNotBlank()) {
-            """
-            (function() {
-                var cs = document.getElementById('shree-custom-block-css');
-                if (!cs) {
-                    cs = document.createElement('style');
-                    cs.id = 'shree-custom-block-css';
-                    document.head.appendChild(cs);
+        val hostRulesJson = JSONObject().apply {
+            savedSelectorsByHost.forEach { (host, sels) ->
+                if (host.isNotBlank() && sels.isNotEmpty()) {
+                    put(host.lowercase(), sels.joinToString(","))
                 }
-                cs.textContent = ${JSONObject.quote("$customCss { display: none !important; }")};
-            })();
-            """.trimIndent()
-        } else ""
+            }
+        }.toString()
 
-        val baseCosmeticCss = """
-            (function() {
-                if (!document.getElementById('shree-easylist-css')) {
-                    var s = document.createElement('style');
-                    s.id = 'shree-easylist-css';
-                    s.textContent = '[id*="google_ads"],[class*="adsbygoogle"],[class*="ad-container"],[id*="banner_ad"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"],.ytp-ad-module,.video-ads,.popunder-overlay{display:none!important}';
-                    document.head.appendChild(s);
+        val baseCosmeticSelectors = listOf(
+            "[id*='google_ads']", "[class*='adsbygoogle']", "[class*='ad-container']",
+            "[id*='banner_ad']", "[class*='ad-banner']", "[id*='ad_overlay']",
+            "iframe[src*='doubleclick']", "iframe[src*='googlesyndication']",
+            "iframe[src*='exoclick']", "iframe[src*='adsterra']", "iframe[src*='popads']",
+            "iframe[src*='hilltopads']", "iframe[src*='clickadu']", "iframe[src*='realsrv']",
+            ".ytp-ad-module", ".video-ads", ".popunder-overlay", ".ad-overlay",
+            ".adsbox", "#popunder", "[data-ad-slot]", "[data-ad-client]"
+        ).joinToString(",")
+
+        return """
+        (function() {
+            if (window.__shreeShieldStartInstalled) return;
+            window.__shreeShieldStartInstalled = true;
+            var BLOCK_POPUPS = $blockPopups;
+            var HOST_RULES = $hostRulesJson;
+            var BASE_CSS = ${JSONObject.quote("$baseCosmeticSelectors { display: none !important; visibility: hidden !important; pointer-events: none !important; }")};
+
+            function injectStyle(id, cssText) {
+                if (!cssText) return;
+                var root = document.head || document.documentElement;
+                if (!root) return;
+                var el = document.getElementById(id);
+                if (!el) {
+                    el = document.createElement('style');
+                    el.id = id;
+                    root.appendChild(el);
                 }
-            })();
+                el.textContent = cssText;
+            }
+
+            function applyEarlyCosmetics() {
+                injectStyle('shree-easylist-css', BASE_CSS);
+                var h = (location.hostname || '').toLowerCase();
+                var customSel = HOST_RULES[h] || HOST_RULES[h.replace(/^www\./, '')] || '';
+                if (customSel) {
+                    injectStyle('shree-custom-block-css', customSel + ' { display: none !important; visibility: hidden !important; pointer-events: none !important; }');
+                }
+            }
+
+            // Apply immediately before first paint, and re-verify on DOMContentLoaded
+            applyEarlyCosmetics();
+            document.addEventListener('DOMContentLoaded', applyEarlyCosmetics, true);
+
+            // 1. Kill popunder window.open & synthetic hidden <a target="_blank">.click() traps BEFORE page scripts load
+            if (BLOCK_POPUPS) {
+                try {
+                    var origOpen = window.open;
+                    window.open = function(url, name, specs) {
+                        try {
+                            var u = String(url || '');
+                            if (!u || u === 'about:blank') return null;
+                            var parsed = new URL(u, location.href);
+                            var curRoot = location.hostname.split('.').slice(-2).join('.');
+                            var dstRoot = parsed.hostname.split('.').slice(-2).join('.');
+                            if (curRoot && dstRoot && curRoot !== dstRoot) {
+                                if (window.ShreeBridge && window.ShreeBridge.onRedirectBlocked) {
+                                    window.ShreeBridge.onRedirectBlocked(parsed.href, parsed.hostname);
+                                }
+                                return null;
+                            }
+                            return origOpen ? origOpen.apply(window, arguments) : null;
+                        } catch (e) {
+                            return null;
+                        }
+                    };
+                } catch (e) {}
+
+                try {
+                    var origAnchorClick = HTMLAnchorElement.prototype.click;
+                    HTMLAnchorElement.prototype.click = function() {
+                        try {
+                            var href = this.href || '';
+                            if (href && this.target === '_blank') {
+                                var parsed = new URL(href, location.href);
+                                var curRoot = location.hostname.split('.').slice(-2).join('.');
+                                var dstRoot = parsed.hostname.split('.').slice(-2).join('.');
+                                var rect = this.getBoundingClientRect();
+                                var isHiddenOrOffscreen = !this.isConnected || (rect.width <= 2 && rect.height <= 2);
+                                if (curRoot && dstRoot && curRoot !== dstRoot && isHiddenOrOffscreen) {
+                                    if (window.ShreeBridge && window.ShreeBridge.onRedirectBlocked) {
+                                        window.ShreeBridge.onRedirectBlocked(parsed.href, parsed.hostname);
+                                    }
+                                    return;
+                                }
+                            }
+                        } catch (e) {}
+                        return origAnchorClick.apply(this, arguments);
+                    };
+                } catch (e) {}
+            }
+
+            // 2. Neutralize Touch-Sensitive Invisible Click-Hijack Overlays sitting over page / video players
+            function isInvisibleClickTrap(el) {
+                if (!el || el.nodeType !== 1) return false;
+                var id = el.id || '';
+                if (id.indexOf('shree-picker') === 0) return false;
+                var tag = el.tagName;
+                if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'HTML' || tag === 'BODY' || tag === 'HEAD' || tag === 'SCRIPT' || tag === 'STYLE') return false;
+                try {
+                    var cs = getComputedStyle(el);
+                    if (cs.display === 'none' || cs.pointerEvents === 'none') return false;
+                    var pos = cs.position;
+                    if (pos !== 'fixed' && pos !== 'absolute') return false;
+                    var z = parseInt(cs.zIndex, 10);
+                    if (isNaN(z) || z < 500) return false;
+                    var rect = el.getBoundingClientRect();
+                    var vw = window.innerWidth || 1;
+                    var vh = window.innerHeight || 1;
+                    var coversBigArea = (rect.width >= vw * 0.42 && rect.height >= vh * 0.30);
+                    if (!coversBigArea) return false;
+                    // Never kill real video player wrappers that actually contain a <video> or embed <iframe> or real readable UI
+                    if (el.querySelector && el.querySelector('video, iframe[src*="player"], iframe[src*="embed"], input, form')) return false;
+                    var opacity = parseFloat(cs.opacity || '1');
+                    var bg = cs.backgroundColor || '';
+                    var isTransparentBg = (bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || opacity <= 0.12);
+                    var textLen = (el.innerText || '').trim().length;
+                    var hasExternalHref = (tag === 'A' && el.href && el.hostname && el.hostname !== location.hostname);
+                    if (isTransparentBg && (textLen === 0 || hasExternalHref)) {
+                        return true;
+                    }
+                    // Also kill high-z empty click-catcher divs (e.g. z-index 2147483647) with no visible children
+                    if (z >= 999999 && textLen === 0 && el.children.length <= 1) {
+                        return true;
+                    }
+                } catch (e) {}
+                return false;
+            }
+
+            function sweepInvisibleOverlays() {
+                try {
+                    if (!document.body) return;
+                    var candidates = document.querySelectorAll('a[target="_blank"], div[style*="z-index"], div[style*="fixed"], div[style*="absolute"], span[style*="fixed"]');
+                    for (var i = 0; i < candidates.length; i++) {
+                        var el = candidates[i];
+                        if (isInvisibleClickTrap(el)) {
+                            el.style.setProperty('pointer-events', 'none', 'important');
+                            el.style.setProperty('display', 'none', 'important');
+                        }
+                    }
+                } catch (e) {}
+            }
+
+            // Pre-tap capture guard: if user touches an invisible click-trap overlay, neutralize it on the spot!
+            function guardPointerTrap(e) {
+                if (window.__shreePickerActive) return;
+                try {
+                    var target = e.target;
+                    if (isInvisibleClickTrap(target)) {
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        target.style.setProperty('pointer-events', 'none', 'important');
+                        target.style.setProperty('display', 'none', 'important');
+                        if (window.ShreeBridge && window.ShreeBridge.onOverlayKilled) {
+                            window.ShreeBridge.onOverlayKilled();
+                        }
+                    }
+                } catch (err) {}
+            }
+            document.addEventListener('touchstart', guardPointerTrap, true);
+            document.addEventListener('pointerdown', guardPointerTrap, true);
+            document.addEventListener('click', guardPointerTrap, true);
+
+            // Observe dynamic DOM injections (streaming sites inject overlays 1-3 seconds after load!)
+            var sweepTimer = null;
+            function scheduleSweep() {
+                if (sweepTimer) return;
+                sweepTimer = setTimeout(function() {
+                    sweepTimer = null;
+                    sweepInvisibleOverlays();
+                }, 180);
+            }
+            document.addEventListener('DOMContentLoaded', function() {
+                sweepInvisibleOverlays();
+                try {
+                    var mo = new MutationObserver(scheduleSweep);
+                    mo.observe(document.documentElement, { childList: true, subtree: true });
+                } catch (e) {}
+            }, true);
+        })();
         """.trimIndent()
+    }
 
-        val pickerJs = if (interactiveElementMode) {
-            """
-            (function() {
-                window.__shreePicker = true;
-                if (window.__shreePickerInstalled) return;
-                window.__shreePickerInstalled = true;
-                function buildSelector(el) {
-                    if (!el || el === document.body || el === document.documentElement) return '';
-                    if (el.id) return '#' + CSS.escape(el.id);
-                    var cls = (typeof el.className === 'string' && el.className.trim())
-                        ? '.' + el.className.trim().split(/\s+/).slice(0, 2).map(function(c){ return CSS.escape(c); }).join('.')
-                        : '';
-                    return el.tagName.toLowerCase() + cls;
-                }
-                document.addEventListener('mouseover', function(e) {
-                    if (window.__shreePicker && e.target && e.target.style) {
-                        e.target.style.outline = '2px solid #FF5A1F';
-                    }
-                }, true);
-                document.addEventListener('mouseout', function(e) {
-                    if (e.target && e.target.style) e.target.style.outline = '';
-                }, true);
-                document.addEventListener('click', function(e) {
-                    if (!window.__shreePicker) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    var sel = buildSelector(e.target);
-                    if (e.target && e.target.style) {
-                        e.target.style.setProperty('display', 'none', 'important');
-                    }
-                    if (sel && window.ShreeBridge && window.ShreeBridge.onElementBlocked) {
-                        window.ShreeBridge.onElementBlocked(location.hostname, sel);
-                    }
-                }, true);
-            })();
-            """.trimIndent()
-        } else {
-            "window.__shreePicker = false;"
+    // Apply live custom cosmetic CSS immediately when user blocks an element (without needing reload)
+    fun getApplyCustomSelectorsJs(savedSelectors: Set<String>): String {
+        val joined = savedSelectors.joinToString(",")
+        return """
+        (function() {
+            var root = document.head || document.documentElement;
+            if (!root) return;
+            var cs = document.getElementById('shree-custom-block-css');
+            if (!cs) {
+                cs = document.createElement('style');
+                cs.id = 'shree-custom-block-css';
+                root.appendChild(cs);
+            }
+            cs.textContent = ${JSONObject.quote(if (joined.isBlank()) "" else "$joined { display: none !important; visibility: hidden !important; pointer-events: none !important; }")};
+        })();
+        """.trimIndent()
+    }
+
+    // BRAVE / uBLOCK-GRADE INTERACTIVE ELEMENT PICKER PRO
+    // - Isolated full-viewport capture shield stops page redirects/clicks while picking
+    // - Works smoothly on Touch screens AND TV Virtual Cursor via elementsFromPoint()
+    // - Supports Parent (Wider) / Child (Narrower) stepping + matched element count preview + instant Block & Save
+    fun getInteractiveElementPickerJs(active: Boolean): String {
+        if (!active) {
+            return "if (window.__shreePickerStop) window.__shreePickerStop();"
         }
+        return """
+        (function() {
+            if (window.__shreePickerStop) window.__shreePickerStop();
+            window.__shreePickerActive = true;
 
-        return "$baseCosmeticCss\n$customRuleJs\n$pickerJs"
+            var shield = document.createElement('div');
+            shield.id = 'shree-picker-shield';
+            shield.style.cssText = 'position:fixed;inset:0;z-index:2147483645;background:rgba(4,12,18,0.10);cursor:crosshair;touch-action:none;';
+
+            var highlight = document.createElement('div');
+            highlight.id = 'shree-picker-box';
+            highlight.style.cssText = 'position:fixed;z-index:2147483646;pointer-events:none;border:2.5px solid #2EE58D;background:rgba(46,229,141,0.18);box-shadow:0 0 0 1px rgba(0,0,0,0.6),0 0 18px rgba(46,229,141,0.55);border-radius:6px;display:none;transition:all 80ms ease-out;';
+
+            var root = document.documentElement || document.body;
+            root.appendChild(shield);
+            root.appendChild(highlight);
+
+            var currentEl = null;
+            var historyStack = [];
+
+            function buildSmartSelector(el) {
+                if (!el || el === document.body || el === document.documentElement) return '';
+                if (el.id && !/^\d/.test(el.id) && el.id.length <= 48) {
+                    return '#' + CSS.escape(el.id);
+                }
+                var tag = el.tagName.toLowerCase();
+                if (typeof el.className === 'string' && el.className.trim()) {
+                    var classes = el.className.trim().split(/\s+/).filter(function(c) {
+                        return c.length >= 2 && c.length <= 36 && !/^\d/.test(c);
+                    }).slice(0, 2);
+                    if (classes.length > 0) {
+                        return tag + '.' + classes.map(function(c) { return CSS.escape(c); }).join('.');
+                    }
+                }
+                if (el.getAttribute && el.getAttribute('src')) {
+                    var src = el.getAttribute('src');
+                    try {
+                        var u = new URL(src, location.href);
+                        if (u.hostname && u.hostname !== location.hostname) {
+                            return tag + '[src*="' + u.hostname.replace(/"/g, '') + '"]';
+                        }
+                    } catch (e) {}
+                }
+                if (el.parentElement && el.parentElement !== document.body) {
+                    var p = el.parentElement;
+                    var pTag = p.tagName.toLowerCase();
+                    var pId = p.id ? ('#' + CSS.escape(p.id)) : pTag;
+                    var siblings = Array.prototype.slice.call(p.children);
+                    var idx = siblings.indexOf(el) + 1;
+                    return pId + ' > ' + tag + ':nth-child(' + idx + ')';
+                }
+                return tag;
+            }
+
+            function updateHighlightAndReport(el) {
+                currentEl = el;
+                if (!el) {
+                    highlight.style.display = 'none';
+                    return;
+                }
+                var r = el.getBoundingClientRect();
+                highlight.style.display = 'block';
+                highlight.style.left = Math.max(0, r.left) + 'px';
+                highlight.style.top = Math.max(0, r.top) + 'px';
+                highlight.style.width = Math.max(12, r.width) + 'px';
+                highlight.style.height = Math.max(12, r.height) + 'px';
+
+                var sel = buildSmartSelector(el);
+                var count = 1;
+                try { if (sel) count = document.querySelectorAll(sel).length; } catch (e) {}
+                var canExpand = !!(el.parentElement && el.parentElement !== document.body && el.parentElement !== document.documentElement);
+                var canShrink = historyStack.length > 0;
+                var tagLabel = el.tagName.toLowerCase() + ' (' + Math.round(r.width) + 'x' + Math.round(r.height) + ')';
+                if (window.ShreeBridge && window.ShreeBridge.onPickerSelection) {
+                    window.ShreeBridge.onPickerSelection(sel, tagLabel, count, canExpand, canShrink);
+                }
+            }
+
+            function pickAtPoint(x, y) {
+                shield.style.pointerEvents = 'none';
+                var list = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [document.elementFromPoint(x, y)];
+                shield.style.pointerEvents = 'auto';
+                for (var i = 0; i < list.length; i++) {
+                    var candidate = list[i];
+                    if (!candidate) continue;
+                    var cid = candidate.id || '';
+                    if (cid === 'shree-picker-shield' || cid === 'shree-picker-box') continue;
+                    if (candidate === document.documentElement || candidate === document.body) continue;
+                    historyStack = [];
+                    updateHighlightAndReport(candidate);
+                    return;
+                }
+            }
+
+            function handleShieldTouch(e) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                var pt = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]) || e;
+                if (pt && typeof pt.clientX === 'number') {
+                    pickAtPoint(pt.clientX, pt.clientY);
+                }
+            }
+
+            shield.addEventListener('touchstart', function(e) { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+            shield.addEventListener('touchend', handleShieldTouch, true);
+            shield.addEventListener('mousedown', function(e) { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+            shield.addEventListener('click', handleShieldTouch, true);
+
+            window.__shreePickerExpand = function() {
+                if (currentEl && currentEl.parentElement && currentEl.parentElement !== document.body && currentEl.parentElement !== document.documentElement) {
+                    historyStack.push(currentEl);
+                    updateHighlightAndReport(currentEl.parentElement);
+                }
+            };
+
+            window.__shreePickerShrink = function() {
+                if (historyStack.length > 0) {
+                    var prev = historyStack.pop();
+                    updateHighlightAndReport(prev);
+                }
+            };
+
+            window.__shreePickerBlockSelected = function() {
+                if (!currentEl) return;
+                var sel = buildSmartSelector(currentEl);
+                try {
+                    if (sel) {
+                        var matches = document.querySelectorAll(sel);
+                        matches.forEach(function(m) {
+                            m.style.setProperty('display', 'none', 'important');
+                            m.style.setProperty('pointer-events', 'none', 'important');
+                        });
+                    } else {
+                        currentEl.style.setProperty('display', 'none', 'important');
+                    }
+                } catch (e) {
+                    currentEl.style.setProperty('display', 'none', 'important');
+                }
+                if (sel && window.ShreeBridge && window.ShreeBridge.onElementBlocked) {
+                    window.ShreeBridge.onElementBlocked(location.hostname, sel);
+                }
+                currentEl = null;
+                historyStack = [];
+                highlight.style.display = 'none';
+            };
+
+            window.__shreePickerStop = function() {
+                window.__shreePickerActive = false;
+                currentEl = null;
+                historyStack = [];
+                var s = document.getElementById('shree-picker-shield');
+                if (s && s.parentNode) s.parentNode.removeChild(s);
+                var b = document.getElementById('shree-picker-box');
+                if (b && b.parentNode) b.parentNode.removeChild(b);
+            };
+        })();
+        """.trimIndent()
     }
 }

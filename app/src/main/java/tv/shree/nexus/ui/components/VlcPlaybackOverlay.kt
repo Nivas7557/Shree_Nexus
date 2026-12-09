@@ -70,7 +70,8 @@ private enum class OverlayPanelMode {
     QUALITY,
     PLAYER_SETTINGS,
     DOWNLOAD,
-    BRIGHTNESS
+    BRIGHTNESS,
+    AI_ENHANCE
 }
 
 // Represents one selectable audio or subtitle track reported by ExoPlayer
@@ -109,6 +110,8 @@ fun VlcPlaybackOverlay(
     downloadedRecord: DownloadedStreamRecord?,
     aspectLabel: String,
     speedLabel: String,
+    splitCompareEnabled: Boolean = false,
+    onToggleSplitCompare: () -> Unit = {},
     onToggleAiEnhance: () -> Unit,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onStartDownload: (DownloadValidity) -> Unit,
@@ -133,6 +136,7 @@ fun VlcPlaybackOverlay(
     var isLocked by remember { mutableStateOf(false) }
     var currentPos by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(1L) }
+    var bufferedPos by remember { mutableLongStateOf(0L) }
     var osdVisible by remember(isFullscreen) { mutableStateOf(true) }
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var hudToast by remember { mutableStateOf<String?>(null) }
@@ -206,6 +210,7 @@ fun VlcPlaybackOverlay(
             isBuffering = player.playbackState == Player.STATE_BUFFERING
             currentPos = player.currentPosition.coerceAtLeast(0L)
             duration = player.duration.coerceAtLeast(1L)
+            bufferedPos = player.bufferedPosition.coerceAtLeast(currentPos)
             delay(320)
         }
     }
@@ -513,10 +518,16 @@ fun VlcPlaybackOverlay(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                CinemaSeekBar(
-                    progress = (currentPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f),
-                    accentColor = palette.accent,
-                    onSeekFraction = { frac -> player.seekTo((frac * duration).toLong()) }
+                Media3SeekBar(
+                    positionMs = currentPos,
+                    durationMs = duration,
+                    bufferedMs = bufferedPos,
+                    palette = palette,
+                    stepSec = settings.seekStepSec,
+                    onSeekTo = { target -> player.seekTo(target) },
+                    onSeekRelative = { delta ->
+                        player.seekTo((player.currentPosition + delta).coerceIn(0L, duration))
+                    }
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -633,32 +644,45 @@ fun VlcPlaybackOverlay(
                                 .padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Row 1: Ultra-Slim Glowing Cinema Seekbar
+                            // Row 1: Accelerated D-Pad & Touch Media3 Seekbar with Floating Timestamp Preview Pill
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalAlignment = Alignment.Bottom,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Text(
                                     text = formatTime(currentPos),
                                     color = Color.White,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(bottom = 6.dp)
                                 )
-                                CinemaSeekBar(
-                                    progress = (currentPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f),
-                                    accentColor = palette.accent,
+                                Media3SeekBar(
+                                    positionMs = currentPos,
+                                    durationMs = duration,
+                                    bufferedMs = bufferedPos,
+                                    palette = palette,
+                                    stepSec = settings.seekStepSec,
                                     modifier = Modifier.weight(1f),
-                                    onSeekFraction = { frac ->
+                                    onSeekTo = { target ->
                                         touchOsd()
-                                        player.seekTo((frac * duration).toLong())
-                                    }
+                                        player.seekTo(target)
+                                    },
+                                    onSeekRelative = { delta ->
+                                        touchOsd()
+                                        val target = (player.currentPosition + delta).coerceIn(0L, duration)
+                                        player.seekTo(target)
+                                        val sec = (delta / 1000L).toInt()
+                                        hudToast = "${if (sec >= 0) "+" else ""}${sec}s  •  ${formatTime(target)}"
+                                    },
+                                    onUserInteraction = { touchOsd() }
                                 )
                                 Text(
                                     text = "-${formatTime((duration - currentPos).coerceAtLeast(0L))}",
                                     color = Color(0xCCFFFFFF),
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(bottom = 6.dp)
                                 )
                             }
 
@@ -693,22 +717,22 @@ fun VlcPlaybackOverlay(
                                             OverlayPanelMode.BRIGHTNESS
                                         }
                                     }
-                                    // Real GPU GLSL AI+ Picture Mode Cycler (Off -> Cinema Clarity -> Night Detail -> Crisp HD)
+                                    // Instant Drop-Up AI+ Super-Res Studio Trigger (1-click preset select, strength, split compare, voice boost)
                                     val aiMode = settings.effectiveAiEnhanceMode
                                     val isAiOn = aiMode != AiEnhanceMode.OFF
                                     Row(
                                         modifier = Modifier
                                             .height(35.dp)
-                                            .cinemaCircleFocusable(palette.accent, isActive = isAiOn) {
+                                            .cinemaCircleFocusable(
+                                                accentColor = palette.accent,
+                                                isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE
+                                            ) {
                                                 touchOsd()
-                                                val next = aiMode.next()
-                                                onUpdateSettings(
-                                                    settings.copy(
-                                                        aiEnhanceEnabled = next != AiEnhanceMode.OFF,
-                                                        aiEnhanceModeId = next.id
-                                                    )
-                                                )
-                                                hudToast = next.label
+                                                panelMode = if (panelMode == OverlayPanelMode.AI_ENHANCE) {
+                                                    OverlayPanelMode.NONE
+                                                } else {
+                                                    OverlayPanelMode.AI_ENHANCE
+                                                }
                                             }
                                             .padding(horizontal = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -900,6 +924,47 @@ fun VlcPlaybackOverlay(
                                 }
                             }
                         }
+
+                        // INSTANT DROP-UP AI+ SUPER-RES STUDIO MENU (anchored right above the bottom left AI+ button)
+                        AiEnhanceDropUpMenu(
+                            visible = panelMode == OverlayPanelMode.AI_ENHANCE,
+                            activeMode = settings.effectiveAiEnhanceMode,
+                            strength = settings.aiEnhanceStrength,
+                            splitCompareEnabled = splitCompareEnabled,
+                            dialogueBoostEnabled = settings.dialogueBoostEnabled,
+                            palette = palette,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 24.dp, bottom = 106.dp),
+                            onSelectMode = { mode ->
+                                touchOsd()
+                                onUpdateSettings(
+                                    settings.copy(
+                                        aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
+                                        aiEnhanceModeId = mode.id
+                                    )
+                                )
+                                hudToast = "AI+: ${mode.label}"
+                            },
+                            onSelectStrength = { lvl ->
+                                touchOsd()
+                                onUpdateSettings(settings.copy(aiEnhanceStrength = lvl))
+                            },
+                            onToggleSplitCompare = {
+                                touchOsd()
+                                onToggleSplitCompare()
+                            },
+                            onToggleDialogueBoost = {
+                                touchOsd()
+                                val next = !settings.dialogueBoostEnabled
+                                onUpdateSettings(settings.copy(dialogueBoostEnabled = next))
+                                hudToast = if (next) "Voice Clarity Boost ON" else "Voice Clarity Boost OFF"
+                            },
+                            onDismiss = {
+                                panelMode = OverlayPanelMode.NONE
+                                touchOsd()
+                            }
+                        )
 
                         // FLOATING BRIGHTNESS POPOVER (Touch + D-Pad + 1-Tap MAX 100%)
                         if (panelMode == OverlayPanelMode.BRIGHTNESS) {

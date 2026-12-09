@@ -1,8 +1,10 @@
 package tv.shree.nexus.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -56,22 +58,33 @@ import androidx.compose.ui.unit.sp
  * Eliminates the classic Compose double-focus trap where `.focusable()` before `.clickable()`
  * intercepts focus while leaving the click handler on a second unreachable focus node.
  */
+@OptIn(ExperimentalFoundationApi::class)
 fun Modifier.tvSingleFocusClickable(
     enabled: Boolean = true,
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
-    this
-        .onFocusChanged { state ->
-            onFocusChanged?.invoke(state.isFocused)
-        }
-        .clickable(
+    val base = this.onFocusChanged { state ->
+        onFocusChanged?.invoke(state.isFocused)
+    }
+    if (onLongClick != null) {
+        base.combinedClickable(
+            enabled = enabled,
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick
+        )
+    } else {
+        base.clickable(
             enabled = enabled,
             interactionSource = interactionSource,
             indication = null,
             onClick = onClick
         )
+    }
 }
 
 /**

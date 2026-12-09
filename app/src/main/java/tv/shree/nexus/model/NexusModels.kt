@@ -189,7 +189,7 @@ enum class DecoderPriority(val id: String, val label: String) {
     }
 }
 
-// Real-time GPU GLSL video enhancement profiles (edge-aware sharpening + filmic shadow lift + highlight protection)
+// Real-time on-device OpenGL ES 2.0 Super-Resolution, denoise & filmic HDR profiles (zero extra data usage)
 enum class AiEnhanceMode(
     val id: String,
     val label: String,
@@ -199,51 +199,116 @@ enum class AiEnhanceMode(
     val shadowLift: Float,
     val highlightRoll: Float,
     val vibrance: Float,
-    val clarity: Float
+    val clarity: Float,
+    val denoise: Float = 0f,
+    val blackDepth: Float = 0f,
+    val skinProtect: Float = 0.85f,
+    val upscaleBoost: Float = 0.85f
 ) {
-    OFF("off", "Off (Original)", "AI+ OFF", "Unprocessed source video", 0f, 0f, 0f, 0f, 0f),
+    OFF(
+        id = "off",
+        label = "Original (Off)",
+        shortLabel = "AI+ OFF",
+        subtitle = "Unprocessed native source video",
+        sharpness = 0f,
+        shadowLift = 0f,
+        highlightRoll = 0f,
+        vibrance = 0f,
+        clarity = 0f,
+        denoise = 0f,
+        blackDepth = 0f,
+        skinProtect = 0f,
+        upscaleBoost = 0f
+    ),
+    SUPER_RES(
+        id = "super_res",
+        label = "Super-Res 4K",
+        shortLabel = "Super-Res",
+        subtitle = "8-tap CAS edge upscaling + compression denoise for low-res/HD streams",
+        sharpness = 0.62f,
+        shadowLift = 0.16f,
+        highlightRoll = 0.24f,
+        vibrance = 0.16f,
+        clarity = 0.18f,
+        denoise = 0.30f,
+        blackDepth = 0.08f,
+        skinProtect = 0.88f,
+        upscaleBoost = 1.0f
+    ),
     CINEMA_CLARITY(
         id = "cinema_clarity",
-        label = "AI+ Cinema Clarity",
-        shortLabel = "AI+ Cinema",
-        subtitle = "Adaptive edge sharpening, natural shadow recovery & highlight protection",
+        label = "Cinema HDR",
+        shortLabel = "Cinema HDR",
+        subtitle = "Filmic ACES tone mapping, rich blacks & natural skin tones",
         sharpness = 0.44f,
         shadowLift = 0.24f,
         highlightRoll = 0.30f,
         vibrance = 0.20f,
-        clarity = 0.12f
+        clarity = 0.14f,
+        denoise = 0.22f,
+        blackDepth = 0.11f,
+        skinProtect = 0.92f,
+        upscaleBoost = 0.85f
     ),
-    NIGHT_SHADOW(
-        id = "night_shadow",
-        label = "AI+ Night Detail",
-        shortLabel = "AI+ Night",
-        subtitle = "Extra shadow detail reveal for dark movies without blowing bright lights",
-        sharpness = 0.38f,
-        shadowLift = 0.40f,
-        highlightRoll = 0.38f,
-        vibrance = 0.16f,
-        clarity = 0.08f
+    LIVE_SPORTS(
+        id = "live_sports",
+        label = "Sports Crisp",
+        shortLabel = "Sports",
+        subtitle = "High micro-detail clarity & clean de-blocking for fast live broadcasts",
+        sharpness = 0.56f,
+        shadowLift = 0.18f,
+        highlightRoll = 0.24f,
+        vibrance = 0.26f,
+        clarity = 0.17f,
+        denoise = 0.20f,
+        blackDepth = 0.06f,
+        skinProtect = 0.82f,
+        upscaleBoost = 0.92f
     ),
     VIVID_HD(
         id = "vivid_hd",
-        label = "AI+ Crisp HD",
-        shortLabel = "AI+ Crisp",
-        subtitle = "Stronger micro-detail sharpness & lively dynamic range for TV/HD",
-        sharpness = 0.60f,
+        label = "Vivid Pop",
+        shortLabel = "Vivid Pop",
+        subtitle = "Punchy dynamic range, crisp contours & lively colors for TV/HDR feel",
+        sharpness = 0.58f,
         shadowLift = 0.20f,
         highlightRoll = 0.26f,
-        vibrance = 0.28f,
-        clarity = 0.16f
+        vibrance = 0.32f,
+        clarity = 0.18f,
+        denoise = 0.22f,
+        blackDepth = 0.10f,
+        skinProtect = 0.86f,
+        upscaleBoost = 0.90f
+    ),
+    NIGHT_SHADOW(
+        id = "night_shadow",
+        label = "Night Comfort",
+        shortLabel = "Night",
+        subtitle = "Soft glare-free highlights with deep shadow reveal for dark rooms",
+        sharpness = 0.34f,
+        shadowLift = 0.38f,
+        highlightRoll = 0.42f,
+        vibrance = 0.12f,
+        clarity = 0.08f,
+        denoise = 0.26f,
+        blackDepth = 0.04f,
+        skinProtect = 0.92f,
+        upscaleBoost = 0.72f
     );
 
-    // Cycle smoothly through enhancement modes when tapping the quick AI+ button
+    // Cycle smoothly through enhancement modes if triggered via shortcut
     fun next(): AiEnhanceMode {
         val all = entries
         return all[(ordinal + 1) % all.size]
     }
 
     companion object {
-        fun fromId(id: String?): AiEnhanceMode = entries.find { it.id == id } ?: CINEMA_CLARITY
+        fun fromId(id: String?): AiEnhanceMode = when (id) {
+            "vivid_hdr" -> VIVID_HD
+            "ultra_crisp" -> SUPER_RES
+            "night_soft" -> NIGHT_SHADOW
+            else -> entries.find { it.id == id } ?: CINEMA_CLARITY
+        }
     }
 }
 
@@ -398,28 +463,83 @@ enum class LiveTvUserAgentPreset(val id: String, val label: String, val userAgen
     }
 }
 
+// Controls whether Live TV waits for user selection or restores the last watched channel on launch
+enum class LiveTvStartupMode(val id: String, val label: String, val subtitle: String) {
+    MANUAL(
+        id = "manual",
+        label = "Manual Pick",
+        subtitle = "Never auto-play on open; browse freely until you pick a channel"
+    ),
+    RESUME_PREVIEW(
+        id = "resume_preview",
+        label = "Resume Preview",
+        subtitle = "Restore exact last active channel in the mini-preview pane"
+    ),
+    INSTANT_FULLSCREEN(
+        id = "instant_fullscreen",
+        label = "Instant Fullscreen",
+        subtitle = "Jump straight into your last watched channel in fullscreen"
+    );
+
+    companion object {
+        fun fromId(id: String?): LiveTvStartupMode = entries.find { it.id == id } ?: MANUAL
+    }
+}
+
 // ShreeSurf built-in privacy tunnel & VPN routing modes
 enum class BrowserVpnMode(val id: String, val label: String, val subtitle: String) {
-    SMART_DOH(
-        id = "smart_doh",
-        label = "Smart DoH Shield",
-        subtitle = "Cloudflare DNS-over-HTTPS bypass + WebRTC IP leak guard (Zero config)"
+    AUTO_COUNTRY(
+        id = "auto_country",
+        label = "Auto / Country VPN",
+        subtitle = "Connect via fastest live country relay with real-time TCP ping & WebRTC guard"
     ),
     CUSTOM_PROXY(
         id = "custom_proxy",
-        label = "Proxy / VPN Tunnel",
-        subtitle = "Route ShreeSurf WebView via HTTP/SOCKS5 or local Orbot/VPN gateway"
+        label = "Custom Proxy / Orbot",
+        subtitle = "Route ShreeSurf WebView via your own HTTP/SOCKS5 or local Orbot gateway"
     ),
     SYSTEM_VPN(
         id = "system_vpn",
         label = "Device System VPN",
-        subtitle = "Verify & launch Android system-wide VPN tunnel"
+        subtitle = "Verify & launch Android system-wide WireGuard / WARP / OpenVPN tunnel"
     );
 
     companion object {
-        fun fromId(id: String?): BrowserVpnMode = entries.find { it.id == id } ?: SMART_DOH
+        fun fromId(id: String?): BrowserVpnMode = when (id) {
+            "smart_doh" -> AUTO_COUNTRY
+            else -> entries.find { it.id == id } ?: AUTO_COUNTRY
+        }
     }
 }
+
+// Live country relay node with real measured TCP ping latency (ms)
+data class VpnServerNode(
+    val id: String,
+    val countryCode: String,
+    val countryName: String,
+    val flag: String,
+    val host: String,
+    val port: Int,
+    val protocol: String = "HTTP",
+    val pingMs: Int = -1,
+    val reachable: Boolean = false
+) {
+    val proxyRule: String
+        get() = when (protocol.uppercase()) {
+            "SOCKS5" -> "socks5://$host:$port"
+            "HTTPS" -> "https://$host:$port"
+            else -> "http://$host:$port"
+        }
+}
+
+// Verified public exit IP & geolocation returned by real probe through the active tunnel
+data class VpnExitInfo(
+    val ip: String,
+    val countryCode: String,
+    val locationLabel: String = "",
+    val latencyMs: Int = -1,
+    val viaTunnel: Boolean = false
+)
 
 // Persisted user configuration across layout, theme, surface style, shield, cursor, AI+ enhance, VPN, Experiments, and ExoPlayer tuning
 data class NexusSettingsState(
@@ -436,6 +556,8 @@ data class NexusSettingsState(
     val cursorSpeed: Float = 18f,
     val aiEnhanceEnabled: Boolean = true,
     val aiEnhanceModeId: String = AiEnhanceMode.CINEMA_CLARITY.id,
+    val aiEnhanceStrength: Float = 1.0f,
+    val dialogueBoostEnabled: Boolean = false,
     val streamQualityCapId: String = StreamQualityCap.AUTO.id,
     val desktopUserAgent: Boolean = false,
     // In-player ExoPlayer buffer, decoder, seek, subtitle & fullscreen brightness preferences
@@ -449,28 +571,36 @@ data class NexusSettingsState(
     val subtitleScale: Float = 1.05f,
     val autoResumeEnabled: Boolean = true,
     val fullscreenBrightness: Float = -1f,
-    // Live TV custom module settings (buffer mode, decoder, aspect, reconnect, mini-preview, OSD & UA)
+    // Live TV custom module settings (startup mode, timeshift buffer, decoder, aspect, reconnect, mini-preview, OSD & UA)
     val liveTvBufferProfileId: String = LiveTvBufferProfile.BALANCED.id,
     val liveTvAspectPresetId: String = LiveTvAspectPreset.FIT.id,
     val liveTvDecoderPriorityId: String = DecoderPriority.HW_FIRST.id,
     val liveTvUserAgentId: String = LiveTvUserAgentPreset.CHROME_DESKTOP.id,
+    val liveTvStartupModeId: String = LiveTvStartupMode.MANUAL.id,
+    val liveTvTimeshiftMinutes: Int = 10,
+    val liveTvDirectFullscreenOnSelect: Boolean = false,
     val liveTvAutoReconnect: Boolean = true,
-    val liveTvAutoPlayLast: Boolean = true,
+    val liveTvAutoPlayLast: Boolean = false,
     val liveTvMiniPreviewEnabled: Boolean = true,
     val liveTvOsdTimeoutSec: Int = 5,
     val liveTvShowChannelNumbers: Boolean = true,
+    val liveTvLastSourceId: String = "",
     val liveTvLastChannelUrl: String = "",
+    val liveTvLastChannelName: String = "",
+    val liveTvLastCategory: String = "All",
     // Experiments (OFF by default — zero impact on standard playback unless explicitly enabled)
     val transcoderEnabled: Boolean = false,
     val transcoderServerUrl: String = "",
     val transcoderAccessToken: String = "",
     // ShreeSurf Browser VPN & Per-Bookmark Privacy Tunnel configuration
     val browserVpnEnabled: Boolean = false,
-    val browserVpnModeId: String = BrowserVpnMode.SMART_DOH.id,
+    val browserVpnModeId: String = BrowserVpnMode.AUTO_COUNTRY.id,
+    val browserVpnCountryCode: String = "AUTO",
     val browserVpnProxyHost: String = "127.0.0.1",
     val browserVpnProxyPort: Int = 8118,
     val browserVpnAutoBookmarks: Boolean = true,
-    val browserVpnBlockWebRtc: Boolean = true
+    val browserVpnBlockWebRtc: Boolean = true,
+    val browserBlockThirdPartyRedirects: Boolean = true
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
@@ -483,6 +613,7 @@ data class NexusSettingsState(
     val liveTvAspectPreset: LiveTvAspectPreset get() = LiveTvAspectPreset.fromId(liveTvAspectPresetId)
     val liveTvDecoderPriority: DecoderPriority get() = DecoderPriority.fromId(liveTvDecoderPriorityId)
     val liveTvUserAgent: LiveTvUserAgentPreset get() = LiveTvUserAgentPreset.fromId(liveTvUserAgentId)
+    val liveTvStartupMode: LiveTvStartupMode get() = LiveTvStartupMode.fromId(liveTvStartupModeId)
     val browserVpnMode: BrowserVpnMode get() = BrowserVpnMode.fromId(browserVpnModeId)
 }
 

@@ -1,10 +1,12 @@
 package tv.shree.nexus
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -149,6 +151,21 @@ fun ShreeNexusApp() {
             isVideoFullscreen = false
         } else {
             activeSession = null
+        }
+    }
+
+    // TV remote Double-Back to Exit guard at root so accidental Back clicks never close the app unexpectedly
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    val isAtRootLevel = !isLiveTvFullscreen &&
+        !(currentDestination == NavDestination.VIDEO && activeSession != null) &&
+        !isBrowserFullWidth
+    BackHandler(enabled = isAtRootLevel) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressMs <= 2_000L) {
+            (context as? Activity)?.finish()
+        } else {
+            lastBackPressMs = now
+            Toast.makeText(context, "Press Back again to exit ShreeNexus", Toast.LENGTH_SHORT).show()
         }
     }
 

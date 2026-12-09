@@ -19,8 +19,8 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.imageResource
@@ -32,10 +32,11 @@ import androidx.compose.ui.unit.sp
 import tv.shree.nexus.R
 
 /**
- * Frameless, dynamically percentage-scaled "Srinivas" calligraphy signature logo featuring:
- * 1. Zero background rectangle — floats freely on the aurora canvas.
- * 2. Google-inspired flowing colorful prismatic edge-lighting tightly hugging every letter edge.
- * 3. Netflix-style 32-degree diagonal volumetric light beam sweeping smoothly across the strokes.
+ * Razor-sharp, frameless, dynamically percentage-scaled "Srinivas" calligraphy signature logo featuring:
+ * 1. FilterQuality.High bicubic sampling for crisp anti-aliased strokes on 1080p/4K Android TVs.
+ * 2. Colorful Google-inspired prismatic edge-lighting tightly clipped ONLY to the letter contours (`BlendMode.SrcIn`).
+ * 3. Netflix-style diagonal specular cinema sheen strictly masked INSIDE the calligraphy strokes (`BlendMode.SrcAtop`)
+ *    with zero unmasked background light spillover.
  */
 @Composable
 fun SrinivasSignatureLogo(
@@ -48,7 +49,7 @@ fun SrinivasSignatureLogo(
 
     val infiniteTransition = rememberInfiniteTransition(label = "srinivasLogoFx")
 
-    // Smooth continuous prismatic color flow around every letter edge
+    // Smooth continuous prismatic color flow hugging every letter contour
     val spectrumShift by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -59,15 +60,15 @@ fun SrinivasSignatureLogo(
         label = "edgeSpectrumShift"
     )
 
-    // Cinematic Netflix-style diagonal light beam gliding across the calligraphy
-    val beamProgress by infiniteTransition.animateFloat(
-        initialValue = -0.55f,
-        targetValue = 1.65f,
+    // Cinematic diagonal specular sheen gliding strictly inside the letter strokes
+    val sheenProgress by infiniteTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.45f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = LinearEasing),
+            animation = tween(durationMillis = 3800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "diagonalBeamSweep"
+        label = "letterOnlySheenSweep"
     )
 
     val prismColors = listOf(
@@ -80,10 +81,9 @@ fun SrinivasSignatureLogo(
         Color(0xFF4285F4)  // Seamless Loop
     )
 
-    // Dynamic percentage-scaled layout tied to exact signature aspect ratio (zero hardcoded dp boxes)
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val logoHeight = (maxWidth * 0.31f).coerceIn(34.dp, 84.dp)
-        val subFontSize = (maxWidth.value * 0.048f).coerceIn(7.5f, 10.5f).sp
+        val logoHeight = (maxWidth * 0.34f).coerceIn(38.dp, 92.dp)
+        val subFontSize = (maxWidth.value * 0.049f).coerceIn(7.8f, 10.8f).sp
         val subSpacing = (maxWidth.value * 0.013f).coerceIn(1.4f, 2.8f).sp
 
         Column(
@@ -96,38 +96,7 @@ fun SrinivasSignatureLogo(
                     .fillMaxWidth()
                     .height(logoHeight)
             ) {
-                // LAYER 1: Ambient Netflix-Style Diagonal Volumetric Light Ray (frameless soft glow)
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val cx = w * beamProgress
-                    val beamW = w * 0.24f
-                    val slant = h * 0.65f
-
-                    val beamPath = Path().apply {
-                        moveTo(cx - beamW * 0.5f + slant, 0f)
-                        lineTo(cx + beamW * 0.5f + slant, 0f)
-                        lineTo(cx + beamW * 0.5f - slant, h)
-                        lineTo(cx - beamW * 0.5f - slant, h)
-                        close()
-                    }
-                    drawPath(
-                        path = beamPath,
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color(0x1FEA4335),
-                                Color(0x36FFE6B0),
-                                Color(0x224285F4),
-                                Color.Transparent
-                            ),
-                            start = Offset(cx - beamW * 0.7f, 0f),
-                            end = Offset(cx + beamW * 0.7f, h)
-                        )
-                    )
-                }
-
-                // LAYER 2: Flowing Colorful Prismatic Edge-Lighting tightly hugging every "Srinivas" letter contour
+                // LAYER 1: Crisp Prismatic Edge-Lighting tightly clipped to the letter rim alpha
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
@@ -141,21 +110,22 @@ fun SrinivasSignatureLogo(
                     drawImage(
                         image = edgeMaskBitmap,
                         dstOffset = dstOffset,
-                        dstSize = dstSize
+                        dstSize = dstSize,
+                        filterQuality = FilterQuality.High
                     )
                     val shiftPx = size.width * spectrumShift
                     drawRect(
                         brush = Brush.linearGradient(
                             colors = prismColors,
                             start = Offset(-size.width + shiftPx, 0f),
-                            end = Offset(shiftPx, size.height * 0.35f),
+                            end = Offset(shiftPx, size.height * 0.30f),
                             tileMode = TileMode.Repeated
                         ),
                         blendMode = BlendMode.SrcIn
                     )
                 }
 
-                // LAYER 3: Authentic Rose-Gold "Srinivas" Calligraphy + Masked Diagonal Specular Cinema Beam Sweep
+                // LAYER 2: Razor-Sharp "Srinivas" Calligraphy + Strictly Letter-Masked Diagonal Light Sweep
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
@@ -169,25 +139,26 @@ fun SrinivasSignatureLogo(
                     drawImage(
                         image = logoBitmap,
                         dstOffset = dstOffset,
-                        dstSize = dstSize
+                        dstSize = dstSize,
+                        filterQuality = FilterQuality.High
                     )
 
                     val w = size.width
                     val h = size.height
-                    val cx = w * beamProgress
-                    val ribbonHalf = w * 0.16f
+                    val cx = w * sheenProgress
+                    val ribbonHalf = w * 0.135f
                     drawRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color(0x55EA4335),
-                                Color(0xDDFFF9EB),
-                                Color(0xEEFFFFFF),
-                                Color(0x7000F5D4),
+                                Color(0x45EA4335),
+                                Color(0xD8FFF9EB),
+                                Color(0xF5FFFFFF),
+                                Color(0x6600F5D4),
                                 Color.Transparent
                             ),
                             start = Offset(cx - ribbonHalf, 0f),
-                            end = Offset(cx + ribbonHalf, h * 0.95f)
+                            end = Offset(cx + ribbonHalf, h)
                         ),
                         blendMode = BlendMode.SrcAtop
                     )
