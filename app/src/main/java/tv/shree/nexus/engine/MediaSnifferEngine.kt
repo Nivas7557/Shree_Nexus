@@ -718,7 +718,7 @@ object MediaSnifferEngine {
                     }
                 };
 
-                // 2. Capture <video> elements inside Telegram Web K (MP4/MOV/WebM streaming URLs)
+                // 2. Passive <video> listeners inside Telegram Web K (read-only — never overrides Worker/ServiceWorker/DOM prototypes!)
                 function inspectTgVideo(v) {
                     if (!v) return;
                     var src = v.currentSrc || v.src || '';
@@ -730,162 +730,25 @@ object MediaSnifferEngine {
                         reportTgStream(src, fname, mime, sz);
                     }
                 }
-                try {
-                    var tgSrcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
-                    if (tgSrcDesc && tgSrcDesc.set) {
-                        Object.defineProperty(HTMLMediaElement.prototype, 'src', {
-                            get: tgSrcDesc.get,
-                            set: function(val) {
-                                if (val && typeof val === 'string' && (val.indexOf('/stream/') !== -1 || val.indexOf('blob:') === 0)) {
-                                    var meta = parseStreamJsonMeta(val);
-                                    reportTgStream(val, (meta && meta.fileName) || '', (meta && meta.mimeType) || 'video/mp4', (meta && meta.size) || -1);
-                                }
-                                return tgSrcDesc.set.call(this, val);
-                            },
-                            configurable: true
-                        });
-                    }
-                } catch (e) {}
                 document.addEventListener('loadstart', function(e) { if (e.target && e.target.tagName === 'VIDEO') inspectTgVideo(e.target); }, true);
+                document.addEventListener('loadedmetadata', function(e) { if (e.target && e.target.tagName === 'VIDEO') inspectTgVideo(e.target); }, true);
                 document.addEventListener('playing', function(e) { if (e.target && e.target.tagName === 'VIDEO') inspectTgVideo(e.target); }, true);
 
-                // 3. Secret Weapon for Purple .MKV / .MOV / HEVC Document Cards in Telegram Web K:
-                // Inspect Worker & ServiceWorker MTProto document objects (result.messages[].media.document) and synthesize /k/stream/{json}!
-                function toPlainRef(ref) {
-                    if (!ref) return [];
-                    if (Array.isArray(ref)) return ref;
-                    if (ArrayBuffer.isView(ref)) return Array.prototype.slice.call(ref);
-                    return ref;
-                }
-
-                var tgWalkKeys = ['result', 'payload', 'args', 'data', 'value', 'info', 'downloadOptions', 'messages', 'message', 'media', 'document', 'updates', 'update'];
-
-                function scanObjForTgDoc(obj, depth) {
-                    if (!obj || typeof obj !== 'object' || depth > 6) return;
-                    try {
-                        // Direct download/stream descriptor: { dcId, location: { _: 'inputDocumentFileLocation', ... }, size, fileName, mimeType }
-                        if (obj.location && typeof obj.location === 'object' && obj.location._ === 'inputDocumentFileLocation' && obj.dcId) {
-                            var fn = obj.fileName || obj.file_name || '';
-                            var mt = obj.mimeType || obj.mime_type || '';
-                            var sz = Number(obj.size || -1);
-                            if (isVideoFileMeta(fn, mt) || sz > 20 * 1024 * 1024) {
-                                var locCopy = {
-                                    _: 'inputDocumentFileLocation',
-                                    id: String(obj.location.id || ''),
-                                    access_hash: String(obj.location.access_hash || ''),
-                                    file_reference: toPlainRef(obj.location.file_reference),
-                                    thumb_size: obj.location.thumb_size || ''
-                                };
-                                var streamObj = {
-                                    dcId: obj.dcId,
-                                    location: locCopy,
-                                    size: sz > 0 ? sz : undefined,
-                                    mimeType: mt || (videoExtRe.test(fn) ? 'video/x-matroska' : 'video/mp4'),
-                                    fileName: fn || ('Telegram_' + (locCopy.id || Date.now()) + '.mkv')
-                                };
-                                var basePath = location.pathname.indexOf('/k') === 0 ? '/k/stream/' : '/stream/';
-                                var synthUrl = location.origin + basePath + encodeURIComponent(JSON.stringify(streamObj));
-                                reportTgStream(synthUrl, streamObj.fileName, streamObj.mimeType, sz);
-                                return;
-                            }
-                        }
-                        // Direct MTProto Document object: { _: 'document', id, access_hash, file_reference, dc_id, size, mime_type, attributes }
-                        if (obj._ === 'document' && obj.id && obj.access_hash && obj.dc_id) {
-                            var docName = '';
-                            if (Array.isArray(obj.attributes)) {
-                                for (var ai = 0; ai < obj.attributes.length; ai++) {
-                                    if (obj.attributes[ai] && obj.attributes[ai].file_name) {
-                                        docName = obj.attributes[ai].file_name;
-                                        break;
-                                    }
-                                }
-                            }
-                            var docMime = obj.mime_type || '';
-                            var docSize = Number(obj.size || -1);
-                            if (isVideoFileMeta(docName, docMime)) {
-                                var docStream = {
-                                    dcId: obj.dc_id,
-                                    location: {
-                                        _: 'inputDocumentFileLocation',
-                                        id: String(obj.id),
-                                        access_hash: String(obj.access_hash),
-                                        file_reference: toPlainRef(obj.file_reference),
-                                        thumb_size: ''
-                                    },
-                                    size: docSize > 0 ? docSize : undefined,
-                                    mimeType: docMime || 'video/x-matroska',
-                                    fileName: docName || ('Telegram_' + obj.id + '.mkv')
-                                };
-                                var bp = location.pathname.indexOf('/k') === 0 ? '/k/stream/' : '/stream/';
-                                reportTgStream(location.origin + bp + encodeURIComponent(JSON.stringify(docStream)), docStream.fileName, docStream.mimeType, docSize);
-                                return;
-                            }
-                        }
-                        if (Array.isArray(obj)) {
-                            for (var i = 0; i < obj.length && i < 24; i++) {
-                                var item = obj[i];
-                                if (item && typeof item === 'object') scanObjForTgDoc(item, depth + 1);
-                            }
-                        } else {
-                            for (var k = 0; k < tgWalkKeys.length; k++) {
-                                var v = obj[tgWalkKeys[k]];
-                                if (v && typeof v === 'object') scanObjForTgDoc(v, depth + 1);
-                            }
-                        }
-                    } catch (e) {}
-                }
-
-                try {
-                    if (window.ServiceWorker && ServiceWorker.prototype.postMessage) {
-                        var origSwPost = ServiceWorker.prototype.postMessage;
-                        ServiceWorker.prototype.postMessage = function(msg) {
-                            scanObjForTgDoc(msg, 0);
-                            return origSwPost.apply(this, arguments);
-                        };
-                    }
-                } catch (e) {}
-
-                try {
-                    if (window.Worker) {
-                        if (Worker.prototype.postMessage) {
-                            var origWPost = Worker.prototype.postMessage;
-                            Worker.prototype.postMessage = function(msg) {
-                                scanObjForTgDoc(msg, 0);
-                                return origWPost.apply(this, arguments);
-                            };
-                        }
-                        var OrigWorker = window.Worker;
-                        var WrappedWorker = function(scriptURL, options) {
-                            var w = options !== undefined ? new OrigWorker(scriptURL, options) : new OrigWorker(scriptURL);
-                            try {
-                                w.addEventListener('message', function(ev) {
-                                    if (ev && ev.data && typeof ev.data === 'object') {
-                                        scanObjForTgDoc(ev.data, 0);
-                                    }
-                                });
-                            } catch (e) {}
-                            return w;
-                        };
-                        WrappedWorker.prototype = OrigWorker.prototype;
-                        window.Worker = WrappedWorker;
-                    }
-                } catch (e) {}
-
-                // 4. Intercept programmatic <a download> clicks & hidden download <iframe> triggers (stream/, d/, blob:)
+                // 3. Intercept programmatic <a download> clicks ONLY when href is a video stream/d/blob URL (zero boot impact!)
                 try {
                     var origAnchorClick = HTMLAnchorElement.prototype.click;
                     HTMLAnchorElement.prototype.click = function() {
                         try {
                             var href = this.getAttribute('href') || this.href || '';
                             var fname = this.getAttribute('download') || '';
-                            if (href && (href.indexOf('/stream/') !== -1 || href.indexOf('stream/') === 0 || href.indexOf('blob:') === 0)) {
+                            if (href && (href.indexOf('/stream/') !== -1 || href.indexOf('stream/') === 0 || href.indexOf('/d/') !== -1 || href.indexOf('blob:') === 0)) {
                                 var meta = parseStreamJsonMeta(href);
                                 var finalName = fname || (meta && meta.fileName) || '';
                                 var finalMime = (meta && meta.mimeType) || '';
                                 var finalSize = (meta && meta.size) || -1;
                                 if (isVideoFileMeta(finalName, finalMime) || href.indexOf('/stream/') !== -1) {
                                     reportTgStream(href, finalName, finalMime, finalSize);
-                                    return; // Captured cleanly in StreamRadar — don't trigger broken WebView blob/SW download!
+                                    return;
                                 }
                             }
                         } catch (e) {}

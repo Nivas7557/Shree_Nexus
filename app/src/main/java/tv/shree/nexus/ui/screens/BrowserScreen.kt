@@ -1155,6 +1155,9 @@ fun BrowserScreen(
                     return try {
                         val reqUrl = request?.url?.toString() ?: return null
                         val reqHost = request.url?.host
+                        if (reqHost != null && (reqHost.equals("web.telegram.org", ignoreCase = true) || reqHost.endsWith(".telegram.org", ignoreCase = true))) {
+                            return null
+                        }
                         val reqHeadersMap = request.requestHeaders.orEmpty()
                         val activePageHost = webIoState.currentHost.ifBlank {
                             runCatching { Uri.parse(reqHeadersMap["Referer"].orEmpty()).host.orEmpty() }.getOrDefault("")
