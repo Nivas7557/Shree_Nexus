@@ -432,13 +432,25 @@ object MediaSnifferEngine {
                     l.indexOf('matroska') !== -1;
             }
 
-            // 1. Hook window.fetch() — inspect BOTH request URL and real HTTP Response Content-Type!
+            function looksLikeMediaUrl(u) {
+                if (!u || typeof u !== 'string') return false;
+                var l = u.toLowerCase();
+                return /\.(m3u8|mpd|mp4|mkv|webm|mov|m4v|flv)(\?|#|&|$)/.test(l) ||
+                    l.indexOf('videoplayback') !== -1 ||
+                    l.indexOf('mime=video') !== -1 ||
+                    l.indexOf('master.m3u') !== -1 ||
+                    l.indexOf('playlist.m3u') !== -1 ||
+                    l.indexOf('/hls/') !== -1 ||
+                    l.indexOf('/hls2/') !== -1;
+            }
+
+            // 1. Hook window.fetch() — only bridge to Android for media URLs, video MIMEs, or disguised #EXTM3U/<MPD!
             try {
                 var origFetch = window.fetch;
                 if (origFetch) {
                     window.fetch = function(input, init) {
                         var reqUrl = (typeof input === 'string') ? input : (input && input.url);
-                        if (reqUrl) reportMedia(reqUrl, '', -1);
+                        if (reqUrl && looksLikeMediaUrl(reqUrl)) reportMedia(reqUrl, '', -1);
                         var p = origFetch.apply(this, arguments);
                         if (p && p.then) {
                             p.then(function(resp) {
@@ -449,8 +461,7 @@ object MediaSnifferEngine {
                                     var cl = parseInt((resp.headers && resp.headers.get('content-length')) || '-1', 10);
                                     if (isMediaMime(ct)) {
                                         reportMedia(finalUrl, ct, isNaN(cl) ? -1 : cl);
-                                    } else if (ct.indexOf('text/') === 0 || ct.indexOf('octet-stream') !== -1 || ct === '') {
-                                        // Peek disguised HLS/DASH playlist (#EXTM3U / <MPD) safely via clone()
+                                    } else if (looksLikeMediaUrl(finalUrl) && (ct.indexOf('text/') === 0 || ct.indexOf('octet-stream') !== -1 || ct === '')) {
                                         if (cl <= 262144 && resp.clone) {
                                             resp.clone().text().then(function(txt) {
                                                 if (!txt) return;
@@ -471,13 +482,15 @@ object MediaSnifferEngine {
                 }
             } catch (e) {}
 
-            // 2. Hook XMLHttpRequest — inspect response Content-Type AND disguised #EXTM3U / <MPD text!
+            // 2. Hook XMLHttpRequest — only bridge to Android for media URLs, video MIMEs, or #EXTM3U/<MPD text!
             try {
                 var origOpen = XMLHttpRequest.prototype.open;
                 var origSend = XMLHttpRequest.prototype.send;
                 XMLHttpRequest.prototype.open = function(method, url) {
                     this.__shreeReqUrl = url ? String(url) : '';
-                    if (this.__shreeReqUrl) reportMedia(this.__shreeReqUrl, '', -1);
+                    if (this.__shreeReqUrl && looksLikeMediaUrl(this.__shreeReqUrl)) {
+                        reportMedia(this.__shreeReqUrl, '', -1);
+                    }
                     return origOpen.apply(this, arguments);
                 };
                 XMLHttpRequest.prototype.send = function() {
@@ -490,8 +503,8 @@ object MediaSnifferEngine {
                             var cl = parseInt((xhr.getResponseHeader && xhr.getResponseHeader('content-length')) || '-1', 10);
                             if (isMediaMime(ct)) {
                                 reportMedia(finalUrl, ct, isNaN(cl) ? -1 : cl);
-                            } else if (!xhr.responseType || xhr.responseType === 'text') {
-                                var txt = (xhr.responseText || '').slice(0, 64).trim();
+                            } else if ((!xhr.responseType || xhr.responseType === 'text') && xhr.responseText && xhr.responseText.length < 262144) {
+                                var txt = xhr.responseText.slice(0, 64).trim();
                                 if (txt.indexOf('#EXTM3U') === 0) {
                                     reportMedia(finalUrl, 'application/vnd.apple.mpegurl', -1);
                                 } else if (txt.indexOf('<MPD') !== -1) {
@@ -556,7 +569,46 @@ object MediaSnifferEngine {
                 if (e.target && e.target.tagName === 'VIDEO') inspectVideo(e.target);
             }, true);
 
+            // 5. Brave playlist-component style metadata extractor (OpenGraph og:video + JSON-LD VideoObject)
+            function extractPageMediaMeta() {
+                try {
+                    var metaSels = [
+                        'meta[property="og:video:secure_url"]',
+                        'meta[property="og:video:url"]',
+                        'meta[property="og:video"]',
+                        'meta[name="twitter:player:stream"]'
+                    ];
+                    for (var i = 0; i < metaSels.length; i++) {
+                        var m = document.querySelector(metaSels[i]);
+                        var c = m && m.getAttribute('content');
+                        if (c && looksLikeMediaUrl(c)) {
+                            reportVideoPresent();
+                            reportMedia(c, '', -1);
+                        }
+                    }
+                    var ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+                    for (var j = 0; j < ldScripts.length; j++) {
+                        try {
+                            var raw = ldScripts[j].textContent || '';
+                            if (raw.indexOf('contentUrl') === -1) continue;
+                            var parsed = JSON.parse(raw);
+                            var items = Array.isArray(parsed) ? parsed : [parsed];
+                            for (var k = 0; k < items.length; k++) {
+                                var cu = items[k] && items[k].contentUrl;
+                                if (typeof cu === 'string' && looksLikeMediaUrl(cu)) {
+                                    reportVideoPresent();
+                                    reportMedia(cu, '', -1);
+                                }
+                            }
+                        } catch (e) {}
+                    }
+                } catch (e) {}
+            }
+
+            document.addEventListener('DOMContentLoaded', extractPageMediaMeta, true);
+
             window.__shreeRescanVideos = function() {
+                extractPageMediaMeta();
                 var vids = document.querySelectorAll('video');
                 for (var i = 0; i < vids.length; i++) inspectVideo(vids[i]);
                 if (vids.length > 0 || document.querySelector('iframe[src*="player"], iframe[src*="embed"], iframe[src*="video"]')) {

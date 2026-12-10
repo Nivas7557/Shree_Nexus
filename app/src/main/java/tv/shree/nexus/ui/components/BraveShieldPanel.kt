@@ -48,6 +48,7 @@ fun RollingSnifferContainer(
     blockedCount: Int,
     currentHost: String,
     customBlockedCountForHost: Int,
+    isCurrentSitePaused: Boolean = false,
     pageHasVideoTag: Boolean,
     detectedMediaList: List<DetectedMedia>,
     onSelectTab: (RightPanelTab) -> Unit,
@@ -55,6 +56,7 @@ fun RollingSnifferContainer(
     onCollapse: () -> Unit,
     onRescanPage: () -> Unit,
     onToggleShield: () -> Unit,
+    onToggleCurrentSitePause: () -> Unit = {},
     onToggleAggressive: () -> Unit,
     onTogglePopupBlock: () -> Unit,
     onToggleThirdPartyRedirectBlock: () -> Unit,
@@ -351,6 +353,51 @@ fun RollingSnifferContainer(
                                         checkedTrackColor = palette.accent
                                     )
                                 )
+                            }
+
+                            // Brave Per-Site Shields Switch (pause protection for this domain only without disabling global Shields)
+                            if (settings.shieldEnabled && currentHost.isNotBlank()) {
+                                val siteUp = !isCurrentSitePaused
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .tvGlassFocusable(
+                                            palette = palette,
+                                            isSelected = isCurrentSitePaused,
+                                            cornerRadius = 10.dp,
+                                            borderlessWhenIdle = siteUp
+                                        ) { onToggleCurrentSitePause() }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            text = if (siteUp) "This Site: Shields UP" else "This Site: Shields PAUSED",
+                                            color = if (siteUp) palette.textPrimary else palette.secondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (siteUp) "Tap to allow ads/scripts on $currentHost" else "Global protection stays ON for other sites",
+                                            color = palette.textMuted,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Switch(
+                                        checked = siteUp,
+                                        onCheckedChange = { onToggleCurrentSitePause() },
+                                        modifier = Modifier.tvNonFocusableChild(),
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.Black,
+                                            checkedTrackColor = palette.accent
+                                        )
+                                    )
+                                }
                             }
 
                             // Clean Blocked Counter Banner

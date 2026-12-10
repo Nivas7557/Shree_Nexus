@@ -5,6 +5,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -55,6 +56,7 @@ import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.BravePrivacyRulesEngine
 import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.engine.EasyListEngine
 import tv.shree.nexus.engine.MediaSnifferEngine
@@ -177,6 +179,43 @@ fun BrowserScreen(
     val latestActiveTab by rememberUpdatedState(activeTab)
     val latestActiveTabId by rememberUpdatedState(activeTabId)
 
+    var pausedShieldHosts by remember { mutableStateOf(store.getPausedShieldHosts()) }
+    val isCurrentSitePaused = remember(currentHost, pausedShieldHosts) {
+        val clean = currentHost.lowercase(Locale.US).removePrefix("www.")
+        clean.isNotBlank() && clean in pausedShieldHosts
+    }
+
+    // Thread-safe volatile mirror read by Chromium's background IO thread (shouldInterceptRequest)
+    // so WebView network filtering NEVER touches Compose Snapshot state off the main thread.
+    val webIoState = remember {
+        object {
+            @Volatile var shieldEnabled: Boolean = settings.shieldEnabled
+            @Volatile var aggressiveAdBlock: Boolean = settings.aggressiveAdBlock
+            @Volatile var popupBlockEnabled: Boolean = settings.popupBlockEnabled
+            @Volatile var blockThirdPartyRedirects: Boolean = settings.browserBlockThirdPartyRedirects
+            @Volatile var pausedHosts: Set<String> = store.getPausedShieldHosts()
+            @Volatile var currentHost: String = ""
+            @Volatile var activeUrl: String = BrowserTab.START_PAGE_URL
+            @Volatile var activeTitle: String = "ShreeSurf Start"
+            @Volatile var pageFinishedInitialLoad: Boolean = false
+
+            fun isHostPaused(host: String?): Boolean {
+                val clean = host.orEmpty().lowercase(Locale.US).removePrefix("www.")
+                return clean.isNotBlank() && clean in pausedHosts
+            }
+        }
+    }
+    SideEffect {
+        webIoState.shieldEnabled = settings.shieldEnabled
+        webIoState.aggressiveAdBlock = settings.aggressiveAdBlock
+        webIoState.popupBlockEnabled = settings.popupBlockEnabled
+        webIoState.blockThirdPartyRedirects = settings.browserBlockThirdPartyRedirects
+        webIoState.pausedHosts = pausedShieldHosts
+        if (currentHost.isNotBlank()) webIoState.currentHost = currentHost
+        webIoState.activeUrl = activeTab.url
+        webIoState.activeTitle = activeTab.title
+    }
+
     val customBlockedCountForHost = remember(currentHost, customBlockVersion) {
         store.getBlockedSelectors(currentHost).size
     }
@@ -204,8 +243,8 @@ fun BrowserScreen(
         existing?.forEach { runCatching { it.remove() } }
         val handlers = mutableListOf<ScriptHandler>()
         val st = latestSettings
+        // 1. Always inject lightweight StreamRadar all-frame media sniffer at DOCUMENT_START
         runCatching {
-            // 1. Always inject 1DM-grade StreamRadar all-frame fetch/XHR/#EXTM3U sniffer at DOCUMENT_START
             handlers.add(
                 WebViewCompat.addDocumentStartJavaScript(
                     wv,
@@ -213,21 +252,26 @@ fun BrowserScreen(
                     setOf("*")
                 )
             )
-            // 2. Inject Brave-grade Pre-Load Shield (cosmetic CSS + saved custom blocks + popunder/overlay killer)
-            if (st.shieldEnabled) {
+        }
+        // 2. Inject Brave-grade Pre-Load Shield (cosmetic CSS + Anti-Adblock Defuser + Farbling + Per-Site Pause)
+        if (st.shieldEnabled) {
+            runCatching {
                 handlers.add(
                     WebViewCompat.addDocumentStartJavaScript(
                         wv,
                         EasyListEngine.getDocumentStartShieldJs(
                             blockPopups = st.popupBlockEnabled,
-                            savedSelectorsByHost = store.getAllBlockedSelectorsByHost()
+                            savedSelectorsByHost = store.getAllBlockedSelectorsByHost(),
+                            pausedHosts = pausedShieldHosts
                         ),
                         setOf("*")
                     )
                 )
             }
-            // 3. Inject WebRTC local-IP leak guard at DOCUMENT_START when ShreeVPN privacy shield is active
-            if (st.browserVpnEnabled && st.browserVpnBlockWebRtc) {
+        }
+        // 3. Inject WebRTC local-IP leak guard at DOCUMENT_START when ShreeVPN privacy shield is active
+        if (st.browserVpnEnabled && st.browserVpnBlockWebRtc) {
+            runCatching {
                 handlers.add(
                     WebViewCompat.addDocumentStartJavaScript(
                         wv,
@@ -613,67 +657,92 @@ fun BrowserScreen(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
-                    val req = request ?: return false
-                    // Never interfere with cross-origin <iframe> video players or sub-frame navigations
-                    if (!req.isForMainFrame) return false
+                    return try {
+                        val req = request ?: return false
+                        // Never interfere with cross-origin <iframe> video players or sub-frame navigations
+                        if (!req.isForMainFrame) return false
 
-                    val uri = req.url ?: return false
-                    val urlStr = uri.toString()
-                    val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
-                    if (scheme == "http" || scheme == "https") {
-                        val st = latestSettings
-                        val destHost = uri.host.orEmpty()
-                        if (st.shieldEnabled && !EasyListEngine.isSameSite(destHost, currentHost)) {
-                            if (EasyListEngine.isSuspiciousRedirectUrl(urlStr, destHost)) {
-                                recordBlock()
-                                return true
+                        val uri = req.url ?: return false
+                        val urlStr = uri.toString()
+                        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+                        if (scheme == "http" || scheme == "https") {
+                            val destHost = uri.host.orEmpty()
+                            val activeHost = webIoState.currentHost
+                            val shieldActiveHere = webIoState.shieldEnabled &&
+                                !webIoState.isHostPaused(activeHost) &&
+                                !webIoState.isHostPaused(destHost)
+
+                            // 1. Brave Debounce + De-AMP + Query Sanitizer: unwrap bounce redirects BEFORE loading!
+                            if (shieldActiveHere) {
+                                val cleaned = BravePrivacyRulesEngine.cleanNavigationUrl(urlStr)
+                                if ((cleaned.wasDebounced || cleaned.wasDeAmped) && cleaned.url != urlStr) {
+                                    recordBlock()
+                                    mainHandler.post { view?.loadUrl(cleaned.url) }
+                                    return true
+                                }
                             }
-                            // Only guard unsolicited background JS redirects AFTER initial page load has finished
-                            val isUnsolicitedJsRedirect = pageHasFinishedInitialLoad &&
-                                !req.hasGesture() &&
-                                !req.isRedirect &&
-                                st.browserBlockThirdPartyRedirects &&
-                                currentHost.isNotBlank() &&
-                                !EasyListEngine.isProtectedCoreHost(destHost) &&
-                                !EasyListEngine.isTrustedNavigationOrigin(currentHost) &&
-                                !MediaSnifferEngine.isPotentialMediaUrl(urlStr) &&
-                                destHost != allowedOnceRedirectHost
-                            if (isUnsolicitedJsRedirect) {
-                                recordBlock()
-                                mainHandler.post { blockedRedirectBanner = urlStr to destHost.ifBlank { urlStr.take(36) } }
-                                return true
+
+                            if (shieldActiveHere && !EasyListEngine.isSameSite(destHost, activeHost)) {
+                                if (EasyListEngine.isSuspiciousRedirectUrl(urlStr, destHost)) {
+                                    recordBlock()
+                                    return true
+                                }
+                                // Only guard unsolicited background JS redirects AFTER initial page load has finished
+                                val isUnsolicitedJsRedirect = webIoState.pageFinishedInitialLoad &&
+                                    !req.hasGesture() &&
+                                    !req.isRedirect &&
+                                    webIoState.blockThirdPartyRedirects &&
+                                    activeHost.isNotBlank() &&
+                                    !EasyListEngine.isProtectedCoreHost(destHost) &&
+                                    !EasyListEngine.isTrustedNavigationOrigin(activeHost) &&
+                                    !MediaSnifferEngine.isPotentialMediaUrl(urlStr) &&
+                                    destHost != allowedOnceRedirectHost
+                                if (isUnsolicitedJsRedirect) {
+                                    recordBlock()
+                                    mainHandler.post { blockedRedirectBanner = urlStr to destHost.ifBlank { urlStr.take(36) } }
+                                    return true
+                                }
                             }
+                            if (destHost == allowedOnceRedirectHost) {
+                                allowedOnceRedirectHost = null
+                            }
+                            false
+                        } else {
+                            // Ignore external app schemes (tg://, intent://, market://) cleanly
+                            true
                         }
-                        if (destHost == allowedOnceRedirectHost) {
-                            allowedOnceRedirectHost = null
-                        }
-                        return false
+                    } catch (_: Throwable) {
+                        // Brave fail-open rule: never break navigation on unexpected URL parsing edge cases
+                        false
                     }
-                    // Ignore external app schemes (tg://, intent://, market://) cleanly
-                    return true
                 }
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     if (url.isNullOrBlank() || url == "about:blank") return
+                    val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+                    // Update volatile IO-thread state synchronously BEFORE subresources begin loading
+                    webIoState.pageFinishedInitialLoad = false
+                    webIoState.currentHost = host
+                    webIoState.activeUrl = url
                     pageHasFinishedInitialLoad = false
                     // Fallback injection only if ROM lacks DOCUMENT_START_SCRIPT support
                     if (!docStartSupported) {
                         if (latestSettings.browserVpnEnabled && latestSettings.browserVpnBlockWebRtc) {
                             view?.evaluateJavascript(BrowserVpnManager.WEB_RTC_LEAK_GUARD_JS, null)
                         }
-                        if (latestSettings.shieldEnabled) {
+                        if (latestSettings.shieldEnabled && !webIoState.isHostPaused(host)) {
                             view?.evaluateJavascript(
                                 EasyListEngine.getDocumentStartShieldJs(
                                     blockPopups = latestSettings.popupBlockEnabled,
-                                    savedSelectorsByHost = store.getAllBlockedSelectorsByHost()
+                                    savedSelectorsByHost = store.getAllBlockedSelectorsByHost(),
+                                    pausedHosts = webIoState.pausedHosts
                                 ),
                                 null
                             )
                         }
                         view?.evaluateJavascript(MediaSnifferEngine.getDocumentStartSnifferJs(), null)
                     }
-                    val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
                     mainHandler.post {
                         tabs = tabs.map {
                             if (it.id == tabId) it.copy(url = url) else it
@@ -686,6 +755,64 @@ fun BrowserScreen(
                             syncNavButtons(view)
                         }
                     }
+                }
+
+                override fun onReceivedSslError(
+                    view: WebView?,
+                    handler: SslErrorHandler?,
+                    error: SslError?
+                ) {
+                    // Always cancel invalid TLS certificates for safety, and show a clear diagnostic message instead of a blank screen
+                    handler?.cancel()
+                    val failingHost = runCatching { Uri.parse(error?.url.orEmpty()).host.orEmpty() }.getOrDefault("")
+                    if (tabId == latestActiveTabId && (failingHost.isBlank() || EasyListEngine.isSameSite(failingHost, webIoState.currentHost))) {
+                        mainHandler.post {
+                            loadErrorMessage = "SSL certificate error on ${failingHost.ifBlank { "this site" }} — check device date/time or turn off VPN"
+                        }
+                    }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    errorResponse: WebResourceResponse?
+                ) {
+                    val code = errorResponse?.statusCode ?: return
+                    if (request?.isForMainFrame == true && tabId == latestActiveTabId) {
+                        val st = latestSettings
+                        if (st.browserVpnEnabled && (code == 407 || code == 502 || code == 503 || code == 504)) {
+                            mainHandler.post {
+                                activeVpnNode = null
+                                onUpdateSettings(st.copy(browserVpnEnabled = false))
+                                BrowserVpnManager.syncWebViewProxy(enabled = false, mode = st.browserVpnMode) { status ->
+                                    mainHandler.post {
+                                        vpnStatusText = status
+                                        view?.reload()
+                                    }
+                                }
+                                Toast.makeText(context, "VPN relay HTTP $code — switched to Direct so page loads", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                ): Boolean {
+                    // Recover automatically if Android TV's low-memory killer terminates the Chromium renderer process
+                    mainHandler.post {
+                        val reloadUrl = tabs.find { it.id == tabId }?.url
+                        tabWebViews.remove(tabId)?.let { deadWv ->
+                            (deadWv.parent as? ViewGroup)?.removeView(deadWv)
+                            runCatching { deadWv.destroy() }
+                        }
+                        tabDocStartHandlers.remove(tabId)?.forEach { runCatching { it.remove() } }
+                        if (!reloadUrl.isNullOrBlank() && reloadUrl != BrowserTab.START_PAGE_URL) {
+                            navigateInTab(tabId, reloadUrl)
+                        }
+                    }
+                    return true
                 }
 
                 override fun onReceivedError(
@@ -738,85 +865,99 @@ fun BrowserScreen(
                     }
                 }
 
-                // Pre-Flight Ad Filter + 1DM-Grade Network & Async Disguised Stream Prober (covers all cross-origin iframes!)
+                // Brave Fail-Open Pre-Flight Ad Filter + 1DM-Grade Network & Async Disguised Stream Prober
+                // Runs on Chromium IO thread — reads ONLY thread-safe webIoState and NEVER throws!
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
-                    val reqUrl = request?.url?.toString() ?: return null
-                    val reqHost = request.url?.host
-                    val reqHeadersMap = request.requestHeaders.orEmpty()
-
-                    if (latestSettings.shieldEnabled &&
-                        !request.isForMainFrame &&
-                        EasyListEngine.isBlockedSubresource(
-                            requestHost = reqHost,
-                            requestUrl = reqUrl,
-                            pageHost = currentHost,
-                            aggressive = latestSettings.aggressiveAdBlock
-                        )
-                    ) {
-                        recordBlock()
-                        return EasyListEngine.emptyResponse()
-                    }
-
-                    // Fast Path A: Standard media extensions, streaming paths, or Range-header media requests
-                    if (MediaSnifferEngine.isPotentialMediaUrl(reqUrl, reqHeadersMap)) {
-                        val enrichedHeaders = reqHeadersMap.toMutableMap()
-                        val cookie = CookieManager.getInstance().getCookie(reqUrl)
-                        if (!cookie.isNullOrBlank() && !enrichedHeaders.containsKey("Cookie")) {
-                            enrichedHeaders["Cookie"] = cookie
+                    return try {
+                        val reqUrl = request?.url?.toString() ?: return null
+                        val reqHost = request.url?.host
+                        val reqHeadersMap = request.requestHeaders.orEmpty()
+                        val activePageHost = webIoState.currentHost.ifBlank {
+                            runCatching { Uri.parse(reqHeadersMap["Referer"].orEmpty()).host.orEmpty() }.getOrDefault("")
                         }
-                        if (!enrichedHeaders.containsKey("Referer") && latestActiveTab.url.startsWith("http")) {
-                            enrichedHeaders["Referer"] = latestActiveTab.url
+
+                        if (webIoState.shieldEnabled &&
+                            !webIoState.isHostPaused(activePageHost) &&
+                            !request.isForMainFrame &&
+                            EasyListEngine.isBlockedSubresource(
+                                requestHost = reqHost,
+                                requestUrl = reqUrl,
+                                pageHost = activePageHost,
+                                aggressive = webIoState.aggressiveAdBlock
+                            )
+                        ) {
+                            recordBlock()
+                            return EasyListEngine.blockedResponseForUrl(reqUrl)
                         }
-                        val direct = MediaSnifferEngine.detectFromUrl(
-                            url = reqUrl,
-                            pageTitle = latestActiveTab.title,
-                            requestHeaders = enrichedHeaders
-                        )
-                        if (direct != null) {
-                            registerDetectedMedia(direct)
-                        } else if (probedUrls.size < 25 && probedUrls.add(reqUrl)) {
-                            // Range-header URL without explicit extension -> verify via lightweight 2KB async magic-byte probe!
-                            val titleSnap = latestActiveTab.title
+
+                        // Fast Path A: Standard media extensions, streaming paths, or Range-header media requests
+                        if (MediaSnifferEngine.isPotentialMediaUrl(reqUrl, reqHeadersMap)) {
+                            val enrichedHeaders = reqHeadersMap.toMutableMap()
+                            val cookie = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
+                            if (!cookie.isNullOrBlank() && !enrichedHeaders.containsKey("Cookie")) {
+                                enrichedHeaders["Cookie"] = cookie
+                            }
+                            val snapUrl = webIoState.activeUrl
+                            val snapTitle = webIoState.activeTitle
+                            if (!enrichedHeaders.containsKey("Referer") && snapUrl.startsWith("http")) {
+                                enrichedHeaders["Referer"] = snapUrl
+                            }
+                            val direct = MediaSnifferEngine.detectFromUrl(
+                                url = reqUrl,
+                                pageTitle = snapTitle,
+                                requestHeaders = enrichedHeaders
+                            )
+                            if (direct != null) {
+                                registerDetectedMedia(direct)
+                            } else if (probedUrls.size < 25 && probedUrls.add(reqUrl)) {
+                                scope.launch(Dispatchers.IO) {
+                                    MediaSnifferEngine.probeDisguisedMedia(reqUrl, snapTitle, enrichedHeaders)?.let { probed ->
+                                        registerDetectedMedia(probed)
+                                    }
+                                }
+                            }
+                        } else if (!request.isForMainFrame &&
+                            probedUrls.size < 25 &&
+                            MediaSnifferEngine.isDisguisedMediaCandidate(reqUrl, reqHeadersMap) &&
+                            probedUrls.add(reqUrl)
+                        ) {
+                            val enrichedHeaders = reqHeadersMap.toMutableMap()
+                            val cookie = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
+                            if (!cookie.isNullOrBlank() && !enrichedHeaders.containsKey("Cookie")) {
+                                enrichedHeaders["Cookie"] = cookie
+                            }
+                            val snapUrl = webIoState.activeUrl
+                            val snapTitle = webIoState.activeTitle
+                            if (!enrichedHeaders.containsKey("Referer") && snapUrl.startsWith("http")) {
+                                enrichedHeaders["Referer"] = snapUrl
+                            }
                             scope.launch(Dispatchers.IO) {
-                                MediaSnifferEngine.probeDisguisedMedia(reqUrl, titleSnap, enrichedHeaders)?.let { probed ->
+                                MediaSnifferEngine.probeDisguisedMedia(reqUrl, snapTitle, enrichedHeaders)?.let { probed ->
                                     registerDetectedMedia(probed)
                                 }
                             }
                         }
-                    } else if (!request.isForMainFrame &&
-                        probedUrls.size < 25 &&
-                        MediaSnifferEngine.isDisguisedMediaCandidate(reqUrl, reqHeadersMap) &&
-                        probedUrls.add(reqUrl)
-                    ) {
-                        // Fast Path B: Disguised embed URL -> non-blocking 2KB #EXTM3U/MP4 probe!
-                        val enrichedHeaders = reqHeadersMap.toMutableMap()
-                        val cookie = CookieManager.getInstance().getCookie(reqUrl)
-                        if (!cookie.isNullOrBlank() && !enrichedHeaders.containsKey("Cookie")) {
-                            enrichedHeaders["Cookie"] = cookie
-                        }
-                        if (!enrichedHeaders.containsKey("Referer") && latestActiveTab.url.startsWith("http")) {
-                            enrichedHeaders["Referer"] = latestActiveTab.url
-                        }
-                        val titleSnap = latestActiveTab.title
-                        scope.launch(Dispatchers.IO) {
-                            MediaSnifferEngine.probeDisguisedMedia(reqUrl, titleSnap, enrichedHeaders)?.let { probed ->
-                                registerDetectedMedia(probed)
-                            }
-                        }
-                    }
 
-                    return super.shouldInterceptRequest(view, request)
+                        super.shouldInterceptRequest(view, request)
+                    } catch (_: Throwable) {
+                        // Brave fail-open guarantee: let Chromium load the request normally on any unexpected error
+                        null
+                    }
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (url.isNullOrBlank() || url == "about:blank") return
-                    pageHasFinishedInitialLoad = true
-                    val finalTitle = view?.title?.takeIf { it.isNotBlank() } ?: currentHost.ifBlank { "Web" }
                     val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+                    webIoState.pageFinishedInitialLoad = true
+                    webIoState.currentHost = host
+                    webIoState.activeUrl = url
+                    pageHasFinishedInitialLoad = true
+                    val finalTitle = view?.title?.takeIf { it.isNotBlank() } ?: host.ifBlank { "Web" }
+                    webIoState.activeTitle = finalTitle
                     mainHandler.post {
                         flushBlockedStats()
                         tabs = tabs.map {
@@ -855,7 +996,16 @@ fun BrowserScreen(
     // Navigate a specific tab cleanly to a URL, search query, or ShreeSurf Start Dashboard
     navigateInTab = { tabId, raw ->
         focusManager.clearFocus()
-        val target = resolveNavigationTarget(raw)
+        val rawTarget = resolveNavigationTarget(raw)
+        val cleanedResult = if (rawTarget != BrowserTab.START_PAGE_URL && latestSettings.shieldEnabled) {
+            BravePrivacyRulesEngine.cleanNavigationUrl(rawTarget)
+        } else {
+            BravePrivacyRulesEngine.CleanUrlResult(rawTarget)
+        }
+        val target = cleanedResult.url
+        if (cleanedResult.modified) {
+            recordBlock()
+        }
         if (tabId == activeTabId) {
             resetSnifferForNewNavigation()
         }
@@ -870,15 +1020,31 @@ fun BrowserScreen(
             }
         } else {
             val host = runCatching { Uri.parse(target).host.orEmpty() }.getOrDefault("")
+            // Update volatile IO-thread state synchronously before loadUrl starts
+            webIoState.pageFinishedInitialLoad = false
+            webIoState.currentHost = host
+            webIoState.activeUrl = target
+            webIoState.activeTitle = host.ifBlank { target.take(20) }
             if (tabId == activeTabId) {
                 urlInput = target
                 currentHost = host
+                loadErrorMessage = null
             }
             tabs = tabs.map {
                 if (it.id == tabId) it.copy(title = host.ifBlank { target.take(20) }, url = target) else it
             }
             val wv = getOrCreateWebView(tabId)
-            wv.visibility = if (isScreenActive && tabId == activeTabId) View.VISIBLE else View.GONE
+            // Make host container & WebView visible and resumed BEFORE calling loadUrl so layout & timers are active!
+            webHostContainer?.let { container ->
+                container.visibility = View.VISIBLE
+                if (wv.parent == null) container.addView(wv)
+            }
+            val shouldShowNow = isScreenActive && tabId == activeTabId
+            wv.visibility = if (shouldShowNow) View.VISIBLE else View.GONE
+            if (shouldShowNow) {
+                wv.onResume()
+                wv.resumeTimers()
+            }
             val privacyHeaders = BrowserVpnManager.privacyRequestHeaders(latestSettings.browserVpnEnabled)
             if (privacyHeaders.isNotEmpty()) {
                 wv.loadUrl(target, privacyHeaders)
@@ -916,20 +1082,25 @@ fun BrowserScreen(
         navigateTo(bookmark.url)
     }
 
-    // Sync EasyList + EasyPrivacy + Peter Lowe background cache once when ShreeShield is active
+    // Sync EasyList + Brave Unbreak + Brave Debounce background caches once when ShreeShield is active
     LaunchedEffect(settings.shieldEnabled) {
-        if (settings.shieldEnabled) EasyListEngine.syncEasyListLight(context)
+        if (settings.shieldEnabled) {
+            launch { EasyListEngine.syncEasyListLight(context) }
+            launch { BravePrivacyRulesEngine.syncDebounceRules(context) }
+        }
     }
 
-    // Re-sync DOCUMENT_START pre-load scripts across all pooled tabs whenever shield, custom blocks, or WebRTC rules change
+    // Re-sync DOCUMENT_START pre-load scripts across pooled tabs ONLY when user toggles shield/custom blocks/paused sites/WebRTC
+    // (Never re-runs on tab creation so an in-flight first navigation is never disrupted!)
     LaunchedEffect(
         settings.shieldEnabled,
         settings.popupBlockEnabled,
         settings.browserVpnEnabled,
         settings.browserVpnBlockWebRtc,
         customBlockVersion,
-        tabWebViews.size
+        pausedShieldHosts
     ) {
+        if (tabWebViews.isEmpty()) return@LaunchedEffect
         tabWebViews.forEach { (id, wv) ->
             syncDocumentStartScripts(id, wv)
         }
@@ -972,16 +1143,17 @@ fun BrowserScreen(
         }
     }
 
-    // Manage native WebView visibility & pause/resume when switching tabs OR switching workspace modules!
+    // Manage native WebView visibility & pause/resume cleanly (keep webHostContainer VISIBLE on Browser screen so WebView always lays out!)
     LaunchedEffect(isScreenActive, activeTabId, isStartPage, webHostContainer, tabWebViews.size) {
         val host = webHostContainer ?: return@LaunchedEffect
-        host.visibility = if (isScreenActive && !isStartPage) View.VISIBLE else View.GONE
+        host.visibility = if (isScreenActive) View.VISIBLE else View.GONE
         tabWebViews.forEach { (id, wv) ->
             if (wv.parent == null) host.addView(wv)
             val shouldShow = isScreenActive && !isStartPage && id == activeTabId
             wv.visibility = if (shouldShow) View.VISIBLE else View.GONE
             if (shouldShow) {
                 wv.onResume()
+                wv.resumeTimers()
             } else {
                 wv.onPause()
             }
@@ -989,7 +1161,9 @@ fun BrowserScreen(
         if (isScreenActive && !isStartPage) {
             val active = tabWebViews[activeTabId]
             syncNavButtons(active)
-            currentHost = runCatching { Uri.parse(activeTab.url).host.orEmpty() }.getOrDefault("")
+            val resolvedHost = runCatching { Uri.parse(activeTab.url).host.orEmpty() }.getOrDefault("")
+            currentHost = resolvedHost
+            webIoState.currentHost = resolvedHost
             pageProgress = active?.progress ?: 100
         } else {
             canGoBack = false
@@ -1446,11 +1620,20 @@ fun BrowserScreen(
                                 )
                                 webHostContainer = this
                             }
+                        },
+                        update = { container ->
+                            if (webHostContainer !== container) {
+                                webHostContainer = container
+                            }
+                            val activeWv = tabWebViews[activeTabId]
+                            if (activeWv != null && activeWv.parent == null) {
+                                container.addView(activeWv)
+                            }
                         }
                     )
                 }
 
-                // Clean Main-Frame Load Error Overlay (with Retry & Toggle Mobile/PC UA)
+                // Clean Main-Frame Load Error Overlay (with Retry, Turn Off VPN, Pause Shield & Toggle Mobile/PC UA)
                 if (!isStartPage && loadErrorMessage != null) {
                     Box(
                         modifier = Modifier
@@ -1460,7 +1643,7 @@ fun BrowserScreen(
                     ) {
                         Column(
                             modifier = Modifier
-                                .widthIn(max = 420.dp)
+                                .widthIn(max = 460.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(palette.glossyCardBrush(false, false))
                                 .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
@@ -1470,7 +1653,7 @@ fun BrowserScreen(
                         ) {
                             Text("Page couldn't load", color = palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             Text(loadErrorMessage ?: "", color = palette.textSecondary, fontSize = 12.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(
                                     modifier = Modifier
                                         .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
@@ -1481,17 +1664,57 @@ fun BrowserScreen(
                                 ) {
                                     Text("Retry", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
+                                if (settings.browserVpnEnabled) {
+                                    Box(
+                                        modifier = Modifier
+                                            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                                loadErrorMessage = null
+                                                activeVpnNode = null
+                                                onUpdateSettings(settings.copy(browserVpnEnabled = false))
+                                                BrowserVpnManager.syncWebViewProxy(enabled = false, mode = settings.browserVpnMode) { status ->
+                                                    mainHandler.post {
+                                                        vpnStatusText = status
+                                                        activeWebView?.reload()
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text("VPN Off & Retry", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                if (settings.shieldEnabled && !isCurrentSitePaused) {
+                                    Box(
+                                        modifier = Modifier
+                                            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                                loadErrorMessage = null
+                                                if (currentHost.isNotBlank()) {
+                                                    store.toggleShieldPausedForHost(currentHost)
+                                                    pausedShieldHosts = store.getPausedShieldHosts()
+                                                    webIoState.pausedHosts = pausedShieldHosts
+                                                    activeWebView?.let { syncDocumentStartScripts(activeTabId, it) }
+                                                    Toast.makeText(context, "Paused Shields for $currentHost", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    onToggleShield()
+                                                }
+                                                activeWebView?.reload()
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text("Pause Site Shield", color = palette.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                                             loadErrorMessage = null
                                             onToggleDesktopUa()
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text(
-                                        if (settings.desktopUserAgent) "Try Mobile Mode" else "Try PC Mode",
-                                        color = palette.accent,
+                                        if (settings.desktopUserAgent) "Mobile Mode" else "PC Mode",
+                                        color = palette.textSecondary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -1675,6 +1898,7 @@ fun BrowserScreen(
             blockedCount = sessionBlockedCount,
             currentHost = currentHost,
             customBlockedCountForHost = customBlockedCountForHost,
+            isCurrentSitePaused = isCurrentSitePaused,
             pageHasVideoTag = pageHasVideoTag,
             detectedMediaList = detectedMedia,
             onSelectTab = { activeRightTab = it },
@@ -1695,6 +1919,22 @@ fun BrowserScreen(
                 }
             },
             onToggleShield = onToggleShield,
+            onToggleCurrentSitePause = {
+                if (currentHost.isNotBlank()) {
+                    val nowPaused = store.toggleShieldPausedForHost(currentHost)
+                    pausedShieldHosts = store.getPausedShieldHosts()
+                    webIoState.pausedHosts = pausedShieldHosts
+                    activeWebView?.let { wv ->
+                        syncDocumentStartScripts(activeTabId, wv)
+                        wv.reload()
+                    }
+                    Toast.makeText(
+                        context,
+                        if (nowPaused) "Shields paused for $currentHost" else "Shields restored for $currentHost",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
             onToggleAggressive = onToggleAggressive,
             onTogglePopupBlock = onTogglePopupBlock,
             onToggleThirdPartyRedirectBlock = {
@@ -1815,7 +2055,7 @@ private fun ShreeSurfStartDashboard(
     var showAddPin by remember { mutableStateOf(false) }
     var newPinTitle by remember { mutableStateOf("") }
     var newPinUrl by remember { mutableStateOf("") }
-    var newPinUseVpn by remember { mutableStateOf(true) }
+    var newPinUseVpn by remember { mutableStateOf(false) }
     val estimatedMbSaved = "%.1f MB".format(lifetimeBlocked * 0.14f)
 
     Column(

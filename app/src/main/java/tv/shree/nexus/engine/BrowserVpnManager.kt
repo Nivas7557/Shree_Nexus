@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -50,7 +52,8 @@ object BrowserVpnManager {
     )
 
     private val countryLookup: Map<String, CountrySpec> = supportedCountries.associateBy { it.code }
-    private val mainThreadExecutor = Executor { runnable -> runnable.run() }
+    private val mainLooperHandler = Handler(Looper.getMainLooper())
+    private val mainThreadExecutor = Executor { runnable -> mainLooperHandler.post(runnable) }
     private val dohCache = ConcurrentHashMap<String, Pair<String, Long>>()
 
     // Cached verified country server pool & active node for instant reconnect and auto-failover
@@ -105,9 +108,9 @@ object BrowserVpnManager {
         failedNodeIds.clear()
         val rawCandidates = mutableListOf<VpnServerNode>()
 
-        // 1. Primary live relay source: GeoNode verified fast proxies sorted by speed/uptime
+        // 1. Primary live relay source: GeoNode verified fast HTTP/HTTPS CONNECT proxies (WebView ProxyController compatible)
         runCatching {
-            val url = "https://proxylist.geonode.com/api/proxy-list?limit=80&page=1&sort_by=lastChecked&sort_type=desc&protocols=http%2Chttps%2Csocks5"
+            val url = "https://proxylist.geonode.com/api/proxy-list?limit=80&page=1&sort_by=lastChecked&sort_type=desc&protocols=http%2Chttps"
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5000
                 readTimeout = 6000
@@ -124,10 +127,6 @@ object BrowserVpnManager {
                             val spec = countryLookup[cc] ?: continue
                             val ip = item.optString("ip").trim()
                             val port = item.optString("port").toIntOrNull() ?: continue
-                            val protos = item.optJSONArray("protocols")
-                            val proto = if (protos != null && protos.length() > 0) {
-                                protos.optString(0, "http").uppercase()
-                            } else "HTTP"
                             if (ip.isNotBlank() && port in 1..65535) {
                                 rawCandidates.add(
                                     VpnServerNode(
@@ -137,7 +136,7 @@ object BrowserVpnManager {
                                         flag = spec.flag,
                                         host = ip,
                                         port = port,
-                                        protocol = if (proto == "SOCKS5") "SOCKS5" else "HTTP"
+                                        protocol = "HTTP"
                                     )
                                 )
                             }

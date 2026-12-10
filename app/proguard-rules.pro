@@ -14,3 +14,8 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Keep AndroidX WebKit ProxyController & DocumentStartScript boundary interfaces in release builds
+-keep class androidx.webkit.** { *; }
+-keep class org.chromium.support_lib_boundary.** { *; }
+

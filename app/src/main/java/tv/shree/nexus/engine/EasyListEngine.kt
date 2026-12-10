@@ -18,14 +18,22 @@ import java.util.Collections
 // 4. Brave/uBlock-grade interactive Element Picker Pro with isolated capture shield + Wider/Narrower parent-child selection
 object EasyListEngine {
     private const val OLD_CACHE_FILE_V2 = "shree_shield_pro_domains_v2.txt"
-    private const val CACHE_FILE = "shree_shield_pro_domains_v3.txt"
+    private const val OLD_CACHE_FILE_V3 = "shree_shield_pro_domains_v3.txt"
+    private const val CACHE_FILE = "shree_shield_pro_domains_v4.txt"
+    private const val UNBREAK_CACHE_FILE = "shree_shield_brave_unbreak_v4.txt"
     private const val CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
     private const val MAX_DOMAINS = 25_000
 
+    // Curated pure-domain adblock sources + Brave's official open-source filter lists (github.com/brave/adblock-lists)
     private val remoteFilterLists = listOf(
         "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
+        "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-specific.txt",
         "https://easylist.to/easylist/easylist.txt"
     )
+
+    // Brave's official Unbreak allowlist (@@||domain^ rules that prevent websites from breaking under EasyList!)
+    private const val BRAVE_UNBREAK_LIST_URL =
+        "https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-unbreak.txt"
 
     // Core web infrastructure, CDNs, auth, search & video hosts that MUST NEVER be blocked by any filter list!
     private val protectedCoreHosts: Set<String> = hashSetOf(
@@ -98,23 +106,40 @@ object EasyListEngine {
     private val blockedSubresourceHosts: MutableSet<String> =
         Collections.synchronizedSet(HashSet(strictAdHosts))
 
+    // Brave Unbreak allowlist (@@||domain^ hosts that must stay unblocked for site compatibility)
+    private val braveUnbreakHosts: MutableSet<String> =
+        Collections.synchronizedSet(HashSet())
+
     @Volatile
     private var isSynced = false
 
-    // Sync & cache strictly unconditional pure ad domains (||domain^ ONLY — never strips conditional $domain rules!)
+    // Sync & cache Brave Unbreak allowlist + strictly unconditional pure ad domains (||domain^ ONLY)
     suspend fun syncEasyListLight(context: Context) = withContext(Dispatchers.IO) {
         if (isSynced) return@withContext
         val dir = context.applicationContext.filesDir
-        // Clean up any legacy v2 cache file automatically
+        // Clean up any legacy v2/v3 cache files automatically
         runCatching { File(dir, OLD_CACHE_FILE_V2).delete() }
+        runCatching { File(dir, OLD_CACHE_FILE_V3).delete() }
 
         val cacheFile = File(dir, CACHE_FILE)
+        val unbreakFile = File(dir, UNBREAK_CACHE_FILE)
         try {
             if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified() < CACHE_TTL_MS)) {
+                if (unbreakFile.exists()) {
+                    unbreakFile.bufferedReader().useLines { lines ->
+                        lines.forEach { domain ->
+                            val clean = domain.trim().lowercase()
+                            if (clean.isNotBlank()) braveUnbreakHosts.add(clean)
+                        }
+                    }
+                }
                 cacheFile.bufferedReader().useLines { lines ->
                     lines.forEach { domain ->
                         val clean = domain.trim().lowercase()
-                        if (clean.isNotBlank() && !matchesSet(clean, protectedCoreHosts)) {
+                        if (clean.isNotBlank() &&
+                            !matchesSet(clean, protectedCoreHosts) &&
+                            !matchesSet(clean, braveUnbreakHosts)
+                        ) {
                             blockedSubresourceHosts.add(clean)
                         }
                     }
@@ -123,6 +148,38 @@ object EasyListEngine {
                 return@withContext
             }
 
+            // 1. Fetch Brave's official Unbreak allowlist FIRST so we never block whitelisted domains
+            val parsedUnbreak = LinkedHashSet<String>()
+            runCatching {
+                val conn = (URL(BRAVE_UNBREAK_LIST_URL).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 ShreeNexusTV")
+                }
+                try {
+                    if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                        conn.inputStream.bufferedReader().useLines { lines ->
+                            for (line in lines) {
+                                val trimmed = line.trim()
+                                if (trimmed.startsWith("@@||") && trimmed.endsWith("^") && !trimmed.contains("$")) {
+                                    val domain = trimmed.substring(4, trimmed.length - 1).lowercase()
+                                    if (domain.length in 4..64 && !domain.contains("/") && !domain.contains("*") && domain.contains(".")) {
+                                        braveUnbreakHosts.add(domain)
+                                        parsedUnbreak.add(domain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            if (parsedUnbreak.isNotEmpty()) {
+                unbreakFile.writeText(parsedUnbreak.joinToString("\n"))
+            }
+
+            // 2. Fetch unconditional whole-domain ad rules (||domain^ with NO $ conditional options)
             val parsed = LinkedHashSet<String>(MAX_DOMAINS)
             for (listUrl in remoteFilterLists) {
                 if (parsed.size >= MAX_DOMAINS) break
@@ -138,14 +195,14 @@ object EasyListEngine {
                                 for (line in lines) {
                                     if (parsed.size >= MAX_DOMAINS) break
                                     val trimmed = line.trim()
-                                    // CRITICAL: ONLY pure unconditional whole-domain rules (||domain^ with NO $ options!)
                                     if (trimmed.startsWith("||") && trimmed.endsWith("^") && !trimmed.contains("$")) {
                                         val domain = trimmed.substring(2, trimmed.length - 1).lowercase()
                                         if (domain.length in 4..64 &&
                                             !domain.contains("/") &&
                                             !domain.contains("*") &&
                                             domain.contains(".") &&
-                                            !matchesSet(domain, protectedCoreHosts)
+                                            !matchesSet(domain, protectedCoreHosts) &&
+                                            !matchesSet(domain, braveUnbreakHosts)
                                         ) {
                                             blockedSubresourceHosts.add(domain)
                                             parsed.add(domain)
@@ -225,8 +282,8 @@ object EasyListEngine {
         aggressive: Boolean
     ): Boolean {
         if (requestHost.isNullOrBlank()) return false
-        // Never block core web infrastructure/CDNs or playable media files
-        if (isProtectedCoreHost(requestHost)) return false
+        // Never block core web infrastructure/CDNs, Brave Unbreak hosts, or playable media files
+        if (isProtectedCoreHost(requestHost) || matchesSet(requestHost, braveUnbreakHosts)) return false
         if (isMediaResourceUrl(requestUrl)) return false
 
         val sameSite = isSameSite(requestHost, pageHost)
@@ -268,20 +325,52 @@ object EasyListEngine {
         return isStrictAdHost(host)
     }
 
-    // Return empty HTTP 200 response to instantaneously invalidate blocked ad/tracker requests
+    // Brave adblock-resources style typed noop stubs (prevents "Disable Adblock" crashes on blocked scripts/CSS/pixels!)
     fun emptyResponse(): WebResourceResponse =
         WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
 
+    private val noopJsBytes = "/* ShreeShield noop */(function(){})();".toByteArray(Charsets.UTF_8)
+    private val noopCssBytes = "/* ShreeShield noop */".toByteArray(Charsets.UTF_8)
+    // 1x1 transparent GIF (43 bytes)
+    private val transparentGifBytes = byteArrayOf(
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80.toByte(), 0x00, 0x00,
+        0x00, 0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x21, 0xF9.toByte(), 0x04,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        0x00, 0x02, 0x01, 0x44, 0x00, 0x3B
+    )
+
+    fun blockedResponseForUrl(requestUrl: String?): WebResourceResponse {
+        val path = requestUrl.orEmpty().lowercase().substringBefore("?").substringBefore("#")
+        return when {
+            path.endsWith(".js") || path.endsWith(".mjs") ->
+                WebResourceResponse("application/javascript", "UTF-8", ByteArrayInputStream(noopJsBytes))
+            path.endsWith(".css") ->
+                WebResourceResponse("text/css", "UTF-8", ByteArrayInputStream(noopCssBytes))
+            path.endsWith(".gif") || path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".webp") ->
+                WebResourceResponse("image/gif", null, ByteArrayInputStream(transparentGifBytes))
+            else -> emptyResponse()
+        }
+    }
+
     // BRAVE + 1DM PRE-LOAD SHIELD SCRIPTLET (Injected at DOCUMENT_START via WebViewCompat.addDocumentStartJavaScript!)
+    // Includes: Per-Site Pause check, Cosmetic CSS, Anti-Adblock Defuser, Light Farbling, Popunder & Click-Hijack Guard.
     fun getDocumentStartShieldJs(
         blockPopups: Boolean,
-        savedSelectorsByHost: Map<String, Set<String>>
+        savedSelectorsByHost: Map<String, Set<String>>,
+        pausedHosts: Set<String> = emptySet()
     ): String {
         val hostRulesJson = JSONObject().apply {
             savedSelectorsByHost.forEach { (host, sels) ->
                 if (host.isNotBlank() && sels.isNotEmpty()) {
                     put(host.lowercase(), sels.joinToString(","))
                 }
+            }
+        }.toString()
+
+        val pausedJson = JSONObject().apply {
+            pausedHosts.forEach { h ->
+                val clean = h.lowercase().removePrefix("www.")
+                if (clean.isNotBlank()) put(clean, true)
             }
         }.toString()
 
@@ -299,6 +388,10 @@ object EasyListEngine {
         (function() {
             if (window.__shreeShieldStartInstalled) return;
             window.__shreeShieldStartInstalled = true;
+            var PAUSED_HOSTS = $pausedJson;
+            var curHost = (location.hostname || '').toLowerCase().replace(/^www\./, '');
+            if (curHost && PAUSED_HOSTS[curHost]) return;
+
             var BLOCK_POPUPS = $blockPopups;
             var HOST_RULES = $hostRulesJson;
             var BASE_CSS = ${JSONObject.quote("$baseCosmeticSelectors { display: none !important; visibility: hidden !important; pointer-events: none !important; }")};
@@ -376,89 +469,88 @@ object EasyListEngine {
                 } catch (e) {}
             }
 
-            // 2. Neutralize Touch-Sensitive Invisible Click-Hijack Overlays sitting over page / video players
+            // 2. Lightweight Click-Hijack Overlay Guard + Brave Anti-Adblock Defuser + Light Farbling
+            var isCorePortal = /(^|\.)(google\.|youtube\.com|duckduckgo\.com|bing\.com|wikipedia\.org|github\.com|reddit\.com|vimeo\.com|twitch\.tv|imdb\.com)$/.test(curHost);
+
+            // Brave adblock-resources style Anti-Adblock Defuser on streaming/media sites
+            if (!isCorePortal) {
+                try {
+                    Object.defineProperty(window, 'canRunAds', { get: function() { return true; }, set: function() {}, configurable: true });
+                    Object.defineProperty(window, 'isAdBlockActive', { get: function() { return false; }, set: function() {}, configurable: true });
+                    Object.defineProperty(window, 'adblock', { get: function() { return false; }, set: function() {}, configurable: true });
+                    Object.defineProperty(window, 'google_ad_status', { get: function() { return 1; }, set: function() {}, configurable: true });
+                    if (!window.adsbygoogle) {
+                        window.adsbygoogle = { loaded: true, push: function() {} };
+                    }
+                } catch (e) {}
+            }
+
+            // Brave Light Farbling (session-scoped subtle canvas fingerprint noise, zero visual/video impact)
+            try {
+                var farbSeed = (Math.floor(Math.random() * 3) - 1);
+                var origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+                if (origToDataURL && farbSeed !== 0) {
+                    HTMLCanvasElement.prototype.toDataURL = function() {
+                        try {
+                            if (this.width > 0 && this.width <= 400 && this.height > 0 && this.height <= 200) {
+                                var ctx = this.getContext && this.getContext('2d');
+                                if (ctx) {
+                                    var img = ctx.getImageData(0, 0, 1, 1);
+                                    img.data[0] = (img.data[0] + farbSeed + 256) % 256;
+                                    ctx.putImageData(img, 0, 0);
+                                }
+                            }
+                        } catch (e) {}
+                        return origToDataURL.apply(this, arguments);
+                    };
+                }
+            } catch (e) {}
+
             function isInvisibleClickTrap(el) {
-                if (!el || el.nodeType !== 1) return false;
+                if (isCorePortal || !el || el.nodeType !== 1) return false;
                 var id = el.id || '';
                 if (id.indexOf('shree-picker') === 0) return false;
                 var tag = el.tagName;
-                if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'HTML' || tag === 'BODY' || tag === 'HEAD' || tag === 'SCRIPT' || tag === 'STYLE') return false;
+                if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'HTML' || tag === 'BODY' || tag === 'HEAD' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'INPUT' || tag === 'BUTTON') return false;
                 try {
                     var cs = getComputedStyle(el);
                     if (cs.display === 'none' || cs.pointerEvents === 'none') return false;
                     var pos = cs.position;
                     if (pos !== 'fixed' && pos !== 'absolute') return false;
                     var z = parseInt(cs.zIndex, 10);
-                    if (isNaN(z) || z < 500) return false;
+                    if (isNaN(z) || z < 9999) return false;
                     var rect = el.getBoundingClientRect();
                     var vw = window.innerWidth || 1;
                     var vh = window.innerHeight || 1;
-                    var coversBigArea = (rect.width >= vw * 0.42 && rect.height >= vh * 0.30);
-                    if (!coversBigArea) return false;
-                    if (el.querySelector && el.querySelector('video, iframe[src*="player"], iframe[src*="embed"], input, form, button, nav')) return false;
+                    if (rect.width < vw * 0.55 || rect.height < vh * 0.40) return false;
+                    if (el.querySelector && el.querySelector('video, iframe, input, form, button, nav')) return false;
                     var opacity = parseFloat(cs.opacity || '1');
                     var bg = cs.backgroundColor || '';
-                    var isTransparentBg = (bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || opacity <= 0.12);
+                    var isTransparentBg = (bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || opacity <= 0.08);
                     var textLen = (el.innerText || '').trim().length;
                     var hasExternalHref = (tag === 'A' && el.href && el.hostname && el.hostname !== location.hostname);
-                    if (isTransparentBg && (textLen === 0 || hasExternalHref)) {
-                        return true;
-                    }
-                    if (z >= 999999 && textLen === 0 && el.children.length <= 1) {
-                        return true;
-                    }
+                    return isTransparentBg && (textLen === 0 || hasExternalHref);
                 } catch (e) {}
                 return false;
             }
 
-            function sweepInvisibleOverlays() {
-                try {
-                    if (!document.body) return;
-                    var candidates = document.querySelectorAll('a[target="_blank"], div[style*="z-index"], div[style*="fixed"], div[style*="absolute"], span[style*="fixed"]');
-                    for (var i = 0; i < candidates.length; i++) {
-                        var el = candidates[i];
-                        if (isInvisibleClickTrap(el)) {
-                            el.style.setProperty('pointer-events', 'none', 'important');
-                            el.style.setProperty('display', 'none', 'important');
+            if (!isCorePortal) {
+                document.addEventListener('click', function(e) {
+                    if (window.__shreePickerActive) return;
+                    try {
+                        var target = e.target;
+                        if (isInvisibleClickTrap(target)) {
+                            e.preventDefault();
+                            e.stopImmediatePropagation();
+                            target.style.setProperty('pointer-events', 'none', 'important');
+                            target.style.setProperty('display', 'none', 'important');
+                            if (window.ShreeBridge && window.ShreeBridge.onOverlayKilled) {
+                                window.ShreeBridge.onOverlayKilled();
+                            }
                         }
-                    }
-                } catch (e) {}
+                    } catch (err) {}
+                }, true);
             }
-
-            function guardPointerTrap(e) {
-                if (window.__shreePickerActive) return;
-                try {
-                    var target = e.target;
-                    if (isInvisibleClickTrap(target)) {
-                        e.preventDefault();
-                        e.stopImmediatePropagation();
-                        target.style.setProperty('pointer-events', 'none', 'important');
-                        target.style.setProperty('display', 'none', 'important');
-                        if (window.ShreeBridge && window.ShreeBridge.onOverlayKilled) {
-                            window.ShreeBridge.onOverlayKilled();
-                        }
-                    }
-                } catch (err) {}
-            }
-            document.addEventListener('touchstart', guardPointerTrap, true);
-            document.addEventListener('pointerdown', guardPointerTrap, true);
-            document.addEventListener('click', guardPointerTrap, true);
-
-            var sweepTimer = null;
-            function scheduleSweep() {
-                if (sweepTimer) return;
-                sweepTimer = setTimeout(function() {
-                    sweepTimer = null;
-                    sweepInvisibleOverlays();
-                }, 180);
-            }
-            document.addEventListener('DOMContentLoaded', function() {
-                sweepInvisibleOverlays();
-                try {
-                    var mo = new MutationObserver(scheduleSweep);
-                    mo.observe(document.documentElement, { childList: true, subtree: true });
-                } catch (e) {}
-            }, true);
         })();
         """.trimIndent()
     }

@@ -37,6 +37,14 @@ class NexusStore(context: Context) {
 
     // Load all user preferences (layout, theme, shield, AI+ enhance, UA mode, and ExoPlayer tuning) with safe defaults
     fun loadSettings(): NexusSettingsState {
+        // One-time safe migration: clear stale auto-enabled proxy VPN flags from older builds so direct browsing works immediately
+        if (!prefs.getBoolean("browser_vpn_v3_migrated", false)) {
+            prefs.edit()
+                .putBoolean("browser_vpn_enabled", false)
+                .putBoolean("browser_vpn_auto_bookmarks", false)
+                .putBoolean("browser_vpn_v3_migrated", true)
+                .apply()
+        }
         return NexusSettingsState(
             sidebarRatio = prefs.getFloat("sidebar_ratio", 0.21f).coerceIn(0.18f, 0.30f),
             autoHideSidebarInFullscreen = prefs.getBoolean("auto_hide_sidebar", true),
@@ -520,6 +528,36 @@ class NexusStore(context: Context) {
     fun clearBlockedSelectors(host: String) {
         if (host.isBlank()) return
         prefs.edit().remove("blocked_css_${host.lowercase()}").apply()
+    }
+
+    // Per-Site Brave Shields Pause Allowlist: allows pausing ShreeShield for one specific site without disabling global protection
+    fun getPausedShieldHosts(): Set<String> =
+        prefs.getStringSet("shield_paused_hosts", emptySet())
+            ?.map { it.lowercase().removePrefix("www.") }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+
+    fun isShieldPausedForHost(host: String): Boolean {
+        val clean = host.lowercase().removePrefix("www.")
+        if (clean.isBlank()) return false
+        return clean in getPausedShieldHosts()
+    }
+
+    // Toggle per-site Shield pause and return true if the site is now PAUSED (Shields Down)
+    fun toggleShieldPausedForHost(host: String): Boolean {
+        val clean = host.lowercase().removePrefix("www.")
+        if (clean.isBlank()) return false
+        val next = getPausedShieldHosts().toMutableSet()
+        val nowPaused = if (clean in next) {
+            next.remove(clean)
+            false
+        } else {
+            next.add(clean)
+            true
+        }
+        prefs.edit().putStringSet("shield_paused_hosts", next).apply()
+        return nowPaused
     }
 
     // Helper: serialize a String->String header map to JSONObject
