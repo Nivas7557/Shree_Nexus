@@ -650,30 +650,87 @@ object MediaSnifferEngine {
                     } catch (e) { return null; }
                 }
 
-                // 1. Range Fetcher called by Kotlin TelegramStreamProxy (127.0.0.1) for instant ExoPlayer streaming + seeking!
-                window.__shreeFetchTgRange = function(reqId, sourceUrl, start, end, proxyPort) {
-                    function sendBytes(status, total, rStart, rEnd, ct, arrayBuf) {
-                        var pushUrl = 'http://127.0.0.1:' + proxyPort + '/push?req=' + encodeURIComponent(reqId) +
-                            '&status=' + status + '&total=' + total + '&start=' + rStart + '&end=' + rEnd +
-                            '&ct=' + encodeURIComponent(ct || 'video/mp4');
-                        fetch(pushUrl, { method: 'POST', body: arrayBuf }).catch(function() {
-                            // Fallback via ShreeBridge Base64 if WebView blocks localhost POST
-                            try {
-                                var bytes = new Uint8Array(arrayBuf);
-                                var bin = '';
-                                for (var i = 0; i < bytes.length; i += 8192) {
-                                    bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 8192, bytes.length)));
-                                }
-                                var b64 = btoa(bin);
-                                if (window.ShreeBridge && window.ShreeBridge.pushTgRange) {
-                                    window.ShreeBridge.pushTgRange(reqId, status, total, rStart, rEnd, ct || 'video/mp4', b64);
-                                }
-                            } catch (e2) {
-                                if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) {
-                                    window.ShreeBridge.onTgRangeError(reqId);
-                                }
+                function bytesToBase64(uint8) {
+                    var bin = '';
+                    var chunk = 8192;
+                    for (var i = 0; i < uint8.length; i += chunk) {
+                        bin += String.fromCharCode.apply(null, uint8.subarray(i, Math.min(i + chunk, uint8.length)));
+                    }
+                    return btoa(bin);
+                }
+
+                // 1A. Progressive Stream Pump for one-shot Telegram Web K /k/d/<id> ServiceWorker downloads (zero OOM, CSP-safe!)
+                var activeTgPulls = {};
+                window.__shreeStartTgProgressive = function(streamId, sourceUrl) {
+                    if (!streamId || !sourceUrl || activeTgPulls[streamId]) return;
+                    activeTgPulls[streamId] = true;
+                    fetch(sourceUrl).then(function(resp) {
+                        if (!resp || !resp.ok || !resp.body || !resp.body.getReader) {
+                            if (window.ShreeBridge && window.ShreeBridge.finishTgLive) window.ShreeBridge.finishTgLive(streamId, true);
+                            return;
+                        }
+                        var ct = (resp.headers && resp.headers.get('content-type')) || 'video/x-matroska';
+                        var cl = parseInt((resp.headers && resp.headers.get('content-length')) || '-1', 10);
+                        if (window.ShreeBridge && window.ShreeBridge.setTgLiveMeta) {
+                            window.ShreeBridge.setTgLiveMeta(streamId, isNaN(cl) ? -1 : cl, ct);
+                        }
+                        var reader = resp.body.getReader();
+                        var pending = [];
+                        var pendingBytes = 0;
+                        var flushThreshold = 192 * 1024;
+
+                        function flushPending() {
+                            if (pendingBytes <= 0) return;
+                            var merged = new Uint8Array(pendingBytes);
+                            var off = 0;
+                            for (var p = 0; p < pending.length; p++) {
+                                merged.set(pending[p], off);
+                                off += pending[p].length;
                             }
-                        });
+                            pending = [];
+                            pendingBytes = 0;
+                            if (window.ShreeBridge && window.ShreeBridge.appendTgLiveChunk) {
+                                window.ShreeBridge.appendTgLiveChunk(streamId, bytesToBase64(merged));
+                            }
+                        }
+
+                        function pump() {
+                            return reader.read().then(function(res) {
+                                if (res.done) {
+                                    flushPending();
+                                    if (window.ShreeBridge && window.ShreeBridge.finishTgLive) {
+                                        window.ShreeBridge.finishTgLive(streamId, false);
+                                    }
+                                    return;
+                                }
+                                if (res.value && res.value.length > 0) {
+                                    pending.push(res.value);
+                                    pendingBytes += res.value.length;
+                                    if (pendingBytes >= flushThreshold) {
+                                        flushPending();
+                                    }
+                                }
+                                return pump();
+                            });
+                        }
+                        return pump();
+                    }).catch(function() {
+                        if (window.ShreeBridge && window.ShreeBridge.finishTgLive) {
+                            window.ShreeBridge.finishTgLive(streamId, true);
+                        }
+                    });
+                };
+
+                // 1B. On-Demand Range Fetcher for /k/stream/{json} & blob: URLs (CSP-safe ShreeBridge, capped reader — never OOMs!)
+                window.__shreeFetchTgRange = function(reqId, sourceUrl, start, end) {
+                    function sendBridgeBytes(status, total, rStart, rEnd, ct, uint8) {
+                        try {
+                            if (window.ShreeBridge && window.ShreeBridge.pushTgRange) {
+                                window.ShreeBridge.pushTgRange(reqId, status, total, rStart, rEnd, ct || 'video/mp4', bytesToBase64(uint8));
+                            }
+                        } catch (e2) {
+                            if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
+                        }
                     }
 
                     try {
@@ -684,7 +741,7 @@ object MediaSnifferEngine {
                                 var clampedEnd = Math.min(end, Math.max(0, total - 1));
                                 var slice = blob.slice(start, clampedEnd + 1);
                                 return slice.arrayBuffer().then(function(ab) {
-                                    sendBytes(206, total, start, clampedEnd, blob.type || 'video/mp4', ab);
+                                    sendBridgeBytes(206, total, start, clampedEnd, blob.type || 'video/mp4', new Uint8Array(ab));
                                 });
                             }).catch(function() {
                                 if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
@@ -692,7 +749,12 @@ object MediaSnifferEngine {
                             return;
                         }
 
+                        var maxNeeded = Math.max(1, (end - start + 1));
                         fetch(sourceUrl, { headers: { 'Range': 'bytes=' + start + '-' + end } }).then(function(resp) {
+                            if (!resp || (!resp.ok && resp.status !== 206)) {
+                                if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
+                                return;
+                            }
                             var ct = (resp.headers && resp.headers.get('content-type')) || 'video/mp4';
                             var cr = (resp.headers && resp.headers.get('content-range')) || '';
                             var total = -1;
@@ -707,8 +769,39 @@ object MediaSnifferEngine {
                                 var cl = parseInt((resp.headers && resp.headers.get('content-length')) || '-1', 10);
                                 if (!isNaN(cl) && cl > 0) total = cl;
                             }
+                            if (resp.body && resp.body.getReader) {
+                                var reader = resp.body.getReader();
+                                var parts = [];
+                                var got = 0;
+                                function readSlice() {
+                                    return reader.read().then(function(res) {
+                                        if (res.value && res.value.length > 0) {
+                                            parts.push(res.value);
+                                            got += res.value.length;
+                                        }
+                                        if (res.done || got >= maxNeeded) {
+                                            try { reader.cancel(); } catch (ce) {}
+                                            var take = Math.min(got, maxNeeded);
+                                            var out = new Uint8Array(take);
+                                            var o = 0;
+                                            for (var i = 0; i < parts.length && o < take; i++) {
+                                                var rem = take - o;
+                                                var chunkArr = parts[i].length > rem ? parts[i].subarray(0, rem) : parts[i];
+                                                out.set(chunkArr, o);
+                                                o += chunkArr.length;
+                                            }
+                                            sendBridgeBytes(resp.status || 206, total, rStart, rStart + out.length - 1, ct, out);
+                                            return;
+                                        }
+                                        return readSlice();
+                                    });
+                                }
+                                return readSlice();
+                            }
                             return resp.arrayBuffer().then(function(ab) {
-                                sendBytes(resp.status || 206, total, rStart, rEnd, ct, ab);
+                                var full = new Uint8Array(ab);
+                                var sliced = full.length > maxNeeded ? full.subarray(0, maxNeeded) : full;
+                                sendBridgeBytes(resp.status || 206, total, rStart, rStart + sliced.length - 1, ct, sliced);
                             });
                         }).catch(function() {
                             if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
@@ -734,19 +827,26 @@ object MediaSnifferEngine {
                 document.addEventListener('loadedmetadata', function(e) { if (e.target && e.target.tagName === 'VIDEO') inspectTgVideo(e.target); }, true);
                 document.addEventListener('playing', function(e) { if (e.target && e.target.tagName === 'VIDEO') inspectTgVideo(e.target); }, true);
 
-                // 3. Intercept programmatic <a download> clicks ONLY when href is a video stream/d/blob URL (zero boot impact!)
+                // 3. Intercept programmatic <a download> clicks & hidden download <iframe src="d/..."> BEFORE Chromium consumes one-shot /k/d/ streams!
+                function isTgDownloadRoute(u) {
+                    if (!u || typeof u !== 'string') return false;
+                    return u.indexOf('/stream/') !== -1 || u.indexOf('stream/') === 0 ||
+                        u.indexOf('/d/') !== -1 || u.indexOf('d/') === 0 ||
+                        u.indexOf('blob:') === 0;
+                }
+
                 try {
                     var origAnchorClick = HTMLAnchorElement.prototype.click;
                     HTMLAnchorElement.prototype.click = function() {
                         try {
                             var href = this.getAttribute('href') || this.href || '';
                             var fname = this.getAttribute('download') || '';
-                            if (href && (href.indexOf('/stream/') !== -1 || href.indexOf('stream/') === 0 || href.indexOf('/d/') !== -1 || href.indexOf('blob:') === 0)) {
+                            if (isTgDownloadRoute(href)) {
                                 var meta = parseStreamJsonMeta(href);
                                 var finalName = fname || (meta && meta.fileName) || '';
                                 var finalMime = (meta && meta.mimeType) || '';
                                 var finalSize = (meta && meta.size) || -1;
-                                if (isVideoFileMeta(finalName, finalMime) || href.indexOf('/stream/') !== -1) {
+                                if (isVideoFileMeta(finalName, finalMime) || href.indexOf('/stream/') !== -1 || href.indexOf('/d/') !== -1 || href.indexOf('d/') === 0) {
                                     reportTgStream(href, finalName, finalMime, finalSize);
                                     return;
                                 }
@@ -754,6 +854,26 @@ object MediaSnifferEngine {
                         } catch (e) {}
                         return origAnchorClick.apply(this, arguments);
                     };
+                } catch (e) {}
+
+                try {
+                    var iframeSrcDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');
+                    if (iframeSrcDesc && iframeSrcDesc.set) {
+                        Object.defineProperty(HTMLIFrameElement.prototype, 'src', {
+                            get: iframeSrcDesc.get,
+                            set: function(val) {
+                                try {
+                                    if (typeof val === 'string' && isTgDownloadRoute(val)) {
+                                        var meta = parseStreamJsonMeta(val);
+                                        reportTgStream(val, (meta && meta.fileName) || '', (meta && meta.mimeType) || '', (meta && meta.size) || -1);
+                                        return;
+                                    }
+                                } catch (e) {}
+                                return iframeSrcDesc.set.call(this, val);
+                            },
+                            configurable: true
+                        });
+                    }
                 } catch (e) {}
 
                 try {

@@ -437,11 +437,13 @@ fun BrowserScreen(
             if (activeWv != null) {
                 val dispName = MediaSnifferEngine.extractFileNameFromDisposition(dlUrl, contentDisposition, mimetype)
                 val tgLive = TelegramStreamProxy.registerTelegramMedia(
+                    context = context,
                     webView = activeWv,
                     sourceUrl = dlUrl,
                     fileName = dispName,
                     mimeType = mimetype.orEmpty(),
-                    sizeBytes = contentLength
+                    sizeBytes = contentLength,
+                    startProgressiveNow = true
                 )
                 if (tgLive != null) {
                     userDismissedSnifferOnPage = false
@@ -555,14 +557,31 @@ fun BrowserScreen(
                 mainHandler.post {
                     val activeWv = tabWebViews[latestActiveTabId] ?: return@post
                     val liveMedia = TelegramStreamProxy.registerTelegramMedia(
+                        context = context,
                         webView = activeWv,
                         sourceUrl = sourceUrl,
                         fileName = fileName,
                         mimeType = mime,
-                        sizeBytes = sizeBytes
+                        sizeBytes = sizeBytes,
+                        startProgressiveNow = true
                     ) ?: return@post
                     registerDetectedMedia(liveMedia, expandHls = false, autoExpand = true)
                 }
+            }
+
+            @JavascriptInterface
+            fun setTgLiveMeta(streamId: String, totalBytes: Long, contentType: String) {
+                TelegramStreamProxy.onProgressiveMeta(streamId, totalBytes, contentType)
+            }
+
+            @JavascriptInterface
+            fun appendTgLiveChunk(streamId: String, base64Chunk: String) {
+                TelegramStreamProxy.onProgressiveChunk(streamId, base64Chunk)
+            }
+
+            @JavascriptInterface
+            fun finishTgLive(streamId: String, failed: Boolean) {
+                TelegramStreamProxy.onProgressiveFinish(streamId, failed)
             }
 
             @JavascriptInterface
@@ -1448,18 +1467,20 @@ fun BrowserScreen(
         }
     }
 
-    // Manage native WebView visibility & pause/resume cleanly (keep webHostContainer VISIBLE on Browser screen so WebView always lays out!)
+    // Manage native WebView visibility & pause/resume cleanly (keep Telegram WebView unthrottled while ExoPlayer pulls live chunks!)
     LaunchedEffect(isScreenActive, activeTabId, isStartPage, webHostContainer, tabWebViews.size) {
         val host = webHostContainer ?: return@LaunchedEffect
-        host.visibility = if (isScreenActive) View.VISIBLE else View.GONE
+        val anyTgKeepAlive = tabWebViews.values.any { TelegramStreamProxy.isKeepAliveWebView(it) }
+        host.visibility = if (isScreenActive || anyTgKeepAlive) View.VISIBLE else View.GONE
         tabWebViews.forEach { (id, wv) ->
             if (wv.parent == null) host.addView(wv)
+            val isTgKeepAlive = TelegramStreamProxy.isKeepAliveWebView(wv)
             val shouldShow = isScreenActive && !isStartPage && id == activeTabId
-            wv.visibility = if (shouldShow) View.VISIBLE else View.GONE
-            if (shouldShow) {
+            wv.visibility = if (shouldShow || (!isScreenActive && isTgKeepAlive)) View.VISIBLE else View.GONE
+            if (shouldShow || isTgKeepAlive) {
                 wv.onResume()
                 wv.resumeTimers()
-            } else if (!TelegramStreamProxy.isKeepAliveWebView(wv)) {
+            } else {
                 wv.onPause()
             }
         }
