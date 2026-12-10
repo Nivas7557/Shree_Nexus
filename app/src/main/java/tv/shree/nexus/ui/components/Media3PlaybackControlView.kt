@@ -285,12 +285,26 @@ fun Media3PlaybackControlView(
                     }
                 }
             } else {
-                Text(
-                    text = "${formatMediaTime(positionMs)} / ${formatMediaTime(durationMs)}",
-                    color = Color.White.copy(alpha = 0.92f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                val remMs = (durationMs - positionMs).coerceAtLeast(0L)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = formatMediaTime(positionMs),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+                    )
+                    Text(
+                        text = "/ -${formatMediaTime(remMs)}",
+                        color = Color.White.copy(alpha = 0.76f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.weight(1f))
@@ -304,10 +318,11 @@ fun Media3PlaybackControlView(
 }
 
 /**
- * Custom D-Pad + Touch Media3 Seekbar featuring:
- * - Animated luminous focus frame & expanded glowing scrubber thumb on D-Pad focus.
- * - Press-and-hold D-Pad Left/Right acceleration (smoothly ramps from [stepSec] -> 2x -> 4x).
- * - Live floating timestamp preview pill hovering right above the active thumb.
+ * Custom Hybrid Touch + Android TV Leanback D-Pad Media3 Scrub Bar featuring:
+ * - Three-layer track: translucent rail, high-contrast buffered progress segment with leading cap, and luminous played gradient.
+ * - Live scrubbing preview callback ([onPreviewPositionChanged]) so elapsed/remaining labels update at 60fps while dragging.
+ * - Press-and-hold D-Pad Left/Right 4-stage acceleration (1x -> 2x -> 4x -> 6x) with floating speed & timestamp pill.
+ * - Press OK/Enter while focused on the scrub bar to toggle Play/Pause immediately (standard Leanback TV ergonomics).
  */
 @Composable
 fun Media3SeekBar(
@@ -319,8 +334,11 @@ fun Media3SeekBar(
     stepSec: Int = 10,
     isLiveTimeshift: Boolean = false,
     liveBehindMs: Long = 0L,
+    seekBarFocusRequester: FocusRequester? = null,
     onSeekTo: (Long) -> Unit,
     onSeekRelative: (Long) -> Unit,
+    onTogglePlayPause: (() -> Unit)? = null,
+    onPreviewPositionChanged: ((Long?) -> Unit)? = null,
     onUserInteraction: () -> Unit = {}
 ) {
     var isFocused by remember { mutableStateOf(false) }
@@ -328,8 +346,9 @@ fun Media3SeekBar(
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var barWidthPx by remember { mutableIntStateOf(1) }
 
-    // D-Pad hold-to-accelerate tracking
+    // D-Pad hold-to-accelerate tracking (1x -> 2x -> 4x -> 6x)
     var repeatStreak by remember { mutableIntStateOf(0) }
+    var activeMultiplier by remember { mutableIntStateOf(1) }
     var lastDpadSeekMs by remember { mutableLongStateOf(0L) }
 
     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -340,77 +359,111 @@ fun Media3SeekBar(
     } else {
         (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     }
-    val buffered = (bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(progress, 1f)
+    val actualProgress = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val buffered = (bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(actualProgress, 1f)
+    val bufferedPercent = (buffered * 100f).toInt().coerceIn(0, 100)
 
     val trackHeight by animateDpAsState(
-        targetValue = if (isFocused || isDragging) 7.5.dp else 4.5.dp,
+        targetValue = if (isFocused || isDragging) 8.dp else 4.5.dp,
         animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
         label = "seekTrackHeight"
     )
     val thumbRadius by animateDpAsState(
-        targetValue = if (isFocused || isDragging) 9.5.dp else 6.dp,
+        targetValue = if (isFocused || isDragging) 10.dp else 6.dp,
         animationSpec = spring(dampingRatio = 0.70f, stiffness = 420f),
         label = "seekThumbRadius"
     )
 
     val previewPosMs = (progress * safeDuration).toLong()
+    val previewDeltaMs = previewPosMs - positionMs
     val previewLabel = if (isLiveTimeshift) {
         val rem = (safeDuration - previewPosMs).coerceAtLeast(0L)
         if (rem <= 2_500L) "LIVE" else formatBehindLive(rem)
     } else {
-        formatMediaTime(previewPosMs)
+        val base = formatMediaTime(previewPosMs)
+        when {
+            isDragging && kotlin.math.abs(previewDeltaMs) >= 1000L -> {
+                val sign = if (previewDeltaMs >= 0L) "+" else "-"
+                "$base ($sign${formatMediaTime(kotlin.math.abs(previewDeltaMs))})"
+            }
+            isFocused && activeMultiplier > 1 -> "$base • ${activeMultiplier}×"
+            isFocused && bufferedPercent in 1..99 && buffered > progress + 0.02f -> "$base • Buf $bufferedPercent%"
+            else -> base
+        }
+    }
+
+    LaunchedEffect(isDragging, previewPosMs) {
+        onPreviewPositionChanged?.invoke(if (isDragging) previewPosMs else null)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onPreviewPositionChanged?.invoke(null) }
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Floating live timestamp preview pill hovering above the scrubber thumb while focused or dragging
+        // Floating live timestamp & delta preview pill hovering above the scrubber thumb while focused or dragging
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(24.dp)
+                .height(25.dp)
         ) {
             if (isFocused || isDragging) {
-                val pillOffsetX = ((barWidthPx * progress) - 42f).toInt().coerceIn(0, (barWidthPx - 88).coerceAtLeast(0))
+                val estimatedPillHalfPx = if (previewLabel.length > 10) 64f else 44f
+                val maxPillW = (estimatedPillHalfPx * 2f).toInt()
+                val pillOffsetX = ((barWidthPx * progress) - estimatedPillHalfPx)
+                    .toInt()
+                    .coerceIn(0, (barWidthPx - maxPillW).coerceAtLeast(0))
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(pillOffsetX, 0) }
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xE60B1519))
+                        .background(Color(0xEE081317))
                         .border(1.dp, palette.accent, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .padding(horizontal = 9.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = previewLabel,
                         color = Color.White,
                         fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                     )
                 }
             }
         }
 
-        // Interactive Seek Track (supports both TV D-Pad Left/Right & Touch tap/drag)
+        // Interactive Seek Track (generous 34dp touch hit-target + luminous Leanback D-Pad focus ring)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (isFocused) palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+                .height(34.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isFocused) palette.accent.copy(alpha = 0.16f) else Color.Transparent)
                 .then(
                     if (isFocused) {
                         Modifier.border(
-                            width = 1.5.dp,
+                            width = 1.6.dp,
                             brush = palette.glossyBorderBrush(focused = true, selected = true),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(12.dp)
                         )
                     } else {
                         Modifier
                     }
                 )
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 10.dp)
                 .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
+                .then(
+                    if (seekBarFocusRequester != null) Modifier.focusRequester(seekBarFocusRequester)
+                    else Modifier
+                )
                 .onFocusChanged { state ->
                     isFocused = state.isFocused
-                    if (state.isFocused) onUserInteraction()
+                    if (!state.isFocused) {
+                        repeatStreak = 0
+                        activeMultiplier = 1
+                    } else {
+                        onUserInteraction()
+                    }
                 }
                 .focusable()
                 .onPreviewKeyEvent { event ->
@@ -418,6 +471,7 @@ fun Media3SeekBar(
                         (event.key == Key.DirectionLeft || event.key == Key.DirectionRight)
                     ) {
                         repeatStreak = 0
+                        activeMultiplier = 1
                         return@onPreviewKeyEvent true
                     }
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -425,16 +479,27 @@ fun Media3SeekBar(
                         Key.DirectionLeft, Key.DirectionRight -> {
                             onUserInteraction()
                             val now = System.currentTimeMillis()
-                            repeatStreak = if (now - lastDpadSeekMs < 420L) (repeatStreak + 1).coerceAtMost(30) else 0
+                            repeatStreak = if (now - lastDpadSeekMs < 420L) (repeatStreak + 1).coerceAtMost(36) else 0
                             lastDpadSeekMs = now
                             val multiplier = when {
-                                repeatStreak >= 14 -> 4L
-                                repeatStreak >= 6 -> 2L
+                                repeatStreak >= 22 -> 6L
+                                repeatStreak >= 12 -> 4L
+                                repeatStreak >= 5 -> 2L
                                 else -> 1L
                             }
+                            activeMultiplier = multiplier.toInt()
                             val deltaMs = stepSec * 1_000L * multiplier * (if (event.key == Key.DirectionLeft) -1L else 1L)
                             onSeekRelative(deltaMs)
                             true
+                        }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
+                            if (onTogglePlayPause != null) {
+                                onUserInteraction()
+                                onTogglePlayPause()
+                                true
+                            } else {
+                                false
+                            }
                         }
                         else -> false
                     }
@@ -459,6 +524,7 @@ fun Media3SeekBar(
                         },
                         onHorizontalDrag = { change, _ ->
                             if (durationMs > 0L) {
+                                change.consume()
                                 dragFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                                 onUserInteraction()
                             }
@@ -479,36 +545,57 @@ fun Media3SeekBar(
                 val centerY = size.height / 2f
                 val corner = CornerRadius(trackH / 2f, trackH / 2f)
 
-                // Unfilled glass rail
+                // Layer 1: Unfilled glass rail
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.22f),
+                    color = Color.White.copy(alpha = 0.20f),
                     topLeft = Offset(0f, centerY - trackH / 2f),
                     size = Size(size.width, trackH),
                     cornerRadius = corner
                 )
-                // Buffered cache segment
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.36f),
-                    topLeft = Offset(0f, centerY - trackH / 2f),
-                    size = Size(size.width * buffered, trackH),
-                    cornerRadius = corner
-                )
-                // Active played/timeshift gradient track
-                val activeW = (size.width * progress).coerceIn(0f, size.width)
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(listOf(palette.accent, palette.secondary)),
-                    topLeft = Offset(0f, centerY - trackH / 2f),
-                    size = Size(activeW, trackH),
-                    cornerRadius = corner
-                )
 
-                // Luminous scrubber thumb + outer halo when focused/dragging
+                // Layer 2: High-contrast buffered progress indicator + subtle leading buffer tick
+                val bufferedW = (size.width * buffered).coerceIn(0f, size.width)
+                if (bufferedW > 0f) {
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.42f),
+                                palette.accent.copy(alpha = 0.45f)
+                            ),
+                            startX = 0f,
+                            endX = bufferedW.coerceAtLeast(1f)
+                        ),
+                        topLeft = Offset(0f, centerY - trackH / 2f),
+                        size = Size(bufferedW, trackH),
+                        cornerRadius = corner
+                    )
+                    if (buffered in 0.01f..0.995f) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.72f),
+                            radius = (trackH * 0.42f).coerceAtLeast(2.dp.toPx()),
+                            center = Offset(bufferedW, centerY)
+                        )
+                    }
+                }
+
+                // Layer 3: Active played/scrubbed gradient progress track
+                val activeW = (size.width * progress).coerceIn(0f, size.width)
+                if (activeW > 0f) {
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(listOf(palette.accent, palette.secondary)),
+                        topLeft = Offset(0f, centerY - trackH / 2f),
+                        size = Size(activeW, trackH),
+                        cornerRadius = corner
+                    )
+                }
+
+                // Luminous scrubber thumb + outer halo when focused or dragging
                 val thumbR = thumbRadius.toPx()
                 val thumbX = activeW.coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
                 if (isFocused || isDragging) {
                     drawCircle(
-                        color = palette.accent.copy(alpha = 0.36f),
-                        radius = thumbR * 1.65f,
+                        color = palette.accent.copy(alpha = 0.40f),
+                        radius = thumbR * 1.75f,
                         center = Offset(thumbX, centerY)
                     )
                 }

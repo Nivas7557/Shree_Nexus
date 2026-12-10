@@ -1,5 +1,9 @@
 package tv.shree.nexus.ui.components
 
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,7 +12,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -34,6 +41,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +49,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tv.shree.nexus.model.TvUiMode
 
 /**
  * Dedicated Android TV D-Pad & Hybrid Touch Navigation Engine for ShreeNexus.
@@ -307,3 +316,69 @@ fun KeyEvent.isTvDirectionKey(): Boolean =
         key == Key.DirectionDown ||
         key == Key.DirectionLeft ||
         key == Key.DirectionRight
+
+/**
+ * Detect whether the current device is an Android TV / Leanback television box.
+ */
+fun isAndroidTvDevice(context: Context): Boolean {
+    val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    val hasLeanback = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    val noTouchscreen = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    return isTvMode || hasLeanback || noTouchscreen
+}
+
+/**
+ * Resolve effective Leanback TV UI state from user's TvUiMode preference + hardware detection.
+ */
+fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean = when (mode) {
+    TvUiMode.LEANBACK -> true
+    TvUiMode.STANDARD -> false
+    TvUiMode.AUTO -> isAndroidTvDevice(context)
+}
+
+/**
+ * Subtle non-focusable Android TV Leanback remote shortcut hint bar (never intercepts D-Pad focus).
+ */
+@Composable
+fun LeanbackRemoteHintsBar(
+    palette: NexusPalette,
+    hints: List<Pair<String, String>>,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .focusProperties { canFocus = false }
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xB8050D0A))
+            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        hints.forEach { (keyBadge, actionLabel) ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = keyBadge,
+                    color = Color.Black,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(palette.accent.copy(alpha = 0.92f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+                Text(
+                    text = actionLabel,
+                    color = palette.textSecondary,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}

@@ -334,15 +334,16 @@ fun BrowserScreen(
     fun registerDetectedMedia(media: DetectedMedia, expandHls: Boolean = true, autoExpand: Boolean = true) {
         val isPassiveTgLink = media.format.equals("TG", ignoreCase = true)
         mainHandler.post {
-            if (detectedMedia.none { it.url == media.url }) {
+            val isNew = detectedMedia.none { it.url == media.url }
+            if (isNew) {
                 detectedMedia = (listOf(media) + detectedMedia).take(18)
                 if (!isPassiveTgLink) {
                     lifetimeStreamsCount = store.incrementTotalStreamsCaptured()
                 }
-                if (autoExpand && !isPassiveTgLink && !userDismissedSnifferOnPage && !latestSettings.elementBlockMode) {
-                    activeRightTab = RightPanelTab.STREAM_RADAR
-                    isRightPanelExpanded = true
-                }
+            }
+            if (autoExpand && !isPassiveTgLink && !userDismissedSnifferOnPage && !latestSettings.elementBlockMode) {
+                activeRightTab = RightPanelTab.STREAM_RADAR
+                isRightPanelExpanded = true
             }
         }
         if (expandHls && media.format.equals("HLS", ignoreCase = true) && expandedHlsUrls.add(media.url)) {
@@ -431,8 +432,10 @@ fun BrowserScreen(
         contentLength: Long
     ) {
         if (dlUrl.isNullOrBlank()) return
-        // Telegram Web K ServiceWorker URLs (/stream/ or /d/) cannot be fetched by Android DownloadManager (404) -> bridge via TelegramStreamProxy!
-        if (dlUrl.contains("web.telegram.org/", ignoreCase = true) && (dlUrl.contains("/stream/") || dlUrl.contains("/d/"))) {
+        // Telegram Web K ServiceWorker URLs (/stream/, /d/, or blob:) must NEVER trigger Android DownloadManager — capture into StreamRadar only!
+        if (dlUrl.startsWith("blob:", ignoreCase = true) ||
+            (dlUrl.contains("web.telegram.org/", ignoreCase = true) && (dlUrl.contains("/stream/") || dlUrl.contains("/d/")))
+        ) {
             val activeWv = tabWebViews[latestActiveTabId]
             if (activeWv != null) {
                 val dispName = MediaSnifferEngine.extractFileNameFromDisposition(dlUrl, contentDisposition, mimetype)
@@ -443,7 +446,7 @@ fun BrowserScreen(
                     fileName = dispName,
                     mimeType = mimetype.orEmpty(),
                     sizeBytes = contentLength,
-                    startProgressiveNow = true
+                    startProgressiveNow = false
                 )
                 if (tgLive != null) {
                     userDismissedSnifferOnPage = false
@@ -451,13 +454,14 @@ fun BrowserScreen(
                     mainHandler.post {
                         Toast.makeText(
                             context,
-                            "Captured Telegram ${tgLive.format} — tap Play to stream live!",
+                            "Captured ${tgLive.format} in StreamRadar — tap Play or Save",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
                     return
                 }
             }
+            if (dlUrl.startsWith("blob:", ignoreCase = true)) return
         }
         val cookie = CookieManager.getInstance().getCookie(dlUrl).orEmpty()
         val ua = userAgent?.takeIf { it.isNotBlank() }
@@ -563,8 +567,9 @@ fun BrowserScreen(
                         fileName = fileName,
                         mimeType = mime,
                         sizeBytes = sizeBytes,
-                        startProgressiveNow = true
+                        startProgressiveNow = false
                     ) ?: return@post
+                    userDismissedSnifferOnPage = false
                     registerDetectedMedia(liveMedia, expandHls = false, autoExpand = true)
                 }
             }

@@ -52,9 +52,17 @@ object TelegramStreamProxy {
         @Volatile var isFailed: Boolean = false
     ) {
         val writeLock = Any()
+        // 16 x 512KB (8 MB max) LRU RAM cache for instant MKV header/Cues probes & -10s/+10s seeking!
+        val blockCacheLock = Any()
+        val blockCache = object : LinkedHashMap<Long, ByteArray>(20, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean {
+                return size > 16
+            }
+        }
+        internal val inFlightBlocks = ConcurrentHashMap<Long, CompletableDeferred<RangeChunkResult?>>()
     }
 
-    private data class RangeChunkResult(
+    internal data class RangeChunkResult(
         val statusCode: Int,
         val bytes: ByteArray,
         val totalSize: Long,
@@ -171,7 +179,9 @@ object TelegramStreamProxy {
 
         val encodedFile = runCatching { URLEncoder.encode(cleanName, "UTF-8").replace("+", "%20") }
             .getOrDefault("video.mkv")
-        val proxyUrl = "http://127.0.0.1:$localPort/tg/$id/$encodedFile"
+        // /tg/r/ = True Range-Seekable (/k/stream/ or blob:) | /tg/p/ = Progressive-Only fallback (/k/d/)
+        val modeSeg = if (isProgressive) "p" else "r"
+        val proxyUrl = "http://127.0.0.1:$localPort/tg/$modeSeg/$id/$encodedFile"
 
         val extFormat = inferFormatFromName(cleanName, resolvedMime)
         return DetectedMedia(
@@ -318,7 +328,12 @@ object TelegramStreamProxy {
         output: OutputStream
     ) {
         val segs = fullPath.substringBefore("?").split("/").filter { it.isNotBlank() }
-        val id = segs.getOrNull(1) ?: run {
+        // Support /tg/r/<id>/file, /tg/p/<id>/file, and legacy /tg/<id>/file
+        val id = when {
+            segs.size >= 3 && (segs[1] == "r" || segs[1] == "p") -> segs[2]
+            segs.size >= 2 -> segs[1]
+            else -> null
+        } ?: run {
             writeSimpleResponse(output, 404, "Missing stream id")
             return
         }
@@ -487,7 +502,8 @@ object TelegramStreamProxy {
         }
     }
 
-    // Serve an on-demand Range-capable URL (/k/stream/{json} or blob:) to BOTH ExoPlayer AND full-file StreamDownloadManager!
+    // Serve an on-demand Range-capable URL (/k/stream/{json} or blob:) with 512KB-aligned LRU block caching
+    // so MKV Cues probes, Block-0 startup, and jumping to 20:00 / 45:00 / anywhere work smoothly!
     private fun serveOnDemandRangeStream(
         entry: StreamEntry,
         method: String,
@@ -515,31 +531,32 @@ object TelegramStreamProxy {
 
         val hasRange = !rangeHeader.isNullOrBlank()
         val (reqStart, reqEndRaw) = parseRangeHeader(rangeHeader, entry.knownSize)
-        val firstChunkEnd = when {
-            reqEndRaw >= reqStart && (reqEndRaw - reqStart + 1L) <= RANGE_CHUNK_BYTES -> reqEndRaw
-            entry.knownSize > 0L -> (reqStart + RANGE_CHUNK_BYTES - 1L).coerceAtMost(entry.knownSize - 1L)
-            else -> reqStart + RANGE_CHUNK_BYTES - 1L
-        }.coerceAtLeast(reqStart)
+        if (entry.knownSize > 0L && reqStart >= entry.knownSize) {
+            writeSimpleResponse(output, 416, "Requested Range Not Satisfiable")
+            return
+        }
 
-        val firstChunk = fetchSingleRangeFromWebView(wv, entry.sourceUrl, reqStart, firstChunkEnd)
-        if (firstChunk == null || (firstChunk.statusCode !in 200..299 && firstChunk.statusCode != 206) || firstChunk.bytes.isEmpty()) {
+        // Fetch the 512KB-aligned block covering reqStart (hits RAM cache in <1ms on header/Cues/rewind seeks!)
+        val firstBlockIdx = reqStart / RANGE_CHUNK_BYTES
+        val firstBlockResult = fetchAlignedBlock(entry, wv, firstBlockIdx)
+        if (firstBlockResult == null || firstBlockResult.bytes.isEmpty()) {
             writeSimpleResponse(output, 502, "Telegram chunk unavailable")
             return
         }
 
-        // Safely slice if Telegram's ServiceWorker returned a 512KB-aligned start offset < reqStart
-        val firstOffsetInBuf = (reqStart - firstChunk.rangeStart).toInt()
-        if (firstOffsetInBuf < 0 || firstOffsetInBuf >= firstChunk.bytes.size) {
-            writeSimpleResponse(output, 416, "Range offset mismatch")
-            return
-        }
-        val firstValidBytesLen = firstChunk.bytes.size - firstOffsetInBuf
-
-        val totalSize = if (firstChunk.totalSize > 0L) firstChunk.totalSize else entry.knownSize
+        val totalSize = if (firstBlockResult.totalSize > 0L) firstBlockResult.totalSize else entry.knownSize
         if (totalSize > 0L && entry.knownSize <= 0L) {
             entry.knownSize = totalSize
         }
-        val contentType = firstChunk.contentType.ifBlank { entry.mimeType }
+        val contentType = firstBlockResult.contentType.ifBlank { entry.mimeType }
+
+        val firstBlockStart = firstBlockIdx * RANGE_CHUNK_BYTES
+        val firstOffsetInBuf = (reqStart - firstBlockStart).toInt()
+        if (firstOffsetInBuf < 0 || firstOffsetInBuf >= firstBlockResult.bytes.size) {
+            writeSimpleResponse(output, 416, "Range offset mismatch")
+            return
+        }
+        val firstValidBytesLen = firstBlockResult.bytes.size - firstOffsetInBuf
 
         val finalEnd = when {
             reqEndRaw >= reqStart && totalSize > 0L -> reqEndRaw.coerceAtMost(totalSize - 1L)
@@ -547,7 +564,7 @@ object TelegramStreamProxy {
             totalSize > 0L -> totalSize - 1L
             else -> reqStart + firstValidBytesLen - 1L
         }
-        val totalResponseLen = (finalEnd - reqStart + 1L).coerceAtLeast(firstValidBytesLen.toLong())
+        val totalResponseLen = (finalEnd - reqStart + 1L).coerceAtLeast(1L)
 
         val statusLine = if (hasRange && totalSize > 0L) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
         val headerText = buildString {
@@ -562,35 +579,100 @@ object TelegramStreamProxy {
             }
             append("Connection: close\r\n\r\n")
         }
-        output.write(headerText.toByteArray(Charsets.US_ASCII))
-        output.flush()
+        runCatching {
+            output.write(headerText.toByteArray(Charsets.US_ASCII))
+            output.flush()
+        }.onFailure { return }
         if (method == "HEAD") return
 
-        // Write first aligned chunk and flush immediately so ExoPlayer starts decoding frame 1
+        // Write first aligned slice immediately so ExoPlayer starts decoding frame 1 without delay
         val firstSliceLen = minOf(firstValidBytesLen.toLong(), totalResponseLen).toInt()
         runCatching {
-            output.write(firstChunk.bytes, firstOffsetInBuf, firstSliceLen)
+            output.write(firstBlockResult.bytes, firstOffsetInBuf, firstSliceLen)
             output.flush()
         }.onFailure { return }
         var cursor = reqStart + firstSliceLen.toLong()
 
-        // Stream remaining chunks until finalEnd (or client closes socket on seek)
+        // Stream remaining 512KB blocks until finalEnd (exits cleanly the instant ExoPlayer closes socket on seek!)
         while (cursor <= finalEnd) {
-            val nextEnd = (cursor + RANGE_CHUNK_BYTES - 1L).coerceAtMost(finalEnd)
-            val nextChunk = fetchSingleRangeFromWebView(wv, entry.sourceUrl, cursor, nextEnd)
-            if (nextChunk == null || nextChunk.bytes.isEmpty()) break
-            val off = (cursor - nextChunk.rangeStart).toInt()
-            if (off < 0 || off >= nextChunk.bytes.size) break
-            val availLen = nextChunk.bytes.size - off
+            val blockIdx = cursor / RANGE_CHUNK_BYTES
+            val blockStart = blockIdx * RANGE_CHUNK_BYTES
+            val blockRes = fetchAlignedBlock(entry, wv, blockIdx) ?: break
+            if (blockRes.bytes.isEmpty()) break
+            val off = (cursor - blockStart).toInt()
+            if (off < 0 || off >= blockRes.bytes.size) break
+            val availLen = blockRes.bytes.size - off
             val writeLen = minOf(availLen.toLong(), finalEnd - cursor + 1L).toInt()
             if (writeLen <= 0) break
             runCatching {
-                output.write(nextChunk.bytes, off, writeLen)
+                output.write(blockRes.bytes, off, writeLen)
                 output.flush()
             }.onFailure { return }
             cursor += writeLen.toLong()
         }
         runCatching { output.flush() }
+    }
+
+    // Fetch a 512KB-aligned block with 8MB LRU RAM caching + in-flight deduplication
+    private fun fetchAlignedBlock(
+        entry: StreamEntry,
+        wv: WebView,
+        blockIdx: Long
+    ): RangeChunkResult? {
+        val blockStart = blockIdx * RANGE_CHUNK_BYTES
+        val cached = synchronized(entry.blockCacheLock) { entry.blockCache[blockIdx] }
+        if (cached != null) {
+            return RangeChunkResult(
+                statusCode = 206,
+                bytes = cached,
+                totalSize = entry.knownSize,
+                rangeStart = blockStart,
+                rangeEnd = blockStart + cached.size - 1L,
+                contentType = entry.mimeType
+            )
+        }
+
+        val existingDeferred = entry.inFlightBlocks[blockIdx]
+        if (existingDeferred != null) {
+            return runBlocking {
+                withTimeoutOrNull(REQUEST_TIMEOUT_MS) { existingDeferred.await() }
+            }
+        }
+
+        val myDeferred = CompletableDeferred<RangeChunkResult?>()
+        val raced = entry.inFlightBlocks.putIfAbsent(blockIdx, myDeferred)
+        if (raced != null) {
+            return runBlocking {
+                withTimeoutOrNull(REQUEST_TIMEOUT_MS) { raced.await() }
+            }
+        }
+
+        try {
+            val blockEnd = if (entry.knownSize > 0L) {
+                (blockStart + RANGE_CHUNK_BYTES - 1L).coerceAtMost(entry.knownSize - 1L)
+            } else {
+                blockStart + RANGE_CHUNK_BYTES - 1L
+            }
+            val res = fetchSingleRangeFromWebView(wv, entry.sourceUrl, blockStart, blockEnd)
+            val valid = res != null && (res.statusCode in 200..299 || res.statusCode == 206) && res.bytes.isNotEmpty()
+            if (valid && res != null) {
+                if (res.totalSize > 0L && entry.knownSize <= 0L) {
+                    entry.knownSize = res.totalSize
+                }
+                synchronized(entry.blockCacheLock) {
+                    entry.blockCache[blockIdx] = res.bytes
+                }
+                myDeferred.complete(res)
+                return res
+            }
+            myDeferred.complete(null)
+            return null
+        } catch (_: Throwable) {
+            myDeferred.complete(null)
+            return null
+        } finally {
+            entry.inFlightBlocks.remove(blockIdx, myDeferred)
+        }
     }
 
     private fun fetchSingleRangeFromWebView(

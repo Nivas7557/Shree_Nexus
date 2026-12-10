@@ -36,6 +36,7 @@ import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.TvAutoFocusEffect
 import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.tvFocusSection
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.io.File
 
@@ -461,7 +462,9 @@ fun FileManagerScreen(
                 columns = GridCells.Fixed(gridCols),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvFocusSection()
             ) {
                 items(files, key = { it.path }) { entry ->
                     GlossyFileGridCard(
@@ -473,7 +476,11 @@ fun FileManagerScreen(
                 }
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvFocusSection()
+            ) {
                 items(files, key = { it.path }) { entry ->
                     GlossyFileListRow(
                         entry = entry,

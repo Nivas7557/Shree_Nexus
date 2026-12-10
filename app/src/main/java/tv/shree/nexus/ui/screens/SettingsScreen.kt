@@ -33,9 +33,11 @@ import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
+import tv.shree.nexus.model.TvUiMode
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.TvGlassTextField
+import tv.shree.nexus.ui.components.tvFocusSection
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvNonFocusableChild
 
@@ -50,6 +52,7 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .tvFocusSection()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = metrics.padH, vertical = metrics.padV),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
@@ -245,9 +248,65 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Left Banner Split Ratio
-        SettingsGroupHeader("2. Workspace Split Ratio", palette)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 2. Android TV Leanback UI, D-Pad Navigation & Workspace Split Ratio
+        SettingsGroupHeader("2. Android TV Leanback UI & D-Pad Navigation", palette)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TvUiMode.entries.forEach { mode ->
+                val isSelected = settings.tvUiMode == mode
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 13.dp) {
+                            onUpdateSettings(settings.copy(tvUiModeId = mode.id))
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = mode.label,
+                        color = if (isSelected) palette.accent else palette.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = mode.subtitle,
+                        color = palette.textMuted,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassToggleRow(
+                label = "Auto-Collapse Leanback Navigation Rail",
+                subtitle = "Shrinks left sidebar to a sleek icon rail while browsing content with D-Pad",
+                checked = settings.leanbackAutoCollapseRail,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(leanbackAutoCollapseRail = it)) }
+            GlassToggleRow(
+                label = "TV Overscan Safe Margin",
+                subtitle = "Adds living-room TV bezel protection padding around edges",
+                checked = settings.leanbackOverscanSafeArea,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(leanbackOverscanSafeArea = it)) }
+            GlassToggleRow(
+                label = "Show D-Pad Remote Shortcut Hints",
+                subtitle = "Displays subtle TV remote legend bar at bottom-right in Leanback mode",
+                checked = settings.leanbackShowRemoteHints,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(leanbackShowRemoteHints = it)) }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Sidebar Width:", color = palette.textSecondary, fontSize = 12.sp)
             listOf(
                 0.18f to "18 : 82 (Wide)",
                 0.21f to "21 : 79 (Balanced)",

@@ -600,7 +600,12 @@ data class NexusSettingsState(
     val browserVpnProxyPort: Int = 8118,
     val browserVpnAutoBookmarks: Boolean = false,
     val browserVpnBlockWebRtc: Boolean = true,
-    val browserBlockThirdPartyRedirects: Boolean = true
+    val browserBlockThirdPartyRedirects: Boolean = true,
+    // Android TV Leanback UI & D-Pad Navigation preferences
+    val tvUiModeId: String = TvUiMode.AUTO.id,
+    val leanbackAutoCollapseRail: Boolean = true,
+    val leanbackOverscanSafeArea: Boolean = false,
+    val leanbackShowRemoteHints: Boolean = true
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
@@ -615,6 +620,22 @@ data class NexusSettingsState(
     val liveTvUserAgent: LiveTvUserAgentPreset get() = LiveTvUserAgentPreset.fromId(liveTvUserAgentId)
     val liveTvStartupMode: LiveTvStartupMode get() = LiveTvStartupMode.fromId(liveTvStartupModeId)
     val browserVpnMode: BrowserVpnMode get() = BrowserVpnMode.fromId(browserVpnModeId)
+    val tvUiMode: TvUiMode get() = TvUiMode.fromId(tvUiModeId)
+}
+
+// Android TV Leanback UI mode: Auto-detect TV devices, force Leanback 10-foot UI, or keep Classic Split UI
+enum class TvUiMode(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    AUTO("auto", "Auto (TV Detect)", "Leanback on Android TV, Classic on touch devices"),
+    LEANBACK("leanback", "Leanback TV", "Collapsible icon rail, cinema swimlanes & D-Pad focus"),
+    STANDARD("standard", "Classic Split", "Fixed split sidebar & touch-friendly folder grid");
+
+    companion object {
+        fun fromId(id: String?): TvUiMode = entries.firstOrNull { it.id == id } ?: AUTO
+    }
 }
 
 // User-saved Speed Dial bookmark item for the ShreeSurf start dashboard (supports per-bookmark VPN routing)

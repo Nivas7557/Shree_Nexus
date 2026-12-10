@@ -1,7 +1,9 @@
 package tv.shree.nexus.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -10,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -21,13 +24,18 @@ import androidx.compose.ui.unit.sp
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.model.NavDestination
 
-// Frameless, percentage-scaled left navigation rail with transparent glossy shining-rim buttons (zero opaque panel box)
+// Frameless, percentage-scaled left navigation rail with transparent glossy shining-rim buttons.
+// Supports Android TV Leanback auto-collapse: smoothly shrinks to a sleek icon rail when content has D-Pad focus
+// and expands instantaneously whenever D-Pad returns Left or TV Menu key is pressed!
 @Composable
 fun NexusSidebar(
     modifier: Modifier = Modifier,
     currentDestination: NavDestination,
     palette: NexusPalette,
     savedStreamsCount: Int,
+    isCollapsed: Boolean = false,
+    externalFocusRequester: FocusRequester? = null,
+    onFocusWithinChanged: (Boolean) -> Unit = {},
     onSelect: (NavDestination) -> Unit
 ) {
     // Dedicated FocusRequester per nav destination so returning Left from content always lands on the active tab
@@ -48,15 +56,21 @@ fun NexusSidebar(
     }
 
     BoxWithConstraints(
-        modifier = modifier.tvFocusSection(fallbackRequester = { activeRequester })
+        modifier = modifier
+            .then(if (externalFocusRequester != null) Modifier.focusRequester(externalFocusRequester) else Modifier)
+            .onFocusChanged { state -> onFocusWithinChanged(state.hasFocus) }
+            .tvFocusSection(fallbackRequester = { activeRequester })
     ) {
+        // Auto-detect narrow collapsed state cleanly during smooth animated width transitions
+        val compactRail = isCollapsed || maxWidth < 96.dp
+
         // Dynamic percentage-derived spacing & typography so items never clip across phones, tablets, or Android TVs
-        val padH = (maxWidth * 0.055f).coerceIn(7.dp, 16.dp)
+        val padH = if (compactRail) 8.dp else (maxWidth * 0.055f).coerceIn(7.dp, 16.dp)
         val padV = (maxHeight * 0.032f).coerceIn(10.dp, 20.dp)
         val navGap = (maxHeight * 0.018f).coerceIn(5.dp, 12.dp)
-        val itemPadH = (maxWidth * 0.052f).coerceIn(7.dp, 14.dp)
+        val itemPadH = if (compactRail) 8.dp else (maxWidth * 0.052f).coerceIn(7.dp, 14.dp)
         val itemPadV = (maxHeight * 0.022f).coerceIn(7.dp, 13.dp)
-        val iconSize = (maxWidth * 0.105f).coerceIn(15.dp, 22.dp)
+        val iconSize = if (compactRail) 20.dp else (maxWidth * 0.105f).coerceIn(15.dp, 22.dp)
         val itemSpacing = (maxWidth * 0.048f).coerceIn(6.dp, 12.dp)
         val labelSp = (maxWidth.value * 0.068f).coerceIn(10.5f, 14.5f).sp
         val versionSp = (maxWidth.value * 0.052f).coerceIn(8.5f, 11f).sp
@@ -68,23 +82,47 @@ fun NexusSidebar(
                     .fillMaxHeight()
                     .padding(horizontal = padH, vertical = padV),
                 verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.Start
+                horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start
             ) {
-                // Frameless Animated "Srinivas" Signature Logo Header (Colorful Edge-Glow + Diagonal Light Beam)
-                SrinivasSignatureLogo(
-                    palette = palette,
-                    subtitle = "TV WORKSPACE",
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // Header: Compact glowing "S" monogram in collapsed Leanback rail, or full Srinivas Signature Logo when expanded
+                if (compactRail) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(palette.accent.copy(alpha = 0.24f), palette.secondary.copy(alpha = 0.16f))
+                                )
+                            )
+                            .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "S",
+                            color = palette.accent,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                } else {
+                    SrinivasSignatureLogo(
+                        palette = palette,
+                        subtitle = "TV WORKSPACE",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 // Primary Workspace Modules with glossy shining-rim floating glass buttons (no heavy background!)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(navGap)
+                    verticalArrangement = Arrangement.spacedBy(navGap),
+                    horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start
                 ) {
                     SidebarNavItem(
                         destination = NavDestination.LIVE_TV,
                         isSelected = currentDestination == NavDestination.LIVE_TV,
+                        compactRail = compactRail,
                         palette = palette,
                         badge = null,
                         padH = itemPadH,
@@ -98,6 +136,7 @@ fun NexusSidebar(
                     SidebarNavItem(
                         destination = NavDestination.VIDEO,
                         isSelected = currentDestination == NavDestination.VIDEO,
+                        compactRail = compactRail,
                         palette = palette,
                         badge = if (savedStreamsCount > 0) savedStreamsCount.toString() else null,
                         padH = itemPadH,
@@ -111,6 +150,7 @@ fun NexusSidebar(
                     SidebarNavItem(
                         destination = NavDestination.FILES,
                         isSelected = currentDestination == NavDestination.FILES,
+                        compactRail = compactRail,
                         palette = palette,
                         badge = null,
                         padH = itemPadH,
@@ -124,6 +164,7 @@ fun NexusSidebar(
                     SidebarNavItem(
                         destination = NavDestination.BROWSER,
                         isSelected = currentDestination == NavDestination.BROWSER,
+                        compactRail = compactRail,
                         palette = palette,
                         badge = null,
                         padH = itemPadH,
@@ -139,11 +180,13 @@ fun NexusSidebar(
                 // Footer: Settings + Dynamic Version Tag
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(navGap)
+                    verticalArrangement = Arrangement.spacedBy(navGap),
+                    horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start
                 ) {
                     SidebarNavItem(
                         destination = NavDestination.SETTINGS,
                         isSelected = currentDestination == NavDestination.SETTINGS,
+                        compactRail = compactRail,
                         palette = palette,
                         badge = null,
                         padH = itemPadH,
@@ -154,15 +197,17 @@ fun NexusSidebar(
                         focusRequester = navRequesters.getValue(NavDestination.SETTINGS),
                         onClick = { onSelect(NavDestination.SETTINGS) }
                     )
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME}  •  Build ${BuildConfig.VERSION_CODE}",
-                        color = palette.textMuted,
-                        fontSize = versionSp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = itemPadH)
-                    )
+                    if (!compactRail) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}  •  Build ${BuildConfig.VERSION_CODE}",
+                            color = palette.textMuted,
+                            fontSize = versionSp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = itemPadH)
+                        )
+                    }
                 }
             }
 
@@ -192,6 +237,7 @@ fun NexusSidebar(
 private fun SidebarNavItem(
     destination: NavDestination,
     isSelected: Boolean,
+    compactRail: Boolean,
     palette: NexusPalette,
     badge: String?,
     padH: Dp,
@@ -203,6 +249,40 @@ private fun SidebarNavItem(
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
+
+    if (compactRail) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .focusRequester(focusRequester)
+                .tvGlassFocusable(
+                    palette = palette,
+                    isSelected = isSelected,
+                    cornerRadius = 12.dp,
+                    borderlessWhenIdle = !isSelected,
+                    onFocusStateChanged = { isFocused = it },
+                    onClick = onClick
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            VectorIcon(
+                type = destination.iconType,
+                tint = if (isSelected || isFocused) palette.accent else palette.textSecondary,
+                modifier = Modifier.size(iconSize)
+            )
+            if (badge != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                )
+            }
+        }
+        return
+    }
 
     Row(
         modifier = Modifier

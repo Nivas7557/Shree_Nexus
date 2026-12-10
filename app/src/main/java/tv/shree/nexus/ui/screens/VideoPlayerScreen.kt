@@ -10,6 +10,7 @@ import android.util.Size as AndroidSize
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -22,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -90,6 +92,7 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VlcPlaybackOverlay
 import tv.shree.nexus.ui.components.formatTime
+import tv.shree.nexus.ui.components.tvFocusSection
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.io.File
 import java.net.URLEncoder
@@ -115,6 +118,7 @@ private object VideoThumbCache {
 fun VideoPlayerScreen(
     activeSession: ActiveMediaSession?,
     isFullscreen: Boolean,
+    isLeanbackMode: Boolean = false,
     hasStoragePermission: Boolean,
     onRequestStoragePermission: () -> Unit,
     savedStreams: List<SavedStream>,
@@ -140,6 +144,11 @@ fun VideoPlayerScreen(
     var isScanning by remember { mutableStateOf(true) }
     var downloadDialogStream by remember { mutableStateOf<SavedStream?>(null) }
     var listDownloadValidity by remember { mutableStateOf(DownloadValidity.ONE_WEEK) }
+
+    // TV Remote Back inside a local video folder smoothly returns to All Folders
+    BackHandler(enabled = activeSession == null && downloadDialogStream == null && selectedFolder != null) {
+        selectedFolder = null
+    }
 
     // Scan device & USB video files asynchronously on Dispatchers.IO grouped by folder name
     LaunchedEffect(hasStoragePermission) {
@@ -243,10 +252,16 @@ fun VideoPlayerScreen(
             "$effectiveStreamUri|${settings.minBufferSec}|${settings.maxBufferSec}|${settings.startBufferMs}|${settings.rebufferMs}|${settings.bufferSizeMb}|${settings.decoderPriorityId}"
         }
 
-        // Detect local 127.0.0.1 Telegram live proxy so ExoPlayer plays MKV/MP4 sequentially without seeking to EOF Cues!
+        // Detect local 127.0.0.1 Telegram live proxy:
+        // - /tg/r/ = True Range-Seekable (/k/stream/ or blob:) -> Full MKV Cues & random seeking to 20:00/45:00/anywhere!
+        // - /tg/p/ = Progressive-Only fallback (/k/d/) -> Disable Cues jump so frame 1 starts immediately
         val isTelegramLiveProxy = remember(effectiveStreamUri) {
             effectiveStreamUri.startsWith("http://127.0.0.1:", ignoreCase = true) &&
                 effectiveStreamUri.contains("/tg/", ignoreCase = true)
+        }
+        val isTelegramProgressiveOnly = remember(effectiveStreamUri) {
+            effectiveStreamUri.startsWith("http://127.0.0.1:", ignoreCase = true) &&
+                effectiveStreamUri.contains("/tg/p/", ignoreCase = true)
         }
 
         // Build ExoPlayer using user's persisted Player Settings (buffer duration, buffer MB size, decoder priority)
@@ -288,9 +303,12 @@ fun VideoPlayerScreen(
 
             val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
             val extractorsFactory = DefaultExtractorsFactory().apply {
-                if (isTelegramLiveProxy) {
-                    // CRITICAL for live MKV streaming: play Cluster 0 immediately instead of jumping to byte 700MB for Cues!
+                if (isTelegramProgressiveOnly) {
+                    // Progressive-only /k/d/ fallback: start Cluster 0 immediately instead of waiting for EOF Cues
                     setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+                    setConstantBitrateSeekingEnabled(true)
+                } else if (isTelegramLiveProxy) {
+                    // True Range-seekable /k/stream/ proxy: keep full Matroska Cues seeking enabled for instant 20m/45m+ jumps!
                     setConstantBitrateSeekingEnabled(true)
                 }
             }
@@ -347,7 +365,7 @@ fun VideoPlayerScreen(
                     setMediaItem(mediaItemBuilder.build())
                     prepare()
                     val resumeAt = livePositionRef.longValue
-                    if (resumeAt > 3000L && !useCloudTranscoder && !isTelegramLiveProxy) {
+                    if (resumeAt > 3000L && !useCloudTranscoder && !isTelegramProgressiveOnly) {
                         seekTo(resumeAt)
                     }
                     playWhenReady = true
@@ -442,7 +460,11 @@ fun VideoPlayerScreen(
                 override fun onPlayerError(error: PlaybackException) {
                     if (isTelegramLiveProxy && liveAutoRetries < 2) {
                         liveAutoRetries++
+                        val resumePos = exoPlayer.currentPosition.coerceAtLeast(livePositionRef.longValue)
                         exoPlayer.prepare()
+                        if (!isTelegramProgressiveOnly && resumePos > 3000L) {
+                            exoPlayer.seekTo(resumePos)
+                        }
                         exoPlayer.playWhenReady = true
                     } else {
                         val msg = error.cause?.message?.take(64) ?: error.errorCodeName
@@ -595,6 +617,7 @@ fun VideoPlayerScreen(
                 palette = palette,
                 settings = settings,
                 isFullscreen = isFullscreen,
+                isLeanbackMode = isLeanbackMode,
                 isNetworkStream = isNetworkStream,
                 isDownloadableStream = isDownloadableStream,
                 activeDownload = activeDownload,
@@ -652,8 +675,60 @@ fun VideoPlayerScreen(
         return
     }
 
-    // 2. VIDEO LIBRARY HUB — TRUE FLOATING ROLLING SUB-MENU (Zero Right-Side Resizing!)
-    Box(modifier = Modifier.fillMaxSize()) {
+    // 2A. ANDROID TV LEANBACK 10-FOOT CINEMA HUB (Dynamic Hero Spotlight + Horizontal D-Pad Swimlanes!)
+    if (isLeanbackMode) {
+        Box(modifier = Modifier.fillMaxSize().tvFocusSection()) {
+            LeanbackVideoLibraryHub(
+                folderVideos = folderVideos,
+                savedStreams = savedStreams,
+                watchHistory = watchHistory,
+                isScanning = isScanning,
+                hasStoragePermission = hasStoragePermission,
+                customStreamUrl = customStreamUrl,
+                palette = palette,
+                downloadManager = downloadManager,
+                activeDownloads = activeDownloads,
+                onCustomUrlChange = { customStreamUrl = it },
+                onRequestStoragePermission = onRequestStoragePermission,
+                onPlaySession = onPlaySession,
+                onOpenDownloadDialog = { stream ->
+                    val existing = downloadManager.findOfflineRecord(stream.url)
+                    if (existing != null) listDownloadValidity = existing.validity
+                    downloadDialogStream = stream
+                }
+            )
+
+            downloadDialogStream?.let { stream ->
+                val offlineRec = downloadManager.findOfflineRecord(stream.url)
+                val dlTask = activeDownloads[stream.url]
+                StreamDownloadValiditySheet(
+                    title = stream.title,
+                    palette = palette,
+                    selectedValidity = listDownloadValidity,
+                    activeDownload = dlTask,
+                    downloadedRecord = offlineRec,
+                    onSelectValidity = { listDownloadValidity = it },
+                    onStartDownload = {
+                        downloadManager.startDownload(
+                            sourceUrl = stream.url,
+                            title = stream.title,
+                            format = stream.format,
+                            headers = stream.headers,
+                            validity = listDownloadValidity
+                        )
+                    },
+                    onCancelDownload = { downloadManager.cancelDownload(stream.url) },
+                    onUpdateValidity = { recId, next -> downloadManager.updateValidity(recId, next) },
+                    onDeleteDownload = { recId -> downloadManager.deleteDownload(recId) },
+                    onClose = { downloadDialogStream = null }
+                )
+            }
+        }
+        return
+    }
+
+    // 2B. CLASSIC VIDEO LIBRARY HUB — FLOATING ROLLING SUB-MENU (Zero Right-Side Resizing!)
+    Box(modifier = Modifier.fillMaxSize().tvFocusSection()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1265,11 +1340,13 @@ private fun FloatingRollingSubIcon(
     }
 }
 
-// Local video grid card that loads and caches thumbnail bitmaps asynchronously on Dispatchers.IO
+// Local video grid/swimlane card that loads and caches thumbnail bitmaps asynchronously on Dispatchers.IO
 @Composable
 private fun VideoThumbnailCard(
     video: LocalVideoEntry,
     palette: NexusPalette,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    onFocused: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1300,9 +1377,13 @@ private fun VideoThumbnailCard(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .tvGlassFocusable(palette = palette, cornerRadius = 14.dp, onClick = onClick)
+        modifier = modifier
+            .tvGlassFocusable(
+                palette = palette,
+                cornerRadius = 14.dp,
+                onFocusStateChanged = { if (it) onFocused?.invoke() },
+                onClick = onClick
+            )
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1396,5 +1477,506 @@ private fun GlassEmptyState(
                 Text(actionLabel, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
+    }
+}
+
+// Focused Hero metadata displayed dynamically at the top of the Android TV Leanback Video Hub
+@Immutable
+private data class LeanbackSpotlightItem(
+    val title: String,
+    val badge: String,
+    val subtitle: String,
+    val hint: String,
+    val progress: Float? = null
+)
+
+// True 10-foot Android TV Leanback Video Hub:
+// - Live Hero Spotlight header that updates instantaneously as D-Pad highlights any card
+// - Horizontal Leanback swimlanes (Continue Watching, Saved & Offline Streams, Local/USB Folder Shelves)
+// - Full D-Pad Left/Right/Up/Down traversal with focus restoration per row + Hold OK for Offline Download!
+@Composable
+private fun LeanbackVideoLibraryHub(
+    folderVideos: Map<String, List<LocalVideoEntry>>,
+    savedStreams: List<SavedStream>,
+    watchHistory: List<WatchHistoryItem>,
+    isScanning: Boolean,
+    hasStoragePermission: Boolean,
+    customStreamUrl: String,
+    palette: NexusPalette,
+    downloadManager: StreamDownloadManager,
+    activeDownloads: Map<String, tv.shree.nexus.engine.ActiveDownloadProgress>,
+    onCustomUrlChange: (String) -> Unit,
+    onRequestStoragePermission: () -> Unit,
+    onPlaySession: (ActiveMediaSession) -> Unit,
+    onOpenDownloadDialog: (SavedStream) -> Unit
+) {
+    val defaultSpotlight = remember(watchHistory.size, savedStreams.size, folderVideos.size) {
+        val firstRecent = watchHistory.firstOrNull()
+        val firstSaved = savedStreams.firstOrNull()
+        val firstLocal = folderVideos.values.firstOrNull()?.firstOrNull()
+        when {
+            firstRecent != null -> LeanbackSpotlightItem(
+                title = firstRecent.title,
+                badge = firstRecent.format,
+                subtitle = "Resume from ${formatTime(firstRecent.positionMs)}  •  Continue Watching",
+                hint = "Press OK to resume playback",
+                progress = if (firstRecent.durationMs > 0L) (firstRecent.positionMs.toFloat() / firstRecent.durationMs.toFloat()).coerceIn(0f, 1f) else null
+            )
+            firstSaved != null -> LeanbackSpotlightItem(
+                title = firstSaved.title,
+                badge = firstSaved.format,
+                subtitle = "Captured ShreeSurf Stream  •  1-click hardware cinema playback",
+                hint = "OK Play  •  Hold OK Offline Download"
+            )
+            firstLocal != null -> LeanbackSpotlightItem(
+                title = firstLocal.title,
+                badge = firstLocal.formatTag,
+                subtitle = "Device & USB Video Library  •  ${folderVideos.values.sumOf { it.size }} videos ready",
+                hint = "Use D-Pad arrows to browse shelves • OK to play"
+            )
+            else -> LeanbackSpotlightItem(
+                title = "ShreeNexus Cinema Hub",
+                badge = "LEANBACK TV",
+                subtitle = "Browse device/USB videos, captured ShreeSurf streams, or paste a direct stream URL below.",
+                hint = "◄ Left for Sidebar  •  OK to select"
+            )
+        }
+    }
+    var spotlight by remember(defaultSpotlight) { mutableStateOf(defaultSpotlight) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 44.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // 1. Dynamic Leanback Hero Spotlight Banner
+        item(key = "leanback_hero") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                palette.accent.copy(alpha = 0.16f),
+                                palette.bgMid.copy(alpha = 0.85f),
+                                palette.secondary.copy(alpha = 0.10f)
+                            )
+                        )
+                    )
+                    .border(0.9.dp, palette.glossyBorderBrush(focused = false, selected = true), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = spotlight.badge,
+                        color = Color.Black,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.accent)
+                            .padding(horizontal = 8.dp, vertical = 2.5.dp)
+                    )
+                    Text(
+                        text = spotlight.hint,
+                        color = palette.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = spotlight.title,
+                    color = palette.textPrimary,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = spotlight.subtitle,
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                spotlight.progress?.let { frac ->
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        color = palette.accent,
+                        trackColor = Color(0x28FFFFFF),
+                        modifier = Modifier
+                            .fillMaxWidth(0.45f)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                    )
+                }
+            }
+        }
+
+        // 2. Swimlane: Continue Watching
+        if (watchHistory.isNotEmpty()) {
+            item(key = "shelf_continue") {
+                LeanbackShelfSection(
+                    title = "Continue Watching",
+                    countLabel = "${watchHistory.size}",
+                    palette = palette
+                ) {
+                    LazyRow(
+                        modifier = Modifier.tvFocusSection(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(watchHistory, key = { it.uri }) { item ->
+                            val frac = if (item.durationMs > 0L) {
+                                (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            Column(
+                                modifier = Modifier
+                                    .width(235.dp)
+                                    .tvGlassFocusable(
+                                        palette = palette,
+                                        cornerRadius = 14.dp,
+                                        onFocusStateChanged = { focused ->
+                                            if (focused) {
+                                                spotlight = LeanbackSpotlightItem(
+                                                    title = item.title,
+                                                    badge = item.format,
+                                                    subtitle = "Paused at ${formatTime(item.positionMs)} / ${formatTime(item.durationMs)}",
+                                                    hint = "Press OK to resume right where you left off",
+                                                    progress = frac
+                                                )
+                                            }
+                                        }
+                                    ) {
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = item.uri,
+                                                title = item.title,
+                                                format = item.format,
+                                                headers = item.headers,
+                                                resumePositionMs = item.positionMs
+                                            )
+                                        )
+                                    }
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.format,
+                                        color = Color.Black,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .background(palette.accent, RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = "Resume ${formatTime(item.positionMs)}",
+                                        color = palette.accent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Text(
+                                    text = item.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.heightIn(min = 34.dp)
+                                )
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    color = palette.accent,
+                                    trackColor = Color(0x28FFFFFF),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Swimlane: Saved & Offline Streams
+        if (savedStreams.isNotEmpty()) {
+            item(key = "shelf_saved_streams") {
+                LeanbackShelfSection(
+                    title = "Saved & Offline Streams",
+                    countLabel = "${savedStreams.size}",
+                    palette = palette
+                ) {
+                    LazyRow(
+                        modifier = Modifier.tvFocusSection(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(savedStreams, key = { it.id }) { stream ->
+                            val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
+                            val offlineRec = downloadManager.findOfflineRecord(stream.url)
+                            val dlTask = activeDownloads[stream.url]
+                            Column(
+                                modifier = Modifier
+                                    .width(245.dp)
+                                    .tvGlassFocusable(
+                                        palette = palette,
+                                        isSelected = offlineRec != null,
+                                        cornerRadius = 14.dp,
+                                        onFocusStateChanged = { focused ->
+                                            if (focused) {
+                                                spotlight = LeanbackSpotlightItem(
+                                                    title = stream.title,
+                                                    badge = if (offlineRec != null) "OFFLINE • ${offlineRec.format}" else stream.format,
+                                                    subtitle = if (offlineRec != null) {
+                                                        "Saved offline (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)}) • ${offlineRec.remainingLabel()}"
+                                                    } else {
+                                                        stream.url
+                                                    },
+                                                    hint = "OK Play  •  Hold OK for Offline Download / Validity"
+                                                )
+                                            }
+                                        },
+                                        onLongClick = { onOpenDownloadDialog(stream) }
+                                    ) {
+                                        val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = playUri,
+                                                title = stream.title,
+                                                format = offlineRec?.format ?: stream.format,
+                                                headers = stream.headers,
+                                                resumePositionMs = resumeMs,
+                                                sourceStreamUrl = stream.url
+                                            )
+                                        )
+                                    }
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stream.format,
+                                        color = Color.Black,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .background(palette.accent, RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                    if (offlineRec != null) {
+                                        Text(
+                                            text = "OFFLINE",
+                                            color = palette.accent,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Hold OK = Save",
+                                            color = palette.textMuted,
+                                            fontSize = 9.sp
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stream.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.heightIn(min = 34.dp)
+                                )
+                                if (dlTask != null && dlTask.errorMessage == null) {
+                                    LinearProgressIndicator(
+                                        progress = { dlTask.fraction.coerceIn(0f, 1f) },
+                                        color = palette.accent,
+                                        trackColor = Color(0x28FFFFFF),
+                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Swimlanes: Device & USB Local Video Folders (1 horizontal Leanback shelf per folder!)
+        if (isScanning) {
+            item(key = "scanning_state") {
+                GlassEmptyState(palette, "Scanning Device & USB Videos...", "Checking internal storage and attached drives.")
+            }
+        } else if (folderVideos.isEmpty()) {
+            item(key = "empty_videos_state") {
+                GlassEmptyState(
+                    palette = palette,
+                    title = if (!hasStoragePermission) "Video Access Needed" else "No Local Videos Found",
+                    subtitle = if (!hasStoragePermission) {
+                        "Allow storage access once so Leanback shelves show all your local & USB videos."
+                    } else {
+                        "Copy videos to storage, download from ShreeSurf, or plug in a USB drive."
+                    },
+                    actionLabel = if (!hasStoragePermission) "Allow Video Access" else null,
+                    onAction = if (!hasStoragePermission) onRequestStoragePermission else null
+                )
+            }
+        } else {
+            folderVideos.forEach { (folderName, list) ->
+                item(key = "shelf_folder_$folderName") {
+                    LeanbackShelfSection(
+                        title = folderName,
+                        countLabel = "${list.size} videos",
+                        palette = palette
+                    ) {
+                        LazyRow(
+                            modifier = Modifier.tvFocusSection(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(list, key = { it.id }) { video ->
+                                val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
+                                VideoThumbnailCard(
+                                    video = video,
+                                    palette = palette,
+                                    modifier = Modifier.width(228.dp),
+                                    onFocused = {
+                                        spotlight = LeanbackSpotlightItem(
+                                            title = video.title,
+                                            badge = video.formatTag,
+                                            subtitle = "$folderName  •  ${if (video.durationMs > 0L) formatTime(video.durationMs) else "Local Video"}",
+                                            hint = if (savedResume > 3000L) "Press OK to resume at ${formatTime(savedResume)}" else "Press OK to play in Cinema Player"
+                                        )
+                                    },
+                                    onClick = {
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = video.uri,
+                                                title = video.title,
+                                                format = video.formatTag,
+                                                resumePositionMs = savedResume
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Compact Direct Stream URL / Cast Row at bottom for TV remote playback
+        item(key = "shelf_direct_url") {
+            LeanbackShelfSection(
+                title = "Play Direct Stream URL",
+                countLabel = "HLS / DASH / MKV / MP4",
+                palette = palette
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().tvFocusSection(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TvGlassTextField(
+                        value = customStreamUrl,
+                        onValueChange = onCustomUrlChange,
+                        placeholder = "Paste .m3u8, .mpd, .mkv or .mp4 stream URL...",
+                        palette = palette,
+                        fontSize = 13.sp,
+                        cornerRadius = 10.dp,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 11.dp,
+                        backgroundColor = Color(0x45000000),
+                        imeAction = ImeAction.Go,
+                        onSubmit = {
+                            if (customStreamUrl.isNotBlank()) {
+                                onPlaySession(
+                                    ActiveMediaSession(
+                                        uri = customStreamUrl.trim(),
+                                        title = "Network Stream",
+                                        format = "STREAM"
+                                    )
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                if (customStreamUrl.isNotBlank()) {
+                                    onPlaySession(
+                                        ActiveMediaSession(
+                                            uri = customStreamUrl.trim(),
+                                            title = "Network Stream",
+                                            format = "STREAM"
+                                        )
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 18.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon("PLAY", palette.accent, Modifier.size(14.dp))
+                        Text("Play", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeanbackShelfSection(
+    title: String,
+    countLabel: String,
+    palette: NexusPalette,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = countLabel,
+                color = palette.accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.accent.copy(alpha = 0.14f))
+                    .padding(horizontal = 7.dp, vertical = 1.5.dp)
+            )
+        }
+        content()
     }
 }

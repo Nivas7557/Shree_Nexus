@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -21,9 +22,10 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import tv.shree.nexus.ui.components.tvKeepAliveFocusIsolation
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -31,6 +33,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -46,8 +53,11 @@ import tv.shree.nexus.model.NavDestination
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.WatchHistoryItem
+import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
 import tv.shree.nexus.ui.components.NexusSidebar
+import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
+import tv.shree.nexus.ui.components.tvKeepAliveFocusIsolation
 import tv.shree.nexus.ui.screens.BrowserScreen
 import tv.shree.nexus.ui.screens.FileManagerScreen
 import tv.shree.nexus.ui.screens.LiveTvScreen
@@ -145,6 +155,13 @@ fun ShreeNexusApp() {
         currentDestination = dest
     }
 
+    // Resolve Android TV Leanback UI mode (Auto-detects Android TV devices or follows user override)
+    val isLeanbackMode = remember(settings.tvUiModeId) {
+        resolveLeanbackMode(context, settings.tvUiMode)
+    }
+    var isSidebarFocused by remember { mutableStateOf(true) }
+    val sidebarFocusRequester = remember { FocusRequester() }
+
     // TV remote Back key for Video Player: exit fullscreen first, then exit active video playback session
     BackHandler(enabled = currentDestination == NavDestination.VIDEO && activeSession != null) {
         if (isVideoFullscreen) {
@@ -154,12 +171,17 @@ fun ShreeNexusApp() {
         }
     }
 
-    // TV remote Double-Back to Exit guard at root so accidental Back clicks never close the app unexpectedly
+    // TV remote Leanback Back-to-Sidebar & Double-Back to Exit guard at root
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     val isAtRootLevel = !isLiveTvFullscreen &&
         !(currentDestination == NavDestination.VIDEO && activeSession != null) &&
         !isBrowserFullWidth
     BackHandler(enabled = isAtRootLevel) {
+        if (isLeanbackMode && !isSidebarFocused) {
+            // Standard Android TV Leanback behavior: Back from content jumps cleanly to the left navigation rail first!
+            runCatching { sidebarFocusRequester.requestFocus() }
+            return@BackHandler
+        }
         val now = System.currentTimeMillis()
         if (now - lastBackPressMs <= 2_000L) {
             (context as? Activity)?.finish()
@@ -196,11 +218,25 @@ fun ShreeNexusApp() {
             (currentDestination == NavDestination.VIDEO && activeSession != null && isVideoFullscreen && settings.autoHideSidebarInFullscreen) ||
             (currentDestination == NavDestination.BROWSER && isBrowserFullWidth)
         )
+    val shouldCollapseRail = isLeanbackMode && settings.leanbackAutoCollapseRail && !isSidebarFocused
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.rootGradient)
+            // Global Android TV remote Menu / Guide button -> instantly expand & focus left navigation rail from anywhere
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu || event.key == Key.Guide)) {
+                    if (showSidebar) {
+                        runCatching { sidebarFocusRequester.requestFocus() }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
     ) {
         // Feel-good architectural silk aurora wave & fine contour vector background (zero circles, GPU-cached paths)
         FeelGoodAuroraVectorBackground(
@@ -208,10 +244,23 @@ fun ShreeNexusApp() {
             modifier = Modifier.fillMaxSize()
         )
 
+        val overscanMod = if (settings.leanbackOverscanSafeArea && showSidebar) {
+            Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+        } else {
+            Modifier
+        }
+
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .then(overscanMod)
         ) {
-            val sidebarWidth = maxWidth * settings.sidebarRatio
+            val expandedSidebarWidth = maxWidth * settings.sidebarRatio
+            val animatedSidebarWidth by animateDpAsState(
+                targetValue = if (shouldCollapseRail) 68.dp else expandedSidebarWidth,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "leanbackRailWidth"
+            )
             Row(modifier = Modifier.fillMaxSize()) {
                 AnimatedVisibility(
                     visible = showSidebar,
@@ -220,11 +269,14 @@ fun ShreeNexusApp() {
                 ) {
                     NexusSidebar(
                         modifier = Modifier
-                            .width(sidebarWidth)
+                            .width(animatedSidebarWidth)
                             .fillMaxHeight(),
                         currentDestination = currentDestination,
                         palette = palette,
                         savedStreamsCount = savedStreams.size,
+                        isCollapsed = shouldCollapseRail,
+                        externalFocusRequester = sidebarFocusRequester,
+                        onFocusWithinChanged = { hasFocus -> isSidebarFocused = hasFocus },
                         onSelect = { dest -> selectDestination(dest) }
                     )
                 }
@@ -260,6 +312,7 @@ fun ShreeNexusApp() {
                             VideoPlayerScreen(
                                 activeSession = activeSession,
                                 isFullscreen = isVideoFullscreen,
+                                isLeanbackMode = isLeanbackMode,
                                 hasStoragePermission = hasStoragePermission,
                                 onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
                                 savedStreams = savedStreams,
@@ -398,6 +451,28 @@ fun ShreeNexusApp() {
                         }
                     }
                 }
+            }
+
+            // Subtle Android TV Leanback D-Pad remote legend bar (auto-hidden during fullscreen playback)
+            val showRemoteHints = isLeanbackMode &&
+                settings.leanbackShowRemoteHints &&
+                showSidebar &&
+                !(currentDestination == NavDestination.VIDEO && activeSession != null)
+            if (showRemoteHints) {
+                val contextHints = when (currentDestination) {
+                    NavDestination.LIVE_TV -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Favorite", "Back" to "Menu")
+                    NavDestination.VIDEO -> listOf("◄" to "Sidebar", "OK" to "Play", "Hold OK" to "Download", "Back" to "Menu")
+                    NavDestination.BROWSER -> listOf("D-Pad" to "Cursor", "Hold OK" to "Link Menu", "Ch±" to "Scroll", "Menu" to "Sidebar")
+                    else -> listOf("◄" to "Sidebar", "OK" to "Select", "Back" to "Back")
+                }
+                LeanbackRemoteHintsBar(
+                    palette = palette,
+                    hints = contextHints,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 10.dp)
+                        .zIndex(40f)
+                )
             }
         }
     }

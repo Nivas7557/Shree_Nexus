@@ -24,6 +24,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -31,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -38,9 +45,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,6 +114,7 @@ fun VlcPlaybackOverlay(
     palette: NexusPalette,
     settings: NexusSettingsState,
     isFullscreen: Boolean,
+    isLeanbackMode: Boolean = false,
     isNetworkStream: Boolean,
     isDownloadableStream: Boolean,
     activeDownload: ActiveDownloadProgress?,
@@ -137,6 +148,8 @@ fun VlcPlaybackOverlay(
     var currentPos by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(1L) }
     var bufferedPos by remember { mutableLongStateOf(0L) }
+    var scrubPreviewPos by remember { mutableStateOf<Long?>(null) }
+    var showRemainingTime by remember { mutableStateOf(true) }
     var osdVisible by remember(isFullscreen) { mutableStateOf(true) }
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var hudToast by remember { mutableStateOf<String?>(null) }
@@ -151,6 +164,12 @@ fun VlcPlaybackOverlay(
     var gestureVolumeHud by remember { mutableStateOf<Float?>(null) }
 
     val seekStepMs = (settings.seekStepSec.coerceIn(5, 60)) * 1000L
+    val displayedPos = scrubPreviewPos ?: currentPos
+    val remainingMs = (duration - displayedPos).coerceAtLeast(0L)
+    val bufferedAheadSec = ((bufferedPos - currentPos).coerceAtLeast(0L) / 1000L).toInt()
+    val bufferedPct = if (duration > 1L) ((bufferedPos.toFloat() / duration.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 0
+    val seekBarRequester = remember { FocusRequester() }
+    val playPauseRequester = remember { FocusRequester() }
 
     // Apply manual window brightness during fullscreen playback and always restore system default on exit
     DisposableEffect(hostActivity, isFullscreen, manualBrightness) {
@@ -338,7 +357,7 @@ fun VlcPlaybackOverlay(
                     }
                 )
             }
-            .pointerInput(isFullscreen, panelMode) {
+            .pointerInput(isFullscreen, isLocked, panelMode, seekStepMs, duration) {
                 if (!isFullscreen) return@pointerInput
                 detectTapGestures(
                     onTap = {
@@ -347,6 +366,27 @@ fun VlcPlaybackOverlay(
                             touchOsd()
                         } else {
                             if (osdVisible) osdVisible = false else touchOsd()
+                        }
+                    },
+                    onDoubleTap = { tapOffset ->
+                        if (isLocked || panelMode != OverlayPanelMode.NONE) return@detectTapGestures
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        when {
+                            tapOffset.x < w * 0.35f -> {
+                                val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
+                                player.seekTo(target)
+                                hudToast = "⏪ -${settings.seekStepSec}s  •  ${formatTime(target)}"
+                            }
+                            tapOffset.x > w * 0.65f -> {
+                                val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
+                                player.seekTo(target)
+                                hudToast = "⏩ +${settings.seekStepSec}s  •  ${formatTime(target)}"
+                            }
+                            else -> {
+                                if (player.isPlaying) player.pause() else player.play()
+                                hudToast = if (player.isPlaying) "Playing" else "Paused"
+                                touchOsd()
+                            }
                         }
                     }
                 )
@@ -514,36 +554,92 @@ fun VlcPlaybackOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Media3SeekBar(
-                    positionMs = currentPos,
-                    durationMs = duration,
-                    bufferedMs = bufferedPos,
-                    palette = palette,
-                    stepSec = settings.seekStepSec,
-                    onSeekTo = { target -> player.seekTo(target) },
-                    onSeekRelative = { delta ->
-                        player.seekTo((player.currentPosition + delta).coerceIn(0L, duration))
+                // Scrub bar + crisp tabular Elapsed / Buffered / Remaining-Total readout
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Media3SeekBar(
+                        positionMs = currentPos,
+                        durationMs = duration,
+                        bufferedMs = bufferedPos,
+                        palette = palette,
+                        stepSec = settings.seekStepSec,
+                        seekBarFocusRequester = seekBarRequester,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusProperties { down = playPauseRequester },
+                        onSeekTo = { target -> player.seekTo(target) },
+                        onSeekRelative = { delta ->
+                            val target = (player.currentPosition + delta).coerceIn(0L, duration)
+                            player.seekTo(target)
+                            val sec = (delta / 1000L).toInt()
+                            hudToast = "${if (sec >= 0) "+" else ""}${sec}s  •  ${formatTime(target)}"
+                        },
+                        onTogglePlayPause = {
+                            if (player.isPlaying) player.pause() else player.play()
+                        },
+                        onPreviewPositionChanged = { scrubPreviewPos = it }
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = formatTime(displayedPos),
+                            color = if (scrubPreviewPos != null) palette.accent else Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                        if (isNetworkStream && duration > 1L) {
+                            Text(
+                                text = when {
+                                    isBuffering -> "Buffering • $bufferedPct% cached"
+                                    bufferedAheadSec > 0 -> "Buffered +${formatTime(bufferedAheadSec * 1000L)} ($bufferedPct%)"
+                                    else -> "Buffered $bufferedPct%"
+                                },
+                                color = palette.accent.copy(alpha = 0.85f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                        }
+                        Text(
+                            text = if (showRemainingTime) "-${formatTime(remainingMs)}" else formatTime(duration),
+                            color = if (scrubPreviewPos != null) palette.accent else Color(0xCCFFFFFF),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { showRemainingTime = !showRemainingTime }
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
                     }
-                )
+                }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusSection(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     NormalControlPill("BACK", "Back", palette.accent) { onBackToLibrary() }
-                    Box(
+                    HeroPlayPauseButton(
+                        isPlaying = isPlaying,
+                        isBuffering = isBuffering,
+                        accentColor = palette.accent,
+                        sizeDp = if (isLeanbackMode) 50 else 46,
                         modifier = Modifier
-                            .size(44.dp)
-                            .cinemaCircleFocusable(palette.accent, isActive = true) {
-                                if (player.isPlaying) player.pause() else player.play()
-                            },
-                        contentAlignment = Alignment.Center
+                            .focusRequester(playPauseRequester)
+                            .focusProperties { up = seekBarRequester }
                     ) {
-                        VectorIcon(if (isPlaying) "PAUSE" else "PLAY", Color.White, Modifier.size(19.dp))
+                        if (player.isPlaying) player.pause() else player.play()
                     }
                     if (isNetworkStream) {
                         val activeQ = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
@@ -644,46 +740,104 @@ fun VlcPlaybackOverlay(
                                 .padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Row 1: Accelerated D-Pad & Touch Media3 Seekbar with Floating Timestamp Preview Pill
-                            Row(
+                            // Row 1: Accelerated D-Pad & Touch Media3 Scrub Bar with Live Elapsed / Buffered / Remaining Readout
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Text(
-                                    text = formatTime(currentPos),
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(bottom = 6.dp)
-                                )
-                                Media3SeekBar(
-                                    positionMs = currentPos,
-                                    durationMs = duration,
-                                    bufferedMs = bufferedPos,
-                                    palette = palette,
-                                    stepSec = settings.seekStepSec,
-                                    modifier = Modifier.weight(1f),
-                                    onSeekTo = { target ->
-                                        touchOsd()
-                                        player.seekTo(target)
-                                    },
-                                    onSeekRelative = { delta ->
-                                        touchOsd()
-                                        val target = (player.currentPosition + delta).coerceIn(0L, duration)
-                                        player.seekTo(target)
-                                        val sec = (delta / 1000L).toInt()
-                                        hudToast = "${if (sec >= 0) "+" else ""}${sec}s  •  ${formatTime(target)}"
-                                    },
-                                    onUserInteraction = { touchOsd() }
-                                )
-                                Text(
-                                    text = "-${formatTime((duration - currentPos).coerceAtLeast(0L))}",
-                                    color = Color(0xCCFFFFFF),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(bottom = 6.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = formatTime(displayedPos),
+                                        color = if (scrubPreviewPos != null) palette.accent else Color.White,
+                                        fontSize = if (isLeanbackMode) 14.sp else 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        modifier = Modifier.padding(bottom = 8.dp)
+                                    )
+                                    Media3SeekBar(
+                                        positionMs = currentPos,
+                                        durationMs = duration,
+                                        bufferedMs = bufferedPos,
+                                        palette = palette,
+                                        stepSec = settings.seekStepSec,
+                                        seekBarFocusRequester = seekBarRequester,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .focusProperties { down = playPauseRequester },
+                                        onSeekTo = { target ->
+                                            touchOsd()
+                                            player.seekTo(target)
+                                        },
+                                        onSeekRelative = { delta ->
+                                            touchOsd()
+                                            val target = (player.currentPosition + delta).coerceIn(0L, duration)
+                                            player.seekTo(target)
+                                            val sec = (delta / 1000L).toInt()
+                                            hudToast = "${if (sec >= 0) "+" else ""}${sec}s  •  ${formatTime(target)}"
+                                        },
+                                        onTogglePlayPause = {
+                                            touchOsd()
+                                            if (player.isPlaying) player.pause() else player.play()
+                                        },
+                                        onPreviewPositionChanged = { scrubPreviewPos = it },
+                                        onUserInteraction = { touchOsd() }
+                                    )
+                                    // Tap to toggle between Remaining (-HH:MM:SS) and Total (HH:MM:SS)
+                                    Text(
+                                        text = if (showRemainingTime) "-${formatTime(remainingMs)}" else formatTime(duration),
+                                        color = if (scrubPreviewPos != null) palette.accent else Color(0xD9FFFFFF),
+                                        fontSize = if (isLeanbackMode) 14.sp else 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        modifier = Modifier
+                                            .padding(bottom = 8.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                touchOsd()
+                                                showRemainingTime = !showRemainingTime
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+
+                                // Subtle timeline telemetry bar: Total duration + buffered ahead status + Leanback D-Pad hint
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isNetworkStream && duration > 1L) {
+                                            if (bufferedAheadSec > 0) {
+                                                "Total ${formatTime(duration)}  •  Buffered +${formatTime(bufferedAheadSec * 1000L)} ($bufferedPct%)"
+                                            } else {
+                                                "Total ${formatTime(duration)}  •  Buffered $bufferedPct%"
+                                            }
+                                        } else {
+                                            "Total ${formatTime(duration)}"
+                                        },
+                                        color = Color(0xA6FFFFFF),
+                                        fontSize = if (isLeanbackMode) 11.sp else 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                    if (isLeanbackMode && settings.leanbackShowRemoteHints) {
+                                        Text(
+                                            text = "▲ Scrub Bar  •  ◄► Seek ${settings.seekStepSec}s  •  OK Play/Pause  •  Back Exit",
+                                            color = palette.accent.copy(alpha = 0.88f),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
 
                             // Row 2: Complete Organized Bottom Control Bar
@@ -777,29 +931,22 @@ fun VlcPlaybackOverlay(
                                         hudToast = "-${settings.seekStepSec}s"
                                     }
 
-                                    val playPauseRequester = remember { FocusRequester() }
                                     TvAutoFocusEffect(
                                         focusRequester = playPauseRequester,
                                         enabled = isFullscreen && osdVisible && !isLocked && panelMode == OverlayPanelMode.NONE,
                                         keys = arrayOf(isFullscreen, osdVisible, panelMode)
                                     )
-                                    Box(
+                                    HeroPlayPauseButton(
+                                        isPlaying = isPlaying,
+                                        isBuffering = isBuffering,
+                                        accentColor = palette.accent,
+                                        sizeDp = if (isLeanbackMode) 56 else 50,
                                         modifier = Modifier
-                                            .size(50.dp)
                                             .focusRequester(playPauseRequester)
-                                            .clip(CircleShape)
-                                            .cinemaCircleFocusable(palette.accent) {
-                                                touchOsd()
-                                                if (player.isPlaying) player.pause() else player.play()
-                                            }
-                                            .border(2.dp, Color.White, CircleShape),
-                                        contentAlignment = Alignment.Center
+                                            .focusProperties { up = seekBarRequester }
                                     ) {
-                                        VectorIcon(
-                                            type = if (isPlaying) "PAUSE" else "PLAY",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(21.dp)
-                                        )
+                                        touchOsd()
+                                        if (player.isPlaying) player.pause() else player.play()
                                     }
 
                                     CircleIconControl("FORWARD_10", palette.accent, false, sizeDp = 38) {
@@ -1835,6 +1982,53 @@ private fun CinemaSeekBar(
                 center = Offset(thumbX, cy)
             )
         }
+    }
+}
+
+// Hero circular Play/Pause button with animated buffering arc ring for both Touch & Leanback D-Pad
+@Composable
+private fun HeroPlayPauseButton(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    accentColor: Color,
+    sizeDp: Int = 52,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val spinTransition = rememberInfiniteTransition(label = "bufferingSpin")
+    val spinAngle by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "bufferingAngle"
+    )
+    Box(
+        modifier = modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .cinemaCircleFocusable(accentColor, isActive = true, onClick = onClick)
+            .border(1.8.dp, Color.White.copy(alpha = 0.92f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isBuffering) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+                drawArc(
+                    color = accentColor,
+                    startAngle = spinAngle,
+                    sweepAngle = 110f,
+                    useCenter = false,
+                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+        VectorIcon(
+            type = if (isPlaying) "PAUSE" else "PLAY",
+            tint = Color.White,
+            modifier = Modifier.size((sizeDp * 0.44f).dp)
+        )
     }
 }
 
