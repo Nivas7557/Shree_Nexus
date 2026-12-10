@@ -117,6 +117,115 @@ object TelegramStreamProxy {
 
     fun hasAnyActiveWebView(): Boolean = entries.isNotEmpty()
 
+    fun isLocalTelegramProxyUrl(url: String): Boolean {
+        return url.startsWith("http://127.0.0.1:", ignoreCase = true) &&
+            url.contains("/tg/", ignoreCase = true)
+    }
+
+    // Extract the internal stream ID from a local proxy URL (/tg/r/{id}/... or /tg/p/{id}/...)
+    private fun extractStreamIdFromProxyUrl(proxyUrl: String): String? {
+        if (!isLocalTelegramProxyUrl(proxyUrl)) return null
+        val segs = proxyUrl.substringBefore("?").split("/").filter { it.isNotBlank() }
+        val tgIdx = segs.indexOf("tg")
+        return when {
+            tgIdx == -1 -> null
+            segs.size > tgIdx + 2 && (segs[tgIdx + 1] == "r" || segs[tgIdx + 1] == "p") -> segs[tgIdx + 2]
+            segs.size > tgIdx + 1 -> segs[tgIdx + 1]
+            else -> null
+        }
+    }
+
+    // Returns the original Telegram ServiceWorker URL (/k/stream/{json}) for a registered local proxy URL
+    fun getOriginalSourceUrl(proxyUrl: String): String? {
+        val id = extractStreamIdFromProxyUrl(proxyUrl) ?: return null
+        return entries[id]?.sourceUrl
+    }
+
+    // Check whether a saved local 127.0.0.1 proxy URL belongs to a closed/expired session (stale port or missing WebView)
+    fun isDeadLocalProxyUrl(url: String): Boolean {
+        if (!isLocalTelegramProxyUrl(url)) return false
+        val activePort = port
+        if (activePort <= 0) return true
+        val urlPort = runCatching {
+            url.substringAfter("127.0.0.1:").substringBefore("/").toInt()
+        }.getOrDefault(-1)
+        if (urlPort != activePort) return true
+        val id = extractStreamIdFromProxyUrl(url) ?: return true
+        val entry = entries[id] ?: return true
+        return entry.webViewRef.get() == null
+    }
+
+    // Find any currently open, live Telegram WebView in ShreeSurf for instant 0ms stream rehydration
+    fun findLiveTelegramWebView(): WebView? {
+        activeWebViews.entries.removeIf { it.value.get() == null }
+        for (ref in activeWebViews.values) {
+            val wv = ref.get() ?: continue
+            return wv
+        }
+        for (entry in entries.values) {
+            val wv = entry.webViewRef.get() ?: continue
+            return wv
+        }
+        return null
+    }
+
+    // Register a live Telegram WebView reference early (as soon as web.telegram.org loads) so saved bookmarks can auto-rehydrate immediately
+    fun trackLiveTelegramWebView(webView: WebView) {
+        activeWebViews[System.identityHashCode(webView)] = WeakReference(webView)
+    }
+
+    // Instantly rehydrate a saved Telegram /k/stream/{json} URL on the current local proxy port if a Telegram WebView is open!
+    fun rehydrateTelegramUrl(
+        context: Context,
+        telegramSourceUrl: String,
+        fileName: String,
+        mimeType: String = "",
+        sizeBytes: Long = -1L,
+        originPageUrl: String = ""
+    ): DetectedMedia? {
+        if (telegramSourceUrl.isBlank()) return null
+        val liveWv = findLiveTelegramWebView() ?: return null
+        return registerTelegramMedia(
+            context = context,
+            webView = liveWv,
+            sourceUrl = telegramSourceUrl,
+            fileName = fileName,
+            mimeType = mimeType,
+            sizeBytes = sizeBytes,
+            startProgressiveNow = false,
+            originPageUrl = originPageUrl
+        )
+    }
+
+    // Immediately stop any background Telegram <video> buffering, spinning bubble downloads, and idle progressive pulls
+    // (preserves any stream actively being saved offline by StreamDownloadManager!)
+    fun stopBackgroundBrowserDownloads(
+        activeOfflineDownloadUrls: Set<String> = emptySet(),
+        cancelBubbleDownloads: Boolean = true
+    ) {
+        val activeIds = activeOfflineDownloadUrls.mapNotNull { u ->
+            extractStreamIdFromProxyUrl(u)
+        }.toSet()
+
+        entries.values.forEach { entry ->
+            if (entry.isProgressiveDownload && entry.isPullStarted && !entry.isFinished && entry.id !in activeIds) {
+                val wv = entry.webViewRef.get()
+                if (wv != null) {
+                    val abortJs = "if (window.__shreeAbortTgProgressive) { window.__shreeAbortTgProgressive(${JSONObject.quote(entry.id)}); }"
+                    mainHandler.post { runCatching { wv.evaluateJavascript(abortJs, null) } }
+                }
+                entry.isPullStarted = false
+            }
+        }
+
+        val cancelFlag = if (cancelBubbleDownloads) "true" else "false"
+        val stopJs = "if (window.__shreeStopTgBrowserDownloads) { window.__shreeStopTgBrowserDownloads($cancelFlag); }"
+        activeWebViews.values.forEach { ref ->
+            val wv = ref.get() ?: return@forEach
+            mainHandler.post { runCatching { wv.evaluateJavascript(stopJs, null) } }
+        }
+    }
+
     // Register a Telegram Web K /d/, /stream/, or blob: video URL and return an ExoPlayer-ready local DetectedMedia
     fun registerTelegramMedia(
         context: Context,
@@ -125,7 +234,8 @@ object TelegramStreamProxy {
         fileName: String,
         mimeType: String,
         sizeBytes: Long,
-        startProgressiveNow: Boolean = false
+        startProgressiveNow: Boolean = false,
+        originPageUrl: String = ""
     ): DetectedMedia? {
         val localPort = ensureStarted()
         if (localPort <= 0 || sourceUrl.isBlank()) return null
@@ -144,7 +254,8 @@ object TelegramStreamProxy {
             urlToId[sourceUrl] = it
         }
 
-        if (entries[id] == null) {
+        val existingEntry = entries[id]
+        if (existingEntry == null || existingEntry.webViewRef.get() == null) {
             val cacheFile = if (isProgressive) {
                 val dir = File(context.applicationContext.cacheDir, "tg_live_cache").apply { mkdirs() }
                 // Auto-purge stale temp cache files older than current session so cache never bloats storage
@@ -190,7 +301,9 @@ object TelegramStreamProxy {
             format = extFormat,
             headers = emptyMap(),
             host = "Telegram Live Stream",
-            sizeLabel = MediaSnifferEngine.formatBytes(resolvedSize)
+            sizeLabel = MediaSnifferEngine.formatBytes(resolvedSize),
+            originPageUrl = originPageUrl,
+            telegramSourceUrl = sourceUrl
         )
     }
 

@@ -559,7 +559,7 @@ data class NexusSettingsState(
     val aiEnhanceStrength: Float = 1.0f,
     val dialogueBoostEnabled: Boolean = false,
     val streamQualityCapId: String = StreamQualityCap.AUTO.id,
-    val desktopUserAgent: Boolean = false,
+    val desktopUserAgent: Boolean = true,
     // In-player ExoPlayer buffer, decoder, seek, subtitle & fullscreen brightness preferences
     val minBufferSec: Int = 15,
     val maxBufferSec: Int = 50,
@@ -665,7 +665,9 @@ data class DetectedMedia(
     val headers: Map<String, String> = emptyMap(),
     val host: String = "",
     val sizeLabel: String = "",
-    val detectedAt: Long = System.currentTimeMillis()
+    val detectedAt: Long = System.currentTimeMillis(),
+    val originPageUrl: String = "",
+    val telegramSourceUrl: String = ""
 )
 
 // Stream bookmarked from ShreeSurf into the Video Player's Saved Streams queue
@@ -675,7 +677,9 @@ data class SavedStream(
     val url: String,
     val format: String = "STREAM",
     val headers: Map<String, String> = emptyMap(),
-    val savedAt: Long = System.currentTimeMillis()
+    val savedAt: Long = System.currentTimeMillis(),
+    val originPageUrl: String = "",
+    val telegramSourceUrl: String = ""
 )
 
 // Offline downloaded stream file tracked with smart watch-count or time-based retention
@@ -728,7 +732,9 @@ data class WatchHistoryItem(
     val headers: Map<String, String> = emptyMap(),
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val originPageUrl: String = "",
+    val telegramSourceUrl: String = ""
 )
 
 // Active playback session handed to the unified ExoPlayer (local file, saved stream, or live URL)
@@ -738,5 +744,18 @@ data class ActiveMediaSession(
     val format: String = "VIDEO",
     val headers: Map<String, String> = emptyMap(),
     val resumePositionMs: Long = 0L,
-    val sourceStreamUrl: String? = null
+    val sourceStreamUrl: String? = null,
+    val originPageUrl: String = "",
+    val telegramSourceUrl: String = ""
+)
+
+// 1DM-style stream refresh / auto re-capture request passed from Video Player -> ShreeSurf Browser
+data class PendingRecaptureRequest(
+    val requestId: Long = System.currentTimeMillis(),
+    val oldUri: String,
+    val title: String,
+    val format: String = "STREAM",
+    val originPageUrl: String,
+    val telegramSourceUrl: String = "",
+    val resumePositionMs: Long = 0L
 )

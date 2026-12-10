@@ -73,10 +73,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import tv.shree.nexus.engine.StreamDownloadManager
+import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.VideoSubSection
@@ -117,6 +119,8 @@ private object VideoThumbCache {
 @Composable
 fun VideoPlayerScreen(
     activeSession: ActiveMediaSession?,
+    activeSubSection: VideoSubSection,
+    onSelectSubSection: (VideoSubSection) -> Unit,
     isFullscreen: Boolean,
     isLeanbackMode: Boolean = false,
     hasStoragePermission: Boolean,
@@ -132,12 +136,23 @@ fun VideoPlayerScreen(
     onExitPlayback: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onDeleteSavedStream: (String) -> Unit,
-    onProgressUpdate: (uri: String, title: String, format: String, headers: Map<String, String>, posMs: Long, durMs: Long) -> Unit
+    onDeleteWatchHistoryItem: (String) -> Unit,
+    onClearWatchHistory: () -> Unit,
+    onRequestRecapture: (PendingRecaptureRequest) -> Unit,
+    onProgressUpdate: (
+        uri: String,
+        title: String,
+        format: String,
+        headers: Map<String, String>,
+        posMs: Long,
+        durMs: Long,
+        originPageUrl: String,
+        telegramSourceUrl: String
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val downloadedRecords by downloadManager.downloads.collectAsState()
     val activeDownloads by downloadManager.activeTasks.collectAsState()
-    var activeSubSection by remember { mutableStateOf(VideoSubSection.LOCAL_VIDEOS) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var customStreamUrl by remember { mutableStateOf("") }
     var folderVideos by remember { mutableStateOf<Map<String, List<LocalVideoEntry>>>(emptyMap()) }
@@ -256,12 +271,23 @@ fun VideoPlayerScreen(
         // - /tg/r/ = True Range-Seekable (/k/stream/ or blob:) -> Full MKV Cues & random seeking to 20:00/45:00/anywhere!
         // - /tg/p/ = Progressive-Only fallback (/k/d/) -> Disable Cues jump so frame 1 starts immediately
         val isTelegramLiveProxy = remember(effectiveStreamUri) {
-            effectiveStreamUri.startsWith("http://127.0.0.1:", ignoreCase = true) &&
-                effectiveStreamUri.contains("/tg/", ignoreCase = true)
+            TelegramStreamProxy.isLocalTelegramProxyUrl(effectiveStreamUri)
         }
         val isTelegramProgressiveOnly = remember(effectiveStreamUri) {
             effectiveStreamUri.startsWith("http://127.0.0.1:", ignoreCase = true) &&
                 effectiveStreamUri.contains("/tg/p/", ignoreCase = true)
+        }
+        val isDeadLocalProxy = remember(effectiveStreamUri) {
+            TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
+        }
+        var playbackErrorMessage by remember(playerConfigKey) {
+            mutableStateOf(
+                if (isDeadLocalProxy) {
+                    "Local Telegram proxy expired because ShreeSurf was closed. Use Auto Re-Capture to refresh and resume."
+                } else {
+                    null
+                }
+            )
         }
 
         // Build ExoPlayer using user's persisted Player Settings (buffer duration, buffer MB size, decoder priority)
@@ -362,13 +388,15 @@ fun VideoPlayerScreen(
                             fmtUpper.startsWith("DASH") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
                         }
                     }
-                    setMediaItem(mediaItemBuilder.build())
-                    prepare()
-                    val resumeAt = livePositionRef.longValue
-                    if (resumeAt > 3000L && !useCloudTranscoder && !isTelegramProgressiveOnly) {
-                        seekTo(resumeAt)
+                    if (!isDeadLocalProxy) {
+                        setMediaItem(mediaItemBuilder.build())
+                        prepare()
+                        val resumeAt = livePositionRef.longValue
+                        if (resumeAt > 3000L && !useCloudTranscoder && !isTelegramProgressiveOnly) {
+                            seekTo(resumeAt)
+                        }
+                        playWhenReady = true
                     }
-                    playWhenReady = true
                 }
         }
 
@@ -386,7 +414,9 @@ fun VideoPlayerScreen(
                         activeSession.format,
                         activeSession.headers,
                         pos,
-                        dur
+                        dur,
+                        activeSession.originPageUrl,
+                        activeSession.telegramSourceUrl
                     )
                     if (!watchCountRecorded && dur > 10_000L && (pos.toFloat() / dur.toFloat()) >= 0.90f) {
                         watchCountRecorded = true
@@ -408,7 +438,9 @@ fun VideoPlayerScreen(
                         activeSession.format,
                         activeSession.headers,
                         pos,
-                        dur
+                        dur,
+                        activeSession.originPageUrl,
+                        activeSession.telegramSourceUrl
                     )
                 }
                 exoPlayer.release()
@@ -457,8 +489,15 @@ fun VideoPlayerScreen(
                     subtitleViewRef?.setCues(cueGroup.cues)
                 }
 
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) {
+                        playbackErrorMessage = null
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
-                    if (isTelegramLiveProxy && liveAutoRetries < 2) {
+                    val deadProxyNow = TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
+                    if (isTelegramLiveProxy && !deadProxyNow && liveAutoRetries < 2) {
                         liveAutoRetries++
                         val resumePos = exoPlayer.currentPosition.coerceAtLeast(livePositionRef.longValue)
                         exoPlayer.prepare()
@@ -467,8 +506,13 @@ fun VideoPlayerScreen(
                         }
                         exoPlayer.playWhenReady = true
                     } else {
-                        val msg = error.cause?.message?.take(64) ?: error.errorCodeName
-                        Toast.makeText(context, "Stream issue: $msg", Toast.LENGTH_SHORT).show()
+                        exoPlayer.stop()
+                        val detail = error.cause?.message?.take(72) ?: error.errorCodeName
+                        playbackErrorMessage = if (isTelegramLiveProxy) {
+                            "Telegram stream session expired or closed. Tap Auto Re-Capture to refresh."
+                        } else {
+                            "Stream link expired or failed to load ($detail)."
+                        }
                     }
                 }
             }
@@ -671,6 +715,126 @@ fun VideoPlayerScreen(
                 onBackToLibrary = onExitPlayback,
                 onOsdVisibilityChanged = { visible -> osdVisible = visible }
             )
+
+            // Non-stuck Stream Expired / Failed Recovery Card (1DM-style Auto Re-Capture, Retry, or Back to Library)
+            playbackErrorMessage?.let { errText ->
+                val recaptureOrigin = activeSession.originPageUrl.ifBlank {
+                    if (isTelegramLiveProxy) "https://web.telegram.org/k/" else ""
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(50f)
+                        .background(Color(0xD8050A10)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 320.dp, max = 500.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(palette.glossyCardBrush(true, false))
+                            .border(1.dp, palette.glossyBorderBrush(true, false), RoundedCornerShape(20.dp))
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.danger.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon("REFRESH", palette.accent, Modifier.size(24.dp))
+                        }
+                        Text(
+                            text = if (isTelegramLiveProxy) "Stream Session Expired" else "Stream Unavailable",
+                            color = palette.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = activeSession.title,
+                            color = palette.accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = errText,
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 3
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (recaptureOrigin.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 11.dp) {
+                                            exoPlayer.stop()
+                                            onRequestRecapture(
+                                                PendingRecaptureRequest(
+                                                    oldUri = canonicalStreamUrl ?: activeSession.uri,
+                                                    title = activeSession.title,
+                                                    format = activeSession.format,
+                                                    originPageUrl = recaptureOrigin,
+                                                    telegramSourceUrl = activeSession.telegramSourceUrl,
+                                                    resumePositionMs = livePositionRef.longValue.coerceAtLeast(activeSession.resumePositionMs)
+                                                )
+                                            )
+                                        }
+                                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    VectorIcon("REFRESH", palette.accent, Modifier.size(15.dp))
+                                    Text(
+                                        text = "Auto Re-Capture",
+                                        color = palette.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (!isDeadLocalProxy) {
+                                Row(
+                                    modifier = Modifier
+                                        .tvGlassFocusable(palette = palette, cornerRadius = 11.dp) {
+                                            playbackErrorMessage = null
+                                            liveAutoRetries = 0
+                                            exoPlayer.prepare()
+                                            exoPlayer.playWhenReady = true
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    VectorIcon("PLAY", palette.secondary, Modifier.size(14.dp))
+                                    Text("Retry", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 11.dp) {
+                                        exoPlayer.stop()
+                                        onExitPlayback()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VectorIcon("BACK", palette.textSecondary, Modifier.size(14.dp))
+                                Text("Back", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
         }
         return
     }
@@ -691,6 +855,8 @@ fun VideoPlayerScreen(
                 onCustomUrlChange = { customStreamUrl = it },
                 onRequestStoragePermission = onRequestStoragePermission,
                 onPlaySession = onPlaySession,
+                onDeleteWatchHistoryItem = onDeleteWatchHistoryItem,
+                onClearWatchHistory = onClearWatchHistory,
                 onOpenDownloadDialog = { stream ->
                     val existing = downloadManager.findOfflineRecord(stream.url)
                     if (existing != null) listDownloadValidity = existing.validity
@@ -775,6 +941,19 @@ fun VideoPlayerScreen(
                     ) {
                         VectorIcon("BACK", palette.accent, Modifier.size(14.dp))
                         Text("All Folders", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else if (activeSubSection == VideoSubSection.RECENT && watchHistory.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                onClearWatchHistory()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon("TRASH", palette.danger, Modifier.size(14.dp))
+                        Text("Clear All", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -897,88 +1076,149 @@ fun VideoPlayerScreen(
                                 val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                                 val offlineRec = downloadManager.findOfflineRecord(stream.url)
                                 val dlTask = activeDownloads[stream.url]
+                                val isExpiredLocal = offlineRec == null && TelegramStreamProxy.isDeadLocalProxyUrl(stream.url)
+                                val canRefresh = offlineRec == null && (
+                                    stream.originPageUrl.isNotBlank() || TelegramStreamProxy.isLocalTelegramProxyUrl(stream.url)
+                                )
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .tvGlassFocusable(palette = palette, cornerRadius = 13.dp) {
-                                            // Play instant offline copy if saved & valid, otherwise stream live with auth headers
-                                            val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
-                                            onPlaySession(
-                                                ActiveMediaSession(
-                                                    uri = playUri,
-                                                    title = stream.title,
-                                                    format = offlineRec?.format ?: stream.format,
-                                                    headers = stream.headers,
-                                                    resumePositionMs = resumeMs,
-                                                    sourceStreamUrl = stream.url
-                                                )
-                                            )
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(palette.glossyCardBrush(false, false))
+                                        .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(13.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Box(
+                                        Row(
                                             modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(
-                                                    (if (offlineRec != null) palette.accent else palette.secondary).copy(alpha = 0.16f)
-                                                ),
-                                            contentAlignment = Alignment.Center
+                                                .weight(1f)
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    cornerRadius = 10.dp,
+                                                    borderlessWhenIdle = true
+                                                ) {
+                                                    // Play instant offline copy if saved & valid, otherwise stream live with auth headers
+                                                    val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
+                                                    onPlaySession(
+                                                        ActiveMediaSession(
+                                                            uri = playUri,
+                                                            title = stream.title,
+                                                            format = offlineRec?.format ?: stream.format,
+                                                            headers = stream.headers,
+                                                            resumePositionMs = resumeMs,
+                                                            sourceStreamUrl = stream.url,
+                                                            originPageUrl = stream.originPageUrl,
+                                                            telegramSourceUrl = stream.telegramSourceUrl
+                                                        )
+                                                    )
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            VectorIcon("PLAY", if (offlineRec != null) palette.accent else palette.secondary, Modifier.size(16.dp))
-                                        }
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(
+                                                        (if (offlineRec != null) palette.accent else palette.secondary).copy(alpha = 0.16f)
+                                                    ),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    text = stream.title,
-                                                    color = palette.textPrimary,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                Text(
-                                                    text = stream.format,
-                                                    color = Color.Black,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier
-                                                        .background(palette.accent, RoundedCornerShape(5.dp))
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                                if (offlineRec != null) {
+                                                VectorIcon("PLAY", if (offlineRec != null) palette.accent else palette.secondary, Modifier.size(16.dp))
+                                            }
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                                ) {
                                                     Text(
-                                                        text = "OFFLINE • ${offlineRec.remainingLabel()}",
-                                                        color = palette.accent,
+                                                        text = stream.title,
+                                                        color = palette.textPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    Text(
+                                                        text = stream.format,
+                                                        color = Color.Black,
                                                         fontSize = 9.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         modifier = Modifier
-                                                            .background(palette.accent.copy(alpha = 0.16f), RoundedCornerShape(5.dp))
+                                                            .background(palette.accent, RoundedCornerShape(5.dp))
                                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
+                                                    if (offlineRec != null) {
+                                                        Text(
+                                                            text = "OFFLINE • ${offlineRec.remainingLabel()}",
+                                                            color = palette.accent,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier
+                                                                .background(palette.accent.copy(alpha = 0.16f), RoundedCornerShape(5.dp))
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    } else if (isExpiredLocal) {
+                                                        Text(
+                                                            text = "EXPIRED",
+                                                            color = Color(0xFFFFB74D),
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier
+                                                                .background(Color(0x28FFB74D), RoundedCornerShape(5.dp))
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
                                                 }
+                                                Text(
+                                                    text = when {
+                                                        offlineRec != null -> "Saved locally (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)}) • Zero-buffer playback"
+                                                        isExpiredLocal -> "Tap Refresh icon to auto re-capture in ShreeSurf"
+                                                        else -> stream.url
+                                                    },
+                                                    color = palette.textMuted,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
-                                            Text(
-                                                text = if (offlineRec != null) {
-                                                    "Saved locally (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)}) • Zero-buffer playback"
-                                                } else {
-                                                    stream.url
-                                                },
-                                                color = palette.textMuted,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                        }
+                                        // 1DM-Style Refresh / Re-Capture Button
+                                        if (canRefresh) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .tvGlassFocusable(
+                                                        palette = palette,
+                                                        isSelected = isExpiredLocal,
+                                                        cornerRadius = 8.dp,
+                                                        borderlessWhenIdle = !isExpiredLocal
+                                                    ) {
+                                                        onRequestRecapture(
+                                                            PendingRecaptureRequest(
+                                                                oldUri = stream.url,
+                                                                title = stream.title,
+                                                                format = stream.format,
+                                                                originPageUrl = stream.originPageUrl.ifBlank { "https://web.telegram.org/k/" },
+                                                                telegramSourceUrl = stream.telegramSourceUrl,
+                                                                resumePositionMs = resumeMs
+                                                            )
+                                                        )
+                                                    }
+                                                    .padding(8.dp)
+                                            ) {
+                                                VectorIcon(
+                                                    type = "REFRESH",
+                                                    tint = if (isExpiredLocal) Color(0xFFFFB74D) else palette.secondary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
                                         }
                                         // Download / Manage Offline Validity Button
                                         Box(
@@ -1053,50 +1293,128 @@ fun VideoPlayerScreen(
                                 val progress = if (item.durationMs > 0L) {
                                     (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
                                 } else 0f
-                                Column(
+                                val isExpiredLocal = TelegramStreamProxy.isDeadLocalProxyUrl(item.uri)
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .tvGlassFocusable(palette = palette, cornerRadius = 13.dp) {
-                                            onPlaySession(
-                                                ActiveMediaSession(
-                                                    uri = item.uri,
-                                                    title = item.title,
-                                                    format = item.format,
-                                                    headers = item.headers,
-                                                    resumePositionMs = item.positionMs
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(palette.glossyCardBrush(false, false))
+                                        .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(13.dp))
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .tvGlassFocusable(
+                                                palette = palette,
+                                                cornerRadius = 10.dp,
+                                                borderlessWhenIdle = true
+                                            ) {
+                                                onPlaySession(
+                                                    ActiveMediaSession(
+                                                        uri = item.uri,
+                                                        title = item.title,
+                                                        format = item.format,
+                                                        headers = item.headers,
+                                                        resumePositionMs = item.positionMs,
+                                                        originPageUrl = item.originPageUrl,
+                                                        telegramSourceUrl = item.telegramSourceUrl
+                                                    )
                                                 )
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = item.title,
+                                                    color = palette.textPrimary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (isExpiredLocal) {
+                                                    Text(
+                                                        text = "EXPIRED",
+                                                        color = Color(0xFFFFB74D),
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .background(Color(0x28FFB74D), RoundedCornerShape(5.dp))
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Resume ${formatTime(item.positionMs)}",
+                                                color = palette.accent,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = item.title,
-                                            color = palette.textPrimary,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = "Resume ${formatTime(item.positionMs)}",
+                                        LinearProgressIndicator(
+                                            progress = { progress },
                                             color = palette.accent,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            trackColor = Color(0x22FFFFFF),
+                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
                                         )
                                     }
-                                    LinearProgressIndicator(
-                                        progress = { progress },
-                                        color = palette.accent,
-                                        trackColor = Color(0x22FFFFFF),
-                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
-                                    )
+                                    if (isExpiredLocal || item.originPageUrl.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    isSelected = isExpiredLocal,
+                                                    cornerRadius = 8.dp,
+                                                    borderlessWhenIdle = !isExpiredLocal
+                                                ) {
+                                                    onRequestRecapture(
+                                                        PendingRecaptureRequest(
+                                                            oldUri = item.uri,
+                                                            title = item.title,
+                                                            format = item.format,
+                                                            originPageUrl = item.originPageUrl.ifBlank { "https://web.telegram.org/k/" },
+                                                            telegramSourceUrl = item.telegramSourceUrl,
+                                                            resumePositionMs = item.positionMs
+                                                        )
+                                                    )
+                                                }
+                                                .padding(9.dp)
+                                        ) {
+                                            VectorIcon(
+                                                type = "REFRESH",
+                                                tint = if (isExpiredLocal) Color(0xFFFFB74D) else palette.secondary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .tvGlassFocusable(
+                                                palette = palette,
+                                                cornerRadius = 8.dp,
+                                                borderlessWhenIdle = true
+                                            ) {
+                                                onDeleteWatchHistoryItem(item.uri)
+                                            }
+                                            .padding(9.dp)
+                                    ) {
+                                        VectorIcon("TRASH", palette.danger, Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }
@@ -1231,7 +1549,7 @@ fun VideoPlayerScreen(
                     count = badgeCount,
                     palette = palette,
                     onSelect = {
-                        activeSubSection = section
+                        onSelectSubSection(section)
                         if (section == VideoSubSection.LOCAL_VIDEOS) selectedFolder = null
                     }
                 )
@@ -1508,6 +1826,8 @@ private fun LeanbackVideoLibraryHub(
     onCustomUrlChange: (String) -> Unit,
     onRequestStoragePermission: () -> Unit,
     onPlaySession: (ActiveMediaSession) -> Unit,
+    onDeleteWatchHistoryItem: (String) -> Unit,
+    onClearWatchHistory: () -> Unit,
     onOpenDownloadDialog: (SavedStream) -> Unit
 ) {
     val defaultSpotlight = remember(watchHistory.size, savedStreams.size, folderVideos.size) {
@@ -1626,7 +1946,21 @@ private fun LeanbackVideoLibraryHub(
                 LeanbackShelfSection(
                     title = "Continue Watching",
                     countLabel = "${watchHistory.size}",
-                    palette = palette
+                    palette = palette,
+                    headerAction = {
+                        Row(
+                            modifier = Modifier
+                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                    onClearWatchHistory()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            VectorIcon("TRASH", palette.danger, Modifier.size(12.dp))
+                            Text("Clear All", color = palette.danger, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 ) {
                     LazyRow(
                         modifier = Modifier.tvFocusSection(),
@@ -1648,11 +1982,12 @@ private fun LeanbackVideoLibraryHub(
                                                     title = item.title,
                                                     badge = item.format,
                                                     subtitle = "Paused at ${formatTime(item.positionMs)} / ${formatTime(item.durationMs)}",
-                                                    hint = "Press OK to resume right where you left off",
+                                                    hint = "OK Resume  •  Hold OK Remove from Continue Watching",
                                                     progress = frac
                                                 )
                                             }
-                                        }
+                                        },
+                                        onLongClick = { onDeleteWatchHistoryItem(item.uri) }
                                     ) {
                                         onPlaySession(
                                             ActiveMediaSession(
@@ -1660,7 +1995,9 @@ private fun LeanbackVideoLibraryHub(
                                                 title = item.title,
                                                 format = item.format,
                                                 headers = item.headers,
-                                                resumePositionMs = item.positionMs
+                                                resumePositionMs = item.positionMs,
+                                                originPageUrl = item.originPageUrl,
+                                                telegramSourceUrl = item.telegramSourceUrl
                                             )
                                         )
                                     }
@@ -1760,7 +2097,9 @@ private fun LeanbackVideoLibraryHub(
                                                 format = offlineRec?.format ?: stream.format,
                                                 headers = stream.headers,
                                                 resumePositionMs = resumeMs,
-                                                sourceStreamUrl = stream.url
+                                                sourceStreamUrl = stream.url,
+                                                originPageUrl = stream.originPageUrl,
+                                                telegramSourceUrl = stream.telegramSourceUrl
                                             )
                                         )
                                     }
@@ -1950,6 +2289,7 @@ private fun LeanbackShelfSection(
     title: String,
     countLabel: String,
     palette: NexusPalette,
+    headerAction: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     Column(
@@ -1957,25 +2297,32 @@ private fun LeanbackShelfSection(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = title,
-                color = palette.textPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = countLabel,
-                color = palette.accent,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(palette.accent.copy(alpha = 0.14f))
-                    .padding(horizontal = 7.dp, vertical = 1.5.dp)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = countLabel,
+                    color = palette.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(palette.accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                )
+            }
+            headerAction?.invoke()
         }
         content()
     }

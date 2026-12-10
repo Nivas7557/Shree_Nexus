@@ -58,6 +58,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.BravePrivacyRulesEngine
@@ -70,6 +71,7 @@ import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.VpnServerNode
 import tv.shree.nexus.ui.components.BrowserVpnPanel
 import tv.shree.nexus.ui.components.LocalNexusMetrics
@@ -121,8 +123,10 @@ fun BrowserScreen(
     onToggleAggressive: () -> Unit,
     onTogglePopupBlock: () -> Unit,
     onToggleElementBlock: () -> Unit,
-    onToggleDesktopUa: () -> Unit,
     onToggleCursor: () -> Unit,
+    pendingRecapture: PendingRecaptureRequest? = null,
+    onRecaptureCompleted: (PendingRecaptureRequest, DetectedMedia) -> Unit = { _, _ -> },
+    onDismissRecapture: () -> Unit = {},
     onPlayStreamInPlayer: (DetectedMedia) -> Unit,
     onSaveStreamToPlayer: (DetectedMedia) -> Unit
 ) {
@@ -204,6 +208,7 @@ fun BrowserScreen(
     val latestSettings by rememberUpdatedState(settings)
     val latestActiveTab by rememberUpdatedState(activeTab)
     val latestActiveTabId by rememberUpdatedState(activeTabId)
+    val latestPendingRecapture by rememberUpdatedState(pendingRecapture)
 
     var pausedShieldHosts by remember { mutableStateOf(store.getPausedShieldHosts()) }
     val isCurrentSitePaused = remember(currentHost, pausedShieldHosts) {
@@ -333,12 +338,38 @@ fun BrowserScreen(
     // Add a newly captured unique stream, auto-roll in StreamRadar for playable streams (NEVER auto-open for passive TG links!), and expand HLS qualities
     fun registerDetectedMedia(media: DetectedMedia, expandHls: Boolean = true, autoExpand: Boolean = true) {
         val isPassiveTgLink = media.format.equals("TG", ignoreCase = true)
+        val enrichedMedia = media.let { m ->
+            val withOrigin = if (m.originPageUrl.isBlank() && latestActiveTab.url.startsWith("http", ignoreCase = true)) {
+                m.copy(originPageUrl = latestActiveTab.url)
+            } else {
+                m
+            }
+            if (withOrigin.telegramSourceUrl.isBlank() && TelegramStreamProxy.isLocalTelegramProxyUrl(withOrigin.url)) {
+                val src = TelegramStreamProxy.getOriginalSourceUrl(withOrigin.url).orEmpty()
+                if (src.isNotBlank()) withOrigin.copy(telegramSourceUrl = src) else withOrigin
+            } else {
+                withOrigin
+            }
+        }
         mainHandler.post {
-            val isNew = detectedMedia.none { it.url == media.url }
+            val isNew = detectedMedia.none { it.url == enrichedMedia.url }
             if (isNew) {
-                detectedMedia = (listOf(media) + detectedMedia).take(18)
+                detectedMedia = (listOf(enrichedMedia) + detectedMedia).take(18)
                 if (!isPassiveTgLink) {
                     lifetimeStreamsCount = store.incrementTotalStreamsCaptured()
+                }
+            }
+            // 1DM-style Auto Re-Capture match: update expired bookmark/history URL and resume seamlessly!
+            val pending = latestPendingRecapture
+            if (pending != null && !isPassiveTgLink) {
+                val isTgMatch = pending.telegramSourceUrl.isNotBlank() &&
+                    enrichedMedia.telegramSourceUrl.equals(pending.telegramSourceUrl, ignoreCase = true)
+                val isTitleMatch = pending.title.isNotBlank() &&
+                    enrichedMedia.title.equals(pending.title, ignoreCase = true)
+                val isSamePageNonTg = pending.telegramSourceUrl.isBlank() &&
+                    !TelegramStreamProxy.isLocalTelegramProxyUrl(pending.oldUri)
+                if (isTgMatch || isTitleMatch || isSamePageNonTg) {
+                    onRecaptureCompleted(pending, enrichedMedia)
                 }
             }
             if (autoExpand && !isPassiveTgLink && !userDismissedSnifferOnPage && !latestSettings.elementBlockMode) {
@@ -346,11 +377,15 @@ fun BrowserScreen(
                 isRightPanelExpanded = true
             }
         }
-        if (expandHls && media.format.equals("HLS", ignoreCase = true) && expandedHlsUrls.add(media.url)) {
+        if (expandHls && enrichedMedia.format.equals("HLS", ignoreCase = true) && expandedHlsUrls.add(enrichedMedia.url)) {
             scope.launch(Dispatchers.IO) {
-                val variants = MediaSnifferEngine.parseHlsMasterVariants(media)
+                val variants = MediaSnifferEngine.parseHlsMasterVariants(enrichedMedia)
                 variants.forEach { variant ->
-                    registerDetectedMedia(variant, expandHls = false, autoExpand = autoExpand)
+                    registerDetectedMedia(
+                        variant.copy(originPageUrl = enrichedMedia.originPageUrl),
+                        expandHls = false,
+                        autoExpand = autoExpand
+                    )
                 }
             }
         }
@@ -446,7 +481,8 @@ fun BrowserScreen(
                     fileName = dispName,
                     mimeType = mimetype.orEmpty(),
                     sizeBytes = contentLength,
-                    startProgressiveNow = false
+                    startProgressiveNow = false,
+                    originPageUrl = latestActiveTab.url
                 )
                 if (tgLive != null) {
                     userDismissedSnifferOnPage = false
@@ -556,6 +592,26 @@ fun BrowserScreen(
             }
 
             @JavascriptInterface
+            fun onTelegramStreamAutoCaptured(sourceUrl: String, fileName: String, mime: String, sizeBytes: Long) {
+                if (sourceUrl.isBlank()) return
+                mainHandler.post {
+                    val activeWv = tabWebViews[latestActiveTabId] ?: return@post
+                    val liveMedia = TelegramStreamProxy.registerTelegramMedia(
+                        context = context,
+                        webView = activeWv,
+                        sourceUrl = sourceUrl,
+                        fileName = fileName,
+                        mimeType = mime,
+                        sizeBytes = sizeBytes,
+                        startProgressiveNow = false,
+                        originPageUrl = latestActiveTab.url
+                    ) ?: return@post
+                    // Populate StreamRadar badge silently with ZERO bytes downloaded until user taps Play/Save!
+                    registerDetectedMedia(liveMedia, expandHls = false, autoExpand = false)
+                }
+            }
+
+            @JavascriptInterface
             fun onTelegramStreamCaptured(sourceUrl: String, fileName: String, mime: String, sizeBytes: Long) {
                 if (sourceUrl.isBlank()) return
                 mainHandler.post {
@@ -567,9 +623,12 @@ fun BrowserScreen(
                         fileName = fileName,
                         mimeType = mime,
                         sizeBytes = sizeBytes,
-                        startProgressiveNow = false
+                        startProgressiveNow = false,
+                        originPageUrl = latestActiveTab.url
                     ) ?: return@post
                     userDismissedSnifferOnPage = false
+                    // Move explicitly clicked Telegram media to the top and open StreamRadar immediately
+                    detectedMedia = (listOf(liveMedia) + detectedMedia.filterNot { it.url == liveMedia.url }).take(18)
                     registerDetectedMedia(liveMedia, expandHls = false, autoExpand = true)
                 }
             }
@@ -1276,6 +1335,29 @@ fun BrowserScreen(
                             syncNavButtons(view)
                         }
                     }
+                    if (host.equals("web.telegram.org", ignoreCase = true) && view != null) {
+                        TelegramStreamProxy.trackLiveTelegramWebView(view)
+                        val pending = latestPendingRecapture
+                        if (pending != null && pending.telegramSourceUrl.isNotBlank()) {
+                            scope.launch {
+                                // Give Telegram Web K's ServiceWorker ~2s to wake up, then silently rehydrate saved stream!
+                                delay(2_000)
+                                val stillPending = latestPendingRecapture ?: return@launch
+                                if (stillPending.requestId != pending.requestId) return@launch
+                                val refreshed = TelegramStreamProxy.rehydrateTelegramUrl(
+                                    context = context,
+                                    telegramSourceUrl = stillPending.telegramSourceUrl,
+                                    fileName = stillPending.title,
+                                    originPageUrl = url
+                                )
+                                if (refreshed != null) {
+                                    mainHandler.post {
+                                        registerDetectedMedia(refreshed, expandHls = false, autoExpand = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (latestSettings.shieldEnabled) {
                         view?.evaluateJavascript(
                             EasyListEngine.getApplyCustomSelectorsJs(store.getBlockedSelectors(host)),
@@ -1409,6 +1491,42 @@ fun BrowserScreen(
         }
         showVpnPanel = false
         navigateTo(bookmark.url)
+    }
+
+    // 1DM-style Auto Re-Capture trigger from Video Player: open origin page (reusing matching tab if open)
+    LaunchedEffect(pendingRecapture?.requestId) {
+        val req = pendingRecapture ?: return@LaunchedEffect
+        val targetUrl = req.originPageUrl.ifBlank { "https://web.telegram.org/k/" }
+        val targetHost = runCatching { Uri.parse(targetUrl).host.orEmpty() }.getOrDefault("")
+        val existingTab = tabs.firstOrNull { tab ->
+            tab.url.equals(targetUrl, ignoreCase = true) ||
+                (targetHost.equals("web.telegram.org", ignoreCase = true) &&
+                    tab.url.contains("web.telegram.org", ignoreCase = true))
+        }
+        if (existingTab != null) {
+            activeTabId = existingTab.id
+            if (!existingTab.url.equals(targetUrl, ignoreCase = true)) {
+                navigateInTab(existingTab.id, targetUrl)
+            } else if (req.telegramSourceUrl.isNotBlank()) {
+                val refreshed = TelegramStreamProxy.rehydrateTelegramUrl(
+                    context = context,
+                    telegramSourceUrl = req.telegramSourceUrl,
+                    fileName = req.title,
+                    originPageUrl = existingTab.url
+                )
+                if (refreshed != null) {
+                    onRecaptureCompleted(req, refreshed)
+                } else {
+                    tabWebViews[existingTab.id]?.reload()
+                }
+            } else {
+                tabWebViews[existingTab.id]?.reload()
+            }
+        } else if (activeTab.url == BrowserTab.START_PAGE_URL) {
+            navigateTo(targetUrl)
+        } else {
+            openUrlInNewTab(targetUrl, switchToNewTab = true)
+        }
     }
 
     // Sync EasyList + Brave Unbreak + Brave Debounce background caches once when ShreeShield is active
@@ -1902,24 +2020,6 @@ fun BrowserScreen(
                     Text("${detectedMedia.size}", color = palette.textPrimary, fontSize = browserMetrics.labelSp, fontWeight = FontWeight.SemiBold)
                 }
 
-                // Desktop / Mobile Mode Switch
-                Box(
-                    modifier = Modifier
-                        .height(browserMetrics.toolbarBtnHeight)
-                        .tvGlassFocusable(palette = palette, isSelected = settings.desktopUserAgent, cornerRadius = 9.dp) {
-                            onToggleDesktopUa()
-                        }
-                        .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (settings.desktopUserAgent) "PC" else "Mob",
-                        color = if (settings.desktopUserAgent) palette.accent else palette.textSecondary,
-                        fontSize = browserMetrics.captionSp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
                 // 1-Tap Full-Width Browse Toggle (expands ShreeSurf across 100% width by hiding left sidebar)
                 GlassToolbarBtn(
                     icon = if (isBrowserFullWidth) "EXIT_FULLSCREEN" else "FULLSCREEN",
@@ -2041,21 +2141,61 @@ fun BrowserScreen(
                                         Text("Pause Site Shield", color = palette.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
-                                            loadErrorMessage = null
-                                            onToggleDesktopUa()
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                ) {
-                                    Text(
-                                        if (settings.desktopUserAgent) "Mobile Mode" else "PC Mode",
-                                        color = palette.textSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                            }
+                        }
+                    }
+                }
+
+                // Floating 1DM-style Auto Re-Capture Status Banner (guides automatic link refresh)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = pendingRecapture != null && !isStartPage,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(120)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    val req = pendingRecapture
+                    if (req != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Color(0xF208131E))
+                                .border(1.dp, palette.accent.copy(alpha = 0.72f), RoundedCornerShape(13.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            VectorIcon("REFRESH", palette.accent, Modifier.size(16.dp))
+                            Column(modifier = Modifier.widthIn(max = 360.dp)) {
+                                Text(
+                                    text = "Auto Re-Capture: ${req.title}",
+                                    color = palette.textPrimary,
+                                    fontSize = browserMetrics.labelSp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (req.telegramSourceUrl.isNotBlank()) {
+                                        "Waiting for Telegram Web to refresh stream automatically..."
+                                    } else {
+                                        "Open or tap the video once — StreamRadar will refresh & resume"
+                                    },
+                                    color = palette.textSecondary,
+                                    fontSize = browserMetrics.captionSp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                        onDismissRecapture()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Text("Cancel", color = palette.textMuted, fontSize = browserMetrics.captionSp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

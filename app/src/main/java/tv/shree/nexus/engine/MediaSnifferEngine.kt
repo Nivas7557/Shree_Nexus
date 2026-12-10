@@ -667,6 +667,9 @@ object MediaSnifferEngine {
                     return '';
                 }
 
+                var tgLastClickedDocEl = null;
+                var tgAutoReportedIds = {};
+
                 function storeTgDocMeta(doc) {
                     try {
                         if (!doc || typeof doc !== 'object') return;
@@ -692,6 +695,19 @@ object MediaSnifferEngine {
                         if (meta.fileName) {
                             tgDocMetaByName[meta.fileName.toLowerCase()] = meta;
                         }
+                        // AUTO-CAPTURE: Immediately list real video files (>= 2 MB) in StreamRadar with ZERO bytes downloaded!
+                        if (size >= 2 * 1024 * 1024 && !tgAutoReportedIds[id]) {
+                            tgAutoReportedIds[id] = true;
+                            var autoUrl = buildTgStreamUrl(meta);
+                            if (window.ShreeBridge && window.ShreeBridge.onTelegramStreamAutoCaptured) {
+                                window.ShreeBridge.onTelegramStreamAutoCaptured(
+                                    autoUrl,
+                                    meta.fileName,
+                                    meta.mimeType,
+                                    meta.size
+                                );
+                            }
+                        }
                     } catch (e) {}
                 }
 
@@ -711,17 +727,18 @@ object MediaSnifferEngine {
                     return new URL('stream/' + encodeURIComponent(JSON.stringify(payload)), location.href).href;
                 }
 
-                // Ultra-lightweight bounded sniffer (<0.1ms) that learns video document MTProto locations from Worker/MessagePort traffic
+                // Ultra-lightweight bounded sniffer (<0.3ms) that learns ALL chat video document MTProto locations from Worker/MessagePort/SW traffic
                 var skipKeys = {
                     bytes: 1, stripped_bytes: 1, thumbs: 1, video_thumbs: 1, waveform: 1,
                     entities: 1, reactions: 1, users: 1, chats: 1, file_reference: 1,
-                    photo: 1, sizes: 1, participants: 1, dialogs: 1, pFlags: 1
+                    photo: 1, sizes: 1, participants: 1, dialogs: 1, pFlags: 1,
+                    peers: 1, stickers: 1, emoji: 1, colors: 1, reply_markup: 1
                 };
                 function sniffTgDocs(root) {
                     if (!root || typeof root !== 'object') return;
                     var stack = [{ v: root, d: 0 }];
                     var visited = 0;
-                    while (stack.length > 0 && visited < 260) {
+                    while (stack.length > 0 && visited < 2500) {
                         var cur = stack.pop();
                         var obj = cur.v;
                         var depth = cur.d;
@@ -744,16 +761,16 @@ object MediaSnifferEngine {
                             });
                             continue;
                         }
-                        if (depth >= 6) continue;
+                        if (depth >= 8) continue;
                         if (Array.isArray(obj)) {
-                            var lim = Math.min(obj.length, 60);
+                            var lim = Math.min(obj.length, 120);
                             for (var i = 0; i < lim; i++) {
                                 var item = obj[i];
                                 if (item && typeof item === 'object') stack.push({ v: item, d: depth + 1 });
                             }
                         } else {
                             var keys = Object.keys(obj);
-                            var klim = Math.min(keys.length, 32);
+                            var klim = Math.min(keys.length, 160);
                             for (var k = 0; k < klim; k++) {
                                 var key = keys[k];
                                 if (skipKeys[key]) continue;
@@ -812,6 +829,41 @@ object MediaSnifferEngine {
                 }
                 patchMessageEndpoint(window.Worker && Worker.prototype);
                 patchMessageEndpoint(window.MessagePort && MessagePort.prototype);
+                patchMessageEndpoint(window.ServiceWorker && ServiceWorker.prototype);
+                patchMessageEndpoint(window.ServiceWorkerContainer && ServiceWorkerContainer.prototype);
+
+                // Cancel any active in-bubble Telegram Web K download spinner so ZERO mobile data is wasted!
+                function cancelTgBubbleDownload(el) {
+                    try {
+                        var root = el || document;
+                        var spinners = root.querySelectorAll ? root.querySelectorAll('.document.is-downloading, .document-container.is-downloading, .preloader-container.is-visible, .media-container .preloader-container') : [];
+                        for (var i = 0; i < spinners.length; i++) {
+                            var node = spinners[i];
+                            var doc = node.closest ? (node.closest('.document[data-doc-id], .document-container') || node) : node;
+                            var docId = doc.getAttribute ? (doc.getAttribute('data-doc-id') || '') : '';
+                            var btn = doc.querySelector ? (doc.querySelector('.document-ico, .preloader-container, .btn-icon') || doc) : doc;
+                            if (docId) tgBypassClickDocId = docId;
+                            try { btn.click(); } catch (ce) {}
+                        }
+                    } catch (e) {}
+                }
+
+                // Kill any background <video> buffering & optional spinning bubble downloads inside Telegram Web K!
+                window.__shreeStopTgBrowserDownloads = function(cancelBubbles) {
+                    try {
+                        var vids = document.querySelectorAll('video');
+                        for (var i = 0; i < vids.length; i++) {
+                            try {
+                                vids[i].pause();
+                                vids[i].removeAttribute('src');
+                                vids[i].load();
+                            } catch (ve) {}
+                        }
+                        if (cancelBubbles) {
+                            cancelTgBubbleDownload(document);
+                        }
+                    } catch (e) {}
+                };
 
                 var tgStreamVerifiedCache = {};
 
@@ -835,25 +887,12 @@ object MediaSnifferEngine {
                     }
                 }
 
-                // Verify a constructed /k/stream/{json} URL with a tiny 64-byte Range probe before reporting (100% fail-safe!)
+                // Report a direct /k/stream/{json} URL immediately with ZERO wasted probe bytes when metadata is already known!
                 function verifyAndReportTgStream(meta, onFail, forceNotify) {
                     try {
-                        if (tgStreamVerifiedCache[meta.id]) {
-                            reportTgStream(tgStreamVerifiedCache[meta.id], meta.fileName, meta.mimeType, meta.size, true);
-                            return;
-                        }
-                        var streamUrl = buildTgStreamUrl(meta);
-                        fetch(streamUrl, { headers: { 'Range': 'bytes=0-63' } }).then(function(resp) {
-                            if (resp && (resp.status === 206 || resp.ok)) {
-                                try { if (resp.body && resp.body.cancel) resp.body.cancel(); } catch (ce) {}
-                                tgStreamVerifiedCache[meta.id] = streamUrl;
-                                reportTgStream(streamUrl, meta.fileName, meta.mimeType, meta.size, !!forceNotify);
-                            } else if (onFail) {
-                                onFail();
-                            }
-                        }).catch(function() {
-                            if (onFail) onFail();
-                        });
+                        var streamUrl = tgStreamVerifiedCache[meta.id] || buildTgStreamUrl(meta);
+                        tgStreamVerifiedCache[meta.id] = streamUrl;
+                        reportTgStream(streamUrl, meta.fileName, meta.mimeType, meta.size, true);
                     } catch (e) {
                         if (onFail) onFail();
                     }
@@ -877,13 +916,30 @@ object MediaSnifferEngine {
                     return btoa(bin);
                 }
 
-                // 1A. Progressive Stream Pump for fallback one-shot /k/d/<id> ServiceWorker downloads (only runs when user taps Play/Download!)
+                // 1A. Progressive Stream Pump for fallback one-shot /k/d/<id> ServiceWorker downloads (AbortController-backed so idle pulls stop immediately!)
                 var activeTgPulls = {};
+                var activeTgAbortControllers = {};
+                window.__shreeAbortTgProgressive = function(streamId) {
+                    try {
+                        var ctrl = activeTgAbortControllers[streamId];
+                        if (ctrl) {
+                            ctrl.abort();
+                            delete activeTgAbortControllers[streamId];
+                        }
+                        delete activeTgPulls[streamId];
+                    } catch (e) {}
+                };
+
                 window.__shreeStartTgProgressive = function(streamId, sourceUrl) {
                     if (!streamId || !sourceUrl || activeTgPulls[streamId]) return;
                     activeTgPulls[streamId] = true;
-                    fetch(sourceUrl).then(function(resp) {
+                    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                    if (ctrl) activeTgAbortControllers[streamId] = ctrl;
+                    var fetchOpts = ctrl ? { signal: ctrl.signal } : undefined;
+                    fetch(sourceUrl, fetchOpts).then(function(resp) {
                         if (!resp || !resp.ok || !resp.body || !resp.body.getReader) {
+                            delete activeTgPulls[streamId];
+                            delete activeTgAbortControllers[streamId];
                             if (window.ShreeBridge && window.ShreeBridge.finishTgLive) window.ShreeBridge.finishTgLive(streamId, true);
                             return;
                         }
@@ -914,9 +970,15 @@ object MediaSnifferEngine {
                         }
 
                         function pump() {
+                            if (!activeTgPulls[streamId]) {
+                                try { reader.cancel(); } catch (ce) {}
+                                return;
+                            }
                             return reader.read().then(function(res) {
                                 if (res.done) {
                                     flushPending();
+                                    delete activeTgPulls[streamId];
+                                    delete activeTgAbortControllers[streamId];
                                     if (window.ShreeBridge && window.ShreeBridge.finishTgLive) {
                                         window.ShreeBridge.finishTgLive(streamId, false);
                                     }
@@ -935,6 +997,8 @@ object MediaSnifferEngine {
                         }
                         return pump();
                     }).catch(function() {
+                        delete activeTgPulls[streamId];
+                        delete activeTgAbortControllers[streamId];
                         if (window.ShreeBridge && window.ShreeBridge.finishTgLive) {
                             window.ShreeBridge.finishTgLive(streamId, true);
                         }
@@ -1047,7 +1111,7 @@ object MediaSnifferEngine {
                     }
                 };
 
-                // 2. Passive <video> listeners inside Telegram Web K
+                // 2. Capture inline <video> stream URLs AND immediately pause/unload <video> so Telegram never double-downloads in the background!
                 function inspectTgVideo(v) {
                     if (!v) return;
                     var src = v.currentSrc || v.src || '';
@@ -1056,7 +1120,15 @@ object MediaSnifferEngine {
                         var fname = (meta && meta.fileName) || ('Telegram_Video_' + Date.now() + '.mp4');
                         var mime = (meta && meta.mimeType) || 'video/mp4';
                         var sz = (meta && meta.size) || -1;
-                        reportTgStream(src, fname, mime, sz);
+                        reportTgStream(src, fname, mime, sz, true);
+                        // Stop Telegram's built-in <video> from buffering in background & wasting mobile data!
+                        try {
+                            v.pause();
+                            if (src.indexOf('/stream/') !== -1) {
+                                v.removeAttribute('src');
+                                v.load();
+                            }
+                        } catch (ve) {}
                     }
                 }
                 document.addEventListener('loadstart', function(e) { if (e.target && e.target.tagName === 'VIDEO') inspectTgVideo(e.target); }, true);
@@ -1084,8 +1156,9 @@ object MediaSnifferEngine {
                     try {
                         var target = e.target;
                         if (!target || !target.closest) return;
-                        var docEl = target.closest('.document[data-doc-id], .document-container[data-doc-id], .document-container');
+                        var docEl = target.closest('.document[data-doc-id], .document-container[data-doc-id], .document-container, [data-doc-id]');
                         if (!docEl) return;
+                        tgLastClickedDocEl = docEl;
                         var docId = docEl.getAttribute('data-doc-id') || (docEl.querySelector('[data-doc-id]') && docEl.querySelector('[data-doc-id]').getAttribute('data-doc-id')) || '';
                         if (docId && tgBypassClickDocId === docId) {
                             tgBypassClickDocId = null;
@@ -1095,12 +1168,11 @@ object MediaSnifferEngine {
                         if (!meta || !isVideoFileMeta(meta.fileName, meta.mimeType)) return;
                         tgLastClickedVideoMeta = meta;
                         tgLastClickedAt = Date.now();
-                        // Prevent Telegram Web K from starting an unwanted browser download!
+                        // Prevent Telegram Web K from starting an unwanted browser download (ZERO data waste)!
                         e.preventDefault();
                         e.stopPropagation();
                         e.stopImmediatePropagation();
                         verifyAndReportTgStream(meta, function() {
-                            // Fail-safe: if Range probe fails (e.g. expired file_reference), let Telegram handle the click once
                             tgBypassClickDocId = docId || meta.id;
                             try { docEl.click(); } catch (ce) {}
                         }, true);
@@ -1124,18 +1196,19 @@ object MediaSnifferEngine {
                         href.indexOf('/d/') !== -1 || href.indexOf('d/') === 0;
                     if (!isVideoFileMeta(finalName, finalMime) && !isStreamOrD) return false;
 
-                    // If Telegram tried /d/<id> fallback, upgrade to true Range-seekable /k/stream/{json} if we know the doc!
+                    // If Telegram tried /d/<id> fallback, upgrade to true Range-seekable /k/stream/{json} AND cancel Telegram's bubble download!
                     if (href.indexOf('/d/') !== -1 || href.indexOf('d/') === 0) {
                         var matched = (finalName && tgDocMetaByName[finalName.toLowerCase()]) ||
                             ((Date.now() - tgLastClickedAt) < 8000 ? tgLastClickedVideoMeta : null);
                         if (matched) {
+                            setTimeout(function() { cancelTgBubbleDownload(tgLastClickedDocEl || document); }, 80);
                             verifyAndReportTgStream(matched, function() {
-                                reportTgStream(href, finalName || matched.fileName, finalMime || matched.mimeType, finalSize > 0 ? finalSize : matched.size);
-                            });
+                                reportTgStream(href, finalName || matched.fileName, finalMime || matched.mimeType, finalSize > 0 ? finalSize : matched.size, true);
+                            }, true);
                             return true;
                         }
                     }
-                    reportTgStream(href, finalName, finalMime, finalSize);
+                    reportTgStream(href, finalName, finalMime, finalSize, true);
                     return true;
                 }
 
@@ -1209,7 +1282,7 @@ object MediaSnifferEngine {
                         if (isVideoFileMeta(fname, '')) {
                             e.preventDefault();
                             e.stopPropagation();
-                            reportTgStream(blobUrl, fname, '', -1);
+                            reportTgStream(blobUrl, fname, '', -1, true);
                             return;
                         }
                         if (!window.ShreeBridge || !window.ShreeBridge.beginBlobSave) return;
@@ -1242,6 +1315,18 @@ object MediaSnifferEngine {
                 window.__shreeRescanVideos = function() {
                     var vids = document.querySelectorAll('video');
                     for (var i = 0; i < vids.length; i++) inspectTgVideo(vids[i]);
+                    // Also push any visible Telegram chat video documents into StreamRadar on demand (zero bytes downloaded!)
+                    var docNodes = document.querySelectorAll('[data-doc-id]');
+                    for (var d = 0; d < docNodes.length; d++) {
+                        var did = docNodes[d].getAttribute('data-doc-id');
+                        var m = did && tgDocMetaById[did];
+                        if (m && m.size >= 2 * 1024 * 1024 && isVideoFileMeta(m.fileName, m.mimeType)) {
+                            var su = buildTgStreamUrl(m);
+                            if (window.ShreeBridge && window.ShreeBridge.onTelegramStreamAutoCaptured) {
+                                window.ShreeBridge.onTelegramStreamAutoCaptured(su, m.fileName, m.mimeType, m.size);
+                            }
+                        }
+                    }
                 };
                 return;
             }

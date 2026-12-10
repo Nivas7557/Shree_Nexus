@@ -24,6 +24,7 @@ import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.TvUiMode
+import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
 import java.io.File
 
@@ -68,7 +69,7 @@ class NexusStore(context: Context) {
             dialogueBoostEnabled = prefs.getBoolean("dialogue_boost_enabled", false),
             streamQualityCapId = prefs.getString("stream_quality_cap", StreamQualityCap.AUTO.id)
                 ?: StreamQualityCap.AUTO.id,
-            desktopUserAgent = prefs.getBoolean("desktop_user_agent", false),
+            desktopUserAgent = prefs.getBoolean("desktop_user_agent", true),
             minBufferSec = prefs.getInt("player_min_buffer_sec", 15).coerceIn(5, 120),
             maxBufferSec = prefs.getInt("player_max_buffer_sec", 50).coerceIn(15, 300),
             startBufferMs = prefs.getInt("player_start_buffer_ms", 1200).coerceIn(500, 10_000),
@@ -240,7 +241,7 @@ class NexusStore(context: Context) {
         prefs.edit().putString("browser_bookmarks_json", arr.toString()).apply()
     }
 
-    // Load saved browser streams (with their auth/referer headers) for the Video Player queue
+    // Load saved browser streams (with their auth/referer headers & origin page for 1DM-style refresh)
     fun loadSavedStreams(): List<SavedStream> {
         val raw = prefs.getString("saved_streams_json", null) ?: return emptyList()
         return runCatching {
@@ -255,7 +256,9 @@ class NexusStore(context: Context) {
                             url = obj.optString("url"),
                             format = obj.optString("format", "STREAM"),
                             headers = jsonToMap(obj.optJSONObject("headers")),
-                            savedAt = obj.optLong("savedAt", System.currentTimeMillis())
+                            savedAt = obj.optLong("savedAt", System.currentTimeMillis()),
+                            originPageUrl = obj.optString("originPageUrl", ""),
+                            telegramSourceUrl = obj.optString("telegramSourceUrl", "")
                         )
                     )
                 }
@@ -263,7 +266,7 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Persist up to 100 captured streams along with their required HTTP request headers
+    // Persist up to 100 captured streams along with their required HTTP request headers & origin page metadata
     fun saveSavedStreams(streams: List<SavedStream>) {
         val arr = JSONArray()
         streams.take(100).forEach { s ->
@@ -275,6 +278,8 @@ class NexusStore(context: Context) {
                     put("format", s.format)
                     put("headers", mapToJson(s.headers))
                     put("savedAt", s.savedAt)
+                    if (s.originPageUrl.isNotBlank()) put("originPageUrl", s.originPageUrl)
+                    if (s.telegramSourceUrl.isNotBlank()) put("telegramSourceUrl", s.telegramSourceUrl)
                 }
             )
         }
@@ -297,7 +302,9 @@ class NexusStore(context: Context) {
                             headers = jsonToMap(obj.optJSONObject("headers")),
                             positionMs = obj.optLong("positionMs", 0L),
                             durationMs = obj.optLong("durationMs", 0L),
-                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                            originPageUrl = obj.optString("originPageUrl", ""),
+                            telegramSourceUrl = obj.optString("telegramSourceUrl", "")
                         )
                     )
                 }
@@ -305,7 +312,7 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Save up to 40 recently played media items with playback timestamps
+    // Save up to 40 recently played media items with playback timestamps & origin refresh metadata
     fun saveWatchHistory(items: List<WatchHistoryItem>) {
         val arr = JSONArray()
         items.take(40).forEach { item ->
@@ -318,10 +325,22 @@ class NexusStore(context: Context) {
                     put("positionMs", item.positionMs)
                     put("durationMs", item.durationMs)
                     put("updatedAt", item.updatedAt)
+                    if (item.originPageUrl.isNotBlank()) put("originPageUrl", item.originPageUrl)
+                    if (item.telegramSourceUrl.isNotBlank()) put("telegramSourceUrl", item.telegramSourceUrl)
                 }
             )
         }
         prefs.edit().putString("watch_history_json", arr.toString()).apply()
+    }
+
+    // Remember last active Video Player library tab across module switches and app restarts
+    fun loadLastVideoSubSection(): VideoSubSection {
+        val name = prefs.getString("last_video_sub_section", null)
+        return VideoSubSection.entries.firstOrNull { it.name == name } ?: VideoSubSection.LOCAL_VIDEOS
+    }
+
+    fun saveLastVideoSubSection(section: VideoSubSection) {
+        prefs.edit().putString("last_video_sub_section", section.name).apply()
     }
 
     // Load offline downloaded stream records along with their validity & watch-count metadata

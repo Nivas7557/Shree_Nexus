@@ -47,11 +47,14 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.StreamDownloadManager
+import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.NavDestination
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.SavedStream
+import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
 import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
 import tv.shree.nexus.ui.components.NexusSidebar
@@ -112,6 +115,8 @@ fun ShreeNexusApp() {
     var bookmarks by remember { mutableStateOf(store.loadBookmarks()) }
     var savedStreams by remember { mutableStateOf(store.loadSavedStreams()) }
     var watchHistory by remember { mutableStateOf(store.loadWatchHistory()) }
+    var activeVideoSubSection by remember { mutableStateOf(store.loadLastVideoSubSection()) }
+    var pendingRecapture by remember { mutableStateOf<PendingRecaptureRequest?>(null) }
     var activeSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
     var isLiveTvFullscreen by remember { mutableStateOf(false) }
     var isVideoFullscreen by remember { mutableStateOf(false) }
@@ -197,19 +202,103 @@ fun ShreeNexusApp() {
         store.saveSettings(newSettings)
     }
 
+    // Replace an expired stream URL across Saved Streams & Continue Watching cleanly after rehydration or 1DM re-capture
+    fun replaceExpiredStreamUrl(
+        oldUri: String,
+        newUri: String,
+        newHeaders: Map<String, String>,
+        originPageUrl: String,
+        telegramSourceUrl: String
+    ) {
+        if (oldUri.isBlank() || newUri.isBlank() || oldUri == newUri) return
+        if (savedStreams.any { it.url == oldUri }) {
+            val updatedSaved = savedStreams.map { s ->
+                if (s.url == oldUri) {
+                    s.copy(
+                        url = newUri,
+                        headers = if (newHeaders.isNotEmpty()) newHeaders else s.headers,
+                        originPageUrl = originPageUrl.ifBlank { s.originPageUrl },
+                        telegramSourceUrl = telegramSourceUrl.ifBlank { s.telegramSourceUrl }
+                    )
+                } else s
+            }
+            savedStreams = updatedSaved
+            store.saveSavedStreams(updatedSaved)
+        }
+        if (watchHistory.any { it.uri == oldUri }) {
+            val updatedHistory = watchHistory.map { h ->
+                if (h.uri == oldUri) {
+                    h.copy(
+                        uri = newUri,
+                        headers = if (newHeaders.isNotEmpty()) newHeaders else h.headers,
+                        originPageUrl = originPageUrl.ifBlank { h.originPageUrl },
+                        telegramSourceUrl = telegramSourceUrl.ifBlank { h.telegramSourceUrl }
+                    )
+                } else h
+            }
+            watchHistory = updatedHistory
+            store.saveWatchHistory(updatedHistory)
+        }
+    }
+
     // Launch any local file, saved stream, or captured URL into the single unified ExoPlayer
     fun launchInUnifiedPlayer(session: ActiveMediaSession) {
-        val resumeMs = if (session.resumePositionMs > 0L) {
-            session.resumePositionMs
-        } else {
-            watchHistory.find { it.uri == session.uri }?.positionMs ?: 0L
+        val savedMatch = savedStreams.find { it.url == session.uri || it.url == session.sourceStreamUrl }
+        val historyMatch = watchHistory.find { it.uri == session.uri || it.uri == session.sourceStreamUrl }
+        val resolvedOrigin = session.originPageUrl
+            .ifBlank { savedMatch?.originPageUrl.orEmpty() }
+            .ifBlank { historyMatch?.originPageUrl.orEmpty() }
+        val resolvedTgSrc = session.telegramSourceUrl
+            .ifBlank { savedMatch?.telegramSourceUrl.orEmpty() }
+            .ifBlank { historyMatch?.telegramSourceUrl.orEmpty() }
+            .ifBlank { TelegramStreamProxy.getOriginalSourceUrl(session.uri).orEmpty() }
+
+        var resolvedSession = session.copy(
+            originPageUrl = resolvedOrigin,
+            telegramSourceUrl = resolvedTgSrc
+        )
+
+        // Instant 0ms silent rehydration: if local Telegram proxy port changed but Telegram Web tab is open, revive seamlessly!
+        if (TelegramStreamProxy.isDeadLocalProxyUrl(resolvedSession.uri) && resolvedTgSrc.isNotBlank()) {
+            val rehydrated = TelegramStreamProxy.rehydrateTelegramUrl(
+                context = context,
+                telegramSourceUrl = resolvedTgSrc,
+                fileName = resolvedSession.title,
+                originPageUrl = resolvedOrigin
+            )
+            if (rehydrated != null) {
+                replaceExpiredStreamUrl(
+                    oldUri = resolvedSession.uri,
+                    newUri = rehydrated.url,
+                    newHeaders = rehydrated.headers,
+                    originPageUrl = resolvedOrigin,
+                    telegramSourceUrl = resolvedTgSrc
+                )
+                resolvedSession = resolvedSession.copy(
+                    uri = rehydrated.url,
+                    sourceStreamUrl = if (resolvedSession.sourceStreamUrl != null) rehydrated.url else null
+                )
+            }
         }
-        activeSession = session.copy(resumePositionMs = resumeMs)
+
+        val resumeMs = if (resolvedSession.resumePositionMs > 0L) {
+            resolvedSession.resumePositionMs
+        } else {
+            watchHistory.find { it.uri == resolvedSession.uri }?.positionMs ?: 0L
+        }
+        activeSession = resolvedSession.copy(resumePositionMs = resumeMs)
         isLiveTvFullscreen = false
         isVideoFullscreen = false
         isBrowserFullWidth = false
         mountedDestinations = mountedDestinations + NavDestination.VIDEO
         currentDestination = NavDestination.VIDEO
+        // Immediately stop any background Telegram <video> buffering or bubble download so ZERO extra data is wasted!
+        val isProgressiveTg = resolvedSession.uri.contains("/tg/p/", ignoreCase = true)
+        TelegramStreamProxy.stopBackgroundBrowserDownloads(
+            activeOfflineDownloadUrls = downloadManager.activeTasks.value.keys +
+                if (isProgressiveTg) setOf(resolvedSession.uri) else emptySet(),
+            cancelBubbleDownloads = !isProgressiveTg
+        )
     }
 
     // Hide left navigation rail in fullscreen cinema/Live TV playback OR when user toggles full-width browsing
@@ -311,6 +400,11 @@ fun ShreeNexusApp() {
                         KeepAlivePane(isActive = currentDestination == NavDestination.VIDEO) {
                             VideoPlayerScreen(
                                 activeSession = activeSession,
+                                activeSubSection = activeVideoSubSection,
+                                onSelectSubSection = { section ->
+                                    activeVideoSubSection = section
+                                    store.saveLastVideoSubSection(section)
+                                },
                                 isFullscreen = isVideoFullscreen,
                                 isLeanbackMode = isLeanbackMode,
                                 hasStoragePermission = hasStoragePermission,
@@ -328,6 +422,10 @@ fun ShreeNexusApp() {
                                 onExitPlayback = {
                                     isVideoFullscreen = false
                                     activeSession = null
+                                    TelegramStreamProxy.stopBackgroundBrowserDownloads(
+                                        activeOfflineDownloadUrls = downloadManager.activeTasks.value.keys,
+                                        cancelBubbleDownloads = true
+                                    )
                                 },
                                 onToggleFullscreen = {
                                     isVideoFullscreen = !isVideoFullscreen
@@ -337,7 +435,24 @@ fun ShreeNexusApp() {
                                     savedStreams = updated
                                     store.saveSavedStreams(updated)
                                 },
-                                onProgressUpdate = { uri, title, format, headers, posMs, durMs ->
+                                onDeleteWatchHistoryItem = { uri ->
+                                    val updated = watchHistory.filterNot { it.uri == uri }
+                                    watchHistory = updated
+                                    store.saveWatchHistory(updated)
+                                },
+                                onClearWatchHistory = {
+                                    watchHistory = emptyList()
+                                    store.saveWatchHistory(emptyList())
+                                    Toast.makeText(context, "Cleared Continue Watching", Toast.LENGTH_SHORT).show()
+                                },
+                                onRequestRecapture = { req ->
+                                    isVideoFullscreen = false
+                                    activeSession = null
+                                    pendingRecapture = req
+                                    selectDestination(NavDestination.BROWSER)
+                                },
+                                onProgressUpdate = { uri, title, format, headers, posMs, durMs, originPageUrl, telegramSourceUrl ->
+                                    val existing = watchHistory.find { it.uri == uri }
                                     val entry = WatchHistoryItem(
                                         uri = uri,
                                         title = title,
@@ -345,7 +460,9 @@ fun ShreeNexusApp() {
                                         headers = headers,
                                         positionMs = posMs,
                                         durationMs = durMs,
-                                        updatedAt = System.currentTimeMillis()
+                                        updatedAt = System.currentTimeMillis(),
+                                        originPageUrl = originPageUrl.ifBlank { existing?.originPageUrl.orEmpty() },
+                                        telegramSourceUrl = telegramSourceUrl.ifBlank { existing?.telegramSourceUrl.orEmpty() }
                                     )
                                     val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
                                     watchHistory = updated
@@ -411,15 +528,41 @@ fun ShreeNexusApp() {
                                 onToggleAggressive = { updateSettings(settings.copy(aggressiveAdBlock = !settings.aggressiveAdBlock)) },
                                 onTogglePopupBlock = { updateSettings(settings.copy(popupBlockEnabled = !settings.popupBlockEnabled)) },
                                 onToggleElementBlock = { updateSettings(settings.copy(elementBlockMode = !settings.elementBlockMode)) },
-                                onToggleDesktopUa = { updateSettings(settings.copy(desktopUserAgent = !settings.desktopUserAgent)) },
                                 onToggleCursor = { updateSettings(settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled)) },
+                                pendingRecapture = pendingRecapture,
+                                onRecaptureCompleted = { req, freshMedia ->
+                                    pendingRecapture = null
+                                    replaceExpiredStreamUrl(
+                                        oldUri = req.oldUri,
+                                        newUri = freshMedia.url,
+                                        newHeaders = freshMedia.headers,
+                                        originPageUrl = freshMedia.originPageUrl.ifBlank { req.originPageUrl },
+                                        telegramSourceUrl = freshMedia.telegramSourceUrl.ifBlank { req.telegramSourceUrl }
+                                    )
+                                    Toast.makeText(context, "Fresh stream captured — resuming ${freshMedia.title}", Toast.LENGTH_SHORT).show()
+                                    launchInUnifiedPlayer(
+                                        ActiveMediaSession(
+                                            uri = freshMedia.url,
+                                            title = freshMedia.title.ifBlank { req.title },
+                                            format = freshMedia.format,
+                                            headers = freshMedia.headers,
+                                            resumePositionMs = req.resumePositionMs,
+                                            sourceStreamUrl = freshMedia.url,
+                                            originPageUrl = freshMedia.originPageUrl.ifBlank { req.originPageUrl },
+                                            telegramSourceUrl = freshMedia.telegramSourceUrl.ifBlank { req.telegramSourceUrl }
+                                        )
+                                    )
+                                },
+                                onDismissRecapture = { pendingRecapture = null },
                                 onPlayStreamInPlayer = { media ->
                                     launchInUnifiedPlayer(
                                         ActiveMediaSession(
                                             uri = media.url,
                                             title = media.title,
                                             format = media.format,
-                                            headers = media.headers
+                                            headers = media.headers,
+                                            originPageUrl = media.originPageUrl,
+                                            telegramSourceUrl = media.telegramSourceUrl
                                         )
                                     )
                                 },
@@ -430,7 +573,9 @@ fun ShreeNexusApp() {
                                                 title = media.title,
                                                 url = media.url,
                                                 format = media.format,
-                                                headers = media.headers
+                                                headers = media.headers,
+                                                originPageUrl = media.originPageUrl,
+                                                telegramSourceUrl = media.telegramSourceUrl
                                             )
                                         ) + savedStreams
                                         savedStreams = updated
