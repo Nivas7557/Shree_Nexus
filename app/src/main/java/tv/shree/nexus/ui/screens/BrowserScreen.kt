@@ -2,6 +2,8 @@ package tv.shree.nexus.ui.screens
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -23,6 +25,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -61,6 +64,7 @@ import tv.shree.nexus.engine.BravePrivacyRulesEngine
 import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.engine.EasyListEngine
 import tv.shree.nexus.engine.MediaSnifferEngine
+import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.BrowserVpnMode
@@ -90,6 +94,12 @@ private const val MOBILE_CHROME_UA =
     "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 private const val DESKTOP_CHROME_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+private data class BrowserContextMenuTarget(
+    val linkUrl: String = "",
+    val imageUrl: String = "",
+    val label: String = ""
+)
 
 // ShreeSurf — Real multi-tab Chromium TV/Touch browser with per-tab WebView state & history,
 // native BackHandler, fast ShreeShield filtering, direct DownloadListener capture, and rolling StreamRadar.
@@ -180,6 +190,9 @@ fun BrowserScreen(
     // Chunked blob: download bridge state (saves Telegram Web MKV/HEVC/MOV files cleanly to Downloads/ShreeNexus)
     var savedLocalFileBanner by remember { mutableStateOf<Pair<String, String>?>(null) }
     val activeBlobStreams = remember { ConcurrentHashMap<String, Pair<File, FileOutputStream>>() }
+
+    // Brave/Chrome-style Long-Press Context Menu state (Open in New Tab, Background Tab, Copy, Bookmark, Play/Download)
+    var contextMenuTarget by remember { mutableStateOf<BrowserContextMenuTarget?>(null) }
 
     // Interactive Element Picker Pro live selection state
     var pickerSelector by remember { mutableStateOf("") }
@@ -317,13 +330,16 @@ fun BrowserScreen(
         }
     }
 
-    // Add a newly captured unique stream, auto-roll in StreamRadar, and expand HLS Master Playlist qualities (1080p/720p/480p)
-    fun registerDetectedMedia(media: DetectedMedia, expandHls: Boolean = true) {
+    // Add a newly captured unique stream, auto-roll in StreamRadar for playable streams (NEVER auto-open for passive TG links!), and expand HLS qualities
+    fun registerDetectedMedia(media: DetectedMedia, expandHls: Boolean = true, autoExpand: Boolean = true) {
+        val isPassiveTgLink = media.format.equals("TG", ignoreCase = true)
         mainHandler.post {
             if (detectedMedia.none { it.url == media.url }) {
                 detectedMedia = (listOf(media) + detectedMedia).take(18)
-                lifetimeStreamsCount = store.incrementTotalStreamsCaptured()
-                if (!userDismissedSnifferOnPage && !latestSettings.elementBlockMode) {
+                if (!isPassiveTgLink) {
+                    lifetimeStreamsCount = store.incrementTotalStreamsCaptured()
+                }
+                if (autoExpand && !isPassiveTgLink && !userDismissedSnifferOnPage && !latestSettings.elementBlockMode) {
                     activeRightTab = RightPanelTab.STREAM_RADAR
                     isRightPanelExpanded = true
                 }
@@ -333,7 +349,7 @@ fun BrowserScreen(
             scope.launch(Dispatchers.IO) {
                 val variants = MediaSnifferEngine.parseHlsMasterVariants(media)
                 variants.forEach { variant ->
-                    registerDetectedMedia(variant, expandHls = false)
+                    registerDetectedMedia(variant, expandHls = false, autoExpand = autoExpand)
                 }
             }
         }
@@ -406,7 +422,7 @@ fun BrowserScreen(
         }
     }
 
-    // Handle direct file download callbacks (captures MKV/MOV/HEVC/MP4/disguised streams into StreamRadar BEFORE downloading!)
+    // Handle direct file download callbacks (captures Telegram Web SW streams & MKV/MOV/HEVC/MP4/disguised streams into StreamRadar BEFORE downloading!)
     fun handleDownloadTrigger(
         dlUrl: String?,
         userAgent: String?,
@@ -415,6 +431,32 @@ fun BrowserScreen(
         contentLength: Long
     ) {
         if (dlUrl.isNullOrBlank()) return
+        // Telegram Web K ServiceWorker URLs (/stream/ or /d/) cannot be fetched by Android DownloadManager (404) -> bridge via TelegramStreamProxy!
+        if (dlUrl.contains("web.telegram.org/", ignoreCase = true) && (dlUrl.contains("/stream/") || dlUrl.contains("/d/"))) {
+            val activeWv = tabWebViews[latestActiveTabId]
+            if (activeWv != null) {
+                val dispName = MediaSnifferEngine.extractFileNameFromDisposition(dlUrl, contentDisposition, mimetype)
+                val tgLive = TelegramStreamProxy.registerTelegramMedia(
+                    webView = activeWv,
+                    sourceUrl = dlUrl,
+                    fileName = dispName,
+                    mimeType = mimetype.orEmpty(),
+                    sizeBytes = contentLength
+                )
+                if (tgLive != null) {
+                    userDismissedSnifferOnPage = false
+                    registerDetectedMedia(tgLive, expandHls = false)
+                    mainHandler.post {
+                        Toast.makeText(
+                            context,
+                            "Captured Telegram ${tgLive.format} — tap Play to stream live!",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    return
+                }
+            }
+        }
         val cookie = CookieManager.getInstance().getCookie(dlUrl).orEmpty()
         val ua = userAgent?.takeIf { it.isNotBlank() }
             ?: if (latestSettings.desktopUserAgent) DESKTOP_CHROME_UA else MOBILE_CHROME_UA
@@ -503,7 +545,50 @@ fun BrowserScreen(
                     pageTitle = latestActiveTab.title,
                     buttonLabel = label
                 )
-                registerDetectedMedia(tgMedia, expandHls = false)
+                // Keep StreamRadar badge updated silently without auto-covering the webpage
+                registerDetectedMedia(tgMedia, expandHls = false, autoExpand = false)
+            }
+
+            @JavascriptInterface
+            fun onTelegramStreamCaptured(sourceUrl: String, fileName: String, mime: String, sizeBytes: Long) {
+                if (sourceUrl.isBlank()) return
+                mainHandler.post {
+                    val activeWv = tabWebViews[latestActiveTabId] ?: return@post
+                    val liveMedia = TelegramStreamProxy.registerTelegramMedia(
+                        webView = activeWv,
+                        sourceUrl = sourceUrl,
+                        fileName = fileName,
+                        mimeType = mime,
+                        sizeBytes = sizeBytes
+                    ) ?: return@post
+                    registerDetectedMedia(liveMedia, expandHls = false, autoExpand = true)
+                }
+            }
+
+            @JavascriptInterface
+            fun pushTgRange(
+                reqId: String,
+                statusCode: Int,
+                totalSize: Long,
+                rangeStart: Long,
+                rangeEnd: Long,
+                contentType: String,
+                base64Data: String
+            ) {
+                TelegramStreamProxy.onBridgeRangeChunk(
+                    reqId = reqId,
+                    statusCode = statusCode,
+                    totalSize = totalSize,
+                    rangeStart = rangeStart,
+                    rangeEnd = rangeEnd,
+                    contentType = contentType,
+                    base64Data = base64Data
+                )
+            }
+
+            @JavascriptInterface
+            fun onTgRangeError(reqId: String) {
+                TelegramStreamProxy.onBridgeRangeError(reqId)
             }
 
             @JavascriptInterface
@@ -664,6 +749,49 @@ fun BrowserScreen(
             // Capture direct file & video downloads cleanly on this tab
             setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
                 handleDownloadTrigger(dlUrl, userAgent, contentDisposition, mimetype, contentLength)
+            }
+
+            // Brave/Chrome-style Long-Press Context Menu (Open in New Tab, Background Tab, Copy, Bookmark, Play/Download)
+            setOnLongClickListener { v ->
+                if (latestSettings.elementBlockMode) return@setOnLongClickListener false
+                val wv = v as? WebView ?: return@setOnLongClickListener false
+                val hit = wv.hitTestResult ?: return@setOnLongClickListener false
+                when (hit.type) {
+                    WebView.HitTestResult.SRC_ANCHOR_TYPE,
+                    WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                        val extraUrl = hit.extra.orEmpty()
+                        val msgHandler = object : Handler(Looper.getMainLooper()) {
+                            override fun handleMessage(msg: Message) {
+                                val data = msg.data
+                                val href = data.getString("url").orEmpty().ifBlank { extraUrl }
+                                val title = data.getString("title").orEmpty().trim()
+                                val imgSrc = data.getString("src").orEmpty()
+                                if (href.isNotBlank() || imgSrc.isNotBlank()) {
+                                    contextMenuTarget = BrowserContextMenuTarget(
+                                        linkUrl = href,
+                                        imageUrl = imgSrc,
+                                        label = title.ifBlank { href.ifBlank { imgSrc } }
+                                    )
+                                }
+                            }
+                        }
+                        wv.requestFocusNodeHref(msgHandler.obtainMessage())
+                        true
+                    }
+                    WebView.HitTestResult.IMAGE_TYPE -> {
+                        val imgUrl = hit.extra.orEmpty()
+                        if (imgUrl.isNotBlank()) {
+                            contextMenuTarget = BrowserContextMenuTarget(
+                                imageUrl = imgUrl,
+                                label = imgUrl
+                            )
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false // Preserve normal text selection long-press on articles & chat messages
+                }
             }
 
             webChromeClient = object : WebChromeClient() {
@@ -1213,6 +1341,23 @@ fun BrowserScreen(
 
     fun navigateTo(raw: String) = navigateInTab(activeTabId, raw)
 
+    // Open a URL in a brand-new tab (foreground or background) for Long-Press Context Menu
+    fun openUrlInNewTab(rawUrl: String, switchToNewTab: Boolean) {
+        val newTab = BrowserTab(
+            title = runCatching { Uri.parse(rawUrl).host.orEmpty() }.getOrDefault("").ifBlank { "New Tab" },
+            url = rawUrl
+        )
+        tabs = tabs + newTab
+        if (switchToNewTab) {
+            activeTabId = newTab.id
+            resetSnifferForNewNavigation()
+        }
+        navigateInTab(newTab.id, rawUrl)
+        if (!switchToNewTab) {
+            Toast.makeText(context, "Opened in background tab", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // Open a Speed Dial bookmark, automatically activating ShreeVPN if the bookmark has VPN enabled or Auto-VPN for Bookmarks is ON
     fun openBookmarkSmart(bookmark: BrowserBookmark) {
         val shouldAutoVpn = bookmark.useVpn || latestSettings.browserVpnAutoBookmarks
@@ -1311,7 +1456,7 @@ fun BrowserScreen(
             if (shouldShow) {
                 wv.onResume()
                 wv.resumeTimers()
-            } else {
+            } else if (!TelegramStreamProxy.isKeepAliveWebView(wv)) {
                 wv.onPause()
             }
         }
@@ -1370,9 +1515,10 @@ fun BrowserScreen(
         }
     }
 
-    // Real Browser Back Button: exits fullscreen -> closes VPN/right drawer -> navigates tab history back -> Start Dashboard
-    BackHandler(enabled = isScreenActive && (fullscreenVideoView != null || showVpnPanel || isRightPanelExpanded || !isStartPage)) {
+    // Real Browser Back Button: closes context menu -> exits fullscreen -> closes VPN/right drawer -> tab history -> Start Dashboard
+    BackHandler(enabled = isScreenActive && (contextMenuTarget != null || fullscreenVideoView != null || showVpnPanel || isRightPanelExpanded || !isStartPage)) {
         when {
+            contextMenuTarget != null -> contextMenuTarget = null
             fullscreenVideoView != null -> {
                 fullscreenVideoView = null
                 fullscreenViewCallback?.onCustomViewHidden()
@@ -2283,6 +2429,202 @@ fun BrowserScreen(
                 )
             }
         }
+
+        // Brave/Chrome-Style Long-Press Context Menu Overlay (D-Pad & Touch Friendly)
+        val menuTarget = contextMenuTarget
+        if (menuTarget != null) {
+            val primaryUrl = menuTarget.linkUrl.ifBlank { menuTarget.imageUrl }
+            val isTg = MediaSnifferEngine.isTelegramUrl(primaryUrl)
+            val isDirectMedia = MediaSnifferEngine.isPotentialMediaUrl(primaryUrl)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .clickable { contextMenuTarget = null },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 280.dp, max = 420.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(palette.glossyCardBrush(true, false))
+                        .border(1.dp, palette.glossyBorderBrush(true, false), RoundedCornerShape(18.dp))
+                        .clickable(enabled = false) {}
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = menuTarget.label.take(64),
+                        color = palette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = primaryUrl,
+                        color = palette.textMuted,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+
+                    if (menuTarget.linkUrl.isNotBlank()) {
+                        ContextMenuActionRow(
+                            icon = "PLUS",
+                            label = if (isTg) "Open Telegram In-App (New Tab)" else "Open in New Tab",
+                            palette = palette,
+                            highlighted = true
+                        ) {
+                            contextMenuTarget = null
+                            openUrlInNewTab(menuTarget.linkUrl, switchToNewTab = true)
+                        }
+                        ContextMenuActionRow(
+                            icon = "WEB",
+                            label = "Open in Background Tab",
+                            palette = palette
+                        ) {
+                            contextMenuTarget = null
+                            openUrlInNewTab(menuTarget.linkUrl, switchToNewTab = false)
+                        }
+                        if (isDirectMedia) {
+                            ContextMenuActionRow(
+                                icon = "PLAY",
+                                label = "Play Directly in Video Player",
+                                palette = palette
+                            ) {
+                                contextMenuTarget = null
+                                val ua = if (latestSettings.desktopUserAgent) DESKTOP_CHROME_UA else MOBILE_CHROME_UA
+                                val cookie = CookieManager.getInstance().getCookie(menuTarget.linkUrl).orEmpty()
+                                val hdrs = buildMap {
+                                    put("User-Agent", ua)
+                                    if (activeTab.url.startsWith("http")) put("Referer", activeTab.url)
+                                    if (cookie.isNotBlank()) put("Cookie", cookie)
+                                }
+                                val media = MediaSnifferEngine.detectFromUrl(
+                                    url = menuTarget.linkUrl,
+                                    pageTitle = menuTarget.label,
+                                    requestHeaders = hdrs
+                                ) ?: DetectedMedia(
+                                    url = menuTarget.linkUrl,
+                                    title = menuTarget.label.take(54),
+                                    format = "VIDEO",
+                                    headers = hdrs,
+                                    host = runCatching { Uri.parse(menuTarget.linkUrl).host.orEmpty() }.getOrDefault("")
+                                )
+                                onPlayStreamInPlayer(media)
+                            }
+                        } else if (!isTg && menuTarget.linkUrl.startsWith("http")) {
+                            ContextMenuActionRow(
+                                icon = "STREAM",
+                                label = "Inspect & Capture Stream",
+                                palette = palette
+                            ) {
+                                val targetLink = menuTarget.linkUrl
+                                val targetLabel = menuTarget.label
+                                contextMenuTarget = null
+                                handleDownloadTrigger(targetLink, null, null, null, -1L)
+                                if (targetLabel.isNotBlank()) {
+                                    Toast.makeText(context, "Checking link for video stream...", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        ContextMenuActionRow(
+                            icon = "BOOKMARK",
+                            label = "Bookmark Link",
+                            palette = palette
+                        ) {
+                            onAddBookmark(menuTarget.label.take(40), menuTarget.linkUrl, false)
+                            contextMenuTarget = null
+                            Toast.makeText(context, "Link bookmarked in ShreeSurf!", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+
+                    ContextMenuActionRow(
+                        icon = "LINK",
+                        label = "Copy Link Address",
+                        palette = palette
+                    ) {
+                        runCatching {
+                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cb.setPrimaryClip(ClipData.newPlainText("URL", primaryUrl))
+                            Toast.makeText(context, "Link copied!", Toast.LENGTH_SHORT).show()
+                        }
+                        contextMenuTarget = null
+                    }
+
+                    if (menuTarget.imageUrl.isNotBlank() && menuTarget.imageUrl != menuTarget.linkUrl) {
+                        ContextMenuActionRow(
+                            icon = "WEB",
+                            label = "Open Image in New Tab",
+                            palette = palette
+                        ) {
+                            contextMenuTarget = null
+                            openUrlInNewTab(menuTarget.imageUrl, switchToNewTab = true)
+                        }
+                    }
+
+                    if (!isTg && primaryUrl.startsWith("http")) {
+                        ContextMenuActionRow(
+                            icon = "DOWNLOAD",
+                            label = if (menuTarget.linkUrl.isBlank()) "Save Image" else "Download Link",
+                            palette = palette
+                        ) {
+                            val dl = primaryUrl
+                            contextMenuTarget = null
+                            val ua = if (latestSettings.desktopUserAgent) DESKTOP_CHROME_UA else MOBILE_CHROME_UA
+                            val cookie = CookieManager.getInstance().getCookie(dl).orEmpty()
+                            val hdrs = buildMap {
+                                put("User-Agent", ua)
+                                if (activeTab.url.startsWith("http")) put("Referer", activeTab.url)
+                                if (cookie.isNotBlank()) put("Cookie", cookie)
+                            }
+                            enqueueSystemDownload(dl, null, null, hdrs)
+                        }
+                    }
+
+                    ContextMenuActionRow(
+                        icon = "CLOSE",
+                        label = "Cancel",
+                        palette = palette
+                    ) {
+                        contextMenuTarget = null
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContextMenuActionRow(
+    icon: String,
+    label: String,
+    palette: NexusPalette,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvGlassFocusable(
+                palette = palette,
+                isSelected = highlighted,
+                cornerRadius = 10.dp,
+                borderlessWhenIdle = !highlighted
+            ) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        VectorIcon(icon, if (highlighted) palette.accent else palette.textSecondary, Modifier.size(15.dp))
+        Text(
+            text = label,
+            color = if (highlighted) palette.textPrimary else palette.textSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium
+        )
     }
 }
 
