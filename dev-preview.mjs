@@ -45,8 +45,8 @@ const html = `<!doctype html>
 <body>
   <div class="card">
     <div class="badge">ANDROID TV • 100% KOTLIN</div>
-    <h1>ShreeNexus (tv.shree.nexus)</h1>
-    <p>Preview server is active on port ${PORT}. Your full Android TV APK (Video Player, File Manager &amp; ShreeSurf Browser) is built via Gradle in <code>app/</code>.</p>
+    <h1>ShreeNexus (shree.nexustv)</h1>
+    <p>Preview server is active on port ${PORT}. Safe to delete in GitHub — your full Android TV APK (Live TV, Video Player, File Manager &amp; ShreeSurf Browser) is 100% Kotlin in <code>app/</code>.</p>
   </div>
 </body>
 </html>`;

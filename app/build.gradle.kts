@@ -72,7 +72,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "tv.shree.nexus"
+        applicationId = "shree.nexustv"
         minSdk = 26
         targetSdk = 35
         versionCode = nexusBuildNumber

@@ -1,4 +1,4 @@
-# 📺 ShreeNexus (`tv.shree.nexus`)
+# 📺 ShreeNexus (`shree.nexustv`)
 
 **ShreeNexus** is an all-in-one, open-source Android TV workspace and media suite. Designed with a customizable split-pane interface, it seamlessly integrates a desktop-style ad-blocking browser, a powerful local/network file manager, and a high-performance video player into a single remote-friendly app.
 
