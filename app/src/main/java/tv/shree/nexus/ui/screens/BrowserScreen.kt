@@ -10,6 +10,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
@@ -75,9 +76,13 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VirtualCursorOverlay
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import java.io.File
+import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.util.Collections
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 // Standard Mobile & Desktop Chrome User-Agent strings toggleable live via the toolbar PC/Mob button
@@ -167,6 +172,14 @@ fun BrowserScreen(
     var blockedRedirectBanner by remember { mutableStateOf<Pair<String, String>?>(null) }
     var allowedOnceRedirectHost by remember { mutableStateOf<String?>(null) }
     var pageHasFinishedInitialLoad by remember { mutableStateOf(false) }
+
+    // WebView HTML5 Fullscreen Video overlay state (enables true fullscreen inside web.telegram.org & web players)
+    var fullscreenVideoView by remember { mutableStateOf<View?>(null) }
+    var fullscreenViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    // Chunked blob: download bridge state (saves Telegram Web MKV/HEVC/MOV files cleanly to Downloads/ShreeNexus)
+    var savedLocalFileBanner by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val activeBlobStreams = remember { ConcurrentHashMap<String, Pair<File, FileOutputStream>>() }
 
     // Interactive Element Picker Pro live selection state
     var pickerSelector by remember { mutableStateOf("") }
@@ -366,7 +379,34 @@ fun BrowserScreen(
         return "${latestSettings.searchEngine.searchUrlPrefix}$encoded"
     }
 
-    // Handle direct file download callbacks (both main WebView and target="_blank" popup WebViews)
+    // Enqueue a verified non-video file download via Android DownloadManager
+    fun enqueueSystemDownload(
+        dlUrl: String,
+        contentDisposition: String?,
+        mimetype: String?,
+        headers: Map<String, String>
+    ) {
+        runCatching {
+            val fileName = MediaSnifferEngine.extractFileNameFromDisposition(dlUrl, contentDisposition, mimetype)
+                .ifBlank { URLUtil.guessFileName(dlUrl, contentDisposition, mimetype) }
+            val req = DownloadManager.Request(Uri.parse(dlUrl))
+                .setTitle(fileName)
+                .setMimeType(mimetype)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            headers.forEach { (k, v) -> req.addRequestHeader(k, v) }
+            (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+            mainHandler.post {
+                Toast.makeText(context, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
+            }
+        }.onFailure {
+            mainHandler.post {
+                Toast.makeText(context, "Unable to start download", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // Handle direct file download callbacks (captures MKV/MOV/HEVC/MP4/disguised streams into StreamRadar BEFORE downloading!)
     fun handleDownloadTrigger(
         dlUrl: String?,
         userAgent: String?,
@@ -397,28 +437,34 @@ fun BrowserScreen(
             mainHandler.post {
                 Toast.makeText(
                     context,
-                    "Captured in StreamRadar — tap Play, Save, or DL",
+                    "Captured ${captured.format} in StreamRadar — tap Play or Save",
                     Toast.LENGTH_SHORT
                 ).show()
             }
-        } else {
-            runCatching {
-                val fileName = URLUtil.guessFileName(dlUrl, contentDisposition, mimetype)
-                val req = DownloadManager.Request(Uri.parse(dlUrl))
-                    .setTitle(fileName)
-                    .setMimeType(mimetype)
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                headers.forEach { (k, v) -> req.addRequestHeader(k, v) }
-                (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-                mainHandler.post {
-                    Toast.makeText(context, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
-                }
-            }.onFailure {
-                mainHandler.post {
-                    Toast.makeText(context, "Unable to start download", Toast.LENGTH_SHORT).show()
+        } else if (MediaSnifferEngine.shouldProbeDownloadAsVideo(dlUrl, contentDisposition, mimetype)) {
+            // Disguised extensionless / unknown-size download (common on movie hosters): run 2KB magic-byte probe first!
+            val titleSnapshot = latestActiveTab.title
+            mainHandler.post {
+                Toast.makeText(context, "Inspecting video stream...", Toast.LENGTH_SHORT).show()
+            }
+            scope.launch(Dispatchers.IO) {
+                val probed = MediaSnifferEngine.probeDisguisedMedia(dlUrl, titleSnapshot, headers)
+                if (probed != null) {
+                    mainHandler.post {
+                        userDismissedSnifferOnPage = false
+                        registerDetectedMedia(probed)
+                        Toast.makeText(
+                            context,
+                            "Captured ${probed.format} in StreamRadar — tap Play or Save",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } else {
+                    enqueueSystemDownload(dlUrl, contentDisposition, mimetype, headers)
                 }
             }
+        } else {
+            enqueueSystemDownload(dlUrl, contentDisposition, mimetype, headers)
         }
     }
 
@@ -447,6 +493,75 @@ fun BrowserScreen(
                     knownSizeBytes = sizeBytes
                 ) ?: return
                 registerDetectedMedia(media)
+            }
+
+            @JavascriptInterface
+            fun onTelegramLinkFound(url: String, label: String) {
+                if (!MediaSnifferEngine.isTelegramUrl(url)) return
+                val tgMedia = MediaSnifferEngine.buildTelegramDetectedMedia(
+                    rawUrl = url,
+                    pageTitle = latestActiveTab.title,
+                    buttonLabel = label
+                )
+                registerDetectedMedia(tgMedia, expandHls = false)
+            }
+
+            @JavascriptInterface
+            fun beginBlobSave(fileName: String, mime: String, sizeBytes: Long): String {
+                return runCatching {
+                    val safeName = fileName
+                        .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                        .trim()
+                        .ifBlank { "TelegramVideo_${System.currentTimeMillis()}.mp4" }
+                    val dir = File(
+                        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+                        "ShreeNexus"
+                    ).apply { mkdirs() }
+                    val outFile = File(dir, safeName)
+                    val id = UUID.randomUUID().toString()
+                    activeBlobStreams[id] = outFile to FileOutputStream(outFile)
+                    val sizeText = MediaSnifferEngine.formatBytes(sizeBytes)
+                    mainHandler.post {
+                        Toast.makeText(
+                            context,
+                            if (sizeText.isNotBlank()) "Saving $safeName ($sizeText)..." else "Saving $safeName...",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    id
+                }.getOrDefault("")
+            }
+
+            @JavascriptInterface
+            fun appendBlobChunk(id: String, base64Chunk: String) {
+                val entry = activeBlobStreams[id] ?: return
+                runCatching {
+                    val bytes = Base64.decode(base64Chunk, Base64.DEFAULT)
+                    entry.second.write(bytes)
+                }
+            }
+
+            @JavascriptInterface
+            fun finishBlobSave(id: String) {
+                val entry = activeBlobStreams.remove(id) ?: return
+                runCatching {
+                    entry.second.flush()
+                    entry.second.close()
+                    val file = entry.first
+                    mainHandler.post {
+                        savedLocalFileBanner = Uri.fromFile(file).toString() to file.name
+                        Toast.makeText(context, "Saved ${file.name} — ready to play!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            @JavascriptInterface
+            fun abortBlobSave(id: String) {
+                val entry = activeBlobStreams.remove(id) ?: return
+                runCatching {
+                    entry.second.close()
+                    entry.first.delete()
+                }
             }
 
             @JavascriptInterface
@@ -558,7 +673,20 @@ fun BrowserScreen(
                     }
                 }
 
-                // Brave/1DM Popup & target="_blank" Guard: kills ad popunders & blocks unknown 3rd-party hijacks with [Allow Once]
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) return
+                    fullscreenViewCallback?.onCustomViewHidden()
+                    fullscreenVideoView = view
+                    fullscreenViewCallback = callback
+                }
+
+                override fun onHideCustomView() {
+                    fullscreenVideoView = null
+                    fullscreenViewCallback?.onCustomViewHidden()
+                    fullscreenViewCallback = null
+                }
+
+                // Brave/1DM Popup & target="_blank" Guard: kills ad popunders, routes Telegram links in-app, blocks 3rd-party hijacks
                 override fun onCreateWindow(
                     view: WebView?,
                     isDialog: Boolean,
@@ -571,6 +699,12 @@ fun BrowserScreen(
                         return false
                     }
                     val hitUrl = view?.hitTestResult?.extra
+                    if (!hitUrl.isNullOrBlank() && MediaSnifferEngine.isTelegramUrl(hitUrl)) {
+                        val tgMedia = MediaSnifferEngine.buildTelegramDetectedMedia(hitUrl, latestActiveTab.title)
+                        registerDetectedMedia(tgMedia, expandHls = false)
+                        mainHandler.post { navigateInTab(tabId, MediaSnifferEngine.toTelegramWebUrl(hitUrl)) }
+                        return false
+                    }
                     if (!hitUrl.isNullOrBlank() && (hitUrl.startsWith("http://") || hitUrl.startsWith("https://"))) {
                         val destHost = runCatching { Uri.parse(hitUrl).host }.getOrNull().orEmpty()
                         if (st.shieldEnabled && EasyListEngine.isSuspiciousRedirectUrl(hitUrl, destHost)) {
@@ -592,7 +726,7 @@ fun BrowserScreen(
                         mainHandler.post { navigateInTab(tabId, hitUrl) }
                         return false
                     }
-                    // Capture JS window.open() downloads cleanly while blocking ad/3rd-party redirect popups
+                    // Capture JS window.open() downloads & Telegram buttons cleanly while blocking ad/3rd-party redirect popups
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                     var handledPopup = false
                     val tempWebView = WebView(context).apply {
@@ -609,6 +743,15 @@ fun BrowserScreen(
                         webViewClient = object : WebViewClient() {
                             private fun routePopupUrl(v: WebView?, dest: String?) {
                                 if (handledPopup || dest.isNullOrBlank() || dest == "about:blank") return
+                                if (MediaSnifferEngine.isTelegramUrl(dest)) {
+                                    handledPopup = true
+                                    val tgMedia = MediaSnifferEngine.buildTelegramDetectedMedia(dest, latestActiveTab.title)
+                                    registerDetectedMedia(tgMedia, expandHls = false)
+                                    mainHandler.post { navigateInTab(tabId, MediaSnifferEngine.toTelegramWebUrl(dest)) }
+                                    v?.stopLoading()
+                                    v?.destroy()
+                                    return
+                                }
                                 if (dest.startsWith("http://") || dest.startsWith("https://")) {
                                     handledPopup = true
                                     val destHost = runCatching { Uri.parse(dest).host }.getOrNull().orEmpty()
@@ -665,6 +808,16 @@ fun BrowserScreen(
                         val uri = req.url ?: return false
                         val urlStr = uri.toString()
                         val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+
+                        // Zero-bloat In-App Telegram Router: handle t.me / telegram.me / tg:// right inside ShreeSurf (no external app!)
+                        if (MediaSnifferEngine.isTelegramUrl(urlStr) && !urlStr.contains("embed=1")) {
+                            val tgMedia = MediaSnifferEngine.buildTelegramDetectedMedia(urlStr, webIoState.activeTitle)
+                            registerDetectedMedia(tgMedia, expandHls = false)
+                            val tgWebUrl = MediaSnifferEngine.toTelegramWebUrl(urlStr)
+                            mainHandler.post { view?.loadUrl(tgWebUrl) }
+                            return true
+                        }
+
                         if (scheme == "http" || scheme == "https") {
                             val destHost = uri.host.orEmpty()
                             val activeHost = webIoState.currentHost
@@ -708,7 +861,7 @@ fun BrowserScreen(
                             }
                             false
                         } else {
-                            // Ignore external app schemes (tg://, intent://, market://) cleanly
+                            // Ignore unrelated external app schemes (intent://, market://) cleanly
                             true
                         }
                     } catch (_: Throwable) {
@@ -1002,7 +1155,11 @@ fun BrowserScreen(
         } else {
             BravePrivacyRulesEngine.CleanUrlResult(rawTarget)
         }
-        val target = cleanedResult.url
+        val target = if (MediaSnifferEngine.isTelegramUrl(cleanedResult.url) && !cleanedResult.url.contains("embed=1")) {
+            MediaSnifferEngine.toTelegramWebUrl(cleanedResult.url)
+        } else {
+            cleanedResult.url
+        }
         if (cleanedResult.modified) {
             recordBlock()
         }
@@ -1213,9 +1370,14 @@ fun BrowserScreen(
         }
     }
 
-    // Real Browser Back Button: closes VPN/right drawer -> navigates tab history back -> returns to Start Dashboard
-    BackHandler(enabled = isScreenActive && (showVpnPanel || isRightPanelExpanded || !isStartPage)) {
+    // Real Browser Back Button: exits fullscreen -> closes VPN/right drawer -> navigates tab history back -> Start Dashboard
+    BackHandler(enabled = isScreenActive && (fullscreenVideoView != null || showVpnPanel || isRightPanelExpanded || !isStartPage)) {
         when {
+            fullscreenVideoView != null -> {
+                fullscreenVideoView = null
+                fullscreenViewCallback?.onCustomViewHidden()
+                fullscreenViewCallback = null
+            }
             showVpnPanel -> showVpnPanel = false
             isRightPanelExpanded -> {
                 isRightPanelExpanded = false
@@ -1948,11 +2110,20 @@ fun BrowserScreen(
             },
             onPlayStream = { media ->
                 isRightPanelExpanded = false
-                onPlayStreamInPlayer(media)
+                if (media.format.equals("TG", ignoreCase = true)) {
+                    navigateTo(MediaSnifferEngine.toTelegramWebUrl(media.url))
+                } else {
+                    onPlayStreamInPlayer(media)
+                }
             },
             onSaveStream = { media ->
-                onSaveStreamToPlayer(media)
-                Toast.makeText(context, "Saved to Video Player -> Saved Streams", Toast.LENGTH_SHORT).show()
+                if (media.format.equals("TG", ignoreCase = true)) {
+                    onAddBookmark(media.title, media.url, false)
+                    Toast.makeText(context, "Bookmarked Telegram link in ShreeSurf!", Toast.LENGTH_SHORT).show()
+                } else {
+                    onSaveStreamToPlayer(media)
+                    Toast.makeText(context, "Saved to Video Player -> Saved Streams", Toast.LENGTH_SHORT).show()
+                }
             },
             onDownloadStream = { media ->
                 runCatching {
@@ -2031,6 +2202,86 @@ fun BrowserScreen(
                 },
                 onClose = { showVpnPanel = false }
             )
+        }
+
+        // Instant Play Banner when Telegram Web saves a local MKV/HEVC/MOV file via our chunked blob bridge
+        val savedLocal = savedLocalFileBanner
+        if (savedLocal != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.glossyCardBrush(true, false))
+                    .border(1.dp, palette.accent.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                VectorIcon("PLAY", palette.accent, Modifier.size(16.dp))
+                Text(
+                    text = "Saved: ${savedLocal.second}",
+                    color = palette.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 260.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                            savedLocalFileBanner = null
+                            onPlayStreamInPlayer(
+                                DetectedMedia(
+                                    url = savedLocal.first,
+                                    title = savedLocal.second,
+                                    format = savedLocal.second.substringAfterLast('.', "VIDEO").uppercase(Locale.US),
+                                    headers = emptyMap(),
+                                    host = "Local Storage"
+                                )
+                            )
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("Play in Player", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                            savedLocalFileBanner = null
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Text("Dismiss", color = palette.textMuted, fontSize = 11.sp)
+                }
+            }
+        }
+
+        // True Fullscreen HTML5 Video Overlay (for web.telegram.org & web video players)
+        val fsView = fullscreenVideoView
+        if (fsView != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    factory = {
+                        FrameLayout(it).apply {
+                            (fsView.parent as? ViewGroup)?.removeView(fsView)
+                            addView(
+                                fsView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }

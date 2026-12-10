@@ -285,18 +285,28 @@ fun RollingSnifferContainer(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val isTelegramLink = media.format.equals("TG", ignoreCase = true)
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            RadarActionChip("PLAY", "Play", palette, true, Modifier.weight(1f)) {
-                                                onPlayStream(media)
-                                            }
-                                            RadarActionChip("BOOKMARK", "Save", palette, false, Modifier.weight(1f)) {
-                                                onSaveStream(media)
-                                            }
-                                            RadarActionChip("DOWNLOAD", "DL", palette, false, Modifier.weight(0.85f)) {
-                                                onDownloadStream(media)
+                                            if (isTelegramLink) {
+                                                RadarActionChip("PLAY", "Open In-App", palette, true, Modifier.weight(1.1f)) {
+                                                    onPlayStream(media)
+                                                }
+                                                RadarActionChip("BOOKMARK", "Bookmark", palette, false, Modifier.weight(1f)) {
+                                                    onSaveStream(media)
+                                                }
+                                            } else {
+                                                RadarActionChip("PLAY", "Play", palette, true, Modifier.weight(1f)) {
+                                                    onPlayStream(media)
+                                                }
+                                                RadarActionChip("BOOKMARK", "Save", palette, false, Modifier.weight(1f)) {
+                                                    onSaveStream(media)
+                                                }
+                                                RadarActionChip("DOWNLOAD", "DL", palette, false, Modifier.weight(0.85f)) {
+                                                    onDownloadStream(media)
+                                                }
                                             }
                                         }
                                     }

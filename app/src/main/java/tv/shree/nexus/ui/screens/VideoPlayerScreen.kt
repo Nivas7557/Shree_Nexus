@@ -49,6 +49,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
@@ -301,7 +302,15 @@ fun VideoPlayerScreen(
                     if (isNetworkStream && !useCloudTranscoder) {
                         StreamQualityController.applyQualityCap(this, settings.streamQualityCap)
                     }
-                    setMediaItem(MediaItem.fromUri(Uri.parse(effectiveStreamUri)))
+                    val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(effectiveStreamUri))
+                    val fmtUpper = activeSession.format.uppercase()
+                    if (!useCloudTranscoder) {
+                        when {
+                            fmtUpper.startsWith("HLS") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                            fmtUpper.startsWith("DASH") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+                        }
+                    }
+                    setMediaItem(mediaItemBuilder.build())
                     prepare()
                     val resumeAt = livePositionRef.longValue
                     if (resumeAt > 3000L && !useCloudTranscoder) {

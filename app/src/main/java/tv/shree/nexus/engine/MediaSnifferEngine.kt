@@ -26,7 +26,14 @@ object MediaSnifferEngine {
         ".mov" to "MOV",
         ".avi" to "AVI",
         ".m4v" to "MP4",
-        ".flv" to "FLV"
+        ".flv" to "FLV",
+        ".m2ts" to "TS",
+        ".mpg" to "MPG",
+        ".mpeg" to "MPG",
+        ".3gp" to "3GP",
+        ".ogv" to "OGV",
+        ".hevc" to "HEVC",
+        ".h265" to "HEVC"
     )
 
     // Non-playable segment chunks and pure static web assets to skip in fast path
@@ -35,16 +42,25 @@ object MediaSnifferEngine {
         ".ttf", ".otf", ".ico", ".svg", ".gif", ".webp"
     )
 
+    // Extensions that are definitively NOT video files (never waste a 2KB probe on these)
+    private val nonVideoDownloadExtensions = listOf(
+        ".apk", ".xapk", ".zip", ".rar", ".7z", ".tar", ".gz", ".pdf", ".doc", ".docx",
+        ".xls", ".xlsx", ".ppt", ".pptx", ".epub", ".txt", ".srt", ".vtt", ".ass",
+        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".mp3", ".aac", ".flac", ".wav"
+    )
+
     private val hardSkipKeywords = listOf(
         "favicon", "doubleclick", "googlesyndication", "analytics", "pixel", "beacon",
         "fonts.googleapis", "fonts.gstatic", "recaptcha", "cloudflareinsights"
     )
 
-    // Disguised stream URL hints (strictly streaming-specific so normal web APIs/images are never probed)
+    // Disguised stream & direct movie-hoster URL hints (for async 2KB magic-byte probing)
     private val disguisedStreamHints = listOf(
         "master.m3u", "playlist.m3u", "chunklist", "manifest.mpd", "/hls/", ".m3u8", "index-v",
         "videoplayback", "mime=video", "/get_file/", "filemoon", "vidsrc", "dood",
-        "mixdrop", "streamtape", "lulustream", "vidplay", "/hls2/", "/m3u8/"
+        "mixdrop", "streamtape", "lulustream", "vidplay", "/hls2/", "/m3u8/",
+        "pixeldrain.com/api/file/", "hubcloud", "gdflix", "filepress", "workers.dev",
+        "r2.dev", "b-cdn.net", "gofile.io", "mediafire.com", "/download/", "/dl/", "/stream/"
     )
 
     // Fast O(1) network pre-check inside WebView.shouldInterceptRequest
@@ -126,8 +142,13 @@ object MediaSnifferEngine {
             lowerMime.contains("mpegurl") || lower.contains("application/vnd.apple.mpegurl") -> "HLS"
             lowerMime.contains("dash+xml") -> "DASH"
             lowerMime.contains("matroska") -> "MKV"
+            lowerMime.contains("quicktime") -> "MOV"
+            lowerMime.contains("msvideo") || lowerMime.contains("video/avi") -> "AVI"
+            lowerMime.contains("x-flv") -> "FLV"
+            lowerMime.contains("mp2t") -> "TS"
+            lowerMime.contains("hevc") || lowerMime.contains("h265") -> "HEVC"
             lowerMime.contains("webm") -> "WEBM"
-            lowerMime.startsWith("video/mp4") -> "MP4"
+            lowerMime.startsWith("video/mp4") || lowerMime.contains("x-m4v") -> "MP4"
             lowerMime.startsWith("video/") -> "VIDEO"
             lower.contains("mime=video") || lower.contains("videoplayback") -> "STREAM"
             else -> null
@@ -138,18 +159,19 @@ object MediaSnifferEngine {
         val baseTitle = pageTitle?.takeIf { it.isNotBlank() && it != "about:blank" }
             ?: parsedHost.ifBlank { "Captured Stream" }
         val finalTitle = if (qualityTag.isNotBlank()) "$qualityTag • $baseTitle" else baseTitle
+        val enrichedFormat = refineFormatWithHevcHint(matchedFormat, "$url $baseTitle")
 
         return DetectedMedia(
             url = url,
             title = finalTitle.take(54),
-            format = if (qualityTag.isNotBlank() && matchedFormat == "HLS") "HLS $qualityTag" else matchedFormat,
+            format = if (qualityTag.isNotBlank() && enrichedFormat == "HLS") "HLS $qualityTag" else enrichedFormat,
             headers = cleanHeaders,
             host = parsedHost,
             sizeLabel = formatBytes(knownSizeBytes)
         )
     }
 
-    // Async lightweight 2KB Magic-Byte + Content-Type Prober (1DM engine for disguised URLs & file-size discovery!)
+    // Async lightweight 2KB Magic-Byte + Content-Type + Content-Disposition Prober (1DM engine for disguised URLs & MKV/MOV/HEVC!)
     // Downloads at most 2048 bytes using Range: bytes=0-2047 with the exact WebView Referer/Cookie/UA headers.
     suspend fun probeDisguisedMedia(
         url: String,
@@ -163,8 +185,8 @@ object MediaSnifferEngine {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = true
-                connectTimeout = 3500
-                readTimeout = 3500
+                connectTimeout = 4500
+                readTimeout = 4500
                 setRequestProperty("Range", "bytes=0-2047")
                 cleanHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
             }
@@ -173,53 +195,85 @@ object MediaSnifferEngine {
                 if (code !in 200..299 && code != 206) return@runCatching null
 
                 val contentType = conn.contentType.orEmpty().lowercase(Locale.US)
+                val contentDisposition = conn.getHeaderField("Content-Disposition")
                 val contentRange = conn.getHeaderField("Content-Range").orEmpty()
                 val totalLength = parseTotalLengthFromHeaders(contentRange, conn.contentLengthLong)
+                val finalUrl = conn.url?.toString() ?: url
+                val dispFileName = extractFileNameFromDisposition(finalUrl, contentDisposition, contentType)
+                val lowerDispName = dispFileName.lowercase(Locale.US)
+
+                if (nonVideoDownloadExtensions.any { lowerDispName.endsWith(it) }) {
+                    return@runCatching null
+                }
 
                 val headBuf = ByteArray(2048)
                 val readCount = runCatching { conn.inputStream.read(headBuf) }.getOrDefault(0).coerceAtLeast(0)
                 val headText = if (readCount > 0) String(headBuf, 0, readCount.coerceAtMost(256), Charsets.UTF_8).trimStart() else ""
 
-                // Magic-byte & Content-Type detection (catches disguised .txt/.png/.jpg HLS & MP4/MKV streams!)
+                // Magic-byte & Content-Type detection (catches disguised HLS, DASH, MP4, MOV, MKV, WEBM, AVI, FLV, HEVC!)
                 val isHlsMagic = headText.startsWith("#EXTM3U")
-                val isDashMagic = headText.startsWith("<?xml") && headText.contains("<MPD", ignoreCase = true) || headText.startsWith("<MPD", ignoreCase = true)
-                val isMp4Magic = readCount >= 8 &&
-                    headBuf[4] == 'f'.code.toByte() && headBuf[5] == 't'.code.toByte() &&
-                    headBuf[6] == 'y'.code.toByte() && headBuf[7] == 'p'.code.toByte()
-                val isMkvMagic = readCount >= 4 &&
+                val isDashMagic = (headText.startsWith("<?xml") && headText.contains("<MPD", ignoreCase = true)) ||
+                    headText.startsWith("<MPD", ignoreCase = true)
+                val boxTag = if (readCount >= 8) String(headBuf, 4, 4, Charsets.US_ASCII) else ""
+                val majorBrand = if (readCount >= 12) String(headBuf, 8, 4, Charsets.US_ASCII) else ""
+                val isQuickTimeMovMagic = (boxTag == "ftyp" && majorBrand.startsWith("qt")) ||
+                    boxTag == "moov" || boxTag == "mdat" || boxTag == "wide" || boxTag == "free"
+                val isMp4Magic = boxTag == "ftyp" && !majorBrand.startsWith("qt")
+                val isEbmlMagic = readCount >= 4 &&
                     headBuf[0] == 0x1A.toByte() && headBuf[1] == 0x45.toByte() &&
                     headBuf[2] == 0xDF.toByte() && headBuf[3] == 0xA3.toByte()
+                val isWebmMagic = isEbmlMagic && (
+                    contentType.contains("webm") ||
+                        lowerDispName.endsWith(".webm") ||
+                        String(headBuf, 0, readCount.coerceAtMost(64), Charsets.ISO_8859_1).contains("webm", ignoreCase = true)
+                    )
+                val isAviMagic = readCount >= 12 &&
+                    String(headBuf, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+                    String(headBuf, 8, 4, Charsets.US_ASCII) == "AVI "
+                val isFlvMagic = readCount >= 4 &&
+                    headBuf[0] == 'F'.code.toByte() && headBuf[1] == 'L'.code.toByte() &&
+                    headBuf[2] == 'V'.code.toByte() && headBuf[3] == 0x01.toByte()
+                val isMpegTsMagic = readCount >= 189 && headBuf[0] == 0x47.toByte() && headBuf[188] == 0x47.toByte()
+
+                val dispExtFormat = validExtensions.firstOrNull { (ext, _) -> lowerDispName.endsWith(ext) }?.second
 
                 val isVideoMime = contentType.startsWith("video/") ||
                     contentType.contains("mpegurl") ||
                     contentType.contains("dash+xml") ||
-                    contentType.contains("matroska")
+                    contentType.contains("matroska") ||
+                    contentType.contains("quicktime")
 
-                val isLargeBinaryStream = contentType.contains("octet-stream") && totalLength > 5L * 1024L * 1024L
+                val isLargeBinaryStream = (contentType.contains("octet-stream") || contentType.isBlank()) &&
+                    totalLength > 5L * 1024L * 1024L
 
-                val format = when {
+                val baseFormat = when {
                     isHlsMagic || contentType.contains("mpegurl") -> "HLS"
                     isDashMagic || contentType.contains("dash+xml") -> "DASH"
+                    isQuickTimeMovMagic || contentType.contains("quicktime") || dispExtFormat == "MOV" -> "MOV"
+                    isWebmMagic || contentType.contains("webm") -> "WEBM"
+                    isEbmlMagic || contentType.contains("matroska") || dispExtFormat == "MKV" -> "MKV"
+                    isAviMagic || contentType.contains("msvideo") -> "AVI"
+                    isFlvMagic || contentType.contains("x-flv") -> "FLV"
                     isMp4Magic || contentType.contains("mp4") -> "MP4"
-                    isMkvMagic || contentType.contains("matroska") -> "MKV"
-                    contentType.contains("webm") -> "WEBM"
+                    isMpegTsMagic || contentType.contains("mp2t") -> "TS"
+                    dispExtFormat != null -> dispExtFormat
                     isVideoMime || isLargeBinaryStream -> "VIDEO"
                     else -> null
                 } ?: return@runCatching null
 
-                // Skip tiny HLS media-segment chunks if we accidentally probed a single .ts/.m4s segment
-                if (format == "VIDEO" && totalLength in 1L..(350_000L)) return@runCatching null
-                // Skip HLS sub-playlists that only contain #EXTINF segments when we want master or playable stream?
-                // Keep playable #EXTM3U playlists — ExoPlayer plays BOTH master and media playlists!
+                // Skip tiny non-manifest fragments if we accidentally probed a tiny segment
+                if (baseFormat == "VIDEO" && totalLength in 1L..(350_000L)) return@runCatching null
 
-                val finalUrl = conn.url?.toString() ?: url
                 val parsedHost = runCatching { Uri.parse(finalUrl).host.orEmpty() }.getOrDefault("")
-                val title = pageTitle.takeIf { it.isNotBlank() && it != "about:blank" } ?: parsedHost.ifBlank { "Captured Stream" }
+                val title = dispFileName.takeIf { it.isNotBlank() && it != "downloadfile.bin" && !it.endsWith(".html", true) }
+                    ?: pageTitle.takeIf { it.isNotBlank() && it != "about:blank" }
+                    ?: parsedHost.ifBlank { "Captured Stream" }
+                val finalFormat = refineFormatWithHevcHint(baseFormat, "$title $finalUrl")
 
                 DetectedMedia(
                     url = finalUrl,
-                    title = title.take(54),
-                    format = format,
+                    title = title.take(56),
+                    format = finalFormat,
                     headers = cleanHeaders,
                     host = parsedHost,
                     sizeLabel = formatBytes(totalLength)
@@ -317,43 +371,45 @@ object MediaSnifferEngine {
         if (url.isNullOrBlank()) return null
         if (!url.startsWith("http://") && !url.startsWith("https://")) return null
 
-        val guessedName = runCatching {
-            URLUtil.guessFileName(url, contentDisposition, mimetype)
-        }.getOrDefault("")
+        val guessedName = extractFileNameFromDisposition(url, contentDisposition, mimetype)
         val lowerName = guessedName.lowercase(Locale.US)
         val lowerMime = mimetype.orEmpty().lowercase(Locale.US)
         val lowerUrl = url.lowercase(Locale.US)
 
+        if (nonVideoDownloadExtensions.any { lowerName.endsWith(it) }) return null
+
         val extFormat = validExtensions.firstOrNull { (ext, _) ->
-            lowerName.endsWith(ext) || lowerUrl.contains(ext)
+            lowerName.endsWith(ext) || lowerUrl.contains("$ext?") || lowerUrl.contains("$ext&") || lowerUrl.substringBefore("?").endsWith(ext)
         }?.second
 
         val isVideoMime = lowerMime.startsWith("video/") ||
             lowerMime.contains("mpegurl") ||
             lowerMime.contains("dash+xml") ||
-            lowerMime.contains("matroska")
+            lowerMime.contains("matroska") ||
+            lowerMime.contains("quicktime")
 
         val isLargeBinaryVideo = (lowerMime.contains("octet-stream") || lowerMime.isBlank()) &&
-            contentLength > 15L * 1024L * 1024L &&
-            !lowerName.endsWith(".apk") &&
-            !lowerName.endsWith(".zip") &&
-            !lowerName.endsWith(".rar") &&
-            !lowerName.endsWith(".pdf")
+            contentLength > 15L * 1024L * 1024L
 
         if (extFormat == null && !isVideoMime && !isLargeBinaryVideo) return null
 
-        val format = extFormat ?: when {
+        val baseFormat = extFormat ?: when {
             lowerMime.contains("matroska") -> "MKV"
+            lowerMime.contains("quicktime") -> "MOV"
             lowerMime.contains("webm") -> "WEBM"
+            lowerMime.contains("msvideo") -> "AVI"
+            lowerMime.contains("x-flv") -> "FLV"
             lowerMime.contains("mpegurl") -> "HLS"
             lowerMime.contains("dash") -> "DASH"
+            lowerMime.contains("mp4") -> "MP4"
             else -> "VIDEO"
         }
 
         val parsedHost = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
-        val title = guessedName.takeIf { it.isNotBlank() && it != "downloadfile.bin" }
+        val title = guessedName.takeIf { it.isNotBlank() && it != "downloadfile.bin" && !it.endsWith(".html", true) }
             ?: pageTitle?.takeIf { it.isNotBlank() }
             ?: parsedHost.ifBlank { "Captured Video" }
+        val format = refineFormatWithHevcHint(baseFormat, "$title $url")
 
         return DetectedMedia(
             url = url,
@@ -362,6 +418,151 @@ object MediaSnifferEngine {
             headers = filterPlaybackHeaders(requestHeaders),
             host = parsedHost,
             sizeLabel = formatBytes(contentLength)
+        )
+    }
+
+    // Decide whether an unidentified download trigger (e.g., application/octet-stream with unknown size -1) should be 2KB-probed as a hidden video
+    fun shouldProbeDownloadAsVideo(
+        url: String?,
+        contentDisposition: String?,
+        mimetype: String?
+    ): Boolean {
+        if (url.isNullOrBlank()) return false
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        val guessed = extractFileNameFromDisposition(url, contentDisposition, mimetype).lowercase(Locale.US)
+        if (nonVideoDownloadExtensions.any { guessed.endsWith(it) }) return false
+        val mime = mimetype.orEmpty().lowercase(Locale.US)
+        if (mime.startsWith("image/") || mime.startsWith("audio/") || mime.startsWith("text/") ||
+            mime.contains("pdf") || mime.contains("zip") || mime.contains("android.package")
+        ) {
+            return false
+        }
+        return true
+    }
+
+    // Properly decode RFC 5987 UTF-8 filename*=UTF-8''... as well as standard filename="..." headers
+    fun extractFileNameFromDisposition(
+        url: String,
+        contentDisposition: String?,
+        mimetype: String?
+    ): String {
+        if (!contentDisposition.isNullOrBlank()) {
+            // 1. RFC 5987: filename*=UTF-8''Movie%201080p%20HEVC.mkv
+            val extMatch = Regex("filename\\*\\s*=\\s*(?:UTF-8|utf-8)?''([^;\\r\\n]+)").find(contentDisposition)
+            if (extMatch != null) {
+                val raw = extMatch.groupValues[1].trim().trim('"', '\'')
+                val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+                if (decoded.isNotBlank()) return decoded
+            }
+            // 2. Standard: filename="Movie.mkv" or filename=Movie.mkv
+            val stdMatch = Regex("filename\\s*=\\s*\"?([^;\"]+)\"?").find(contentDisposition)
+            if (stdMatch != null) {
+                val raw = stdMatch.groupValues[1].trim()
+                if (raw.isNotBlank()) return raw
+            }
+        }
+        return runCatching { URLUtil.guessFileName(url, contentDisposition, mimetype) }.getOrDefault("")
+    }
+
+    private fun refineFormatWithHevcHint(baseFormat: String, hintText: String): String {
+        val lower = hintText.lowercase(Locale.US)
+        val hasHevc = lower.contains("hevc") || lower.contains("x265") || lower.contains("h265") || lower.contains("h.265")
+        return when {
+            hasHevc && baseFormat == "MKV" -> "MKV HEVC"
+            hasHevc && baseFormat == "MP4" -> "MP4 HEVC"
+            hasHevc && baseFormat == "MOV" -> "MOV HEVC"
+            else -> baseFormat
+        }
+    }
+
+    // --- ZERO-BLOAT IN-APP TELEGRAM ROUTER (Stays 100% inside ShreeSurf via web.telegram.org/k/) ---
+    fun isTelegramUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.trim().lowercase(Locale.US)
+        if (lower.startsWith("tg://")) return true
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        val host = runCatching { Uri.parse(lower).host.orEmpty() }.getOrDefault("").removePrefix("www.")
+        if (host == "web.telegram.org") return false
+        return host == "t.me" || host == "telegram.me" || host == "telegram.dog"
+    }
+
+    // Convert any t.me / telegram.me / tg:// deep link into an in-app Telegram Web K URL preserving bot ?start= payload
+    fun toTelegramWebUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        val lower = trimmed.lowercase(Locale.US)
+        val tgAddr = if (lower.startsWith("tg://")) {
+            trimmed
+        } else {
+            val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return "https://web.telegram.org/k/"
+            val segs = uri.pathSegments.orEmpty().filter { it.isNotBlank() }
+            val startParam = uri.getQueryParameter("start")
+            val startApp = uri.getQueryParameter("startapp")
+            val startGroup = uri.getQueryParameter("startgroup")
+            when {
+                segs.isEmpty() -> return "https://web.telegram.org/k/"
+                segs[0].startsWith("+") -> {
+                    val hash = segs[0].removePrefix("+")
+                    "tg://join?invite=$hash"
+                }
+                segs[0].equals("joinchat", ignoreCase = true) && segs.size >= 2 -> {
+                    "tg://join?invite=${segs[1]}"
+                }
+                segs[0].equals("c", ignoreCase = true) && segs.size >= 2 -> {
+                    val chatId = segs[1]
+                    val postId = segs.getOrNull(2)
+                    return if (!postId.isNullOrBlank()) {
+                        "https://web.telegram.org/k/#-100$chatId"
+                    } else {
+                        "https://web.telegram.org/k/#-100$chatId"
+                    }
+                }
+                else -> {
+                    val domain = segs[0]
+                    val post = segs.getOrNull(1)?.takeIf { it.all(Char::isDigit) }
+                    buildString {
+                        append("tg://resolve?domain=").append(domain)
+                        if (!post.isNullOrBlank()) append("&post=").append(post)
+                        if (!startParam.isNullOrBlank()) append("&start=").append(startParam)
+                        if (!startGroup.isNullOrBlank()) append("&startgroup=").append(startGroup)
+                        if (!startApp.isNullOrBlank()) append("&startapp=").append(startApp)
+                    }
+                }
+            }
+        }
+        val encoded = runCatching { java.net.URLEncoder.encode(tgAddr, "UTF-8") }.getOrDefault(tgAddr)
+        return "https://web.telegram.org/k/#?tgaddr=$encoded"
+    }
+
+    // Build a StreamRadar card for a captured Telegram download/bot/channel link (Bookmarkable & 1-tap In-App Open)
+    fun buildTelegramDetectedMedia(rawUrl: String, pageTitle: String, buttonLabel: String = ""): DetectedMedia {
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull()
+        val domainHint = if (rawUrl.startsWith("tg://", ignoreCase = true)) {
+            uri?.getQueryParameter("domain").orEmpty()
+        } else {
+            uri?.pathSegments?.firstOrNull().orEmpty()
+        }
+        val cleanPage = pageTitle
+            .takeIf { it.isNotBlank() && it != "about:blank" && !it.startsWith("http", ignoreCase = true) }
+            .orEmpty()
+        val cleanLabel = buttonLabel
+            .replace("↗", "")
+            .trim()
+            .takeIf { it.isNotBlank() && !it.equals("Open Telegram download", ignoreCase = true) && !it.equals("Telegram", ignoreCase = true) }
+            .orEmpty()
+        val title = when {
+            cleanPage.isNotBlank() && domainHint.isNotBlank() -> "$cleanPage (@$domainHint)"
+            cleanPage.isNotBlank() -> cleanPage
+            cleanLabel.isNotBlank() -> cleanLabel
+            domainHint.isNotBlank() -> "@$domainHint (Telegram)"
+            else -> "Telegram Link"
+        }
+        return DetectedMedia(
+            url = rawUrl,
+            title = title.take(56),
+            format = "TG",
+            headers = emptyMap(),
+            host = if (domainHint.isNotBlank()) "t.me/$domainHint" else "t.me",
+            sizeLabel = "In-App"
         )
     }
 
@@ -395,14 +596,60 @@ object MediaSnifferEngine {
     }
 
     // ALL-FRAMES DOCUMENT_START SNIFFER JS (Injected via WebViewCompat.addDocumentStartJavaScript with setOf("*")!)
-    // Runs inside BOTH main frame AND EVERY cross-origin <iframe> video player BEFORE player JS executes:
-    // - Hooks fetch() response Content-Type + URL
-    // - Hooks XHR open/load Content-Type + #EXTM3U / <MPD magic headers (catches completely disguised streams!)
-    // - Hooks HTMLMediaElement.src & <video>/<source> loadstart/loadedmetadata
+    // - Runs inside BOTH main frame AND EVERY cross-origin <iframe> video player BEFORE player JS executes
+    // - Auto-lightweight mode on web.telegram.org (zero fetch/XHR overhead, native chunked blob download bridge!)
+    // - Scans page <a> download buttons for Telegram links (t.me / tg://) for instant StreamRadar capture & bookmarking
     fun getDocumentStartSnifferJs(): String = """
         (function() {
             if (window.__shreeSnifferStartInstalled) return;
             window.__shreeSnifferStartInstalled = true;
+
+            var curHost = (location.hostname || '').toLowerCase();
+            var isTelegramWeb = (curHost === 'web.telegram.org' || curHost.endsWith('.telegram.org'));
+
+            // On web.telegram.org: skip heavy fetch/XHR hooks for 0-lag playback, ONLY install chunked blob download helper!
+            if (isTelegramWeb) {
+                try {
+                    document.addEventListener('click', function(e) {
+                        var a = e.target && e.target.closest ? e.target.closest('a[href^="blob:"]') : null;
+                        if (!a || !window.ShreeBridge || !window.ShreeBridge.beginBlobSave) return;
+                        var blobUrl = a.getAttribute('href');
+                        if (!blobUrl || blobUrl.indexOf('blob:') !== 0) return;
+                        var fname = a.getAttribute('download') || ('TelegramVideo_' + Date.now() + '.mp4');
+                        e.preventDefault();
+                        e.stopPropagation();
+                        fetch(blobUrl).then(function(r) { return r.blob(); }).then(function(blob) {
+                            var id = window.ShreeBridge.beginBlobSave(fname, blob.type || 'video/mp4', blob.size || -1);
+                            if (!id) return;
+                            var chunkSize = 512 * 1024;
+                            var offset = 0;
+                            function nextChunk() {
+                                if (offset >= blob.size) {
+                                    window.ShreeBridge.finishBlobSave(id);
+                                    return;
+                                }
+                                var slice = blob.slice(offset, Math.min(offset + chunkSize, blob.size));
+                                var reader = new FileReader();
+                                reader.onload = function() {
+                                    var res = String(reader.result || '');
+                                    var comma = res.indexOf(',');
+                                    var b64 = comma >= 0 ? res.slice(comma + 1) : res;
+                                    window.ShreeBridge.appendBlobChunk(id, b64);
+                                    offset += chunkSize;
+                                    setTimeout(nextChunk, 0);
+                                };
+                                reader.onerror = function() {
+                                    window.ShreeBridge.abortBlobSave(id);
+                                };
+                                reader.readAsDataURL(slice);
+                            }
+                            nextChunk();
+                        }).catch(function(){});
+                    }, true);
+                } catch (e) {}
+                window.__shreeRescanVideos = function() {};
+                return;
+            }
 
             function reportMedia(url, mime, sizeBytes) {
                 if (!url || typeof url !== 'string') return;
@@ -429,13 +676,14 @@ object MediaSnifferEngine {
                 return l.indexOf('video/') === 0 ||
                     l.indexOf('mpegurl') !== -1 ||
                     l.indexOf('dash+xml') !== -1 ||
-                    l.indexOf('matroska') !== -1;
+                    l.indexOf('matroska') !== -1 ||
+                    l.indexOf('quicktime') !== -1;
             }
 
             function looksLikeMediaUrl(u) {
                 if (!u || typeof u !== 'string') return false;
                 var l = u.toLowerCase();
-                return /\.(m3u8|mpd|mp4|mkv|webm|mov|m4v|flv)(\?|#|&|$)/.test(l) ||
+                return /\.(m3u8|mpd|mp4|mkv|webm|mov|m4v|flv|avi|m2ts|mpg|mpeg|3gp|ogv|hevc|h265)(\?|#|&|$)/.test(l) ||
                     l.indexOf('videoplayback') !== -1 ||
                     l.indexOf('mime=video') !== -1 ||
                     l.indexOf('master.m3u') !== -1 ||
@@ -569,7 +817,7 @@ object MediaSnifferEngine {
                 if (e.target && e.target.tagName === 'VIDEO') inspectVideo(e.target);
             }, true);
 
-            // 5. Brave playlist-component style metadata extractor (OpenGraph og:video + JSON-LD VideoObject)
+            // 5. Brave playlist-component style metadata extractor + Telegram download link detector
             function extractPageMediaMeta() {
                 try {
                     var metaSels = [
@@ -601,6 +849,32 @@ object MediaSnifferEngine {
                                 }
                             }
                         } catch (e) {}
+                    }
+                    // Scan page buttons/links for direct video links (.mkv/.mov/.mp4/.hevc) AND Telegram download links (t.me / tg://)
+                    var seenTg = {};
+                    var links = document.querySelectorAll('a[href]');
+                    for (var aIdx = 0; aIdx < links.length && aIdx < 160; aIdx++) {
+                        var href = links[aIdx].href || links[aIdx].getAttribute('href') || '';
+                        if (!href) continue;
+                        var hl = href.toLowerCase();
+                        if (looksLikeMediaUrl(href)) {
+                            reportMedia(href, '', -1);
+                        } else if (
+                            (hl.indexOf('tg://') === 0 ||
+                             hl.indexOf('://t.me/') !== -1 ||
+                             hl.indexOf('://telegram.me/') !== -1 ||
+                             hl.indexOf('://telegram.dog/') !== -1) &&
+                            !seenTg[href]
+                        ) {
+                            // Ignore generic share links like t.me/share/url
+                            if (hl.indexOf('/share/') === -1) {
+                                seenTg[href] = true;
+                                if (window.ShreeBridge && window.ShreeBridge.onTelegramLinkFound) {
+                                    var lbl = (links[aIdx].innerText || links[aIdx].textContent || '').trim().slice(0, 64);
+                                    window.ShreeBridge.onTelegramLinkFound(href, lbl);
+                                }
+                            }
+                        }
                     }
                 } catch (e) {}
             }

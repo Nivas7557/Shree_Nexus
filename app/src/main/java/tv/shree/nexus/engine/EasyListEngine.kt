@@ -49,7 +49,8 @@ object EasyListEngine {
         "imdb.com", "media-amazon.com", "tmdb.org", "themoviedb.org",
         "apple.com", "icloud.com", "microsoft.com", "live.com", "msn.com", "azureedge.net",
         "hcaptcha.com", "recaptcha.net", "stripe.com", "paypal.com", "gravatar.com", "wp.com",
-        "instagram.com", "cdninstagram.com", "fbcdn.net", "twitter.com", "x.com", "twimg.com"
+        "instagram.com", "cdninstagram.com", "fbcdn.net", "twitter.com", "x.com", "twimg.com",
+        "telegram.org", "web.telegram.org", "t.me", "telegram.me", "telegram.dog", "telesco.pe", "cdn-telegram.org"
     )
 
     // Strict ad, popunder, push-spam, and streaming-redirect networks safe to block everywhere
@@ -99,7 +100,8 @@ object EasyListEngine {
     private val searchAndPortalRoots: Set<String> = hashSetOf(
         "google.com", "google.co.in", "duckduckgo.com", "bing.com",
         "startpage.com", "yahoo.com", "brave.com", "wikipedia.org",
-        "github.com", "reddit.com", "youtube.com", "youtu.be", "imdb.com"
+        "github.com", "reddit.com", "youtube.com", "youtu.be", "imdb.com",
+        "telegram.org", "web.telegram.org", "t.me", "telegram.me", "telegram.dog"
     )
 
     // Merged pure-domain ad filter set (strictly unconditional ||domain^ entries only!)
@@ -390,7 +392,7 @@ object EasyListEngine {
             window.__shreeShieldStartInstalled = true;
             var PAUSED_HOSTS = $pausedJson;
             var curHost = (location.hostname || '').toLowerCase().replace(/^www\./, '');
-            if (curHost && PAUSED_HOSTS[curHost]) return;
+            if (curHost && (PAUSED_HOSTS[curHost] || curHost === 'web.telegram.org' || curHost.endsWith('.telegram.org'))) return;
 
             var BLOCK_POPUPS = $blockPopups;
             var HOST_RULES = $hostRulesJson;
