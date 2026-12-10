@@ -677,7 +677,7 @@ object MediaSnifferEngine {
                         var reader = resp.body.getReader();
                         var pending = [];
                         var pendingBytes = 0;
-                        var flushThreshold = 192 * 1024;
+                        var firstChunkSent = false;
 
                         function flushPending() {
                             if (pendingBytes <= 0) return;
@@ -689,6 +689,7 @@ object MediaSnifferEngine {
                             }
                             pending = [];
                             pendingBytes = 0;
+                            firstChunkSent = true;
                             if (window.ShreeBridge && window.ShreeBridge.appendTgLiveChunk) {
                                 window.ShreeBridge.appendTgLiveChunk(streamId, bytesToBase64(merged));
                             }
@@ -706,7 +707,8 @@ object MediaSnifferEngine {
                                 if (res.value && res.value.length > 0) {
                                     pending.push(res.value);
                                     pendingBytes += res.value.length;
-                                    if (pendingBytes >= flushThreshold) {
+                                    var threshold = firstChunkSent ? (192 * 1024) : (64 * 1024);
+                                    if (pendingBytes >= threshold) {
                                         flushPending();
                                     }
                                 }

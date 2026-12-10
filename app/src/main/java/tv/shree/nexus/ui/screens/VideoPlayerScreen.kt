@@ -9,6 +9,7 @@ import android.util.LruCache
 import android.util.Size as AndroidSize
 import android.view.Gravity
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -50,6 +51,7 @@ import androidx.compose.ui.zIndex
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
@@ -60,6 +62,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
@@ -239,14 +243,29 @@ fun VideoPlayerScreen(
             "$effectiveStreamUri|${settings.minBufferSec}|${settings.maxBufferSec}|${settings.startBufferMs}|${settings.rebufferMs}|${settings.bufferSizeMb}|${settings.decoderPriorityId}"
         }
 
+        // Detect local 127.0.0.1 Telegram live proxy so ExoPlayer plays MKV/MP4 sequentially without seeking to EOF Cues!
+        val isTelegramLiveProxy = remember(effectiveStreamUri) {
+            effectiveStreamUri.startsWith("http://127.0.0.1:", ignoreCase = true) &&
+                effectiveStreamUri.contains("/tg/", ignoreCase = true)
+        }
+
         // Build ExoPlayer using user's persisted Player Settings (buffer duration, buffer MB size, decoder priority)
         val exoPlayer = remember(playerConfigKey) {
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(if (useCloudTranscoder) 20_000 else 12_000)
-                .setReadTimeoutMs(if (useCloudTranscoder) 30_000 else 18_000)
+                .setConnectTimeoutMs(if (useCloudTranscoder || isTelegramLiveProxy) 20_000 else 12_000)
+                .setReadTimeoutMs(
+                    when {
+                        isTelegramLiveProxy -> 60_000
+                        useCloudTranscoder -> 30_000
+                        else -> 18_000
+                    }
+                )
 
             val headers = activeSession.headers.toMutableMap()
+            if (isTelegramLiveProxy) {
+                headers["X-Shree-Player"] = "1"
+            }
             if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
                 headers["User-Agent"] = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
             }
@@ -268,7 +287,14 @@ fun VideoPlayerScreen(
             httpFactory.setDefaultRequestProperties(headers)
 
             val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
-            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            val extractorsFactory = DefaultExtractorsFactory().apply {
+                if (isTelegramLiveProxy) {
+                    // CRITICAL for live MKV streaming: play Cluster 0 immediately instead of jumping to byte 700MB for Cues!
+                    setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+                    setConstantBitrateSeekingEnabled(true)
+                }
+            }
+            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 
             val renderersFactory = DefaultRenderersFactory(context).apply {
                 setEnableDecoderFallback(true)
@@ -282,14 +308,22 @@ fun VideoPlayerScreen(
 
             val minBufMs = (settings.minBufferSec.coerceIn(5, 120)) * 1000
             val maxBufMs = (settings.maxBufferSec.coerceIn(15, 300)).coerceAtLeast(minBufMs + 5000)
-            val startBufMs = settings.startBufferMs.coerceIn(500, minBufMs)
-            val rebufMs = settings.rebufferMs.coerceIn(startBufMs, minBufMs)
+            val startBufMs = if (isTelegramLiveProxy) {
+                settings.startBufferMs.coerceIn(500, 1500)
+            } else {
+                settings.startBufferMs.coerceIn(500, minBufMs)
+            }
+            val rebufMs = if (isTelegramLiveProxy) {
+                settings.rebufferMs.coerceIn(startBufMs, 2500)
+            } else {
+                settings.rebufferMs.coerceIn(startBufMs, minBufMs)
+            }
 
             val loadControlBuilder = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)
-                .setPrioritizeTimeOverSizeThresholds(settings.bufferSizeMb <= 0)
+                .setPrioritizeTimeOverSizeThresholds(settings.bufferSizeMb <= 0 || isTelegramLiveProxy)
 
-            if (settings.bufferSizeMb > 0) {
+            if (settings.bufferSizeMb > 0 && !isTelegramLiveProxy) {
                 loadControlBuilder.setTargetBufferBytes(settings.bufferSizeMb * 1024 * 1024)
             }
 
@@ -299,7 +333,7 @@ fun VideoPlayerScreen(
                 .build()
                 .apply {
                     videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                    if (isNetworkStream && !useCloudTranscoder) {
+                    if (isNetworkStream && !useCloudTranscoder && !isTelegramLiveProxy) {
                         StreamQualityController.applyQualityCap(this, settings.streamQualityCap)
                     }
                     val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(effectiveStreamUri))
@@ -313,7 +347,7 @@ fun VideoPlayerScreen(
                     setMediaItem(mediaItemBuilder.build())
                     prepare()
                     val resumeAt = livePositionRef.longValue
-                    if (resumeAt > 3000L && !useCloudTranscoder) {
+                    if (resumeAt > 3000L && !useCloudTranscoder && !isTelegramLiveProxy) {
                         seekTo(resumeAt)
                     }
                     playWhenReady = true
@@ -389,7 +423,9 @@ fun VideoPlayerScreen(
             }
         }
 
-        DisposableEffect(exoPlayer, aspectFrameRef, aiSurfaceRef, subtitleViewRef) {
+        var liveAutoRetries by remember(playerConfigKey) { mutableIntStateOf(0) }
+
+        DisposableEffect(exoPlayer, aspectFrameRef, aiSurfaceRef, subtitleViewRef, isTelegramLiveProxy) {
             val listener = object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     if (videoSize.width > 0 && videoSize.height > 0) {
@@ -401,6 +437,17 @@ fun VideoPlayerScreen(
 
                 override fun onCues(cueGroup: CueGroup) {
                     subtitleViewRef?.setCues(cueGroup.cues)
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    if (isTelegramLiveProxy && liveAutoRetries < 2) {
+                        liveAutoRetries++
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = true
+                    } else {
+                        val msg = error.cause?.message?.take(64) ?: error.errorCodeName
+                        Toast.makeText(context, "Stream issue: $msg", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             exoPlayer.addListener(listener)
@@ -425,9 +472,9 @@ fun VideoPlayerScreen(
             aiSurfaceRef?.setSplitCompare(splitCompareEnabled)
         }
 
-        // Apply streaming quality cap immediately on active network streams (zero data waste)
-        LaunchedEffect(exoPlayer, settings.streamQualityCapId, isNetworkStream) {
-            if (isNetworkStream) {
+        // Apply streaming quality cap immediately on active adaptive network streams (skip single-track local Telegram proxy)
+        LaunchedEffect(exoPlayer, settings.streamQualityCapId, isNetworkStream, isTelegramLiveProxy) {
+            if (isNetworkStream && !isTelegramLiveProxy) {
                 StreamQualityController.applyQualityCap(exoPlayer, settings.streamQualityCap)
             }
         }

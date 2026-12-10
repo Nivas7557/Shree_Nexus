@@ -1,70 +1,141 @@
 import http from 'node:http';
 
-const PORT = 3000;
+const PORT = Number(process.env.DEFAULT_APP_PORT || 3000);
 
 const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>ShreeNexus TV (Kotlin)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ShreeNexus TV — Native Android Suite</title>
   <style>
+    * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: system-ui, -apple-system, sans-serif;
-      background: radial-gradient(circle at top, #0D2018 0%, #07110D 65%, #040907 100%);
-      color: #ECFDF5;
+      min-height: 100vh;
       display: grid;
       place-items: center;
-      min-height: 100vh;
+      padding: 24px;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: radial-gradient(circle at 50% 0%, #0e2a1f 0%, #07130e 60%, #040907 100%);
+      color: #ecfdf5;
     }
     .card {
-      background: rgba(16, 36, 27, 0.85);
-      border: 1px solid rgba(52, 211, 153, 0.25);
-      border-radius: 18px;
-      padding: 32px 36px;
-      max-width: 500px;
+      width: 100%;
+      max-width: 520px;
+      padding: 32px 30px;
+      border-radius: 20px;
+      background: rgba(14, 34, 26, 0.88);
+      border: 1px solid rgba(52, 211, 153, 0.28);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
       text-align: center;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }
-    .badge {
+    .tag {
       display: inline-block;
-      background: #10B981;
-      color: #032216;
-      font-weight: 700;
-      font-size: 12px;
-      letter-spacing: 0.06em;
       padding: 5px 12px;
-      border-radius: 999px;
+      border-radius: 8px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: #6ee7b7;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
       margin-bottom: 14px;
     }
-    h1 { margin: 0 0 10px; font-size: 24px; color: #F0FDF4; }
-    p { margin: 0; color: #A7F3D0; font-size: 14px; line-height: 1.6; opacity: 0.88; }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      font-weight: 700;
+      color: #f0fdf4;
+    }
+    .pkg {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: #6ee7b7;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .desc {
+      margin: 0 0 22px;
+      font-size: 14px;
+      line-height: 1.6;
+      color: #a7f3d0;
+      opacity: 0.9;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      text-align: left;
+    }
+    .item {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(6, 20, 15, 0.7);
+      border: 1px solid rgba(52, 211, 153, 0.16);
+    }
+    .item strong {
+      display: block;
+      font-size: 13px;
+      color: #ecfdf5;
+      margin-bottom: 3px;
+    }
+    .item span {
+      font-size: 12px;
+      color: #86efac;
+      opacity: 0.78;
+    }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="badge">ANDROID TV • 100% KOTLIN</div>
-    <h1>ShreeNexus (shree.nexustv)</h1>
-    <p>Preview server is active on port ${PORT}. Safe to delete in GitHub — your full Android TV APK (Live TV, Video Player, File Manager &amp; ShreeSurf Browser) is 100% Kotlin in <code>app/</code>.</p>
-  </div>
+  <main class="card">
+    <div class="tag">Native Android TV &amp; Mobile • Kotlin</div>
+    <h1>ShreeNexus TV</h1>
+    <p class="pkg">shree.nexustv • Preview Port ${PORT}</p>
+    <p class="desc">
+      Single-file AI Studio preview server. Your complete Android APK source lives cleanly in <code>app/</code> with zero web runtime dependencies.
+    </p>
+    <section class="grid">
+      <div class="item">
+        <strong>Live TV</strong>
+        <span>IPTV playlists &amp; instant zapping</span>
+      </div>
+      <div class="item">
+        <strong>Video Player</strong>
+        <span>Media3 ExoPlayer + GLSL AI+</span>
+      </div>
+      <div class="item">
+        <strong>ShreeSurf</strong>
+        <span>Ad Shield, StreamRadar &amp; Telegram</span>
+      </div>
+      <div class="item">
+        <strong>File Manager</strong>
+        <span>Local storage &amp; offline library</span>
+      </div>
+    </section>
+  </main>
 </body>
 </html>`;
 
-const server = http.createServer((_req, res) => {
+const server = http.createServer((req, res) => {
+  if (req.url === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, app: 'shree.nexustv', port: PORT }));
+    return;
+  }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end(html);
 });
 
 server.on('error', (err) => {
   if (err && err.code === 'EADDRINUSE') {
-    console.log(`Port ${PORT} is already serving ShreeNexus preview.`);
+    console.log(`ShreeNexus preview already active on port ${PORT}`);
     process.exit(0);
   }
-  console.error('Preview server error:', err);
+  console.error('ShreeNexus preview error:', err);
   process.exit(1);
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`ShreeNexus preview stub running on http://0.0.0.0:${PORT}`);
+  console.log(`ShreeNexus preview listening on http://0.0.0.0:${PORT}`);
 });
