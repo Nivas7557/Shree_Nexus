@@ -16,6 +16,7 @@ import tv.shree.nexus.model.LiveTvAspectPreset
 import tv.shree.nexus.model.LiveTvBufferProfile
 import tv.shree.nexus.model.LiveTvChannel
 import tv.shree.nexus.model.LiveTvStartupMode
+import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.LiveTvUserAgentPreset
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
@@ -120,7 +121,9 @@ class NexusStore(context: Context) {
             leanbackOverscanSafeArea = prefs.getBoolean("leanback_overscan_safe_area", false),
             leanbackShowRemoteHints = prefs.getBoolean("leanback_show_remote_hints", true),
             uiIconStyleId = prefs.getString("ui_icon_style", UiIconStyle.COLORFUL_GRADIENTS.id)
-                ?: UiIconStyle.COLORFUL_GRADIENTS.id
+                ?: UiIconStyle.COLORFUL_GRADIENTS.id,
+            liveTvUiModeId = prefs.getString("livetv_ui_mode", LiveTvUiMode.CINEMA_STAGE.id)
+                ?: LiveTvUiMode.CINEMA_STAGE.id
         )
     }
 
@@ -186,6 +189,7 @@ class NexusStore(context: Context) {
             .putBoolean("leanback_overscan_safe_area", state.leanbackOverscanSafeArea)
             .putBoolean("leanback_show_remote_hints", state.leanbackShowRemoteHints)
             .putString("ui_icon_style", state.uiIconStyleId)
+            .putString("livetv_ui_mode", state.liveTvUiModeId)
             .apply()
     }
 

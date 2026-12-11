@@ -607,7 +607,9 @@ data class NexusSettingsState(
     val leanbackOverscanSafeArea: Boolean = false,
     val leanbackShowRemoteHints: Boolean = true,
     // Global UI Icon Rendering Style (Colourful Gradients, Smart Focus Glow, or Normal single-color tint)
-    val uiIconStyleId: String = UiIconStyle.COLORFUL_GRADIENTS.id
+    val uiIconStyleId: String = UiIconStyle.COLORFUL_GRADIENTS.id,
+    // Live TV Hub Layout Mode (Cinema Stage, Ambient Curtain, Zen 2-Pane, Classic 3-Column)
+    val liveTvUiModeId: String = LiveTvUiMode.CINEMA_STAGE.id
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
@@ -624,6 +626,23 @@ data class NexusSettingsState(
     val browserVpnMode: BrowserVpnMode get() = BrowserVpnMode.fromId(browserVpnModeId)
     val tvUiMode: TvUiMode get() = TvUiMode.fromId(tvUiModeId)
     val uiIconStyle: UiIconStyle get() = UiIconStyle.fromId(uiIconStyleId)
+    val liveTvUiMode: LiveTvUiMode get() = LiveTvUiMode.fromId(liveTvUiModeId)
+}
+
+// Creative Live TV Workspace UI Layouts selectable live in Main Settings & Live TV Settings
+enum class LiveTvUiMode(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    CINEMA_STAGE("cinema_stage", "Cinema Stage", "Top frameless live stage + floating horizontal channel ribbon"),
+    GLASS_CURTAIN("glass_curtain", "Ambient Curtain", "Full-bleed live TV with auto-fading frosted glass channel curtain"),
+    ZEN_TWO_PANE("zen_two_pane", "Zen 2-Pane", "Top category bar, clean channel stack & ambient theater preview"),
+    CLASSIC_SPLIT("classic_split", "Classic 3-Col", "Traditional 3-column Categories, Channels & Mini-Preview");
+
+    companion object {
+        fun fromId(id: String?): LiveTvUiMode = entries.firstOrNull { it.id == id } ?: CINEMA_STAGE
+    }
 }
 
 // Global UI Icon Style selectable live in Main Settings

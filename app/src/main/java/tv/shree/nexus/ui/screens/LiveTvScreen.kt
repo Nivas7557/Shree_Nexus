@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -71,6 +72,7 @@ import tv.shree.nexus.model.LiveTvAspectPreset
 import tv.shree.nexus.model.LiveTvBufferProfile
 import tv.shree.nexus.model.LiveTvChannel
 import tv.shree.nexus.model.LiveTvStartupMode
+import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.LiveTvUserAgentPreset
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.StreamQualityCap
@@ -83,6 +85,9 @@ import tv.shree.nexus.ui.components.AiEnhanceDropUpMenu
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.ui.components.DialogueBoostEffect
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
+import tv.shree.nexus.ui.components.LiveTvAmbientCurtainLayout
+import tv.shree.nexus.ui.components.LiveTvCinemaStageLayout
+import tv.shree.nexus.ui.components.LiveTvZenTwoPaneLayout
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.Media3PlaybackControlView
 import tv.shree.nexus.ui.components.NexusPalette
@@ -1488,14 +1493,194 @@ fun LiveTvScreen(
         return
     }
 
-    // 2. MAIN LIVE TV 3-COLUMN WORKSPACE (Categories | Channels | Live Mini-Preview)
+    // 2. MAIN LIVE TV WORKSPACE (Dispatches Cinema Stage / Ambient Curtain / Zen 2-Pane / Classic 3-Col)
+    val sharedVideoSurface: @Composable (Modifier) -> Unit = { mod ->
+        if (livePlayer != null) {
+            LiveVideoSurface(
+                player = livePlayer,
+                resizeMode = resizeMode,
+                aiEnhanceMode = settings.effectiveAiEnhanceMode,
+                aiEnhanceStrength = settings.aiEnhanceStrength,
+                splitCompare = false,
+                onRefsReady = { af, glView ->
+                    aspectFrameRef = af
+                    aiSurfaceRef = glView
+                },
+                modifier = mod
+            )
+        }
+    }
+
+    val handleSelectChannel: (LiveTvChannel, Boolean) -> Unit = { item, isCurrent ->
+        if (isCurrent) {
+            onToggleFullscreen(true)
+        } else {
+            tuneChannel(
+                target = item,
+                enterFullscreen = settings.liveTvDirectFullscreenOnSelect
+            )
+        }
+    }
+
+    val handleSelectCategory: (String) -> Unit = { cat ->
+        favoritesOnlyTab = (cat == "Favorites")
+        selectedCategory = if (cat == "Favorites") "All" else cat
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        if (sources.isNotEmpty() && settings.liveTvUiMode != LiveTvUiMode.CLASSIC_SPLIT) {
+            when (settings.liveTvUiMode) {
+                LiveTvUiMode.CINEMA_STAGE -> {
+                    LiveTvCinemaStageLayout(
+                        activeSource = activeSource,
+                        sources = sources,
+                        allChannels = allChannels,
+                        filteredChannels = filteredChannels,
+                        recentChannels = recentChannels,
+                        categories = categories,
+                        selectedCategory = selectedCategory,
+                        favoritesOnlyTab = favoritesOnlyTab,
+                        searchQuery = searchQuery,
+                        activeChannel = activeChannel,
+                        favorites = favorites,
+                        deadChannelUrls = deadChannelUrls,
+                        isBuffering = isBuffering,
+                        isMuted = isMuted,
+                        streamTechBadge = streamTechBadge,
+                        sleepRemainingMin = sleepRemainingMin,
+                        settings = settings,
+                        palette = palette,
+                        resolveNowNext = ::resolveNowNext,
+                        onSelectSource = { activeSourceId = it },
+                        onRefreshSource = { activeSource?.let { loadActiveSource(it, forceNetworkBanner = true) } },
+                        onOpenSettings = { showLiveSettingsSheet = true },
+                        onOpenSources = { showSourcesSheet = true },
+                        onSearchChange = { searchQuery = it },
+                        onSelectCategory = handleSelectCategory,
+                        onToggleFavoritesOnly = {
+                            favoritesOnlyTab = !favoritesOnlyTab
+                            if (favoritesOnlyTab) selectedCategory = "All"
+                        },
+                        onSelectChannel = handleSelectChannel,
+                        onToggleFavorite = ::toggleFavorite,
+                        onToggleMute = { isMuted = !isMuted },
+                        onCycleSleepTimer = ::cycleSleepTimer,
+                        onEnterFullscreen = { onToggleFullscreen(true) },
+                        videoSurface = sharedVideoSurface
+                    )
+                }
+                LiveTvUiMode.GLASS_CURTAIN -> {
+                    LiveTvAmbientCurtainLayout(
+                        activeSource = activeSource,
+                        allChannels = allChannels,
+                        filteredChannels = filteredChannels,
+                        recentChannels = recentChannels,
+                        categories = categories,
+                        selectedCategory = selectedCategory,
+                        favoritesOnlyTab = favoritesOnlyTab,
+                        searchQuery = searchQuery,
+                        activeChannel = activeChannel,
+                        favorites = favorites,
+                        deadChannelUrls = deadChannelUrls,
+                        isBuffering = isBuffering,
+                        isMuted = isMuted,
+                        streamTechBadge = streamTechBadge,
+                        settings = settings,
+                        palette = palette,
+                        resolveNowNext = ::resolveNowNext,
+                        onRefreshSource = { activeSource?.let { loadActiveSource(it, forceNetworkBanner = true) } },
+                        onOpenSettings = { showLiveSettingsSheet = true },
+                        onOpenSources = { showSourcesSheet = true },
+                        onSearchChange = { searchQuery = it },
+                        onSelectCategory = handleSelectCategory,
+                        onToggleFavoritesOnly = {
+                            favoritesOnlyTab = !favoritesOnlyTab
+                            if (favoritesOnlyTab) selectedCategory = "All"
+                        },
+                        onSelectChannel = handleSelectChannel,
+                        onToggleFavorite = ::toggleFavorite,
+                        onToggleMute = { isMuted = !isMuted },
+                        onEnterFullscreen = { onToggleFullscreen(true) },
+                        videoSurface = sharedVideoSurface
+                    )
+                }
+                LiveTvUiMode.ZEN_TWO_PANE -> {
+                    LiveTvZenTwoPaneLayout(
+                        activeSource = activeSource,
+                        sources = sources,
+                        allChannels = allChannels,
+                        filteredChannels = filteredChannels,
+                        recentChannels = recentChannels,
+                        categories = categories,
+                        selectedCategory = selectedCategory,
+                        favoritesOnlyTab = favoritesOnlyTab,
+                        searchQuery = searchQuery,
+                        activeChannel = activeChannel,
+                        favorites = favorites,
+                        deadChannelUrls = deadChannelUrls,
+                        isBuffering = isBuffering,
+                        isMuted = isMuted,
+                        streamTechBadge = streamTechBadge,
+                        settings = settings,
+                        palette = palette,
+                        resolveNowNext = ::resolveNowNext,
+                        onSelectSource = { activeSourceId = it },
+                        onRefreshSource = { activeSource?.let { loadActiveSource(it, forceNetworkBanner = true) } },
+                        onOpenSettings = { showLiveSettingsSheet = true },
+                        onOpenSources = { showSourcesSheet = true },
+                        onSearchChange = { searchQuery = it },
+                        onSelectCategory = handleSelectCategory,
+                        onToggleFavoritesOnly = {
+                            favoritesOnlyTab = !favoritesOnlyTab
+                            if (favoritesOnlyTab) selectedCategory = "All"
+                        },
+                        onSelectChannel = handleSelectChannel,
+                        onToggleFavorite = ::toggleFavorite,
+                        onToggleMute = { isMuted = !isMuted },
+                        onEnterFullscreen = { onToggleFullscreen(true) },
+                        videoSurface = sharedVideoSurface
+                    )
+                }
+                LiveTvUiMode.CLASSIC_SPLIT -> Unit
+            }
+
+            // Floating Status / Playlist Loading Toast Pill for Creative Live TV Modes
+            if (isLoadingPlaylist || statusMessage != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 14.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xDD061015))
+                        .border(0.85.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isLoadingPlaylist) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            color = palette.accent,
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    Text(
+                        text = statusMessage ?: "Syncing playlist...",
+                        color = palette.textPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             // Header Strip: Playlist Switcher + Search + Add Source + Refresh
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2185,6 +2370,7 @@ fun LiveTvScreen(
                 }
             }
         }
+        }
 
         // ADD / MANAGE IPTV PLAYLISTS MODAL SHEET
         if (showSourcesSheet) {
@@ -2795,6 +2981,49 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // 0. Live TV UI Layout Switcher (Instant switch without leaving Live TV)
+                LiveSettingsSection("0. Live TV UI Layout", palette) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LiveTvUiMode.entries.forEach { uiMode ->
+                            val active = settings.liveTvUiMode == uiMode
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
+                                        onUpdateSettings(settings.copy(liveTvUiModeId = uiMode.id))
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = uiMode.label,
+                                        color = if (active) palette.accent else palette.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = uiMode.subtitle,
+                                        color = palette.textMuted,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (active) {
+                                    Text(
+                                        text = "ACTIVE",
+                                        color = palette.accent,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 1. Live Stream Buffer & Channel Zapping Speed
                 LiveSettingsSection("1. Live Buffer & Zapping Speed", palette) {
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SearchEnginePreset
@@ -35,6 +36,7 @@ import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.TvUiMode
 import tv.shree.nexus.model.UiIconStyle
+import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.TvGlassTextField
@@ -297,6 +299,56 @@ fun SettingsScreen(
                         text = iconStyle.subtitle,
                         color = palette.textMuted,
                         fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Live TV UI Mode Switcher (Cinema Stage / Ambient Curtain / Zen 2-Pane / Classic 3-Col)
+        Text(
+            text = "LIVE TV UI",
+            color = palette.textMuted,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.2.sp,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LiveTvUiMode.entries.forEach { liveMode ->
+                val isSelected = settings.liveTvUiMode == liveMode
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = isSelected,
+                            cornerRadius = 13.dp
+                        ) { onUpdateSettings(settings.copy(liveTvUiModeId = liveMode.id)) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LiveTvUiModePreviewThumbnail(
+                        mode = liveMode,
+                        palette = palette,
+                        isSelected = isSelected
+                    )
+                    Text(
+                        text = liveMode.label,
+                        color = if (isSelected) palette.accent else palette.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = liveMode.subtitle,
+                        color = palette.textMuted,
+                        fontSize = 9.5.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
