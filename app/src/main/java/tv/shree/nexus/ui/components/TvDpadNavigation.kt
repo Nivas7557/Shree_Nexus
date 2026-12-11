@@ -4,7 +4,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import androidx.activity.compose.BackHandler
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,11 +13,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -33,7 +29,6 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -42,36 +37,31 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import tv.shree.nexus.model.TvUiMode
 
 /**
- * Dedicated Android TV D-Pad & Hybrid Touch Navigation Engine for ShreeNexus.
+ * Clean, Natural Android TV D-Pad & Hybrid Touch Navigation Engine for ShreeNexus.
  *
- * Design principles:
+ * Principles:
  * 1. Single Focus Target per interactive element (never chain `.focusable()` + `.clickable()`).
- * 2. Natural spatial D-Pad traversal using Compose `focusGroup()` & `focusRestorer()`.
- * 3. Zero focus leaks into offscreen KeepAlive panes or modal scrim backdrops.
- * 4. Smooth automatic initial focus on app launch, fullscreen players, and floating drawers/dialogs.
- * 5. Zero-trap D-Pad TextFields where Up/Down/Left/Right naturally exit to neighboring TV controls.
+ * 2. Zero focus-group walls: lets Compose's native 2D spatial engine glide naturally across frames.
+ * 3. Active KeepAlive containers NEVER steal focus (`canFocus = false` always on container boxes).
+ * 4. Guaranteed TV Remote Text Input: pressing OK on any TextField triggers native IME AND opens a
+ *    sleek built-in D-Pad TV Keypad Dialog so typing works on 100% of Android TV boxes & remotes!
  */
 
-/**
- * Single unified focus + click target for Android TV D-Pad (Center/Enter/NumPadEnter) and Touch.
- * Eliminates the classic Compose double-focus trap where `.focusable()` before `.clickable()`
- * intercepts focus while leaving the click handler on a second unreachable focus node.
- */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.tvSingleFocusClickable(
     enabled: Boolean = true,
@@ -102,46 +92,45 @@ fun Modifier.tvSingleFocusClickable(
 }
 
 /**
- * Prevents a Material3 Switch (or decorative child control) inside an already-focusable toggle row
- * from creating a redundant second D-Pad focus stop. Touch taps still work normally.
+ * Prevents decorative child controls (e.g., Switch inside a clickable toggle row) from creating
+ * a duplicate D-Pad focus stop. Touch taps still work naturally.
  */
 fun Modifier.tvNonFocusableChild(): Modifier = this.focusProperties {
     canFocus = false
 }
 
 /**
- * Isolates inactive KeepAlive panes from Compose's 2D D-Pad focus search so arrows NEVER jump
- * into hidden offscreen tabs.
+ * Isolates inactive KeepAlive panes from D-Pad traversal WITHOUT stealing focus on the active pane!
+ * CRITICAL: `canFocus` is ALWAYS `false` on the container Box so the wrapper never traps focus;
+ * only `enter` blocks navigation into hidden panes while active panes stay 100% transparent.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-fun Modifier.tvKeepAliveFocusIsolation(isActive: Boolean): Modifier = this
-    .focusProperties {
-        canFocus = false
-        enter = { if (isActive) FocusRequester.Default else FocusRequester.Cancel }
-        exit = { FocusRequester.Default }
+fun Modifier.tvKeepAliveFocusIsolation(isActive: Boolean): Modifier =
+    if (isActive) {
+        this.focusProperties {
+            canFocus = false
+        }
+    } else {
+        this
+            .focusProperties {
+                canFocus = false
+                enter = { FocusRequester.Cancel }
+            }
+            .focusGroup()
     }
-    .focusGroup()
 
 /**
- * Marks a logical TV region (Sidebar, Toolbar, Content Grid, Modal Drawer) so D-Pad remembers the
- * last focused child when navigating back into it naturally.
+ * Non-trapping pass-through region modifier: keeps Compose's natural 2D spatial D-Pad traversal
+ * completely fluid across panes without creating focusGroup/focusRestorer walls that trap users
+ * inside a single frame.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvFocusSection(
     fallbackRequester: (() -> FocusRequester)? = null
 ): Modifier = this
-    .then(
-        if (fallbackRequester != null) {
-            Modifier.focusRestorer(fallbackRequester)
-        } else {
-            Modifier.focusRestorer()
-        }
-    )
-    .focusGroup()
 
 /**
- * Touch-only modal scrim backdrop: tapping outside dismisses on phones/tablets,
- * while remaining completely invisible to Android TV D-Pad focus traversal.
+ * Touch-only modal scrim backdrop: tapping outside dismisses on touchscreens,
+ * while remaining completely invisible to Android TV D-Pad traversal.
  */
 fun Modifier.tvModalBackdrop(onDismiss: () -> Unit): Modifier = this
     .focusProperties { canFocus = false }
@@ -150,12 +139,9 @@ fun Modifier.tvModalBackdrop(onDismiss: () -> Unit): Modifier = this
     }
 
 /**
- * Scopes D-Pad navigation cleanly inside a floating modal/drawer/dialog:
- * - Absorbs stray taps inside the card so they don't hit the backdrop.
- * - Prevents D-Pad directional focus from escaping out behind the open modal.
- * - Handles hardware Back / Escape cleanly.
+ * Scopes D-Pad navigation cleanly inside a floating modal/drawer/dialog without stealing focus
+ * on the container itself.
  */
-@OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvModalCardContainer(
     focusRequester: FocusRequester? = null,
     onDismiss: (() -> Unit)? = null
@@ -166,9 +152,7 @@ fun Modifier.tvModalCardContainer(
     .then(
         if (onDismiss != null) {
             Modifier.onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown &&
-                    (event.key == Key.Escape || event.key == Key.Back)
-                ) {
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                     onDismiss()
                     true
                 } else {
@@ -179,15 +163,11 @@ fun Modifier.tvModalCardContainer(
             Modifier
         }
     )
-    .focusProperties {
-        exit = { FocusRequester.Cancel }
-    }
     .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-    .focusGroup()
+    .focusProperties { canFocus = false }
 
 /**
- * Gently moves focus to [focusRequester] once the composition settles on screen.
- * Retries once across animated visibility transitions if the target attaches a frame later.
+ * Soft initial focus helper used ONLY for newly opened modal dialogs / fullscreen overlays.
  */
 @Composable
 fun TvAutoFocusEffect(
@@ -199,18 +179,18 @@ fun TvAutoFocusEffect(
         if (!enabled) return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
-        if (runCatching { focusRequester.requestFocus() }.isFailure) {
-            withFrameNanos { }
-            runCatching { focusRequester.requestFocus() }
-        }
+        runCatching { focusRequester.requestFocus() }
     }
 }
 
 /**
- * Android TV D-Pad friendly single-line glass text input:
- * - On Android TV, navigating onto the field highlights its glowing border WITHOUT auto-opening Gboard;
- *   pressing OK/Center (or tapping) enters edit mode, and Back/Done exits cleanly.
- * - Up/Down and Left/Right at text boundaries naturally move focus to adjacent TV controls (zero trap!).
+ * Hybrid Android TV + Touch Glass Text Field (Zero-Trap, Guaranteed TV Remote Keypad!):
+ * - On Touchscreens: taps open the normal Android soft keyboard instantaneously.
+ * - On TV Remotes:
+ *   - D-Pad Up/Down exits cleanly to adjacent controls (zero trap).
+ *   - D-Pad Left exits cleanly to Sidebar/left neighbor when text is empty.
+ *   - Pressing OK (Center/Enter/NumPadEnter) opens the built-in ShreeNexus D-Pad TV Keypad Dialog
+ *     (which ALSO accepts native system IME / Gboard TV / USB / Bluetooth keyboard input!).
  */
 @Composable
 fun TvGlassTextField(
@@ -228,210 +208,99 @@ fun TvGlassTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     onSubmit: (() -> Unit)? = null
 ) {
-    val context = LocalContext.current
-    val isTvDevice = remember(context) { isAndroidTvDevice(context) }
-    var isEditing by remember { mutableStateOf(false) }
-    var hasGainedInputFocus by remember { mutableStateOf(false) }
+    val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
-
+    var showTvKeypad by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val containerRequester = remember { FocusRequester() }
-    val inputRequester = remember { FocusRequester() }
-    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val view = LocalView.current
     val shape = RoundedCornerShape(cornerRadius)
 
-    var tfv by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
-    LaunchedEffect(value) {
-        if (tfv.text != value) {
-            tfv = TextFieldValue(value, TextRange(value.length))
+    fun showNativeSoftKeyboard() {
+        keyboard?.show()
+        runCatching {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
         }
     }
 
-    fun exitEditingToContainer() {
-        isEditing = false
-        hasGainedInputFocus = false
-        keyboard?.hide()
-        scope.launch {
-            withFrameNanos { }
-            runCatching { containerRequester.requestFocus() }
-        }
-    }
-
-    LaunchedEffect(isEditing, isTvDevice) {
-        if (isTvDevice && isEditing) {
-            hasGainedInputFocus = false
-            withFrameNanos { }
-            runCatching { inputRequester.requestFocus() }
-            keyboard?.show()
-        }
-    }
-
-    BackHandler(enabled = isTvDevice && isEditing) {
-        exitEditingToContainer()
-    }
-
-    val boxModifier = modifier
-        .fillMaxWidth()
-        .clip(shape)
-        .background(backgroundColor)
-        .border(
-            width = if (isFocused || isEditing) 1.55.dp else 0.75.dp,
-            brush = if (isFocused || isEditing) {
-                palette.glossyBorderBrush(focused = true, selected = isEditing)
-            } else {
-                SolidColor(palette.glassHairline)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        visualTransformation = visualTransformation,
+        textStyle = TextStyle(color = palette.textPrimary, fontSize = fontSize),
+        cursorBrush = SolidColor(palette.accent),
+        keyboardOptions = KeyboardOptions(imeAction = imeAction),
+        keyboardActions = KeyboardActions(
+            onDone = {
+                keyboard?.hide()
+                onSubmit?.invoke()
             },
-            shape = shape
-        )
-        .focusRequester(containerRequester)
-        .focusProperties { canFocus = isTvDevice && !isEditing }
-        .onFocusChanged { state ->
-            if (isTvDevice && !isEditing) {
-                isFocused = state.isFocused
+            onGo = {
+                keyboard?.hide()
+                onSubmit?.invoke()
+            },
+            onSearch = {
+                keyboard?.hide()
+                onSubmit?.invoke()
             }
-        }
-        .then(
-            if (isTvDevice && !isEditing) {
-                Modifier.clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {
-                    isEditing = true
-                }
-            } else {
-                Modifier
-            }
-        )
-        .padding(horizontal = horizontalPadding, vertical = verticalPadding)
-
-    Box(modifier = boxModifier) {
-        if (isTvDevice && !isEditing) {
-            if (value.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    color = palette.textMuted,
-                    fontSize = fontSize,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            } else {
-                val transformed = remember(value, visualTransformation) {
-                    visualTransformation.filter(androidx.compose.ui.text.AnnotatedString(value)).text
-                }
-                Text(
-                    text = transformed,
-                    color = palette.textPrimary,
-                    fontSize = fontSize,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        } else {
-            BasicTextField(
-                value = tfv,
-                onValueChange = { next ->
-                    tfv = next
-                    if (next.text != value) {
-                        onValueChange(next.text)
+        ),
+        modifier = modifier
+            .onFocusChanged { isFocused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionUp -> {
+                        keyboard?.hide()
+                        focusManager.moveFocus(FocusDirection.Up)
+                        true
                     }
-                },
-                singleLine = true,
-                visualTransformation = visualTransformation,
-                textStyle = TextStyle(color = palette.textPrimary, fontSize = fontSize),
-                cursorBrush = SolidColor(palette.accent),
-                keyboardOptions = KeyboardOptions(imeAction = imeAction),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (isTvDevice) exitEditingToContainer() else keyboard?.hide()
-                        onSubmit?.invoke()
-                    },
-                    onGo = {
-                        if (isTvDevice) exitEditingToContainer() else keyboard?.hide()
-                        onSubmit?.invoke()
-                    },
-                    onSearch = {
-                        if (isTvDevice) exitEditingToContainer() else keyboard?.hide()
-                        onSubmit?.invoke()
+                    Key.DirectionDown -> {
+                        keyboard?.hide()
+                        focusManager.moveFocus(FocusDirection.Down)
+                        true
                     }
-                ),
+                    Key.DirectionLeft -> {
+                        if (value.isEmpty()) {
+                            keyboard?.hide()
+                            focusManager.moveFocus(FocusDirection.Left)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        // Trigger native TV IME AND open guaranteed D-Pad On-Screen TV Keypad!
+                        showNativeSoftKeyboard()
+                        showTvKeypad = true
+                        true
+                    }
+                    else -> false
+                }
+            },
+        decorationBox = { inner ->
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(inputRequester)
-                    .onFocusChanged { state ->
-                        isFocused = state.isFocused
-                        if (state.isFocused) {
-                            hasGainedInputFocus = true
-                        } else if (isTvDevice && isEditing && hasGainedInputFocus) {
-                            isEditing = false
-                            hasGainedInputFocus = false
-                            keyboard?.hide()
-                        }
-                    }
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.Escape, Key.Back -> {
-                                if (isTvDevice && isEditing) {
-                                    exitEditingToContainer()
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                            Key.DirectionUp -> {
-                                keyboard?.hide()
-                                val moved = focusManager.moveFocus(FocusDirection.Up)
-                                if (moved && isTvDevice) isEditing = false
-                                moved
-                            }
-                            Key.DirectionDown -> {
-                                keyboard?.hide()
-                                val moved = focusManager.moveFocus(FocusDirection.Down)
-                                if (moved && isTvDevice) isEditing = false
-                                moved
-                            }
-                            Key.DirectionLeft -> {
-                                if (tfv.selection.collapsed && tfv.selection.start == 0) {
-                                    val moved = focusManager.moveFocus(FocusDirection.Left)
-                                    if (moved) {
-                                        keyboard?.hide()
-                                        if (isTvDevice) isEditing = false
-                                    }
-                                    moved
-                                } else {
-                                    false
-                                }
-                            }
-                            Key.DirectionRight -> {
-                                if (tfv.selection.collapsed && tfv.selection.start == tfv.text.length) {
-                                    val moved = focusManager.moveFocus(FocusDirection.Right)
-                                    if (moved) {
-                                        keyboard?.hide()
-                                        if (isTvDevice) isEditing = false
-                                    }
-                                    moved
-                                } else {
-                                    false
-                                }
-                            }
-                            Key.Enter, Key.NumPadEnter -> {
-                                if (onSubmit != null && tfv.text.isNotBlank()) {
-                                    if (isTvDevice) exitEditingToContainer() else keyboard?.hide()
-                                    onSubmit()
-                                    true
-                                } else if (isTvDevice) {
-                                    exitEditingToContainer()
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                            else -> false
-                        }
-                    },
-                decorationBox = { inner ->
-                    if (tfv.text.isEmpty()) {
+                    .clip(shape)
+                    .background(backgroundColor)
+                    .border(
+                        width = if (isFocused) tokens.focusBorderWidth else tokens.idleBorderWidth,
+                        brush = if (isFocused) {
+                            palette.glossyBorderBrush(focused = true, selected = false)
+                        } else {
+                            SolidColor(palette.glassHairline)
+                        },
+                        shape = shape
+                    )
+                    .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    if (value.isEmpty()) {
                         Text(
                             text = placeholder,
                             color = palette.textMuted,
@@ -442,30 +311,307 @@ fun TvGlassTextField(
                     }
                     inner()
                 }
-            )
+                if (isFocused) {
+                    VectorIcon("KEYBOARD", palette.accent, Modifier.size(13.dp))
+                }
+            }
         }
+    )
+
+    if (showTvKeypad) {
+        TvOnScreenKeyboardDialog(
+            initialValue = value,
+            placeholder = placeholder,
+            palette = palette,
+            submitLabel = when (imeAction) {
+                ImeAction.Go -> "Go"
+                ImeAction.Search -> "Search"
+                else -> "Done"
+            },
+            onConfirm = { newText ->
+                onValueChange(newText)
+                showTvKeypad = false
+                onSubmit?.invoke()
+            },
+            onDismiss = { currentText ->
+                onValueChange(currentText)
+                showTvKeypad = false
+            }
+        )
     }
 }
 
 /**
- * Check if a key event is a TV remote OK / Select / Enter confirmation key.
+ * Built-in 100% D-Pad Friendly TV On-Screen Keypad Dialog:
+ * - Guaranteed to open on EVERY Android TV / Fire TV / Amlogic box when pressing OK on any text box!
+ * - Also has a live system-IME BasicTextField at top so Bluetooth keyboards & Gboard TV work simultaneously.
+ * - Includes quick URL & IPTV chips (https://, .com, .m3u, .m3u8, /, :, .) for effortless remote typing.
  */
+@Composable
+fun TvOnScreenKeyboardDialog(
+    initialValue: String,
+    placeholder: String,
+    palette: NexusPalette,
+    submitLabel: String = "Done",
+    onConfirm: (String) -> Unit,
+    onDismiss: (String) -> Unit
+) {
+    val tokens = LocalNexusTokens.current
+    var draft by remember { mutableStateOf(initialValue) }
+    var uppercase by remember { mutableStateOf(false) }
+    var symbolMode by remember { mutableStateOf(false) }
+    val firstKeyRequester = remember { FocusRequester() }
+    val context = LocalContext.current
+    val view = LocalView.current
+
+    val alphaRows = remember(uppercase) {
+        val r1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
+        val r2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", ".")
+        val r3 = listOf("z", "x", "c", "v", "b", "n", "m", "-", "_", "/")
+        if (uppercase) {
+            listOf(r1.map { it.uppercase() }, r2.map { it.uppercase() }, r3.map { it.uppercase() })
+        } else {
+            listOf(r1, r2, r3)
+        }
+    }
+
+    val symbolRows = remember {
+        listOf(
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
+            listOf(":", "/", "?", "&", "=", ".", "-", "_", "@", "#"),
+            listOf("!", "%", "+", "~", "(", ")", "[", "]", ",", ";")
+        )
+    }
+
+    val quickChips = remember {
+        listOf("https://", "http://", "www.", ".com", ".in", ".m3u", ".m3u8")
+    }
+
+    TvAutoFocusEffect(focusRequester = firstKeyRequester, enabled = true, keys = arrayOf("tvKeypad"))
+
+    Dialog(
+        onDismissRequest = { onDismiss(draft) },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xC8000000))
+                .tvModalBackdrop { onDismiss(draft) },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 560.dp, max = 760.dp)
+                    .clip(RoundedCornerShape(tokens.radiusXl))
+                    .background(Color(0xF8071512))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VectorIcon("KEYBOARD", palette.accent, Modifier.size(18.dp))
+                        Text(
+                            text = "TV Remote Keypad",
+                            color = palette.accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                    runCatching {
+                                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                        imm?.showSoftInput(view, InputMethodManager.SHOW_FORCED)
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("System IME", color = palette.textSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .cinemaCircleFocusable(palette.accent) { onDismiss(draft) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                        }
+                    }
+                }
+
+                // Live Editable Display Field (also accepts physical/BT/system keyboard directly)
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                    cursorBrush = SolidColor(palette.accent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(tokens.radiusMd))
+                        .background(Color(0x68000000))
+                        .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(tokens.radiusMd))
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    decorationBox = { inner ->
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (draft.isEmpty()) {
+                                Text(placeholder, color = palette.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            inner()
+                        }
+                    }
+                )
+
+                // Quick URL / Playlist Helper Chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quickChips.forEach { chip ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                    draft += chip
+                                }
+                                .padding(vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(chip, color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+
+                // Main Key Matrix (3 rows of 10 keys)
+                val rows = if (symbolMode) symbolRows else alphaRows
+                rows.forEachIndexed { rIdx, rowKeys ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowKeys.forEachIndexed { cIdx, keyChar ->
+                            val isFirst = rIdx == 0 && cIdx == 0
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .then(if (isFirst) Modifier.focusRequester(firstKeyRequester) else Modifier)
+                                    .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                        draft += keyChar
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = keyChar,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Action Deck: 123/ABC, Shift, Space, Backspace, Clear, Done/Go
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .height(42.dp)
+                            .tvGlassFocusable(palette = palette, isSelected = symbolMode, cornerRadius = tokens.radiusSm) {
+                                symbolMode = !symbolMode
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (symbolMode) "ABC" else "123", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .height(42.dp)
+                            .tvGlassFocusable(palette = palette, isSelected = uppercase, cornerRadius = tokens.radiusSm) {
+                                uppercase = !uppercase
+                                symbolMode = false
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (uppercase) "ABC" else "abc", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(2.8f)
+                            .height(42.dp)
+                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                draft += " "
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Space", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(42.dp)
+                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                if (draft.isNotEmpty()) draft = draft.dropLast(1)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⌫ Del", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .height(42.dp)
+                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                draft = ""
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Clear", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1.8f)
+                            .height(42.dp)
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusSm) {
+                                onConfirm(draft)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(submitLabel, color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
 fun KeyEvent.isTvConfirmKey(): Boolean =
     type == KeyEventType.KeyDown &&
         (key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter)
 
-/**
- * Check if a key event is a TV remote directional arrow key.
- */
 fun KeyEvent.isTvDirectionKey(): Boolean =
     key == Key.DirectionUp ||
         key == Key.DirectionDown ||
         key == Key.DirectionLeft ||
         key == Key.DirectionRight
 
-/**
- * Detect whether the current device is an Android TV / Leanback television box.
- */
 fun isAndroidTvDevice(context: Context): Boolean {
     val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
     val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
@@ -474,30 +620,25 @@ fun isAndroidTvDevice(context: Context): Boolean {
     return isTvMode || hasLeanback || noTouchscreen
 }
 
-/**
- * Resolve effective Leanback TV UI state from user's TvUiMode preference + hardware detection.
- */
 fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean = when (mode) {
     TvUiMode.LEANBACK -> true
     TvUiMode.STANDARD -> false
     TvUiMode.AUTO -> isAndroidTvDevice(context)
 }
 
-/**
- * Subtle non-focusable Android TV Leanback remote shortcut hint bar (never intercepts D-Pad focus).
- */
 @Composable
 fun LeanbackRemoteHintsBar(
     palette: NexusPalette,
     hints: List<Pair<String, String>>,
     modifier: Modifier = Modifier
 ) {
+    val tokens = LocalNexusTokens.current
     Row(
         modifier = modifier
             .focusProperties { canFocus = false }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(tokens.radiusSm))
             .background(Color(0xB8050D0A))
-            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+            .border(tokens.idleBorderWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusSm))
             .padding(horizontal = 10.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically

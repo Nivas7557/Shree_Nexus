@@ -65,6 +65,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.LiveTvEngine
+import tv.shree.nexus.engine.QrRemoteInputMode
+import tv.shree.nexus.engine.TvQrRemoteInputDialog
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.EpgProgram
@@ -2674,6 +2676,7 @@ private fun IptvSourcesManagerSheet(
     var pickedLocalPath by remember { mutableStateOf("") }
     var pendingLocalId by remember { mutableStateOf(UUID.randomUUID().toString()) }
     var errorNote by remember { mutableStateOf<String?>(null) }
+    var showQrPlaylistDialog by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -2692,8 +2695,8 @@ private fun IptvSourcesManagerSheet(
         }
     }
 
-    val sourcesModalRequester = remember { FocusRequester() }
-    TvAutoFocusEffect(focusRequester = sourcesModalRequester, enabled = true, keys = arrayOf("iptvSourcesModal"))
+    val qrButtonRequester = remember { FocusRequester() }
+    TvAutoFocusEffect(focusRequester = qrButtonRequester, enabled = !showQrPlaylistDialog, keys = arrayOf("iptvSourcesModal", showQrPlaylistDialog))
 
     Box(
         modifier = Modifier
@@ -2711,7 +2714,7 @@ private fun IptvSourcesManagerSheet(
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xF5071412))
                 .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                .tvModalCardContainer(focusRequester = sourcesModalRequester, onDismiss = onClose)
+                .tvModalCardContainer(onDismiss = onClose)
                 .padding(modalMetrics.padH),
             verticalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
         ) {
@@ -2721,13 +2724,32 @@ private fun IptvSourcesManagerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("IPTV Playlists & Sources", color = palette.accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .cinemaCircleFocusable(palette.accent) { onClose() },
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                    // Large 5-Foot Scannable Phone QR Setup Button (Exclusive to Live TV Playlist Configuration)
+                    Row(
+                        modifier = Modifier
+                            .focusRequester(qrButtonRequester)
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                showQrPlaylistDialog = true
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon("QR_CODE", palette.accent, Modifier.size(14.dp))
+                        Text("Phone QR", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .cinemaCircleFocusable(palette.accent) { onClose() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                    }
                 }
             }
 
@@ -2895,6 +2917,55 @@ private fun IptvSourcesManagerSheet(
                     }
                 }
             }
+        }
+
+        if (showQrPlaylistDialog) {
+            TvQrRemoteInputDialog(
+                mode = QrRemoteInputMode.LIVE_TV_PLAYLIST,
+                palette = palette,
+                onReceived = { payload ->
+                    showQrPlaylistDialog = false
+                    val cleanUrl = payload.url.trim()
+                    val cleanName = payload.playlistName.trim().ifBlank { "Live TV Playlist" }
+                    val cleanEpg = payload.epgUrl.trim()
+                    if (payload.playlistType == "xtream") {
+                        sourceType = IptvSourceType.XTREAM
+                        name = cleanName
+                        url = cleanUrl
+                        username = payload.username.trim()
+                        password = payload.password.trim()
+                        epgUrl = cleanEpg
+                        if (cleanUrl.startsWith("http", ignoreCase = true) && username.isNotBlank() && password.isNotBlank()) {
+                            onAddSource(
+                                IptvPlaylistSource(
+                                    name = cleanName,
+                                    typeId = IptvSourceType.XTREAM.id,
+                                    url = cleanUrl,
+                                    username = username,
+                                    password = password,
+                                    epgUrl = cleanEpg
+                                )
+                            )
+                        }
+                    } else {
+                        sourceType = IptvSourceType.M3U_URL
+                        name = cleanName
+                        url = cleanUrl
+                        epgUrl = cleanEpg
+                        if (cleanUrl.startsWith("http", ignoreCase = true)) {
+                            onAddSource(
+                                IptvPlaylistSource(
+                                    name = cleanName,
+                                    typeId = IptvSourceType.M3U_URL.id,
+                                    url = cleanUrl,
+                                    epgUrl = cleanEpg
+                                )
+                            )
+                        }
+                    }
+                },
+                onDismiss = { showQrPlaylistDialog = false }
+            )
         }
     }
 }

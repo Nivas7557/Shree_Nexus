@@ -1,10 +1,7 @@
 package tv.shree.nexus.ui.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,9 +21,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.ThemeSurfaceStyle
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 // Immutable color & glossy shining-rim glass palette derived dynamically from theme preset + surface style
 @Immutable
@@ -49,25 +43,16 @@ data class NexusPalette(
     val textMuted: Color = Color(0xFF7A918B),
     val danger: Color = Color(0xFFFF5E6C)
 ) {
-    // Full-screen low-strain backdrop: rich 3-stop diagonal aurora gradient OR clean pure solid obsidian glass
     val rootGradient: Brush
         get() = if (isMultiGradient) {
-            Brush.linearGradient(
-                colors = listOf(bgTop, bgMid, bgBottom)
-            )
+            Brush.linearGradient(colors = listOf(bgTop, bgMid, bgBottom))
         } else {
-            Brush.verticalGradient(
-                colors = listOf(solidBg, solidBg)
-            )
+            Brush.verticalGradient(colors = listOf(solidBg, solidBg))
         }
 
-    // Transparent rail backdrop so the left menu floats seamlessly on the aurora canvas (zero dark panel block)
     val railGradient: Brush
-        get() = Brush.verticalGradient(
-            colors = listOf(Color.Transparent, Color.Transparent)
-        )
+        get() = Brush.verticalGradient(colors = listOf(Color.Transparent, Color.Transparent))
 
-    // Ultra-sheer glossy fill: transparent when idle, feather-light crystal sheen when selected/focused (no opaque box look)
     fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush = when {
         focused -> Brush.linearGradient(
             colors = listOf(
@@ -91,14 +76,13 @@ data class NexusPalette(
         )
     }
 
-    // Glossy shining glass rim highlight (specular top-left gleam + luminous accent sheen around every button)
     fun glossyBorderBrush(focused: Boolean, selected: Boolean): Brush = when {
         focused -> Brush.linearGradient(
             colors = listOf(
                 Color.White,
                 accent,
                 secondary,
-                Color.White.copy(alpha = 0.80f)
+                Color.White.copy(alpha = 0.85f)
             )
         )
         selected -> Brush.linearGradient(
@@ -120,7 +104,6 @@ data class NexusPalette(
     }
 }
 
-// Convert a persisted NexusThemePreset + ThemeSurfaceStyle into a Compose NexusPalette
 fun NexusThemePreset.toPalette(
     surfaceStyle: ThemeSurfaceStyle = ThemeSurfaceStyle.AURORA_GRADIENT
 ): NexusPalette = NexusPalette(
@@ -136,47 +119,35 @@ fun NexusThemePreset.toPalette(
 )
 
 /**
- * GPU-accelerated Glossy Shining-Rim Glass Focus Modifier (single unified focus node for TV D-Pad & Touch):
- * - Spring-physics elevation/scale pop on focus.
- * - Live animated sweeping luminous focus border + soft outer halo that runs ONLY while focused (0 idle CPU/GPU cost).
- * - Optional [onLongClick] for TV remote Long-Press OK actions (e.g. instant Live TV Favorites toggle).
+ * Ultra-Light, Butter-Smooth 60fps Glass Focus Modifier driven from [LocalNexusTokens]:
+ * - Zero heavy `while(true)` infinite coroutine loops (eliminates D-Pad fast-scroll stutter!).
+ * - Instant luminous focus halo + crisp specular gradient rim + gentle spring GPU scale.
+ * - Single unified focus + click + long-click target for Android TV D-Pad & Touch.
  */
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
     isSelected: Boolean = false,
     cornerRadius: Dp = 14.dp,
     borderlessWhenIdle: Boolean = false,
-    scaleOnFocus: Float = 1.038f,
+    scaleOnFocus: Float? = null,
     onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
+    val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
+    val targetScale = scaleOnFocus ?: tokens.focusScaleCard
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) scaleOnFocus else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "tvGlassSpringScale"
+        targetValue = if (isFocused) targetScale else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+        label = "tvGlassScale"
     )
-
-    // Focus-only border shimmer loop: starts smoothly on focus, stops immediately on blur (zero idle cost!)
-    val shimmerPhase = remember { Animatable(0f) }
-    LaunchedEffect(isFocused) {
-        if (isFocused) {
-            shimmerPhase.snapTo(0f)
-            while (true) {
-                shimmerPhase.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 2400, easing = LinearEasing)
-                )
-                shimmerPhase.snapTo(0f)
-            }
-        } else {
-            shimmerPhase.snapTo(0f)
-        }
-    }
 
     val shape = RoundedCornerShape(cornerRadius)
     val showIdleBorder = isSelected || !borderlessWhenIdle
+    val focusedBrush = remember(palette.accent, palette.secondary) {
+        palette.glossyBorderBrush(focused = true, selected = false)
+    }
 
     val baseModifier = this
         .graphicsLayer {
@@ -184,44 +155,26 @@ fun Modifier.tvGlassFocusable(
             scaleY = scale
         }
         .drawWithContent {
-            // Subtle luminous outer focus halo behind the card when focused via TV D-Pad
             if (isFocused) {
                 val cr = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
+                val haloPx = tokens.focusHaloWidth.toPx()
                 drawRoundRect(
                     color = palette.accent.copy(alpha = 0.24f),
-                    topLeft = Offset(-2.5.dp.toPx(), -2.5.dp.toPx()),
-                    size = Size(size.width + 5.dp.toPx(), size.height + 5.dp.toPx()),
+                    topLeft = Offset(-haloPx * 0.6f, -haloPx * 0.6f),
+                    size = Size(size.width + haloPx * 1.2f, size.height + haloPx * 1.2f),
                     cornerRadius = CornerRadius(cr.x + 2.dp.toPx(), cr.y + 2.dp.toPx()),
-                    style = Stroke(width = 4.dp.toPx())
+                    style = Stroke(width = haloPx)
                 )
             }
 
             drawContent()
 
-            // Animated rotating specular focus rim drawn crisply on top ONLY while focused
             if (isFocused) {
-                val angleRad = shimmerPhase.value * 2.0 * PI
-                val dx = cos(angleRad).toFloat()
-                val dy = sin(angleRad).toFloat()
-                val cx = size.width * 0.5f
-                val cy = size.height * 0.5f
-                val radius = maxOf(size.width, size.height) * 0.72f
-                val animatedBrush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White,
-                        palette.accent,
-                        palette.secondary,
-                        Color.White.copy(alpha = 0.85f),
-                        palette.accent
-                    ),
-                    start = Offset(cx - dx * radius, cy - dy * radius),
-                    end = Offset(cx + dx * radius, cy + dy * radius)
-                )
-                val strokePx = 2.1.dp.toPx()
+                val strokePx = tokens.focusBorderWidth.toPx()
                 val inset = strokePx * 0.5f
                 val cr = (cornerRadius.toPx() - inset).coerceAtLeast(0f)
                 drawRoundRect(
-                    brush = animatedBrush,
+                    brush = focusedBrush,
                     topLeft = Offset(inset, inset),
                     size = Size(size.width - strokePx, size.height - strokePx),
                     cornerRadius = CornerRadius(cr, cr),
@@ -241,7 +194,7 @@ fun Modifier.tvGlassFocusable(
 
     val bordered = if (!isFocused && showIdleBorder) {
         baseModifier.border(
-            width = if (isSelected) 1.2.dp else 0.85.dp,
+            width = if (isSelected) tokens.selectedBorderWidth else tokens.idleBorderWidth,
             brush = palette.glossyBorderBrush(focused = false, selected = isSelected),
             shape = shape
         )
@@ -260,9 +213,7 @@ fun Modifier.tvGlassFocusable(
 }
 
 /**
- * GPU-accelerated circular shining-rim focus modifier used for Cinema Video & Live TV Player controls:
- * - Spring pop scale on D-Pad focus.
- * - Animated rotating luminous border ring + subtle glow active ONLY while focused.
+ * Ultra-Light circular focus modifier for Cinema Player & Modal controls (zero infinite loops).
  */
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
@@ -270,30 +221,19 @@ fun Modifier.cinemaCircleFocusable(
     onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
+    val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.15f else 1f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 440f),
-        label = "cinemaCircleSpringScale"
+        targetValue = if (isFocused) tokens.focusScaleCircle else 1f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 520f),
+        label = "cinemaCircleScale"
     )
 
-    val ringPhase = remember { Animatable(0f) }
-    LaunchedEffect(isFocused) {
-        if (isFocused) {
-            ringPhase.snapTo(0f)
-            while (true) {
-                ringPhase.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 2000, easing = LinearEasing)
-                )
-                ringPhase.snapTo(0f)
-            }
-        } else {
-            ringPhase.snapTo(0f)
-        }
+    val shape = RoundedCornerShape(50)
+    val focusRingBrush = remember(accentColor) {
+        Brush.linearGradient(listOf(Color.White, accentColor, Color.White.copy(alpha = 0.85f), accentColor))
     }
 
-    val shape = RoundedCornerShape(50)
     this
         .graphicsLayer {
             scaleX = scale
@@ -303,27 +243,17 @@ fun Modifier.cinemaCircleFocusable(
             if (isFocused) {
                 drawCircle(
                     color = accentColor.copy(alpha = 0.28f),
-                    radius = (minOf(size.width, size.height) * 0.5f) + 2.5.dp.toPx(),
-                    style = Stroke(width = 4.dp.toPx())
+                    radius = (minOf(size.width, size.height) * 0.5f) + 2.dp.toPx(),
+                    style = Stroke(width = tokens.focusHaloWidth.toPx())
                 )
             }
             drawContent()
             if (isFocused) {
-                val angleRad = ringPhase.value * 2.0 * PI
-                val dx = cos(angleRad).toFloat()
-                val dy = sin(angleRad).toFloat()
-                val cx = size.width * 0.5f
-                val cy = size.height * 0.5f
                 val r = minOf(size.width, size.height) * 0.5f
-                val sweepBrush = Brush.linearGradient(
-                    colors = listOf(Color.White, accentColor, Color.White.copy(alpha = 0.85f), accentColor),
-                    start = Offset(cx - dx * r, cy - dy * r),
-                    end = Offset(cx + dx * r, cy + dy * r)
-                )
                 drawCircle(
-                    brush = sweepBrush,
-                    radius = (r - 1.1.dp.toPx()).coerceAtLeast(1f),
-                    style = Stroke(width = 2.2.dp.toPx())
+                    brush = focusRingBrush,
+                    radius = (r - 1.dp.toPx()).coerceAtLeast(1f),
+                    style = Stroke(width = tokens.focusBorderWidth.toPx())
                 )
             }
         }
@@ -339,7 +269,7 @@ fun Modifier.cinemaCircleFocusable(
         .then(
             if (!isFocused) {
                 Modifier.border(
-                    width = if (isActive) 1.25.dp else 0.95.dp,
+                    width = if (isActive) tokens.selectedBorderWidth else tokens.idleBorderWidth,
                     brush = Brush.linearGradient(
                         colors = if (isActive) {
                             listOf(Color.White.copy(alpha = 0.85f), accentColor, Color.White.copy(alpha = 0.55f))

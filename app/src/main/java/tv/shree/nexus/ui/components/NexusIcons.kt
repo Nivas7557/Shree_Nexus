@@ -586,6 +586,29 @@ fun VectorIcon(
                 drawCircle(primaryBrush, radius = w * 0.28f, center = Offset(w * 0.44f, h * 0.44f), style = stroke)
                 drawLine(accentDot, Offset(w * 0.65f, h * 0.65f), Offset(w * 0.86f, h * 0.86f), strokeWidth = sw * 1.15f, cap = StrokeCap.Round)
             }
+            "QR_CODE" -> {
+                val boxSize = Size(w * 0.30f, h * 0.30f)
+                val cr = CornerRadius(w * 0.06f)
+                drawRoundRect(primaryBrush, Offset(w * 0.14f, h * 0.14f), boxSize, cr, style = thinStroke)
+                drawRect(accentDot, Offset(w * 0.23f, h * 0.23f), Size(w * 0.12f, h * 0.12f))
+                drawRoundRect(primaryBrush, Offset(w * 0.56f, h * 0.14f), boxSize, cr, style = thinStroke)
+                drawRect(accentDot, Offset(w * 0.65f, h * 0.23f), Size(w * 0.12f, h * 0.12f))
+                drawRoundRect(primaryBrush, Offset(w * 0.14f, h * 0.56f), boxSize, cr, style = thinStroke)
+                drawRect(accentDot, Offset(w * 0.23f, h * 0.65f), Size(w * 0.12f, h * 0.12f))
+                drawRect(primaryBrush, Offset(w * 0.56f, h * 0.56f), Size(w * 0.13f, h * 0.13f))
+                drawRect(accentDot, Offset(w * 0.73f, h * 0.73f), Size(w * 0.13f, h * 0.13f))
+                drawRect(primaryBrush, Offset(w * 0.73f, h * 0.56f), Size(w * 0.13f, h * 0.10f))
+                drawRect(primaryBrush, Offset(w * 0.56f, h * 0.75f), Size(w * 0.11f, h * 0.11f))
+            }
+            "KEYBOARD" -> {
+                drawRoundRect(softFillBrush, Offset(w * 0.10f, h * 0.24f), Size(w * 0.80f, h * 0.52f), CornerRadius(w * 0.12f))
+                drawRoundRect(primaryBrush, Offset(w * 0.10f, h * 0.24f), Size(w * 0.80f, h * 0.52f), CornerRadius(w * 0.12f), style = stroke)
+                for (i in 0..3) {
+                    val x = w * (0.22f + i * 0.16f)
+                    drawCircle(accentDot, radius = w * 0.042f, center = Offset(x, h * 0.42f))
+                }
+                drawLine(primaryBrush, Offset(w * 0.26f, h * 0.60f), Offset(w * 0.74f, h * 0.60f), strokeWidth = thinSw, cap = StrokeCap.Round)
+            }
             else -> {
                 drawRoundRect(softFillBrush, Offset(w * 0.22f, h * 0.14f), Size(w * 0.56f, h * 0.72f), CornerRadius(w * 0.10f))
                 drawRoundRect(primaryBrush, Offset(w * 0.22f, h * 0.14f), Size(w * 0.56f, h * 0.72f), CornerRadius(w * 0.10f), style = stroke)

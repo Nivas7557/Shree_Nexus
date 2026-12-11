@@ -596,9 +596,7 @@ fun VlcPlaybackOverlay(
                         palette = palette,
                         stepSec = settings.seekStepSec,
                         seekBarFocusRequester = seekBarRequester,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusProperties { down = playPauseRequester },
+                        modifier = Modifier.fillMaxWidth(),
                         onSeekTo = { target -> player.seekTo(target) },
                         onSeekRelative = { delta ->
                             val target = (player.currentPosition + delta).coerceIn(0L, duration)
@@ -664,9 +662,7 @@ fun VlcPlaybackOverlay(
                         isBuffering = isBuffering,
                         accentColor = palette.accent,
                         sizeDp = if (isLeanbackMode) 50 else 46,
-                        modifier = Modifier
-                            .focusRequester(playPauseRequester)
-                            .focusProperties { up = seekBarRequester }
+                        modifier = Modifier.focusRequester(playPauseRequester)
                     ) {
                         if (player.isPlaying) player.pause() else player.play()
                     }
@@ -800,9 +796,7 @@ fun VlcPlaybackOverlay(
                                         palette = palette,
                                         stepSec = settings.seekStepSec,
                                         seekBarFocusRequester = seekBarRequester,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .focusProperties { down = playPauseRequester },
+                                        modifier = Modifier.weight(1f),
                                         onSeekTo = { target ->
                                             touchOsd()
                                             player.seekTo(target)
@@ -976,9 +970,7 @@ fun VlcPlaybackOverlay(
                                         isBuffering = isBuffering,
                                         accentColor = palette.accent,
                                         sizeDp = if (isLeanbackMode) 56 else 50,
-                                        modifier = Modifier
-                                            .focusRequester(playPauseRequester)
-                                            .focusProperties { up = seekBarRequester }
+                                        modifier = Modifier.focusRequester(playPauseRequester)
                                     ) {
                                         touchOsd()
                                         if (player.isPlaying) player.pause() else player.play()

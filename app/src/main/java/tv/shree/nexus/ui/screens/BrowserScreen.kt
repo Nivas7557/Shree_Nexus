@@ -73,7 +73,9 @@ import tv.shree.nexus.engine.BravePrivacyRulesEngine
 import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.engine.EasyListEngine
 import tv.shree.nexus.engine.MediaSnifferEngine
+import tv.shree.nexus.engine.QrRemoteInputMode
 import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.engine.TvQrRemoteInputDialog
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.BrowserVpnMode
@@ -1712,6 +1714,7 @@ fun BrowserScreen(
     }
 
     val browserMetrics = LocalNexusMetrics.current
+    var showQrUrlDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -1940,6 +1943,18 @@ fun BrowserScreen(
                             VectorIcon("BOOKMARK", if (bookmarked) palette.accent else palette.textSecondary, Modifier.size(browserMetrics.toolbarIconSize - 2.dp))
                         }
                     }
+                }
+
+                // Large 5-Foot Scannable Phone QR Input Button (Exclusive to Browser Address Bar)
+                Box(
+                    modifier = Modifier
+                        .size(browserMetrics.toolbarBtnHeight)
+                        .tvGlassFocusable(palette = palette, isSelected = showQrUrlDialog, cornerRadius = 9.dp) {
+                            showQrUrlDialog = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("QR_CODE", palette.accent, Modifier.size(browserMetrics.toolbarIconSize))
                 }
 
                 Box(
@@ -2599,6 +2614,22 @@ fun BrowserScreen(
                     Text("Dismiss", color = palette.textMuted, fontSize = 11.sp)
                 }
             }
+        }
+
+        // 5-Foot Scannable Phone QR Address Bar Dialog
+        if (showQrUrlDialog) {
+            TvQrRemoteInputDialog(
+                mode = QrRemoteInputMode.BROWSER_URL,
+                palette = palette,
+                onReceived = { payload ->
+                    showQrUrlDialog = false
+                    if (payload.url.isNotBlank()) {
+                        urlInput = payload.url
+                        navigateTo(payload.url)
+                    }
+                },
+                onDismiss = { showQrUrlDialog = false }
+            )
         }
 
         // True Fullscreen HTML5 Video Overlay (for web.telegram.org & web video players)
