@@ -156,7 +156,7 @@ jobs:
         id: meta
         run: |
           STAMP=$(TZ='Asia/Kolkata' date +'%I-%M_%p_%d-%m')
-          PROP_NUM=$(grep -E '^NEXUS_BUILD_NUMBER=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]' || echo "1")
+          PROP_NUM=$(grep -E '^NEXUS_BUILD_NUMBER=' android/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]' || echo "1")
           RUN_NUM=${{ github.run_number }}
           if [ "$RUN_NUM" -ge "$PROP_NUM" ]; then
             CODE=$RUN_NUM
@@ -175,6 +175,7 @@ jobs:
           echo "Building ShreeNexus v${VER} (versionCode=${CODE}, IST=${STAMP})"
 
       - name: Build Fast Release APK
+        working-directory: android
         run: gradle assembleRelease -PNEXUS_BUILD_NUMBER=${{ steps.meta.outputs.code }} --build-cache --parallel --no-daemon --stacktrace
 
       # Verify APK exists, is non-empty, and parses cleanly with aapt2 before touching private storage.
@@ -182,7 +183,7 @@ jobs:
         id: verify_apk
         run: |
           set -euo pipefail
-          RELEASE_DIR="app/build/outputs/apk/release"
+          RELEASE_DIR="android/app/build/outputs/apk/release"
           APK_PATH=""
           if [ -f "${RELEASE_DIR}/app-universal-release.apk" ]; then
             APK_PATH="${RELEASE_DIR}/app-universal-release.apk"
@@ -335,5 +336,5 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: ShreeNexus-release-apk-v${{ env.APP_VERSION_NAME }}
-          path: app/build/outputs/apk/release/*.apk
+          path: android/app/build/outputs/apk/release/*.apk
           compression-level: 0
