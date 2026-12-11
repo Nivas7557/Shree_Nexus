@@ -68,6 +68,7 @@ import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
 import tv.shree.nexus.ui.components.WarmBrowserHost
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
+import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.screens.BrowserScreen
 import tv.shree.nexus.ui.screens.FileManagerScreen
 import tv.shree.nexus.ui.screens.LiveTvScreen
@@ -403,8 +404,15 @@ fun ShreeNexusApp() {
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
-                    when (currentDestination) {
-                        NavDestination.LIVE_TV -> {
+                    if (currentDestination != NavDestination.BROWSER) {
+                        key(currentDestination) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .tvFocusMemory()
+                            ) {
+                                when (currentDestination) {
+                                    NavDestination.LIVE_TV -> {
                             LiveTvScreen(
                                 isScreenActive = true,
                                 isFullscreen = isLiveTvFullscreen,
@@ -523,7 +531,10 @@ fun ShreeNexusApp() {
                             )
                         }
 
-                        NavDestination.BROWSER -> Unit
+                                    NavDestination.BROWSER -> Unit
+                                }
+                            }
+                        }
                     }
 
                     if (hasMountedBrowser) {
@@ -531,7 +542,12 @@ fun ShreeNexusApp() {
                             isVisible = currentDestination == NavDestination.BROWSER,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            BrowserScreen(
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .tvFocusMemory()
+                            ) {
+                                BrowserScreen(
                                 isScreenActive = currentDestination == NavDestination.BROWSER,
                                 isBrowserFullWidth = isBrowserFullWidth,
                                 settings = settings,
@@ -620,6 +636,7 @@ fun ShreeNexusApp() {
                                     }
                                 }
                             )
+                            }
                         }
                     }
                 }
@@ -633,8 +650,9 @@ fun ShreeNexusApp() {
             if (showRemoteHints) {
                 val contextHints = when (currentDestination) {
                     NavDestination.LIVE_TV -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Favorite", "Back" to "Menu")
-                    NavDestination.VIDEO -> listOf("◄" to "Sidebar", "OK" to "Play", "Hold OK" to "Download", "Back" to "Menu")
-                    NavDestination.BROWSER -> listOf("D-Pad" to "Cursor", "Hold OK" to "Link Menu", "Ch±" to "Scroll", "Menu" to "Sidebar")
+                    NavDestination.VIDEO -> listOf("◄" to "Sidebar", "OK" to "Play", "Hold OK" to "Rename / Info / Del", "Back" to "Menu")
+                    NavDestination.FILES -> listOf("◄" to "Sidebar", "OK" to "Open", "Hold OK" to "Rename / Info / Del", "Back" to "Up")
+                    NavDestination.BROWSER -> listOf("D-Pad" to "Pointer", "OK" to "Click", "Hold OK" to "Link Menu", "Ch±" to "Scroll")
                     else -> listOf("◄" to "Sidebar", "OK" to "Select", "Back" to "Back")
                 }
                 LeanbackRemoteHintsBar(

@@ -35,11 +35,13 @@ data class NexusDesignTokens(
     val sidebarCollapsedWidth: Dp = 68.dp,
     val sidebarItemHeight: Dp = 44.dp,
 
-    // Butter-smooth GPU focus response tokens (zero heavy 60fps infinite loops)
-    val focusScaleCard: Float = 1.032f,
-    val focusScaleCircle: Float = 1.12f,
+    // Zero-crop GPU focus zoom tokens: idle tiles rest subtly inset (0.93f) and expand smoothly to 1.0f on focus (+7.5% pop, 0px clipping!)
+    val idleScaleCard: Float = 0.93f,
+    val focusScaleCard: Float = 1.0f,
+    val idleScaleCircle: Float = 0.90f,
+    val focusScaleCircle: Float = 1.0f,
     val focusBorderWidth: Dp = 2.dp,
-    val focusHaloWidth: Dp = 3.5.dp,
+    val focusHaloWidth: Dp = 3.dp,
     val selectedBorderWidth: Dp = 1.15.dp,
     val idleBorderWidth: Dp = 0.8.dp,
 
@@ -63,10 +65,12 @@ fun ProvideNexusDesignTokens(
     val tokens = remember(isLeanbackMode) {
         if (isLeanbackMode) {
             NexusDesignTokens(
-                focusScaleCard = 1.038f,
-                focusScaleCircle = 1.14f,
+                idleScaleCard = 0.92f,
+                focusScaleCard = 1.0f,
+                idleScaleCircle = 0.89f,
+                focusScaleCircle = 1.0f,
                 focusBorderWidth = 2.2.dp,
-                focusHaloWidth = 4.dp,
+                focusHaloWidth = 3.2.dp,
                 qrDisplaySize = 296.dp,
                 qrQuietZonePadding = 20.dp
             )

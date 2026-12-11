@@ -20,7 +20,13 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,12 +35,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
-// Smart Hybrid TV Virtual Mouse Cursor:
-// - Stays invisible & completely passive during finger/touchscreen browsing (zero interference with scrolling/taps).
-// - Appears smoothly as soon as TV D-Pad focuses the WebView area, with acceleration & edge auto-scroll.
-// - Supports TV Remote Short-OK (click), Hold-OK (native long-press -> opens Link Context Menu!), and Ch±/Page± scrolling.
-// - Releases focus cleanly at left/top/right edges so TV remote reaches Sidebar, Omnibox & StreamRadar naturally.
+/**
+ * Desktop Windows-Style Virtual Mouse Pointer for ShreeSurf Android TV Browser:
+ * - Renders a crisp Windows white Arrow cursor (hotspot at exact tip) and automatically
+ *   morphs into a Windows Pointing Hand cursor when hovering over links/buttons/inputs!
+ * - Stays completely invisible & passive during touchscreen browsing or when leaving Browser.
+ * - Supports Short-OK (click), Hold-OK (native long-press -> Link Context Menu), & Ch± scroll.
+ * - Releases focus cleanly at edges so TV remote reaches Sidebar, Address Bar & StreamRadar.
+ */
 @Composable
 fun VirtualCursorOverlay(
     enabled: Boolean,
@@ -50,11 +60,21 @@ fun VirtualCursorOverlay(
     var lastMoveTime by remember { mutableLongStateOf(0L) }
     var isTouchActive by remember { mutableStateOf(false) }
     var showCursorVisual by remember { mutableStateOf(false) }
-    // Track OK key press start timestamp so holding OK on TV remote triggers a native long-press on WebView!
+    var isHoveringClickable by remember { mutableStateOf(false) }
     var okPressDownTime by remember { mutableLongStateOf(0L) }
     var okLongPressFired by remember { mutableStateOf(false) }
 
-    // Keep cursor centered inside viewport when size first resolves
+    // Immediately hide pointer when leaving Browser or disabling cursor mode (never leaks into Video Player!)
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            showCursorVisual = false
+            isHoveringClickable = false
+            okPressDownTime = 0L
+            okLongPressFired = false
+        }
+    }
+
+    // Keep cursor inside viewport when size resolves
     LaunchedEffect(boxSize) {
         if (boxSize.width > 0 && boxSize.height > 0) {
             cursorX = cursorX.coerceIn(24f, (boxSize.width - 24f).coerceAtLeast(24f))
@@ -62,7 +82,42 @@ fun VirtualCursorOverlay(
         }
     }
 
-    // Compute accelerated pointer step when holding down D-Pad directions continuously
+    // Lightweight throttled DOM hit-test: switches Arrow <-> Windows Pointing Hand over clickable elements!
+    LaunchedEffect(enabled, showCursorVisual, cursorX, cursorY, webView) {
+        if (!enabled || !showCursorVisual || webView == null) {
+            isHoveringClickable = false
+            return@LaunchedEffect
+        }
+        delay(90L)
+        val density = webView.resources.displayMetrics.density.coerceAtLeast(1f)
+        val cssX = (cursorX / density).toInt()
+        val cssY = (cursorY / density).toInt()
+        val js = """
+            (function(){
+                try {
+                    var el = document.elementFromPoint($cssX, $cssY);
+                    if (!el) return '0';
+                    var cur = el;
+                    for (var i = 0; i < 4 && cur; i++) {
+                        var tag = (cur.tagName || '').toUpperCase();
+                        if (tag === 'A' || tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'VIDEO') return '1';
+                        var role = cur.getAttribute && cur.getAttribute('role');
+                        if (role === 'button' || role === 'link' || role === 'tab') return '1';
+                        var style = window.getComputedStyle && window.getComputedStyle(cur);
+                        if (style && style.cursor === 'pointer') return '1';
+                        cur = cur.parentElement;
+                    }
+                    return '0';
+                } catch(e) { return '0'; }
+            })();
+        """.trimIndent()
+        runCatching {
+            webView.evaluateJavascript(js) { res ->
+                isHoveringClickable = res?.contains("1") == true
+            }
+        }
+    }
+
     fun computeStep(): Float {
         val now = SystemClock.uptimeMillis()
         repeatSteps = if (now - lastMoveTime < 220L) (repeatSteps + 1).coerceAtMost(14) else 0
@@ -75,7 +130,6 @@ fun VirtualCursorOverlay(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { boxSize = it }
-            // Passively observe touch down (without consuming it!) to hide D-Pad cursor dot on touchscreens
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -90,7 +144,6 @@ fun VirtualCursorOverlay(
             .onPreviewKeyEvent { event ->
                 if (!enabled) return@onPreviewKeyEvent false
 
-                // Handle TV Remote Short-OK vs Hold-OK (Long-Press for Link Context Menu!)
                 val isOkKey = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                 val isNavKey = event.key == Key.DirectionUp ||
                     event.key == Key.DirectionDown ||
@@ -152,7 +205,7 @@ fun VirtualCursorOverlay(
                                 true
                             } else {
                                 showCursorVisual = false
-                                false // Escape focus up to Omnibox / Tabs
+                                false
                             }
                         } else {
                             cursorY = (cursorY - step).coerceAtLeast(0f)
@@ -176,7 +229,7 @@ fun VirtualCursorOverlay(
                         val step = computeStep()
                         if (cursorX <= 8f) {
                             showCursorVisual = false
-                            return@onPreviewKeyEvent false // Escape focus to Left Sidebar
+                            return@onPreviewKeyEvent false
                         }
                         cursorX = (cursorX - step).coerceAtLeast(0f)
                         true
@@ -187,7 +240,7 @@ fun VirtualCursorOverlay(
                         val step = computeStep()
                         if (cursorX >= boxSize.width - 10f) {
                             showCursorVisual = false
-                            return@onPreviewKeyEvent false // Escape focus to Right StreamRadar
+                            return@onPreviewKeyEvent false
                         }
                         cursorX = (cursorX + step).coerceAtMost(boxSize.width.toFloat())
                         true
@@ -204,6 +257,7 @@ fun VirtualCursorOverlay(
                     }
                 } else if (!state.hasFocus) {
                     showCursorVisual = false
+                    isHoveringClickable = false
                     okPressDownTime = 0L
                     okLongPressFired = false
                 }
@@ -214,32 +268,21 @@ fun VirtualCursorOverlay(
 
         if (enabled && showCursorVisual) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(cursorX, cursorY)
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.35f),
-                    radius = 22f,
-                    center = center + Offset(1.5f, 2f)
-                )
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.28f),
-                    radius = 20f,
-                    center = center
-                )
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.94f),
-                    radius = 9.5f,
-                    center = center
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = 10.5f,
-                    center = center,
-                    style = Stroke(width = 2.4f)
-                )
+                if (isHoveringClickable) {
+                    drawWindowsHandPointer(
+                        tip = Offset(cursorX, cursorY),
+                        accentColor = accentColor
+                    )
+                } else {
+                    drawWindowsArrowPointer(
+                        tip = Offset(cursorX, cursorY),
+                        accentColor = accentColor
+                    )
+                }
             }
 
             Text(
-                text = "TV Mouse • OK Click • Hold OK Menu • Ch± Scroll",
+                text = "TV Pointer • OK Click • Hold OK Menu • Ch± Scroll",
                 color = Color.White.copy(alpha = 0.92f),
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -253,6 +296,119 @@ fun VirtualCursorOverlay(
                     .padding(horizontal = 9.dp, vertical = 4.dp)
             )
         }
+    }
+}
+
+/**
+ * Draws a sharp classic Windows desktop arrow pointer with its click hotspot at exact [tip].
+ */
+private fun DrawScope.drawWindowsArrowPointer(
+    tip: Offset,
+    accentColor: Color
+) {
+    val s = 1.25.dp.toPx()
+    val arrowPath = Path().apply {
+        moveTo(0f, 0f)
+        lineTo(0f, 22f * s)
+        lineTo(5.4f * s, 17.2f * s)
+        lineTo(9.4f * s, 25.2f * s)
+        lineTo(12.6f * s, 23.6f * s)
+        lineTo(8.7f * s, 15.8f * s)
+        lineTo(15.6f * s, 15.8f * s)
+        close()
+    }
+
+    val shadowDx = 1.8.dp.toPx()
+    val shadowDy = 2.2.dp.toPx()
+
+    // Soft drop shadow for high contrast on both bright & dark webpages
+    withTransform({
+        translate(left = tip.x + shadowDx, top = tip.y + shadowDy)
+    }) {
+        drawPath(path = arrowPath, color = Color.Black.copy(alpha = 0.44f), style = Fill)
+    }
+
+    // Crisp white arrow fill + dark charcoal Windows border
+    withTransform({
+        translate(left = tip.x, top = tip.y)
+    }) {
+        drawPath(path = arrowPath, color = Color.White, style = Fill)
+        drawPath(
+            path = arrowPath,
+            color = Color(0xFF0E141B),
+            style = Stroke(width = 1.8.dp.toPx(), join = StrokeJoin.Miter, cap = StrokeCap.Round)
+        )
+        // Subtle accent glint at tip so it stands out effortlessly from 10 feet on TV
+        drawCircle(
+            color = accentColor.copy(alpha = 0.85f),
+            radius = 1.8.dp.toPx(),
+            center = Offset(1.2f * s, 2.2f * s)
+        )
+    }
+}
+
+/**
+ * Draws a crisp Windows-style pointing hand cursor when hovering links/buttons, hotspot at index fingertip [tip].
+ */
+private fun DrawScope.drawWindowsHandPointer(
+    tip: Offset,
+    accentColor: Color
+) {
+    val s = 1.15.dp.toPx()
+    // Offset so the raised index fingertip sits right at (tip.x, tip.y)
+    val originX = tip.x - 7.5f * s
+    val originY = tip.y - 1.5f * s
+
+    val handPath = Path().apply {
+        // Index finger pointing up
+        moveTo(6f * s, 10f * s)
+        lineTo(6f * s, 2.4f * s)
+        cubicTo(6f * s, 0.8f * s, 9.2f * s, 0.8f * s, 9.2f * s, 2.4f * s)
+        lineTo(9.2f * s, 9.5f * s)
+        // Middle finger
+        cubicTo(9.2f * s, 7.8f * s, 12.2f * s, 7.8f * s, 12.2f * s, 9.6f * s)
+        lineTo(12.2f * s, 10.6f * s)
+        // Ring finger
+        cubicTo(12.2f * s, 8.9f * s, 15.2f * s, 8.9f * s, 15.2f * s, 10.8f * s)
+        lineTo(15.2f * s, 11.8f * s)
+        // Pinky finger
+        cubicTo(15.2f * s, 10.4f * s, 18.0f * s, 10.4f * s, 18.0f * s, 12.3f * s)
+        lineTo(18.0f * s, 17.4f * s)
+        // Right palm & wrist curve
+        cubicTo(18.0f * s, 21.0f * s, 15.2f * s, 23.4f * s, 11.4f * s, 23.4f * s)
+        lineTo(7.4f * s, 23.4f * s)
+        cubicTo(5.0f * s, 23.4f * s, 3.2f * s, 21.6f * s, 2.0f * s, 19.2f * s)
+        // Left thumb
+        lineTo(0.4f * s, 15.8f * s)
+        cubicTo(-0.4f * s, 14.0f * s, 1.4f * s, 12.4f * s, 3.1f * s, 13.4f * s)
+        lineTo(6f * s, 15.4f * s)
+        close()
+    }
+
+    val shadowDx = 1.8.dp.toPx()
+    val shadowDy = 2.2.dp.toPx()
+
+    withTransform({
+        translate(left = originX + shadowDx, top = originY + shadowDy)
+    }) {
+        drawPath(path = handPath, color = Color.Black.copy(alpha = 0.42f), style = Fill)
+    }
+
+    withTransform({
+        translate(left = originX, top = originY)
+    }) {
+        drawPath(path = handPath, color = Color.White, style = Fill)
+        drawPath(
+            path = handPath,
+            color = Color(0xFF0E141B),
+            style = Stroke(width = 1.7.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round)
+        )
+        // Subtle accent highlight at fingertip confirming clickable link target
+        drawCircle(
+            color = accentColor.copy(alpha = 0.85f),
+            radius = 2.0.dp.toPx(),
+            center = Offset(7.6f * s, 2.2f * s)
+        )
     }
 }
 

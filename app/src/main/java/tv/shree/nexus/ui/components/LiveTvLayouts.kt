@@ -218,7 +218,9 @@ fun LiveTvCinemaStageLayout(
 
             if (sources.size > 1) {
                 LazyRow(
-                    modifier = Modifier.widthIn(max = 200.dp),
+                    modifier = Modifier
+                        .widthIn(max = 200.dp)
+                        .tvLazyFocusMemory(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     items(sources, key = { it.id }) { src ->
@@ -508,7 +510,9 @@ fun LiveTvCinemaStageLayout(
         ) {
             // Single sleek Category & Quick Filter Strip
             LazyRow(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvLazyFocusMemory(),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -599,7 +603,9 @@ fun LiveTvCinemaStageLayout(
                 }
             } else {
                 LazyRow(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvLazyFocusMemory(),
                     horizontalArrangement = Arrangement.spacedBy(11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -978,7 +984,9 @@ fun LiveTvAmbientCurtainLayout(
 
                 // Horizontal Category Chips docked right inside the Curtain
                 LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvLazyFocusMemory(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(categories, key = { "curtain_cat_$it" }) { cat ->
@@ -1016,7 +1024,9 @@ fun LiveTvAmbientCurtainLayout(
                 // Compact Recent Strip inside Curtain
                 if (recentChannels.isNotEmpty()) {
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvLazyFocusMemory(),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         items(recentChannels, key = { "curtain_rec_${it.id}" }) { rec ->
@@ -1043,7 +1053,9 @@ fun LiveTvAmbientCurtainLayout(
 
                 // Vertical Channel Stack inside Curtain
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvLazyFocusMemory(),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     items(filteredChannels, key = { "curtain_ch_${it.id}" }) { item ->
@@ -1306,7 +1318,9 @@ fun LiveTvZenTwoPaneLayout(
             }
             if (sources.size > 1) {
                 LazyRow(
-                    modifier = Modifier.widthIn(max = 180.dp),
+                    modifier = Modifier
+                        .widthIn(max = 180.dp)
+                        .tvLazyFocusMemory(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     items(sources, key = { it.id }) { src ->
@@ -1345,7 +1359,9 @@ fun LiveTvZenTwoPaneLayout(
 
         // Top Horizontal Category Tabs (replaces cramped 3rd column!)
         LazyRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvLazyFocusMemory(),
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1406,7 +1422,9 @@ fun LiveTvZenTwoPaneLayout(
             ) {
                 if (recentChannels.isNotEmpty()) {
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvLazyFocusMemory(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(recentChannels.take(5), key = { "zen_rec_${it.id}" }) { rec ->
@@ -1431,7 +1449,9 @@ fun LiveTvZenTwoPaneLayout(
                 }
 
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvLazyFocusMemory(),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     items(filteredChannels, key = { "zen_ch_${it.id}" }) { item ->

@@ -62,6 +62,8 @@ private fun iconPaletteFor(type: String): List<Color> = when (type) {
     "USB" -> listOf(Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFF00F5D4))
     "GRID", "LIST" -> listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFFA78BFA))
     "CURSOR" -> listOf(Color(0xFFFFD166), Color(0xFF00F5D4), Color(0xFF38BDF8))
+    "EDIT" -> listOf(Color(0xFFFFD166), Color(0xFF00F5D4), Color(0xFF60A5FA))
+    "INFO" -> listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFA78BFA))
     else -> listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFFA78BFA))
 }
 
@@ -608,6 +610,27 @@ fun VectorIcon(
                     drawCircle(accentDot, radius = w * 0.042f, center = Offset(x, h * 0.42f))
                 }
                 drawLine(primaryBrush, Offset(w * 0.26f, h * 0.60f), Offset(w * 0.74f, h * 0.60f), strokeWidth = thinSw, cap = StrokeCap.Round)
+            }
+            "EDIT" -> {
+                // Crisp diagonal pencil icon for Rename actions
+                val pencil = Path().apply {
+                    moveTo(w * 0.66f, h * 0.14f)
+                    lineTo(w * 0.86f, h * 0.34f)
+                    lineTo(w * 0.36f, h * 0.84f)
+                    lineTo(w * 0.14f, h * 0.86f)
+                    lineTo(w * 0.16f, h * 0.64f)
+                    close()
+                }
+                drawPath(pencil, softFillBrush)
+                drawPath(pencil, primaryBrush, style = stroke)
+                drawLine(accentDot, Offset(w * 0.56f, h * 0.24f), Offset(w * 0.76f, h * 0.44f), strokeWidth = thinSw, cap = StrokeCap.Round)
+            }
+            "INFO" -> {
+                // Crisp circled 'i' icon for File/Video Info properties
+                drawCircle(softFillBrush, radius = w * 0.41f)
+                drawCircle(primaryBrush, radius = w * 0.41f, style = stroke)
+                drawCircle(accentDot, radius = w * 0.065f, center = Offset(w * 0.50f, h * 0.31f))
+                drawLine(primaryBrush, Offset(w * 0.50f, h * 0.45f), Offset(w * 0.50f, h * 0.72f), strokeWidth = sw, cap = StrokeCap.Round)
             }
             else -> {
                 drawRoundRect(softFillBrush, Offset(w * 0.22f, h * 0.14f), Size(w * 0.56f, h * 0.72f), CornerRadius(w * 0.10f))

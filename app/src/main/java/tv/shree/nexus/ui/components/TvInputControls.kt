@@ -64,22 +64,26 @@ fun TvGlassTextField(
     backgroundColor: Color = Color(0x52000000),
     imeAction: ImeAction = ImeAction.Done,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    onSubmitText: ((String) -> Unit)? = null,
     onSubmit: (() -> Unit)? = null
 ) {
     val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
     var showTvKeypad by remember { mutableStateOf(false) }
+    var pendingSubmit by remember { mutableStateOf(false) }
+    val latestValue by rememberUpdatedState(value)
+    val latestOnSubmit by rememberUpdatedState(onSubmit)
+    val latestOnSubmitText by rememberUpdatedState(onSubmitText)
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val context = LocalContext.current
-    val view = LocalView.current
     val shape = RoundedCornerShape(cornerRadius)
 
-    fun showNativeSoftKeyboard() {
-        keyboard?.show()
-        runCatching {
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+    // Ensure onSubmit always runs AFTER Compose recomposes with the newly updated text value
+    LaunchedEffect(pendingSubmit) {
+        if (pendingSubmit) {
+            pendingSubmit = false
+            latestOnSubmitText?.invoke(latestValue)
+            latestOnSubmit?.invoke()
         }
     }
 
@@ -94,15 +98,18 @@ fun TvGlassTextField(
         keyboardActions = KeyboardActions(
             onDone = {
                 keyboard?.hide()
-                onSubmit?.invoke()
+                latestOnSubmitText?.invoke(latestValue)
+                latestOnSubmit?.invoke()
             },
             onGo = {
                 keyboard?.hide()
-                onSubmit?.invoke()
+                latestOnSubmitText?.invoke(latestValue)
+                latestOnSubmit?.invoke()
             },
             onSearch = {
                 keyboard?.hide()
-                onSubmit?.invoke()
+                latestOnSubmitText?.invoke(latestValue)
+                latestOnSubmit?.invoke()
             }
         ),
         modifier = modifier
@@ -130,7 +137,7 @@ fun TvGlassTextField(
                         }
                     }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        showNativeSoftKeyboard()
+                        keyboard?.hide()
                         showTvKeypad = true
                         true
                     }
@@ -188,7 +195,11 @@ fun TvGlassTextField(
             onConfirm = { newText ->
                 onValueChange(newText)
                 showTvKeypad = false
-                onSubmit?.invoke()
+                if (latestOnSubmitText != null) {
+                    latestOnSubmitText?.invoke(newText)
+                } else if (latestOnSubmit != null) {
+                    pendingSubmit = true
+                }
             },
             onDismiss = { currentText ->
                 onValueChange(currentText)
@@ -312,6 +323,12 @@ fun TvOnScreenKeyboardDialog(
                     singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium),
                     cursorBrush = SolidColor(palette.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { onConfirm(draft) },
+                        onGo = { onConfirm(draft) },
+                        onSearch = { onConfirm(draft) }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(tokens.radiusMd))

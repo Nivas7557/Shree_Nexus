@@ -1,5 +1,6 @@
 package tv.shree.nexus.ui.screens
 
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -94,16 +95,25 @@ import tv.shree.nexus.ui.components.KeepScreenOnEffect
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.StreamDownloadValiditySheet
 import tv.shree.nexus.ui.components.StreamQualityController
+import tv.shree.nexus.ui.components.TvActionMenuItem
+import tv.shree.nexus.ui.components.TvConfirmDeleteDialog
 import tv.shree.nexus.ui.components.TvGlassTextField
+import tv.shree.nexus.ui.components.TvItemActionMenuDialog
+import tv.shree.nexus.ui.components.TvItemInfoDialog
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
+import tv.shree.nexus.ui.components.TvRenameItemDialog
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VlcPlaybackOverlay
 import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
 import java.io.File
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // Represents a local video discovered via Android MediaStore
@@ -112,7 +122,11 @@ data class LocalVideoEntry(
     val title: String,
     val uri: String,
     val durationMs: Long,
-    val formatTag: String
+    val formatTag: String,
+    val sizeBytes: Long = 0L,
+    val dateModifiedSec: Long = 0L,
+    val filePath: String = "",
+    val folderName: String = ""
 )
 
 // In-memory LRU cache (max 24 bitmaps) to avoid regenerating video thumbnails on scroll
@@ -164,27 +178,57 @@ fun VideoPlayerScreen(
     var customStreamUrl by remember { mutableStateOf("") }
     var folderVideos by remember { mutableStateOf<Map<String, List<LocalVideoEntry>>>(emptyMap()) }
     var isScanning by remember { mutableStateOf(true) }
+    var rescanTrigger by remember { mutableIntStateOf(0) }
     var downloadDialogStream by remember { mutableStateOf<SavedStream?>(null) }
     var listDownloadValidity by remember { mutableStateOf(DownloadValidity.ONE_WEEK) }
+    var menuLocalVideo by remember { mutableStateOf<LocalVideoEntry?>(null) }
+    var renameLocalVideo by remember { mutableStateOf<LocalVideoEntry?>(null) }
+    var infoLocalVideo by remember { mutableStateOf<LocalVideoEntry?>(null) }
+    var deleteLocalVideo by remember { mutableStateOf<LocalVideoEntry?>(null) }
+    var menuSavedStream by remember { mutableStateOf<SavedStream?>(null) }
+    var infoSavedStream by remember { mutableStateOf<SavedStream?>(null) }
+    var deleteSavedStream by remember { mutableStateOf<SavedStream?>(null) }
+    var menuHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
+    var infoHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
 
-    // TV Remote Back dismisses active download modal first, then returns from a local video folder to All Folders
-    BackHandler(enabled = isScreenActive && activeSession == null && downloadDialogStream != null) {
-        downloadDialogStream = null
+    val hasAnyHubDialog = downloadDialogStream != null ||
+        menuLocalVideo != null || renameLocalVideo != null || infoLocalVideo != null || deleteLocalVideo != null ||
+        menuSavedStream != null || infoSavedStream != null || deleteSavedStream != null ||
+        menuHistoryItem != null || infoHistoryItem != null
+
+    // TV Remote Back dismisses active action/rename/info/delete/download dialog first, then exits a local folder
+    BackHandler(enabled = isScreenActive && activeSession == null && hasAnyHubDialog) {
+        when {
+            deleteLocalVideo != null -> deleteLocalVideo = null
+            renameLocalVideo != null -> renameLocalVideo = null
+            infoLocalVideo != null -> infoLocalVideo = null
+            menuLocalVideo != null -> menuLocalVideo = null
+            deleteSavedStream != null -> deleteSavedStream = null
+            infoSavedStream != null -> infoSavedStream = null
+            menuSavedStream != null -> menuSavedStream = null
+            infoHistoryItem != null -> infoHistoryItem = null
+            menuHistoryItem != null -> menuHistoryItem = null
+            downloadDialogStream != null -> downloadDialogStream = null
+        }
     }
-    BackHandler(enabled = isScreenActive && activeSession == null && downloadDialogStream == null && selectedFolder != null) {
+    BackHandler(enabled = isScreenActive && activeSession == null && !hasAnyHubDialog && selectedFolder != null) {
         selectedFolder = null
     }
 
     // Scan device & USB video files asynchronously on Dispatchers.IO grouped by folder name
-    LaunchedEffect(hasStoragePermission) {
+    LaunchedEffect(hasStoragePermission, rescanTrigger) {
         isScanning = true
         val scanned = withContext(Dispatchers.IO) {
             val map = linkedMapOf<String, MutableList<LocalVideoEntry>>()
+            @Suppress("DEPRECATION")
             val projection = arrayOf(
                 MediaStore.Video.Media._ID,
                 MediaStore.Video.Media.DISPLAY_NAME,
                 MediaStore.Video.Media.DURATION,
-                MediaStore.Video.Media.BUCKET_DISPLAY_NAME
+                MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+                MediaStore.Video.Media.SIZE,
+                MediaStore.Video.Media.DATE_MODIFIED,
+                MediaStore.Video.Media.DATA
             )
             runCatching {
                 context.contentResolver.query(
@@ -198,6 +242,10 @@ fun VideoPlayerScreen(
                     val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
                     val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
                     val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
+                    val modCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+                    @Suppress("DEPRECATION")
+                    val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(idCol)
                         val contentUri = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id.toString()).toString()
@@ -205,8 +253,21 @@ fun VideoPlayerScreen(
                         val displayName = cursor.getString(nameCol)?.takeIf { it.isNotBlank() } ?: "Video"
                         val ext = displayName.substringAfterLast('.', "MP4").uppercase().take(5)
                         val dur = cursor.getLong(durCol).coerceAtLeast(0L)
+                        val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                        val modSec = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) else 0L
+                        val filePath = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
                         map.getOrPut(folder) { mutableListOf() }.add(
-                            LocalVideoEntry(id, displayName, contentUri, dur, ext)
+                            LocalVideoEntry(
+                                id = id,
+                                title = displayName,
+                                uri = contentUri,
+                                durationMs = dur,
+                                formatTag = ext,
+                                sizeBytes = sizeBytes,
+                                dateModifiedSec = modSec,
+                                filePath = filePath,
+                                folderName = folder
+                            )
                         )
                     }
                 }
@@ -877,9 +938,9 @@ fun VideoPlayerScreen(
         return
     }
 
-    // 2A. ANDROID TV LEANBACK 10-FOOT CINEMA HUB (Dynamic Hero Spotlight + Horizontal D-Pad Swimlanes!)
-    if (isLeanbackMode) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    // 2. VIDEO LIBRARY HUB (Leanback 10-Foot Cinema Hub OR Classic Hub) + Shared Hold-OK Action Dialogs
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isLeanbackMode) {
             LeanbackVideoLibraryHub(
                 folderVideos = folderVideos,
                 savedStreams = savedStreams,
@@ -893,54 +954,14 @@ fun VideoPlayerScreen(
                 onCustomUrlChange = { customStreamUrl = it },
                 onRequestStoragePermission = onRequestStoragePermission,
                 onPlaySession = onPlaySession,
-                onDeleteWatchHistoryItem = onDeleteWatchHistoryItem,
                 onClearWatchHistory = onClearWatchHistory,
-                onOpenDownloadDialog = { stream ->
-                    val existing = downloadManager.findOfflineRecord(stream.url)
-                    if (existing != null) listDownloadValidity = existing.validity
-                    downloadDialogStream = stream
-                }
+                onOpenLocalVideoMenu = { menuLocalVideo = it },
+                onOpenSavedStreamMenu = { menuSavedStream = it },
+                onOpenHistoryMenu = { menuHistoryItem = it }
             )
-
-            downloadDialogStream?.let { stream ->
-                val offlineRec = downloadManager.findOfflineRecord(stream.url)
-                val dlTask = activeDownloads[stream.url]
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(30f)
-                        .background(Color(0x99000000))
-                        .tvScrimDismiss { downloadDialogStream = null }
-                ) {
-                    StreamDownloadValiditySheet(
-                        title = stream.title,
-                        palette = palette,
-                        selectedValidity = listDownloadValidity,
-                        activeDownload = dlTask,
-                        downloadedRecord = offlineRec,
-                        onSelectValidity = { listDownloadValidity = it },
-                        onStartDownload = {
-                            downloadManager.startDownload(
-                                sourceUrl = stream.url,
-                                title = stream.title,
-                                format = stream.format,
-                                headers = stream.headers,
-                                validity = listDownloadValidity
-                            )
-                        },
-                        onCancelDownload = { downloadManager.cancelDownload(stream.url) },
-                        onUpdateValidity = { recId, next -> downloadManager.updateValidity(recId, next) },
-                        onDeleteDownload = { recId -> downloadManager.deleteDownload(recId) },
-                        onClose = { downloadDialogStream = null }
-                    )
-                }
-            }
-        }
-        return
-    }
-
-    // 2B. CLASSIC VIDEO LIBRARY HUB — FLOATING ROLLING SUB-MENU (Zero Right-Side Resizing!)
-    Box(modifier = Modifier.fillMaxSize()) {
+        } else {
+            // 2B. CLASSIC VIDEO LIBRARY HUB — FLOATING ROLLING SUB-MENU (Zero Right-Side Resizing!)
+            Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1025,7 +1046,9 @@ fun VideoPlayerScreen(
                             columns = GridCells.Adaptive(minSize = 210.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .tvLazyFocusMemory()
                         ) {
                             items(folderVideos.keys.toList()) { folder ->
                                 val list = folderVideos[folder].orEmpty()
@@ -1086,13 +1109,16 @@ fun VideoPlayerScreen(
                             columns = GridCells.Adaptive(minSize = 215.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .tvLazyFocusMemory()
                         ) {
                             items(list, key = { it.id }) { video ->
                                 val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
                                 VideoThumbnailCard(
                                     video = video,
                                     palette = palette,
+                                    onLongClick = { menuLocalVideo = video },
                                     onClick = {
                                         onPlaySession(
                                             ActiveMediaSession(
@@ -1117,7 +1143,10 @@ fun VideoPlayerScreen(
                             subtitle = "Browse in ShreeSurf — when StreamRadar rolls in from the right, tap 'Save' to pin streams here for 1-click cinema playback or offline downloads."
                         )
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LazyColumn(
+                            modifier = Modifier.tvLazyFocusMemory(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             items(savedStreams, key = { it.id }) { stream ->
                                 val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                                 val offlineRec = downloadManager.findOfflineRecord(stream.url)
@@ -1146,7 +1175,8 @@ fun VideoPlayerScreen(
                                                 .tvGlassFocusable(
                                                     palette = palette,
                                                     cornerRadius = 10.dp,
-                                                    borderlessWhenIdle = true
+                                                    borderlessWhenIdle = true,
+                                                    onLongClick = { menuSavedStream = stream }
                                                 ) {
                                                     // Play instant offline copy if saved & valid, otherwise stream live with auth headers
                                                     val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
@@ -1334,7 +1364,10 @@ fun VideoPlayerScreen(
                             subtitle = "Local videos and streams automatically save your position here so you can resume effortlessly."
                         )
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LazyColumn(
+                            modifier = Modifier.tvLazyFocusMemory(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             items(watchHistory, key = { it.uri }) { item ->
                                 val progress = if (item.durationMs > 0L) {
                                     (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -1356,7 +1389,8 @@ fun VideoPlayerScreen(
                                             .tvGlassFocusable(
                                                 palette = palette,
                                                 cornerRadius = 10.dp,
-                                                borderlessWhenIdle = true
+                                                borderlessWhenIdle = true,
+                                                onLongClick = { menuHistoryItem = item }
                                             ) {
                                                 onPlaySession(
                                                     ActiveMediaSession(
@@ -1603,7 +1637,10 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Download & Validity Sheet triggered directly from a Saved Streams card
+            }
+        }
+
+        // Download & Validity Sheet (shared by Leanback & Classic Hubs)
         downloadDialogStream?.let { stream ->
             Box(
                 modifier = Modifier
@@ -1635,6 +1672,295 @@ fun VideoPlayerScreen(
                 )
             }
         }
+    }
+
+    // Hold-OK Action Menu for Local Videos: Play/Resume, Rename, Video Info, Delete Video
+    menuLocalVideo?.let { video ->
+        val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
+        val metaParts = buildList {
+            if (video.folderName.isNotBlank()) add(video.folderName)
+            if (video.durationMs > 0L) add(formatTime(video.durationMs))
+            if (video.sizeBytes > 0L) add(StreamDownloadManager.formatBytes(video.sizeBytes))
+        }
+        TvItemActionMenuDialog(
+            title = video.title,
+            subtitle = metaParts.joinToString("  •  "),
+            palette = palette,
+            actions = listOf(
+                TvActionMenuItem(
+                    icon = "PLAY",
+                    label = if (savedResume > 3000L) "Resume (${formatTime(savedResume)})" else "Play Video",
+                    isHighlighted = true
+                ) {
+                    menuLocalVideo = null
+                    onPlaySession(
+                        ActiveMediaSession(
+                            uri = video.uri,
+                            title = video.title,
+                            format = video.formatTag,
+                            resumePositionMs = savedResume
+                        )
+                    )
+                },
+                TvActionMenuItem(icon = "EDIT", label = "Rename Video") {
+                    menuLocalVideo = null
+                    renameLocalVideo = video
+                },
+                TvActionMenuItem(icon = "INFO", label = "Video Info / Details") {
+                    menuLocalVideo = null
+                    infoLocalVideo = video
+                },
+                TvActionMenuItem(icon = "TRASH", label = "Delete Video", isDanger = true) {
+                    menuLocalVideo = null
+                    deleteLocalVideo = video
+                }
+            ),
+            onDismiss = { menuLocalVideo = null }
+        )
+    }
+
+    // Rename Local Video Dialog (MediaStore update + File.renameTo fallback)
+    renameLocalVideo?.let { video ->
+        TvRenameItemDialog(
+            title = "Rename Video",
+            initialName = video.title,
+            palette = palette,
+            onConfirmRename = { newName ->
+                val safeName = newName.replace("/", "").replace("\\", "").trim()
+                if (safeName.isEmpty() || safeName == video.title) {
+                    renameLocalVideo = null
+                } else {
+                    var renamed = false
+                    runCatching {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Video.Media.DISPLAY_NAME, safeName)
+                        }
+                        renamed = context.contentResolver.update(Uri.parse(video.uri), values, null, null) > 0
+                    }
+                    if (!renamed && video.filePath.isNotBlank()) {
+                        runCatching {
+                            val src = File(video.filePath)
+                            val dst = src.parentFile?.let { File(it, safeName) }
+                            if (src.exists() && dst != null && !dst.exists()) {
+                                renamed = src.renameTo(dst)
+                            }
+                        }
+                    }
+                    if (renamed) {
+                        Toast.makeText(context, "Renamed to $safeName", Toast.LENGTH_SHORT).show()
+                        rescanTrigger++
+                    } else {
+                        Toast.makeText(context, "Could not rename video (check storage permission)", Toast.LENGTH_SHORT).show()
+                    }
+                    renameLocalVideo = null
+                }
+            },
+            onDismiss = { renameLocalVideo = null }
+        )
+    }
+
+    // Local Video Info Dialog
+    infoLocalVideo?.let { video ->
+        val dateText = remember(video.dateModifiedSec) {
+            if (video.dateModifiedSec > 0L) {
+                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(video.dateModifiedSec * 1000L))
+            } else "Unknown"
+        }
+        TvItemInfoDialog(
+            title = "Video Info",
+            infoRows = listOf(
+                "Title" to video.title,
+                "Format" to video.formatTag,
+                "Duration" to if (video.durationMs > 0L) formatTime(video.durationMs) else "Unknown",
+                "Size" to if (video.sizeBytes > 0L) StreamDownloadManager.formatBytes(video.sizeBytes) else "Unknown",
+                "Folder" to video.folderName.ifBlank { "Device Videos" },
+                "Modified" to dateText,
+                "Location" to video.filePath.ifBlank { video.uri }
+            ),
+            palette = palette,
+            onDismiss = { infoLocalVideo = null }
+        )
+    }
+
+    // Delete Local Video Confirmation Dialog (MediaStore delete + File.delete fallback)
+    deleteLocalVideo?.let { video ->
+        TvConfirmDeleteDialog(
+            title = "Delete Video?",
+            message = "Permanently delete '${video.title}'${if (video.sizeBytes > 0L) " (${StreamDownloadManager.formatBytes(video.sizeBytes)})" else ""} from device storage?",
+            palette = palette,
+            confirmLabel = "Delete Video",
+            onConfirmDelete = {
+                var deleted = false
+                runCatching {
+                    deleted = context.contentResolver.delete(Uri.parse(video.uri), null, null) > 0
+                }
+                if (!deleted && video.filePath.isNotBlank()) {
+                    runCatching {
+                        val f = File(video.filePath)
+                        if (f.exists()) deleted = f.delete()
+                    }
+                }
+                if (deleted) {
+                    VideoThumbCache.cache.remove(video.id)
+                    onDeleteWatchHistoryItem(video.uri)
+                    Toast.makeText(context, "Deleted '${video.title}'", Toast.LENGTH_SHORT).show()
+                    rescanTrigger++
+                } else {
+                    Toast.makeText(context, "Could not delete video (allow All Files Access in Settings)", Toast.LENGTH_SHORT).show()
+                }
+                deleteLocalVideo = null
+            },
+            onDismiss = { deleteLocalVideo = null }
+        )
+    }
+
+    // Hold-OK Action Menu for Saved Streams: Play, Offline Download/Validity, Info, Delete Saved Stream
+    menuSavedStream?.let { stream ->
+        val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
+        val offlineRec = downloadManager.findOfflineRecord(stream.url)
+        TvItemActionMenuDialog(
+            title = stream.title,
+            subtitle = if (offlineRec != null) {
+                "Offline Ready (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)})  •  ${offlineRec.remainingLabel()}"
+            } else {
+                "${stream.format}  •  ${stream.url}"
+            },
+            palette = palette,
+            actions = listOf(
+                TvActionMenuItem(icon = "PLAY", label = "Play Stream", isHighlighted = true) {
+                    menuSavedStream = null
+                    val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
+                    onPlaySession(
+                        ActiveMediaSession(
+                            uri = playUri,
+                            title = stream.title,
+                            format = offlineRec?.format ?: stream.format,
+                            headers = stream.headers,
+                            resumePositionMs = resumeMs,
+                            sourceStreamUrl = stream.url,
+                            originPageUrl = stream.originPageUrl,
+                            telegramSourceUrl = stream.telegramSourceUrl
+                        )
+                    )
+                },
+                TvActionMenuItem(
+                    icon = if (offlineRec != null) "CHECK" else "DOWNLOAD",
+                    label = if (offlineRec != null) "Offline Validity / Manage" else "Save Offline Download"
+                ) {
+                    menuSavedStream = null
+                    if (offlineRec != null) listDownloadValidity = offlineRec.validity
+                    downloadDialogStream = stream
+                },
+                TvActionMenuItem(icon = "INFO", label = "Stream Info") {
+                    menuSavedStream = null
+                    infoSavedStream = stream
+                },
+                TvActionMenuItem(icon = "TRASH", label = "Delete Saved Stream", isDanger = true) {
+                    menuSavedStream = null
+                    deleteSavedStream = stream
+                }
+            ),
+            onDismiss = { menuSavedStream = null }
+        )
+    }
+
+    // Saved Stream Info Dialog
+    infoSavedStream?.let { stream ->
+        val offlineRec = downloadManager.findOfflineRecord(stream.url)
+        TvItemInfoDialog(
+            title = "Stream Info",
+            infoRows = listOf(
+                "Title" to stream.title,
+                "Format" to stream.format,
+                "Offline" to if (offlineRec != null) {
+                    "${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)} (${offlineRec.remainingLabel()})"
+                } else "Not downloaded",
+                "Stream URL" to stream.url,
+                "Origin Page" to stream.originPageUrl.ifBlank { "Direct Capture" }
+            ),
+            palette = palette,
+            onDismiss = { infoSavedStream = null }
+        )
+    }
+
+    // Delete Saved Stream Confirmation Dialog
+    deleteSavedStream?.let { stream ->
+        TvConfirmDeleteDialog(
+            title = "Delete Saved Stream?",
+            message = "Remove '${stream.title}' from your Saved Streams list?",
+            palette = palette,
+            confirmLabel = "Delete",
+            onConfirmDelete = {
+                onDeleteSavedStream(stream.id)
+                Toast.makeText(context, "Removed '${stream.title}'", Toast.LENGTH_SHORT).show()
+                deleteSavedStream = null
+            },
+            onDismiss = { deleteSavedStream = null }
+        )
+    }
+
+    // Hold-OK Action Menu for Continue Watching items: Resume, Start Over, Info, Remove
+    menuHistoryItem?.let { item ->
+        TvItemActionMenuDialog(
+            title = item.title,
+            subtitle = "Paused at ${formatTime(item.positionMs)} / ${formatTime(item.durationMs)}  •  ${item.format}",
+            palette = palette,
+            actions = listOf(
+                TvActionMenuItem(icon = "PLAY", label = "Resume at ${formatTime(item.positionMs)}", isHighlighted = true) {
+                    menuHistoryItem = null
+                    onPlaySession(
+                        ActiveMediaSession(
+                            uri = item.uri,
+                            title = item.title,
+                            format = item.format,
+                            headers = item.headers,
+                            resumePositionMs = item.positionMs,
+                            originPageUrl = item.originPageUrl,
+                            telegramSourceUrl = item.telegramSourceUrl
+                        )
+                    )
+                },
+                TvActionMenuItem(icon = "REFRESH", label = "Play from Beginning") {
+                    menuHistoryItem = null
+                    onPlaySession(
+                        ActiveMediaSession(
+                            uri = item.uri,
+                            title = item.title,
+                            format = item.format,
+                            headers = item.headers,
+                            resumePositionMs = 0L,
+                            originPageUrl = item.originPageUrl,
+                            telegramSourceUrl = item.telegramSourceUrl
+                        )
+                    )
+                },
+                TvActionMenuItem(icon = "INFO", label = "Video Info") {
+                    menuHistoryItem = null
+                    infoHistoryItem = item
+                },
+                TvActionMenuItem(icon = "TRASH", label = "Remove from Continue Watching", isDanger = true) {
+                    menuHistoryItem = null
+                    onDeleteWatchHistoryItem(item.uri)
+                    Toast.makeText(context, "Removed from Continue Watching", Toast.LENGTH_SHORT).show()
+                }
+            ),
+            onDismiss = { menuHistoryItem = null }
+        )
+    }
+
+    // Continue Watching Info Dialog
+    infoHistoryItem?.let { item ->
+        TvItemInfoDialog(
+            title = "Continue Watching Info",
+            infoRows = listOf(
+                "Title" to item.title,
+                "Format" to item.format,
+                "Progress" to "${formatTime(item.positionMs)} / ${formatTime(item.durationMs)}",
+                "Source" to item.uri
+            ),
+            palette = palette,
+            onDismiss = { infoHistoryItem = null }
+        )
     }
 }
 
@@ -1714,6 +2040,7 @@ private fun VideoThumbnailCard(
     palette: NexusPalette,
     modifier: Modifier = Modifier.fillMaxWidth(),
     onFocused: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1749,6 +2076,7 @@ private fun VideoThumbnailCard(
                 palette = palette,
                 cornerRadius = 14.dp,
                 onFocusStateChanged = { if (it) onFocused?.invoke() },
+                onLongClick = onLongClick,
                 onClick = onClick
             )
             .padding(8.dp),
@@ -1877,9 +2205,10 @@ private fun LeanbackVideoLibraryHub(
     onCustomUrlChange: (String) -> Unit,
     onRequestStoragePermission: () -> Unit,
     onPlaySession: (ActiveMediaSession) -> Unit,
-    onDeleteWatchHistoryItem: (String) -> Unit,
     onClearWatchHistory: () -> Unit,
-    onOpenDownloadDialog: (SavedStream) -> Unit
+    onOpenLocalVideoMenu: (LocalVideoEntry) -> Unit,
+    onOpenSavedStreamMenu: (SavedStream) -> Unit,
+    onOpenHistoryMenu: (WatchHistoryItem) -> Unit
 ) {
     val firstFocusTarget = remember(
         watchHistory.isEmpty(),
@@ -1932,7 +2261,9 @@ private fun LeanbackVideoLibraryHub(
     var spotlight by remember(defaultSpotlight) { mutableStateOf(defaultSpotlight) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .tvLazyFocusMemory(),
         contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 44.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -2030,6 +2361,7 @@ private fun LeanbackVideoLibraryHub(
                     }
                 ) {
                     LazyRow(
+                        modifier = Modifier.tvLazyFocusMemory(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         itemsIndexed(watchHistory, key = { _, item -> item.uri }) { _, item ->
@@ -2048,12 +2380,12 @@ private fun LeanbackVideoLibraryHub(
                                                     title = item.title,
                                                     badge = item.format,
                                                     subtitle = "Paused at ${formatTime(item.positionMs)} / ${formatTime(item.durationMs)}",
-                                                    hint = "OK Resume  •  Hold OK Remove from Continue Watching",
+                                                    hint = "OK Resume  •  Hold OK for Info / Remove",
                                                     progress = frac
                                                 )
                                             }
                                         },
-                                        onLongClick = { onDeleteWatchHistoryItem(item.uri) }
+                                        onLongClick = { onOpenHistoryMenu(item) }
                                     ) {
                                         onPlaySession(
                                             ActiveMediaSession(
@@ -2125,6 +2457,7 @@ private fun LeanbackVideoLibraryHub(
                     palette = palette
                 ) {
                     LazyRow(
+                        modifier = Modifier.tvLazyFocusMemory(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         itemsIndexed(savedStreams, key = { _, stream -> stream.id }) { _, stream ->
@@ -2148,11 +2481,11 @@ private fun LeanbackVideoLibraryHub(
                                                     } else {
                                                         stream.url
                                                     },
-                                                    hint = "OK Play  •  Hold OK for Offline Download / Validity"
+                                                    hint = "OK Play  •  Hold OK for Download / Info / Delete"
                                                 )
                                             }
                                         },
-                                        onLongClick = { onOpenDownloadDialog(stream) }
+                                        onLongClick = { onOpenSavedStreamMenu(stream) }
                                     ) {
                                         val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
                                         onPlaySession(
@@ -2194,7 +2527,7 @@ private fun LeanbackVideoLibraryHub(
                                         )
                                     } else {
                                         Text(
-                                            text = "Hold OK = Save",
+                                            text = "Hold OK = Menu",
                                             color = palette.textMuted,
                                             fontSize = 9.sp
                                         )
@@ -2252,6 +2585,7 @@ private fun LeanbackVideoLibraryHub(
                         palette = palette
                     ) {
                         LazyRow(
+                            modifier = Modifier.tvLazyFocusMemory(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             itemsIndexed(list, key = { _, video -> video.id }) { _, video ->
@@ -2265,9 +2599,14 @@ private fun LeanbackVideoLibraryHub(
                                             title = video.title,
                                             badge = video.formatTag,
                                             subtitle = "$folderName  •  ${if (video.durationMs > 0L) formatTime(video.durationMs) else "Local Video"}",
-                                            hint = if (savedResume > 3000L) "Press OK to resume at ${formatTime(savedResume)}" else "Press OK to play in Cinema Player"
+                                            hint = if (savedResume > 3000L) {
+                                                "OK Resume (${formatTime(savedResume)})  •  Hold OK Rename / Info / Delete"
+                                            } else {
+                                                "OK Play  •  Hold OK Rename / Info / Delete"
+                                            }
                                         )
                                     },
+                                    onLongClick = { onOpenLocalVideoMenu(video) },
                                     onClick = {
                                         onPlaySession(
                                             ActiveMediaSession(

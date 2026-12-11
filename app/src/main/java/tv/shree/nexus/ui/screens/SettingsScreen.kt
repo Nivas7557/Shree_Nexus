@@ -44,6 +44,7 @@ import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.components.tvSkipFocus
 
 // Dynamic Settings screen controlling themes, split ratio, AI+ video enhance, search engine, ShreeShield & Experiments
@@ -58,6 +59,7 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .tvFocusMemory()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = metrics.padH, vertical = metrics.padV),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)

@@ -2009,16 +2009,14 @@ private fun CinemaSeekBar(
                     cornerRadius = CornerRadius(trackH, trackH)
                 )
             }
-            // Subtle outer glow halo + crisp white circular thumb (enlarged when D-Pad focused)
-            drawCircle(
-                color = accentColor.copy(alpha = if (isFocused) 0.55f else 0.35f),
-                radius = if (isFocused) 11.dp.toPx() else 9.dp.toPx(),
-                center = Offset(thumbX, cy)
-            )
-            drawCircle(
+            // Crisp minimal vertical-pill playhead (clean cinema look, zero round cursor bubble)
+            val pillW = if (isFocused) 4.5.dp.toPx() else 3.2.dp.toPx()
+            val pillH = if (isFocused) 15.dp.toPx() else 10.dp.toPx()
+            drawRoundRect(
                 color = Color.White,
-                radius = if (isFocused) 6.5.dp.toPx() else 5.5.dp.toPx(),
-                center = Offset(thumbX, cy)
+                topLeft = Offset(thumbX - pillW * 0.5f, cy - pillH * 0.5f),
+                size = Size(pillW, pillH),
+                cornerRadius = CornerRadius(pillW, pillW)
             )
         }
     }

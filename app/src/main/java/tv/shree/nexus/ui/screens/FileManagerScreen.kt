@@ -34,10 +34,18 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
-import tv.shree.nexus.ui.components.TvModalFocusAnchor
+import tv.shree.nexus.ui.components.TvActionMenuItem
+import tv.shree.nexus.ui.components.TvConfirmDeleteDialog
+import tv.shree.nexus.ui.components.TvItemActionMenuDialog
+import tv.shree.nexus.ui.components.TvItemInfoDialog
+import tv.shree.nexus.ui.components.TvRenameItemDialog
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 // Supported local video extensions routed directly into the unified Video Player
 private val videoExtensions = setOf("mp4", "mkv", "avi", "webm", "mov", "m3u8", "ts")
@@ -77,16 +85,23 @@ fun FileManagerScreen(
     var sortMode by remember { mutableStateOf(FileSortMode.NAME) }
     var isGridView by remember { mutableStateOf(true) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
+    var actionMenuEntry by remember { mutableStateOf<FileEntryUi?>(null) }
+    var renameEntry by remember { mutableStateOf<FileEntryUi?>(null) }
+    var infoEntry by remember { mutableStateOf<FileEntryUi?>(null) }
     var pendingDeleteFile by remember { mutableStateOf<FileEntryUi?>(null) }
 
-    val canNavigateBack = pendingDeleteFile != null ||
+    val hasActiveDialog = actionMenuEntry != null || renameEntry != null || infoEntry != null || pendingDeleteFile != null
+    val canNavigateBack = hasActiveDialog ||
         selectedCategory == "DOWNLOADS" ||
         (currentDir.parentFile != null && currentDir.absolutePath != internalRoot.absolutePath)
 
-    // Natural TV remote Back navigation: dismiss delete prompt -> exit Downloads -> go up to parent folder
+    // Natural TV remote Back navigation: dismiss modal dialog -> exit Downloads -> go up to parent folder
     BackHandler(enabled = isScreenActive && canNavigateBack) {
         when {
             pendingDeleteFile != null -> pendingDeleteFile = null
+            renameEntry != null -> renameEntry = null
+            infoEntry != null -> infoEntry = null
+            actionMenuEntry != null -> actionMenuEntry = null
             selectedCategory == "DOWNLOADS" -> selectedCategory = "ALL"
             currentDir.parentFile != null && currentDir.absolutePath != internalRoot.absolutePath -> {
                 currentDir = currentDir.parentFile!!
@@ -233,7 +248,10 @@ fun FileManagerScreen(
                     fontSize = metrics.titleSp,
                     fontWeight = FontWeight.Bold
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    modifier = Modifier.tvLazyFocusMemory(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(storageRoots) { (label, rootFile) ->
                         val active = currentDir.absolutePath.startsWith(rootFile.absolutePath)
                         Row(
@@ -387,52 +405,6 @@ fun FileManagerScreen(
             overflow = TextOverflow.Ellipsis
         )
 
-        pendingDeleteFile?.let { target ->
-            val cancelFocusRequester = remember { FocusRequester() }
-            TvModalFocusAnchor(focusRequester = cancelFocusRequester, enabled = true, keys = arrayOf(target.path))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.danger.copy(alpha = 0.16f))
-                    .border(0.75.dp, palette.danger.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Delete '${target.name}'?",
-                    color = palette.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .focusRequester(cancelFocusRequester)
-                            .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) { pendingDeleteFile = null }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text("Cancel", color = palette.textPrimary, fontSize = 12.sp)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
-                                target.file.delete()
-                                pendingDeleteFile = null
-                                refreshTrigger++
-                            }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Text("Delete", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
         // 3. Airy Glossy Grid / Clean Hairline List (Zero UI-Thread Disk Calls!)
         if (isLoading && files.isEmpty()) {
             Box(
@@ -461,27 +433,31 @@ fun FileManagerScreen(
                 columns = GridCells.Fixed(gridCols),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvLazyFocusMemory()
             ) {
                 items(files, key = { it.path }) { entry ->
                     GlossyFileGridCard(
                         entry = entry,
                         palette = palette,
                         onOpen = { openEntry(entry) },
-                        onRequestDelete = { pendingDeleteFile = entry }
+                        onOpenMenu = { actionMenuEntry = entry }
                     )
                 }
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tvLazyFocusMemory()
             ) {
                 items(files, key = { it.path }) { entry ->
                     GlossyFileListRow(
                         entry = entry,
                         palette = palette,
                         onOpen = { openEntry(entry) },
-                        onRequestDelete = { pendingDeleteFile = entry }
+                        onOpenMenu = { actionMenuEntry = entry }
                     )
                     Box(
                         modifier = Modifier
@@ -494,15 +470,140 @@ fun FileManagerScreen(
         }
         }
     }
+
+    // Long-Press (Hold OK) Context Action Menu: Open/Play, Rename, Info, Delete
+    actionMenuEntry?.let { entry ->
+        val openLabel = when {
+            entry.isDirectory -> "Open Folder"
+            entry.extension in videoExtensions -> "Play Video"
+            entry.extension == "apk" -> "Install APK"
+            else -> "Open File"
+        }
+        val openIcon = when {
+            entry.isDirectory -> "FOLDER"
+            entry.extension in videoExtensions -> "PLAY"
+            entry.extension == "apk" -> "APK"
+            else -> "FILE"
+        }
+        val subtitle = if (entry.isDirectory) {
+            "Folder  •  ${entry.path}"
+        } else {
+            "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}"
+        }
+        TvItemActionMenuDialog(
+            title = entry.name,
+            subtitle = subtitle,
+            palette = palette,
+            actions = listOf(
+                TvActionMenuItem(icon = openIcon, label = openLabel, isHighlighted = true) {
+                    actionMenuEntry = null
+                    openEntry(entry)
+                },
+                TvActionMenuItem(icon = "EDIT", label = "Rename") {
+                    actionMenuEntry = null
+                    renameEntry = entry
+                },
+                TvActionMenuItem(icon = "INFO", label = "Info / Details") {
+                    actionMenuEntry = null
+                    infoEntry = entry
+                },
+                TvActionMenuItem(icon = "TRASH", label = if (entry.isDirectory) "Delete Folder" else "Delete File", isDanger = true) {
+                    actionMenuEntry = null
+                    pendingDeleteFile = entry
+                }
+            ),
+            onDismiss = { actionMenuEntry = null }
+        )
+    }
+
+    // Rename Dialog (works with TV Remote Keypad via TvGlassTextField)
+    renameEntry?.let { entry ->
+        TvRenameItemDialog(
+            title = if (entry.isDirectory) "Rename Folder" else "Rename File",
+            initialName = entry.name,
+            palette = palette,
+            onConfirmRename = { newName ->
+                val safeName = newName.replace("/", "").replace("\\", "").trim()
+                if (safeName.isEmpty() || safeName == entry.name) {
+                    renameEntry = null
+                } else {
+                    val parent = entry.file.parentFile
+                    val targetFile = if (parent != null) File(parent, safeName) else null
+                    val renamed = runCatching {
+                        targetFile != null && !targetFile.exists() && entry.file.renameTo(targetFile)
+                    }.getOrDefault(false)
+                    if (renamed) {
+                        Toast.makeText(context, "Renamed to $safeName", Toast.LENGTH_SHORT).show()
+                        refreshTrigger++
+                    } else {
+                        Toast.makeText(context, "Could not rename (name exists or read-only storage)", Toast.LENGTH_SHORT).show()
+                    }
+                    renameEntry = null
+                }
+            },
+            onDismiss = { renameEntry = null }
+        )
+    }
+
+    // Properties / Info Dialog
+    infoEntry?.let { entry ->
+        val dateText = remember(entry.lastModified) {
+            if (entry.lastModified > 0L) {
+                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(entry.lastModified))
+            } else {
+                "Unknown"
+            }
+        }
+        val rows = listOf(
+            "Name" to entry.name,
+            "Type" to if (entry.isDirectory) "Folder" else "${entry.extension.uppercase().ifBlank { "FILE" }} File",
+            "Size" to if (entry.isDirectory) "Directory" else formatFileSize(entry.sizeBytes),
+            "Modified" to dateText,
+            "Path" to entry.path
+        )
+        TvItemInfoDialog(
+            title = if (entry.isDirectory) "Folder Info" else "File Info",
+            infoRows = rows,
+            palette = palette,
+            onDismiss = { infoEntry = null }
+        )
+    }
+
+    // Delete Confirmation Dialog (focus starts safely on Cancel)
+    pendingDeleteFile?.let { target ->
+        TvConfirmDeleteDialog(
+            title = if (target.isDirectory) "Delete Folder?" else "Delete File?",
+            message = if (target.isDirectory) {
+                "Permanently delete folder '${target.name}' and all files inside it?"
+            } else {
+                "Permanently delete '${target.name}' (${formatFileSize(target.sizeBytes)}) from storage?"
+            },
+            palette = palette,
+            confirmLabel = "Delete",
+            onConfirmDelete = {
+                val deleted = runCatching {
+                    if (target.isDirectory) target.file.deleteRecursively() else target.file.delete()
+                }.getOrDefault(false)
+                if (deleted) {
+                    Toast.makeText(context, "Deleted '${target.name}'", Toast.LENGTH_SHORT).show()
+                    refreshTrigger++
+                } else {
+                    Toast.makeText(context, "Could not delete '${target.name}' (storage permission or read-only)", Toast.LENGTH_SHORT).show()
+                }
+                pendingDeleteFile = null
+            },
+            onDismiss = { pendingDeleteFile = null }
+        )
+    }
 }
 
-// Glossy grid tile for a single directory or file entry
+// Glossy grid tile for a single directory or file entry (single clean D-Pad stop: OK Open, Hold OK Menu)
 @Composable
 private fun GlossyFileGridCard(
     entry: FileEntryUi,
     palette: NexusPalette,
     onOpen: () -> Unit,
-    onRequestDelete: () -> Unit
+    onOpenMenu: () -> Unit
 ) {
     val isVideo = !entry.isDirectory && entry.extension in videoExtensions
     val isApk = !entry.isDirectory && entry.extension == "apk"
@@ -520,80 +621,55 @@ private fun GlossyFileGridCard(
     }
 
     val cardMetrics = LocalNexusMetrics.current
-    val cardShape = RoundedCornerShape(14.dp)
 
-    // Non-overlapping sibling focus structure: left open tile & right trash icon never share screen bounds
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(palette.glossyCardBrush(false, false))
-            .border(0.8.dp, palette.glossyBorderBrush(false, false), cardShape)
-            .padding(6.dp)
+            .tvGlassFocusable(
+                palette = palette,
+                cornerRadius = 14.dp,
+                onLongClick = onOpenMenu,
+                onClick = onOpen
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .border(0.85.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .tvGlassFocusable(palette = palette, cornerRadius = 11.dp, borderlessWhenIdle = true, onClick = onOpen)
-                    .padding(7.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(0.85.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    VectorIcon(iconType, tint, Modifier.size(19.dp))
-                }
+            VectorIcon(iconType, tint, Modifier.size(19.dp))
+        }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = entry.name,
-                        color = palette.textPrimary,
-                        fontSize = cardMetrics.bodySp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (entry.isDirectory) "Folder" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
-                        color = palette.textMuted,
-                        fontSize = cardMetrics.microSp,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            if (!entry.isDirectory) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 2.dp, end = 2.dp)
-                        .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
-                            onRequestDelete()
-                        }
-                        .padding(6.dp)
-                ) {
-                    VectorIcon("TRASH", palette.textMuted, Modifier.size(13.dp))
-                }
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = entry.name,
+                color = palette.textPrimary,
+                fontSize = cardMetrics.bodySp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (entry.isDirectory) "Folder" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
+                color = palette.textMuted,
+                fontSize = cardMetrics.microSp,
+                maxLines = 1
+            )
         }
     }
 }
 
-// Clean compact list row for a single directory or file entry (zero nested focus targets)
+// Clean compact list row for a single directory or file entry (OK Open, Hold OK Rename/Info/Delete)
 @Composable
 private fun GlossyFileListRow(
     entry: FileEntryUi,
     palette: NexusPalette,
     onOpen: () -> Unit,
-    onRequestDelete: () -> Unit
+    onOpenMenu: () -> Unit
 ) {
     val isVideo = !entry.isDirectory && entry.extension in videoExtensions
     val isApk = !entry.isDirectory && entry.extension == "apk"
@@ -611,59 +687,42 @@ private fun GlossyFileListRow(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvGlassFocusable(
+                palette = palette,
+                cornerRadius = 10.dp,
+                borderlessWhenIdle = true,
+                onLongClick = onOpenMenu,
+                onClick = onOpen
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .tvGlassFocusable(
-                    palette = palette,
-                    cornerRadius = 10.dp,
-                    borderlessWhenIdle = true,
-                    scaleOnFocus = 1.01f,
-                    onClick = onOpen
-                )
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(tint.copy(alpha = 0.15f)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(tint.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                VectorIcon(iconType, tint, Modifier.size(16.dp))
-            }
-            Text(
-                text = entry.name,
-                color = palette.textPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = if (entry.isDirectory) "Folder" else formatFileSize(entry.sizeBytes),
-                color = palette.textMuted,
-                fontSize = 11.sp
-            )
+            VectorIcon(iconType, tint, Modifier.size(16.dp))
         }
-        if (!entry.isDirectory) {
-            Box(
-                modifier = Modifier
-                    .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
-                        onRequestDelete()
-                    }
-                    .padding(8.dp)
-            ) {
-                VectorIcon("TRASH", palette.danger.copy(alpha = 0.8f), Modifier.size(14.dp))
-            }
-        }
+        Text(
+            text = entry.name,
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = if (entry.isDirectory) "Folder" else formatFileSize(entry.sizeBytes),
+            color = palette.textMuted,
+            fontSize = 11.sp
+        )
     }
 }
 

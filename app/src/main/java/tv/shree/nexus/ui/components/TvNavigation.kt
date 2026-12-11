@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -21,11 +22,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -90,6 +93,25 @@ fun Modifier.tvInteractive(
 fun Modifier.tvSkipFocus(): Modifier = this.focusProperties {
     canFocus = false
 }
+
+/**
+ * Native Compose 1.7 TV focus memory for standard layout containers (`Row`, `Column`, `Box`).
+ * Automatically remembers the last focused child when focus leaves (e.g. to the Sidebar)
+ * and restores focus back to that exact child when re-entering.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.tvFocusMemory(): Modifier = this
+    .focusGroup()
+    .focusRestorer()
+
+/**
+ * Native Compose 1.7 TV focus memory for lazy containers (`LazyRow`, `LazyColumn`, `LazyVerticalGrid`).
+ * Lazy containers already form a focus group, so `focusRestorer()` alone restores the exact
+ * last-focused card/row/channel when navigating away and returning (Netflix / YouTube TV feel).
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.tvLazyFocusMemory(): Modifier = this
+    .focusRestorer()
 
 /**
  * Touch-only modal backdrop scrim: dismisses on touchscreen tap outside the modal,

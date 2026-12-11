@@ -103,6 +103,7 @@ import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
 import java.text.SimpleDateFormat
@@ -1383,7 +1384,9 @@ fun LiveTvScreen(
                     if (recentChannels.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvLazyFocusMemory()
                         ) {
                             items(recentChannels, key = { "drawer_rec_${it.id}" }) { rec ->
                                 val isCur = rec.id == activeChannel?.id
@@ -1407,7 +1410,10 @@ fun LiveTvScreen(
                             }
                         }
                     }
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyColumn(
+                        modifier = Modifier.tvLazyFocusMemory(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         items(filteredChannels, key = { it.id }) { item ->
                             val isCurrent = item.id == activeChannel?.id
                             val itemFav = item.streamUrl in favorites
@@ -1727,7 +1733,9 @@ fun LiveTvScreen(
                 // Quick Playlist Chips (when multiple playlists are saved)
                 if (sources.size > 1) {
                     LazyRow(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvLazyFocusMemory(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(sources, key = { it.id }) { src ->
@@ -1913,7 +1921,9 @@ fun LiveTvScreen(
                             )
                         }
                         LazyRow(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvLazyFocusMemory(),
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             items(recentChannels, key = { "recent_${it.id}" }) { rec ->
@@ -2059,7 +2069,10 @@ fun LiveTvScreen(
                             letterSpacing = 1.2.sp,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        LazyColumn(
+                            modifier = Modifier.tvLazyFocusMemory(),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             items(categories) { cat ->
                                 val isSelected = selectedCategory == cat
                                 val count = when (cat) {
@@ -2126,7 +2139,10 @@ fun LiveTvScreen(
                                 )
                             }
                         } else {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            LazyColumn(
+                                modifier = Modifier.tvLazyFocusMemory(),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
                                 items(filteredChannels, key = { it.id }) { channel ->
                                     val isCurrent = activeChannel?.id == channel.id
                                     val isFav = channel.streamUrl in favorites

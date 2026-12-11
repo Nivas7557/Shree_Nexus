@@ -601,25 +601,15 @@ fun Media3SeekBar(
                     )
                 }
 
-                // Luminous scrubber thumb + outer halo when focused or dragging
-                val thumbR = thumbRadius.toPx()
-                val thumbX = activeW.coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
-                if (isFocused || isDragging) {
-                    drawCircle(
-                        color = palette.accent.copy(alpha = 0.40f),
-                        radius = thumbR * 1.75f,
-                        center = Offset(thumbX, centerY)
-                    )
-                }
-                drawCircle(
+                // Sleek cinema vertical-pill playhead (no oversized cursor-like round bubble!)
+                val pillW = if (isFocused || isDragging) 4.5.dp.toPx() else 3.2.dp.toPx()
+                val pillH = if (isFocused || isDragging) 16.dp.toPx() else 11.dp.toPx()
+                val thumbX = activeW.coerceIn(pillW * 0.5f, (size.width - pillW * 0.5f).coerceAtLeast(pillW * 0.5f))
+                drawRoundRect(
                     color = Color.White,
-                    radius = thumbR,
-                    center = Offset(thumbX, centerY)
-                )
-                drawCircle(
-                    color = palette.accent,
-                    radius = thumbR * 0.45f,
-                    center = Offset(thumbX, centerY)
+                    topLeft = Offset(thumbX - pillW * 0.5f, centerY - pillH * 0.5f),
+                    size = Size(pillW, pillH),
+                    cornerRadius = CornerRadius(pillW, pillW)
                 )
             }
         }

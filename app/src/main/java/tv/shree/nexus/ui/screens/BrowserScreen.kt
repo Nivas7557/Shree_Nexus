@@ -93,6 +93,7 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VirtualCursorOverlay
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvScrimDismiss
 import tv.shree.nexus.ui.components.tvModalSurface
 import java.io.File
@@ -1387,13 +1388,30 @@ fun BrowserScreen(
         }
     }
 
+    // Safely attach/reparent a WebView into the active FrameLayout container with MATCH_PARENT bounds
+    fun attachWebViewToHost(container: FrameLayout, wv: WebView) {
+        if (wv.parent !== container) {
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            container.addView(
+                wv,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+    }
+
     // Retrieve or lazily create the WebView for a given tab and mount it into the persistent FrameLayout
     fun getOrCreateWebView(tabId: String): WebView {
         val existing = tabWebViews[tabId]
-        if (existing != null) return existing
+        if (existing != null) {
+            webHostContainer?.let { attachWebViewToHost(it, existing) }
+            return existing
+        }
         val created = createWebViewForTab(tabId)
         tabWebViews[tabId] = created
-        webHostContainer?.addView(created)
+        webHostContainer?.let { attachWebViewToHost(it, created) }
         return created
     }
 
@@ -1442,16 +1460,20 @@ fun BrowserScreen(
                 if (it.id == tabId) it.copy(title = host.ifBlank { target.take(20) }, url = target) else it
             }
             val wv = getOrCreateWebView(tabId)
-            // Make host container & WebView visible and resumed BEFORE calling loadUrl so layout & timers are active!
+            // Make host container & WebView visible, opaque, laid out, and resumed BEFORE calling loadUrl!
             webHostContainer?.let { container ->
                 container.visibility = View.VISIBLE
-                if (wv.parent == null) container.addView(wv)
+                attachWebViewToHost(container, wv)
+                container.requestLayout()
             }
             val shouldShowNow = isScreenActive && tabId == activeTabId
             wv.visibility = if (shouldShowNow) View.VISIBLE else View.GONE
+            wv.alpha = if (shouldShowNow) 1f else 0f
             if (shouldShowNow) {
                 wv.onResume()
                 wv.resumeTimers()
+                wv.requestLayout()
+                wv.invalidate()
             }
             val privacyHeaders = BrowserVpnManager.privacyRequestHeaders(latestSettings.browserVpnEnabled)
             if (privacyHeaders.isNotEmpty()) {
@@ -1616,7 +1638,7 @@ fun BrowserScreen(
             ViewGroup.FOCUS_BLOCK_DESCENDANTS
         }
         tabWebViews.forEach { (id, wv) ->
-            if (wv.parent == null) host.addView(wv)
+            attachWebViewToHost(host, wv)
             val isTgKeepAlive = TelegramStreamProxy.isKeepAliveWebView(wv)
             val shouldShow = isScreenActive && !isStartPage && id == activeTabId
             wv.visibility = if (shouldShow || (!isScreenActive && isTgKeepAlive)) View.VISIBLE else View.GONE
@@ -1627,6 +1649,11 @@ fun BrowserScreen(
             if (shouldShow || isTgKeepAlive) {
                 wv.onResume()
                 wv.resumeTimers()
+                if (shouldShow) {
+                    host.requestLayout()
+                    wv.requestLayout()
+                    wv.invalidate()
+                }
             } else {
                 wv.onPause()
             }
@@ -1731,7 +1758,9 @@ fun BrowserScreen(
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 LazyRow(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvLazyFocusMemory(),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     items(tabs, key = { it.id }) { tab ->
@@ -1906,7 +1935,9 @@ fun BrowserScreen(
                         verticalPadding = 4.dp,
                         backgroundColor = Color.Transparent,
                         imeAction = ImeAction.Go,
-                        onSubmit = { navigateTo(urlInput) },
+                        onSubmitText = { submitted ->
+                            if (submitted.isNotBlank()) navigateTo(submitted)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     if (urlInput.isNotEmpty()) {
@@ -2099,13 +2130,23 @@ fun BrowserScreen(
                                 webHostContainer = this
                             }
                         },
+                        onReset = { container ->
+                            container.visibility = if (isScreenActive) View.VISIBLE else View.GONE
+                            container.requestLayout()
+                        },
                         update = { container ->
                             if (webHostContainer !== container) {
                                 webHostContainer = container
                             }
                             val activeWv = tabWebViews[activeTabId]
-                            if (activeWv != null && activeWv.parent == null) {
-                                container.addView(activeWv)
+                            if (activeWv != null) {
+                                attachWebViewToHost(container, activeWv)
+                                if (isScreenActive && !isStartPage) {
+                                    container.visibility = View.VISIBLE
+                                    activeWv.visibility = View.VISIBLE
+                                    activeWv.alpha = 1f
+                                    activeWv.requestLayout()
+                                }
                             }
                         }
                     )
@@ -2949,7 +2990,9 @@ private fun ShreeSurfStartDashboard(
                 verticalPadding = 4.dp,
                 backgroundColor = Color.Transparent,
                 imeAction = ImeAction.Search,
-                onSubmit = { if (query.isNotBlank()) onSearchOrNavigate(query) },
+                onSubmitText = { submitted ->
+                    if (submitted.isNotBlank()) onSearchOrNavigate(submitted)
+                },
                 modifier = Modifier.weight(1f)
             )
             Box(
@@ -3082,7 +3125,9 @@ private fun ShreeSurfStartDashboard(
                 columns = GridCells.Adaptive(minSize = 195.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .tvLazyFocusMemory()
             ) {
                 items(bookmarks, key = { it.id }) { bm ->
                     // Non-nested sibling focus container: open site, toggle VPN, and remove pin are clean D-Pad stops

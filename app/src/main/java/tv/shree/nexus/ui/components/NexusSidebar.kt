@@ -69,6 +69,7 @@ fun NexusSidebar(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .tvFocusMemory()
                     .padding(horizontal = padH, vertical = padV),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start

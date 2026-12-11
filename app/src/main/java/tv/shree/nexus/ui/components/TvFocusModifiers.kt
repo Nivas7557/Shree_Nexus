@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.ThemeSurfaceStyle
 
@@ -136,10 +137,16 @@ fun Modifier.tvGlassFocusable(
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
-    val targetScale = scaleOnFocus ?: tokens.focusScaleCard
+    // Zero-crop focus physics: idle rests cleanly inset (e.g. 0.93f) and expands smoothly to 1.0f on focus!
+    val focusedScale = (scaleOnFocus ?: tokens.focusScaleCard).coerceAtMost(1.0f)
+    val idleScale = if (scaleOnFocus != null && scaleOnFocus < 1.02f) {
+        (tokens.idleScaleCard + 0.03f).coerceAtMost(0.97f)
+    } else {
+        tokens.idleScaleCard
+    }
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) targetScale else 1f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+        targetValue = if (isFocused) focusedScale else idleScale,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
         label = "tvGlassScale"
     )
 
@@ -150,33 +157,39 @@ fun Modifier.tvGlassFocusable(
     }
 
     val baseModifier = this
+        .zIndex(if (isFocused) 4f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
         }
         .drawWithContent {
-            if (isFocused) {
-                val cr = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
-                val haloPx = tokens.focusHaloWidth.toPx()
-                drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.24f),
-                    topLeft = Offset(-haloPx * 0.6f, -haloPx * 0.6f),
-                    size = Size(size.width + haloPx * 1.2f, size.height + haloPx * 1.2f),
-                    cornerRadius = CornerRadius(cr.x + 2.dp.toPx(), cr.y + 2.dp.toPx()),
-                    style = Stroke(width = haloPx)
-                )
-            }
-
             drawContent()
 
             if (isFocused) {
+                val haloPx = tokens.focusHaloWidth.toPx()
+                val haloInset = haloPx * 0.5f
+                val crHalo = (cornerRadius.toPx() - haloInset).coerceAtLeast(0f)
+                drawRoundRect(
+                    color = palette.accent.copy(alpha = 0.28f),
+                    topLeft = Offset(haloInset, haloInset),
+                    size = Size(
+                        (size.width - haloPx).coerceAtLeast(1f),
+                        (size.height - haloPx).coerceAtLeast(1f)
+                    ),
+                    cornerRadius = CornerRadius(crHalo, crHalo),
+                    style = Stroke(width = haloPx)
+                )
+
                 val strokePx = tokens.focusBorderWidth.toPx()
                 val inset = strokePx * 0.5f
                 val cr = (cornerRadius.toPx() - inset).coerceAtLeast(0f)
                 drawRoundRect(
                     brush = focusedBrush,
                     topLeft = Offset(inset, inset),
-                    size = Size(size.width - strokePx, size.height - strokePx),
+                    size = Size(
+                        (size.width - strokePx).coerceAtLeast(1f),
+                        (size.height - strokePx).coerceAtLeast(1f)
+                    ),
                     cornerRadius = CornerRadius(cr, cr),
                     style = Stroke(width = strokePx)
                 )
@@ -224,8 +237,8 @@ fun Modifier.cinemaCircleFocusable(
     val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) tokens.focusScaleCircle else 1f,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 520f),
+        targetValue = if (isFocused) tokens.focusScaleCircle else tokens.idleScaleCircle,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 500f),
         label = "cinemaCircleScale"
     )
 
@@ -235,21 +248,21 @@ fun Modifier.cinemaCircleFocusable(
     }
 
     this
+        .zIndex(if (isFocused) 4f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
         }
         .drawWithContent {
-            if (isFocused) {
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.28f),
-                    radius = (minOf(size.width, size.height) * 0.5f) + 2.dp.toPx(),
-                    style = Stroke(width = tokens.focusHaloWidth.toPx())
-                )
-            }
             drawContent()
             if (isFocused) {
                 val r = minOf(size.width, size.height) * 0.5f
+                val haloPx = tokens.focusHaloWidth.toPx()
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.30f),
+                    radius = (r - haloPx * 0.5f).coerceAtLeast(1f),
+                    style = Stroke(width = haloPx)
+                )
                 drawCircle(
                     brush = focusRingBrush,
                     radius = (r - 1.dp.toPx()).coerceAtLeast(1f),
