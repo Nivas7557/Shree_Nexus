@@ -2,6 +2,7 @@ package tv.shree.nexus.ui.screens
 
 import android.net.Uri
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -78,6 +80,7 @@ import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.StreamQualityCap
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
@@ -753,10 +756,12 @@ fun LiveTvScreen(
         val fullscreenRootRequester = remember { FocusRequester() }
         val fullscreenPlayRequester = remember { FocusRequester() }
 
+        val fullscreenIdleFocus = !fullscreenOsdVisible && !showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet && !showAudioSubSheet && !showAiMenu
+
         // Keep TV D-Pad focus naturally anchored on the fullscreen surface whenever OSD/drawers hide
         TvAutoFocusEffect(
             focusRequester = fullscreenRootRequester,
-            enabled = !fullscreenOsdVisible && !showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet && !showAudioSubSheet && !showAiMenu,
+            enabled = fullscreenIdleFocus,
             keys = arrayOf(isFullscreen, fullscreenOsdVisible, showFullscreenDrawer, showLiveSettingsSheet, showQualitySheet, showAudioSubSheet, showAiMenu)
         )
         // When OSD reveals cleanly without drawers, focus the central Play/Pause control
@@ -855,9 +860,15 @@ fun LiveTvScreen(
                         false
                     }
                 }
-                .focusRequester(fullscreenRootRequester)
-                .focusable()
         ) {
+            // Dedicated idle fullscreen D-Pad anchor (disabled whenever OSD or any sheet/drawer is visible)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusRequester(fullscreenRootRequester)
+                    .focusProperties { canFocus = fullscreenIdleFocus }
+                    .then(if (fullscreenIdleFocus) Modifier.focusable() else Modifier)
+            )
             if (livePlayer != null) {
                 LiveVideoSurface(
                     player = livePlayer,
@@ -1142,6 +1153,11 @@ fun LiveTvScreen(
                             onGoLive = { goLiveNow() },
                             onUserInteraction = { lastOsdTouchMs = System.currentTimeMillis() },
                             trailingControls = {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                 // Channels Drawer
                                 Row(
                                     modifier = Modifier
@@ -1284,6 +1300,7 @@ fun LiveTvScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     VectorIcon("EXIT_FULLSCREEN", Color.White, Modifier.size(15.dp))
+                                }
                                 }
                             }
                         )
@@ -2435,6 +2452,9 @@ private fun LiveVideoSurface(
             FrameLayout(ctx).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
                 keepScreenOn = true
+                isFocusable = false
+                isFocusableInTouchMode = false
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 val aspectFrame = AspectRatioFrameLayout(ctx).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,

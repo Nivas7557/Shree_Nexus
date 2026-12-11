@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -119,6 +120,8 @@ fun Media3PlaybackControlView(
 ) {
     val metrics = LocalNexusMetrics.current
     val isBehindLive = isLiveTimeshift && liveBehindMs > 2_500L
+    val internalSeekRequester = remember { FocusRequester() }
+    val showSeekBar = !isLiveTimeshift || canSeekLive || isBehindLive
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -130,7 +133,7 @@ fun Media3PlaybackControlView(
         } else {
             durationMs.coerceAtLeast(0L)
         }
-        if (!isLiveTimeshift || canSeekLive || isBehindLive) {
+        if (showSeekBar) {
             Media3SeekBar(
                 positionMs = positionMs,
                 durationMs = effectiveDuration,
@@ -139,6 +142,12 @@ fun Media3PlaybackControlView(
                 stepSec = seekStepSec,
                 isLiveTimeshift = isLiveTimeshift,
                 liveBehindMs = liveBehindMs,
+                seekBarFocusRequester = internalSeekRequester,
+                modifier = Modifier.focusProperties {
+                    if (playPauseFocusRequester != null) {
+                        down = playPauseFocusRequester
+                    }
+                },
                 onSeekTo = { target ->
                     onUserInteraction()
                     onSeekTo(target)
@@ -188,6 +197,11 @@ fun Media3PlaybackControlView(
                         if (playPauseFocusRequester != null) Modifier.focusRequester(playPauseFocusRequester)
                         else Modifier
                     )
+                    .focusProperties {
+                        if (showSeekBar) {
+                            up = internalSeekRequester
+                        }
+                    }
                     .cinemaCircleFocusable(
                         accentColor = palette.accent,
                         isActive = true,

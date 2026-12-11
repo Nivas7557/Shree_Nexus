@@ -50,6 +50,7 @@ import tv.shree.nexus.ui.components.tvNonFocusableChild
 fun SettingsScreen(
     settings: NexusSettingsState,
     palette: NexusPalette,
+    isScreenActive: Boolean = true,
     onUpdateSettings: (NexusSettingsState) -> Unit
 ) {
     val metrics = LocalNexusMetrics.current

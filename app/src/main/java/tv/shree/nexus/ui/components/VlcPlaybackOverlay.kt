@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.media.AudioManager
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -170,6 +171,9 @@ fun VlcPlaybackOverlay(
     val bufferedPct = if (duration > 1L) ((bufferedPos.toFloat() / duration.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 0
     val seekBarRequester = remember { FocusRequester() }
     val playPauseRequester = remember { FocusRequester() }
+    val overlayRootRequester = remember { FocusRequester() }
+    val unlockRequester = remember { FocusRequester() }
+    val overlayIdleFocus = isFullscreen && !osdVisible && panelMode == OverlayPanelMode.NONE
 
     // Apply manual window brightness during fullscreen playback and always restore system default on exit
     DisposableEffect(hostActivity, isFullscreen, manualBrightness) {
@@ -213,6 +217,26 @@ fun VlcPlaybackOverlay(
     fun touchOsd() {
         osdVisible = true
         lastInteractionMs = System.currentTimeMillis()
+    }
+
+    // Intercept hardware Back whenever an in-player sheet/drawer is open (both Fullscreen and Mini-Mode)
+    BackHandler(enabled = panelMode != OverlayPanelMode.NONE) {
+        panelMode = OverlayPanelMode.NONE
+        touchOsd()
+    }
+
+    // Return D-Pad focus smoothly back to Mini-Mode Play/Pause after closing an overlay drawer
+    var hadOpenPanel by remember { mutableStateOf(false) }
+    LaunchedEffect(panelMode, isFullscreen) {
+        if (panelMode != OverlayPanelMode.NONE) {
+            hadOpenPanel = true
+        } else if (hadOpenPanel && !isFullscreen) {
+            hadOpenPanel = false
+            delay(24)
+            runCatching { playPauseRequester.requestFocus() }
+        } else {
+            hadOpenPanel = false
+        }
     }
 
     // Apply brightness immediately and persist as preferred fullscreen brightness
@@ -463,16 +487,21 @@ fun VlcPlaybackOverlay(
                     false
                 }
             }
-            .let { mod ->
-                val overlayRootRequester = remember { FocusRequester() }
-                TvAutoFocusEffect(
-                    focusRequester = overlayRootRequester,
-                    enabled = isFullscreen && !osdVisible && panelMode == OverlayPanelMode.NONE,
-                    keys = arrayOf(isFullscreen, osdVisible, panelMode)
-                )
-                mod.focusRequester(overlayRootRequester).focusable()
-            }
     ) {
+        // Dedicated idle fullscreen D-Pad anchor (disabled & non-focusable whenever OSD, Mini-Mode, or sheets are open)
+        TvAutoFocusEffect(
+            focusRequester = overlayRootRequester,
+            enabled = overlayIdleFocus,
+            keys = arrayOf(isFullscreen, osdVisible, panelMode)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRequester(overlayRootRequester)
+                .focusProperties { canFocus = overlayIdleFocus }
+                .then(if (overlayIdleFocus) Modifier.focusable() else Modifier)
+        )
+
         // Floating Left Vertical Brightness Gesture HUD (Mobile Video Player style)
         gestureBrightnessHud?.let { level ->
             VerticalGestureMeterHud(
@@ -680,10 +709,16 @@ fun VlcPlaybackOverlay(
                 modifier = Modifier.fillMaxSize()
             ) {
                 if (isLocked) {
+                    TvAutoFocusEffect(
+                        focusRequester = unlockRequester,
+                        enabled = isFullscreen && osdVisible && isLocked,
+                        keys = arrayOf(osdVisible, isLocked)
+                    )
                     Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
+                                .focusRequester(unlockRequester)
                                 .cinemaCircleFocusable(palette.accent, isActive = true) {
                                     isLocked = false
                                     touchOsd()
@@ -934,7 +969,7 @@ fun VlcPlaybackOverlay(
                                     TvAutoFocusEffect(
                                         focusRequester = playPauseRequester,
                                         enabled = isFullscreen && osdVisible && !isLocked && panelMode == OverlayPanelMode.NONE,
-                                        keys = arrayOf(isFullscreen, osdVisible, panelMode)
+                                        keys = arrayOf(isFullscreen, osdVisible, isLocked, panelMode)
                                     )
                                     HeroPlayPauseButton(
                                         isPlaying = isPlaying,

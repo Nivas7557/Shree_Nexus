@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -288,17 +290,12 @@ fun LiveTvCinemaStageLayout(
                     shape = RoundedCornerShape(20.dp)
                 )
         ) {
-            // Live video viewport (clickable / OK -> Fullscreen)
+            // Live video viewport (touch tap -> Fullscreen; D-Pad focuses non-overlapping bottom stage bar or top-right pills)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .tvGlassFocusable(
-                        palette = palette,
-                        cornerRadius = 20.dp,
-                        borderlessWhenIdle = true,
-                        scaleOnFocus = 1.01f
-                    ) {
-                        if (ch != null) onEnterFullscreen()
+                    .pointerInput(ch?.id) {
+                        detectTapGestures { if (ch != null) onEnterFullscreen() }
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -443,12 +440,20 @@ fun LiveTvCinemaStageLayout(
                     }
                 }
 
-                // Bottom-Left Stage Identity + EPG Hairline
+                // Bottom-Left Stage Identity + EPG Hairline (D-Pad OK launches Fullscreen without overlapping top controls)
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .tvGlassFocusable(
+                            palette = palette,
+                            cornerRadius = 14.dp,
+                            borderlessWhenIdle = true,
+                            scaleOnFocus = 1.01f
+                        ) { onEnterFullscreen() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(
@@ -742,13 +747,28 @@ fun LiveTvAmbientCurtainLayout(
     val ch = activeChannel
     val (nowProg, nextProg) = resolveNowNext(ch)
     var curtainVisible by remember { mutableStateOf(true) }
+    var hadHiddenCurtain by remember { mutableStateOf(false) }
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val summonPillRequester = remember { FocusRequester() }
+    val curtainFocusRequester = remember { FocusRequester() }
+
+    TvAutoFocusEffect(
+        focusRequester = summonPillRequester,
+        enabled = !curtainVisible,
+        keys = arrayOf(curtainVisible)
+    )
+    TvAutoFocusEffect(
+        focusRequester = curtainFocusRequester,
+        enabled = curtainVisible && hadHiddenCurtain,
+        keys = arrayOf(curtainVisible, hadHiddenCurtain)
+    )
 
     // Auto-fade glass curtain after 6.5s of inactivity when a live channel is playing (and user isn't typing search)
     LaunchedEffect(curtainVisible, lastInteractionMs, ch?.id, searchQuery) {
         if (curtainVisible && ch != null && searchQuery.isBlank() && settings.liveTvMiniPreviewEnabled) {
             delay(6_500)
             if (System.currentTimeMillis() - lastInteractionMs >= 6_400) {
+                hadHiddenCurtain = true
                 curtainVisible = false
             }
         }
@@ -817,6 +837,7 @@ fun LiveTvAmbientCurtainLayout(
         ) {
             Row(
                 modifier = Modifier
+                    .focusRequester(summonPillRequester)
                     .clip(RoundedCornerShape(11.dp))
                     .background(Color(0xB8061015))
                     .border(0.8.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
@@ -858,7 +879,9 @@ fun LiveTvAmbientCurtainLayout(
                         )
                     )
                     .border(0.75.dp, palette.glassHairline)
-                    .clickable(enabled = false) {}
+                    .pointerInput(Unit) {
+                        detectTapGestures { lastInteractionMs = System.currentTimeMillis() }
+                    }
                     .tvFocusSection()
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -892,6 +915,7 @@ fun LiveTvAmbientCurtainLayout(
                         }
                         Box(
                             modifier = Modifier
+                                .focusRequester(curtainFocusRequester)
                                 .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
                                     lastInteractionMs = System.currentTimeMillis()
                                     onOpenSettings()

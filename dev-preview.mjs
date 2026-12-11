@@ -1,6 +1,7 @@
 import http from 'node:http';
 
 const PORT = Number(process.env.DEFAULT_APP_PORT || 3000);
+const PREVIEW_STUB_ENABLED = (process.env.NEXUS_PREVIEW_STUB ?? '1') !== '0';
 
 const html = `<!doctype html>
 <html lang="en">
@@ -22,13 +23,20 @@ const html = `<!doctype html>
     }
     .card {
       width: 100%;
-      max-width: 520px;
+      max-width: 540px;
       padding: 32px 30px;
       border-radius: 20px;
       background: rgba(14, 34, 26, 0.88);
       border: 1px solid rgba(52, 211, 153, 0.28);
       box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
       text-align: center;
+    }
+    .badges {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
     }
     .tag {
       display: inline-block;
@@ -41,7 +49,11 @@ const html = `<!doctype html>
       font-weight: 700;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      margin-bottom: 14px;
+    }
+    .flag {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.35);
+      color: #7dd3fc;
     }
     h1 {
       margin: 0 0 8px;
@@ -89,11 +101,14 @@ const html = `<!doctype html>
 </head>
 <body>
   <main class="card">
-    <div class="tag">Native Android TV &amp; Mobile • Kotlin</div>
+    <div class="badges">
+      <div class="tag">Native Android TV &amp; Mobile • Kotlin</div>
+      <div class="tag flag">NEXUS_PREVIEW_STUB=${PREVIEW_STUB_ENABLED ? '1' : '0'}</div>
+    </div>
     <h1>ShreeNexus TV</h1>
     <p class="pkg">shree.nexustv • Preview Port ${PORT}</p>
     <p class="desc">
-      Single-file AI Studio preview server. Your complete Android APK source lives cleanly in <code>app/</code> with zero web runtime dependencies.
+      Dummy preview stub is active so this workspace serves cleanly with zero TypeScript or browser-runtime dependencies. All app UI &amp; D-Pad logic lives in <code>app/</code> (Kotlin + Jetpack Compose).
     </p>
     <section class="grid">
       <div class="item">
@@ -106,7 +121,7 @@ const html = `<!doctype html>
       </div>
       <div class="item">
         <strong>ShreeSurf</strong>
-        <span>Ad Shield, StreamRadar &amp; Telegram</span>
+        <span>Ad Shield, StreamRadar &amp; TV Cursor</span>
       </div>
       <div class="item">
         <strong>File Manager</strong>
@@ -118,13 +133,47 @@ const html = `<!doctype html>
 </html>`;
 
 const server = http.createServer((req, res) => {
-  if (req.url === '/health') {
+  const urlPath = (req.url || '/').split('?')[0];
+
+  if (!PREVIEW_STUB_ENABLED) {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: true, app: 'shree.nexustv', port: PORT }));
+    res.end(JSON.stringify({ ok: true, previewStub: false, message: 'Preview stub disabled via NEXUS_PREVIEW_STUB=0' }));
     return;
   }
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+
+  if (urlPath === '/health' || urlPath === '/api/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(
+      JSON.stringify({
+        ok: true,
+        previewStub: true,
+        flag: 'NEXUS_PREVIEW_STUB=1',
+        app: 'shree.nexustv',
+        runtime: 'kotlin-jetpack-compose',
+        port: PORT
+      })
+    );
+    return;
+  }
+
+  if (urlPath === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
   res.end(html);
+});
+
+server.on('clientError', (_err, socket) => {
+  if (socket && !socket.destroyed) {
+    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+  }
 });
 
 server.on('error', (err) => {
@@ -137,5 +186,5 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`ShreeNexus preview listening on http://0.0.0.0:${PORT}`);
+  console.log(`ShreeNexus dummy preview listening on http://0.0.0.0:${PORT} (NEXUS_PREVIEW_STUB=${PREVIEW_STUB_ENABLED ? '1' : '0'})`);
 });

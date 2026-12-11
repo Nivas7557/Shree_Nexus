@@ -92,6 +92,18 @@ fun VirtualCursorOverlay(
 
                 // Handle TV Remote Short-OK vs Hold-OK (Long-Press for Link Context Menu!)
                 val isOkKey = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+                val isNavKey = event.key == Key.DirectionUp ||
+                    event.key == Key.DirectionDown ||
+                    event.key == Key.DirectionLeft ||
+                    event.key == Key.DirectionRight
+
+                if (event.type == KeyEventType.KeyDown && (isNavKey || isOkKey)) {
+                    isTouchActive = false
+                    if (!showCursorVisual) {
+                        showCursorVisual = true
+                    }
+                }
+
                 if (isOkKey && showCursorVisual) {
                     if (event.type == KeyEventType.KeyDown) {
                         val now = SystemClock.uptimeMillis()
@@ -184,8 +196,12 @@ fun VirtualCursorOverlay(
                 }
             }
             .onFocusChanged { state ->
-                if (enabled && state.isFocused && !isTouchActive) {
-                    showCursorVisual = true
+                if (enabled && state.isFocused) {
+                    webView?.isFocusable = false
+                    webView?.isFocusableInTouchMode = false
+                    if (!isTouchActive) {
+                        showCursorVisual = true
+                    }
                 } else if (!state.hasFocus) {
                     showCursorVisual = false
                     okPressDownTime = 0L
@@ -243,6 +259,12 @@ fun VirtualCursorOverlay(
 // Synthesize a native Android touch DOWN+UP tap at (x, y) inside the active WebView
 private fun simulateTouchClick(webView: WebView?, x: Float, y: Float) {
     webView ?: return
+    val hitType = runCatching { webView.hitTestResult.type }.getOrDefault(WebView.HitTestResult.UNKNOWN_TYPE)
+    if (hitType == WebView.HitTestResult.EDIT_TEXT_TYPE) {
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        webView.requestFocus()
+    }
     val downTime = SystemClock.uptimeMillis()
     val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
     val upEvent = MotionEvent.obtain(downTime, downTime + 45, MotionEvent.ACTION_UP, x, y, 0)

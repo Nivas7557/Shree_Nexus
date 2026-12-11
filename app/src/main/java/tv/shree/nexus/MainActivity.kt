@@ -23,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
@@ -33,12 +34,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
@@ -102,6 +105,7 @@ class MainActivity : ComponentActivity() {
 }
 
 // Root composable managing shared state, permissions, sidebar, and Keep-Alive zero-stutter workspace routing
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun ShreeNexusApp() {
     val context = LocalContext.current
@@ -167,6 +171,14 @@ fun ShreeNexusApp() {
     }
     var isSidebarFocused by remember { mutableStateOf(true) }
     val sidebarFocusRequester = remember { FocusRequester() }
+    val inputModeManager = LocalInputModeManager.current
+
+    // Ensure TV launch starts in Keyboard/D-Pad input mode so focus halos render immediately
+    LaunchedEffect(isLeanbackMode) {
+        if (isLeanbackMode) {
+            runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
+        }
+    }
 
     // TV remote Back key for Video Player: exit fullscreen first, then exit active video playback session
     BackHandler(enabled = currentDestination == NavDestination.VIDEO && activeSession != null) {
@@ -401,6 +413,7 @@ fun ShreeNexusApp() {
                     if (NavDestination.VIDEO in mountedDestinations) {
                         KeepAlivePane(isActive = currentDestination == NavDestination.VIDEO) {
                             VideoPlayerScreen(
+                                isScreenActive = currentDestination == NavDestination.VIDEO,
                                 activeSession = activeSession,
                                 activeSubSection = activeVideoSubSection,
                                 onSelectSubSection = { section ->
@@ -591,6 +604,7 @@ fun ShreeNexusApp() {
                     if (NavDestination.SETTINGS in mountedDestinations) {
                         KeepAlivePane(isActive = currentDestination == NavDestination.SETTINGS) {
                             SettingsScreen(
+                                isScreenActive = currentDestination == NavDestination.SETTINGS,
                                 settings = settings,
                                 palette = palette,
                                 onUpdateSettings = { updateSettings(it) }

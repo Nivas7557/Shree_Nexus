@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size as AndroidSize
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -83,6 +84,8 @@ import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.ui.components.DialogueBoostEffect
@@ -90,12 +93,15 @@ import tv.shree.nexus.ui.components.KeepScreenOnEffect
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.StreamDownloadValiditySheet
 import tv.shree.nexus.ui.components.StreamQualityController
+import tv.shree.nexus.ui.components.TvAutoFocusEffect
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VlcPlaybackOverlay
 import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.tvFocusSection
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvModalBackdrop
+import tv.shree.nexus.ui.components.tvModalCardContainer
 import java.io.File
 import java.net.URLEncoder
 import kotlin.math.roundToInt
@@ -123,6 +129,7 @@ fun VideoPlayerScreen(
     onSelectSubSection: (VideoSubSection) -> Unit,
     isFullscreen: Boolean,
     isLeanbackMode: Boolean = false,
+    isScreenActive: Boolean = true,
     hasStoragePermission: Boolean,
     onRequestStoragePermission: () -> Unit,
     savedStreams: List<SavedStream>,
@@ -160,8 +167,11 @@ fun VideoPlayerScreen(
     var downloadDialogStream by remember { mutableStateOf<SavedStream?>(null) }
     var listDownloadValidity by remember { mutableStateOf(DownloadValidity.ONE_WEEK) }
 
-    // TV Remote Back inside a local video folder smoothly returns to All Folders
-    BackHandler(enabled = activeSession == null && downloadDialogStream == null && selectedFolder != null) {
+    // TV Remote Back dismisses active download modal first, then returns from a local video folder to All Folders
+    BackHandler(enabled = isScreenActive && activeSession == null && downloadDialogStream != null) {
+        downloadDialogStream = null
+    }
+    BackHandler(enabled = isScreenActive && activeSession == null && downloadDialogStream == null && selectedFolder != null) {
         selectedFolder = null
     }
 
@@ -563,6 +573,9 @@ fun VideoPlayerScreen(
                     FrameLayout(ctx).apply {
                         setBackgroundColor(android.graphics.Color.BLACK)
                         keepScreenOn = true
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
 
                         val aspectFrame = AspectRatioFrameLayout(ctx).apply {
                             layoutParams = FrameLayout.LayoutParams(
@@ -721,11 +734,27 @@ fun VideoPlayerScreen(
                 val recaptureOrigin = activeSession.originPageUrl.ifBlank {
                     if (isTelegramLiveProxy) "https://web.telegram.org/k/" else ""
                 }
+                val errorCardFocus = remember { FocusRequester() }
+                val errorPrimaryFocus = remember { FocusRequester() }
+                val focusRecapture = recaptureOrigin.isNotBlank()
+                val focusRetry = !focusRecapture && !isDeadLocalProxy
+                val focusBack = !focusRecapture && isDeadLocalProxy
+
+                BackHandler(enabled = isScreenActive) {
+                    exoPlayer.stop()
+                    onExitPlayback()
+                }
+                TvAutoFocusEffect(
+                    focusRequester = errorPrimaryFocus,
+                    enabled = isScreenActive,
+                    keys = arrayOf(errText, isDeadLocalProxy, recaptureOrigin)
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(50f)
-                        .background(Color(0xD8050A10)),
+                        .background(Color(0xD8050A10))
+                        .tvModalBackdrop { },
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -734,6 +763,13 @@ fun VideoPlayerScreen(
                             .clip(RoundedCornerShape(20.dp))
                             .background(palette.glossyCardBrush(true, false))
                             .border(1.dp, palette.glossyBorderBrush(true, false), RoundedCornerShape(20.dp))
+                            .tvModalCardContainer(
+                                focusRequester = errorCardFocus,
+                                onDismiss = {
+                                    exoPlayer.stop()
+                                    onExitPlayback()
+                                }
+                            )
                             .padding(22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -775,6 +811,7 @@ fun VideoPlayerScreen(
                             if (recaptureOrigin.isNotBlank()) {
                                 Row(
                                     modifier = Modifier
+                                        .focusRequester(errorPrimaryFocus)
                                         .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 11.dp) {
                                             exoPlayer.stop()
                                             onRequestRecapture(
@@ -804,6 +841,7 @@ fun VideoPlayerScreen(
                             if (!isDeadLocalProxy) {
                                 Row(
                                     modifier = Modifier
+                                        .then(if (focusRetry) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
                                         .tvGlassFocusable(palette = palette, cornerRadius = 11.dp) {
                                             playbackErrorMessage = null
                                             liveAutoRetries = 0
@@ -820,6 +858,7 @@ fun VideoPlayerScreen(
                             }
                             Row(
                                 modifier = Modifier
+                                    .then(if (focusBack) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
                                     .tvGlassFocusable(palette = palette, cornerRadius = 11.dp) {
                                         exoPlayer.stop()
                                         onExitPlayback()
@@ -867,27 +906,35 @@ fun VideoPlayerScreen(
             downloadDialogStream?.let { stream ->
                 val offlineRec = downloadManager.findOfflineRecord(stream.url)
                 val dlTask = activeDownloads[stream.url]
-                StreamDownloadValiditySheet(
-                    title = stream.title,
-                    palette = palette,
-                    selectedValidity = listDownloadValidity,
-                    activeDownload = dlTask,
-                    downloadedRecord = offlineRec,
-                    onSelectValidity = { listDownloadValidity = it },
-                    onStartDownload = {
-                        downloadManager.startDownload(
-                            sourceUrl = stream.url,
-                            title = stream.title,
-                            format = stream.format,
-                            headers = stream.headers,
-                            validity = listDownloadValidity
-                        )
-                    },
-                    onCancelDownload = { downloadManager.cancelDownload(stream.url) },
-                    onUpdateValidity = { recId, next -> downloadManager.updateValidity(recId, next) },
-                    onDeleteDownload = { recId -> downloadManager.deleteDownload(recId) },
-                    onClose = { downloadDialogStream = null }
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(30f)
+                        .background(Color(0x99000000))
+                        .tvModalBackdrop { downloadDialogStream = null }
+                ) {
+                    StreamDownloadValiditySheet(
+                        title = stream.title,
+                        palette = palette,
+                        selectedValidity = listDownloadValidity,
+                        activeDownload = dlTask,
+                        downloadedRecord = offlineRec,
+                        onSelectValidity = { listDownloadValidity = it },
+                        onStartDownload = {
+                            downloadManager.startDownload(
+                                sourceUrl = stream.url,
+                                title = stream.title,
+                                format = stream.format,
+                                headers = stream.headers,
+                                validity = listDownloadValidity
+                            )
+                        },
+                        onCancelDownload = { downloadManager.cancelDownload(stream.url) },
+                        onUpdateValidity = { recId, next -> downloadManager.updateValidity(recId, next) },
+                        onDeleteDownload = { recId -> downloadManager.deleteDownload(recId) },
+                        onClose = { downloadDialogStream = null }
+                    )
+                }
             }
         }
         return
@@ -1563,6 +1610,7 @@ fun VideoPlayerScreen(
                     .fillMaxSize()
                     .zIndex(30f)
                     .background(Color(0x99000000))
+                    .tvModalBackdrop { downloadDialogStream = null }
             ) {
                 StreamDownloadValiditySheet(
                     title = stream.title,

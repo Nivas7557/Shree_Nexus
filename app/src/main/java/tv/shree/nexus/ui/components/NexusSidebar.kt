@@ -8,9 +8,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -44,21 +46,28 @@ fun NexusSidebar(
     }
     val activeRequester = navRequesters[currentDestination] ?: remember { FocusRequester() }
 
-    // Set gentle initial focus on the active tab once when the TV app launches
+    // Set gentle initial focus on the active tab once AFTER the composition has mounted
     var didInitialFocus by remember { mutableStateOf(false) }
-    TvAutoFocusEffect(
-        focusRequester = activeRequester,
-        enabled = !didInitialFocus,
-        keys = arrayOf("sidebarInit")
-    )
     LaunchedEffect(Unit) {
-        didInitialFocus = true
+        if (!didInitialFocus) {
+            withFrameNanos { }
+            withFrameNanos { }
+            if (runCatching { activeRequester.requestFocus() }.isFailure) {
+                withFrameNanos { }
+                runCatching { activeRequester.requestFocus() }
+            }
+            didInitialFocus = true
+        }
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
     BoxWithConstraints(
         modifier = modifier
             .then(if (externalFocusRequester != null) Modifier.focusRequester(externalFocusRequester) else Modifier)
             .onFocusChanged { state -> onFocusWithinChanged(state.hasFocus) }
+            .focusProperties {
+                enter = { activeRequester }
+            }
             .tvFocusSection(fallbackRequester = { activeRequester })
     ) {
         // Auto-detect narrow collapsed state cleanly during smooth animated width transitions
@@ -250,57 +259,26 @@ private fun SidebarNavItem(
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
-    if (compactRail) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .focusRequester(focusRequester)
-                .tvGlassFocusable(
-                    palette = palette,
-                    isSelected = isSelected,
-                    cornerRadius = 12.dp,
-                    borderlessWhenIdle = !isSelected,
-                    onFocusStateChanged = { isFocused = it },
-                    onClick = onClick
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            VectorIcon(
-                type = destination.iconType,
-                tint = if (isSelected || isFocused) palette.accent else palette.textSecondary,
-                modifier = Modifier.size(iconSize)
-            )
-            if (badge != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(palette.accent)
-                )
-            }
-        }
-        return
-    }
-
     Row(
         modifier = Modifier
-            .fillMaxWidth()
+            .then(if (compactRail) Modifier.size(44.dp) else Modifier.fillMaxWidth())
             .focusRequester(focusRequester)
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = isSelected,
-                cornerRadius = 13.dp,
-                borderlessWhenIdle = false,
+                cornerRadius = if (compactRail) 12.dp else 13.dp,
+                borderlessWhenIdle = compactRail && !isSelected,
                 onFocusStateChanged = { isFocused = it },
                 onClick = onClick
             )
-            .padding(horizontal = padH, vertical = padV),
+            .then(
+                if (compactRail) Modifier.padding(4.dp)
+                else Modifier.padding(horizontal = padH, vertical = padV)
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(itemSpacing)
+        horizontalArrangement = if (compactRail) Arrangement.Center else Arrangement.spacedBy(itemSpacing)
     ) {
-        if (isSelected || isFocused) {
+        if (!compactRail && (isSelected || isFocused)) {
             Box(
                 modifier = Modifier
                     .width(2.5.dp)
@@ -311,30 +289,42 @@ private fun SidebarNavItem(
                     )
             )
         }
-        VectorIcon(
-            type = destination.iconType,
-            tint = if (isSelected || isFocused) palette.accent else palette.textSecondary,
-            modifier = Modifier.size(iconSize)
-        )
-        Text(
-            text = destination.title,
-            color = if (isSelected || isFocused) palette.textPrimary else palette.textSecondary,
-            fontSize = labelSp,
-            fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        if (badge != null) {
-            Text(
-                text = badge,
-                color = Color.Black,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .background(palette.accent, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
+        Box(contentAlignment = Alignment.TopEnd) {
+            VectorIcon(
+                type = destination.iconType,
+                tint = if (isSelected || isFocused) palette.accent else palette.textSecondary,
+                modifier = Modifier.size(iconSize)
             )
+            if (compactRail && badge != null) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                )
+            }
+        }
+        if (!compactRail) {
+            Text(
+                text = destination.title,
+                color = if (isSelected || isFocused) palette.textPrimary else palette.textSecondary,
+                fontSize = labelSp,
+                fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (badge != null) {
+                Text(
+                    text = badge,
+                    color = Color.Black,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(palette.accent, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                )
+            }
         }
     }
 }

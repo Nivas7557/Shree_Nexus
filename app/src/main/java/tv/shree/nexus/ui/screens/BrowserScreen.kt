@@ -26,6 +26,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -43,8 +44,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -78,10 +86,13 @@ import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.RightPanelTab
 import tv.shree.nexus.ui.components.RollingSnifferContainer
+import tv.shree.nexus.ui.components.TvAutoFocusEffect
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VirtualCursorOverlay
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvModalBackdrop
+import tv.shree.nexus.ui.components.tvModalCardContainer
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
@@ -801,8 +812,9 @@ fun BrowserScreen(
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = true
-            isFocusable = true
-            isFocusableInTouchMode = true
+            val allowNativeFocus = !latestSettings.virtualCursorEnabled
+            isFocusable = allowNativeFocus
+            isFocusableInTouchMode = allowNativeFocus
 
             addJavascriptInterface(jsBridge, "ShreeBridge")
             CookieManager.getInstance().setAcceptCookie(true)
@@ -1590,16 +1602,26 @@ fun BrowserScreen(
         }
     }
 
-    // Manage native WebView visibility & pause/resume cleanly (keep Telegram WebView unthrottled while ExoPlayer pulls live chunks!)
-    LaunchedEffect(isScreenActive, activeTabId, isStartPage, webHostContainer, tabWebViews.size) {
+    // Manage native WebView visibility & focusability cleanly (keep Telegram WebView unthrottled while ExoPlayer pulls live chunks!)
+    LaunchedEffect(isScreenActive, activeTabId, isStartPage, webHostContainer, tabWebViews.size, settings.virtualCursorEnabled) {
         val host = webHostContainer ?: return@LaunchedEffect
         val anyTgKeepAlive = tabWebViews.values.any { TelegramStreamProxy.isKeepAliveWebView(it) }
         host.visibility = if (isScreenActive || anyTgKeepAlive) View.VISIBLE else View.GONE
+        val allowNativeWebFocus = isScreenActive && !isStartPage && !settings.virtualCursorEnabled
+        host.descendantFocusability = if (allowNativeWebFocus) {
+            ViewGroup.FOCUS_AFTER_DESCENDANTS
+        } else {
+            ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
         tabWebViews.forEach { (id, wv) ->
             if (wv.parent == null) host.addView(wv)
             val isTgKeepAlive = TelegramStreamProxy.isKeepAliveWebView(wv)
             val shouldShow = isScreenActive && !isStartPage && id == activeTabId
             wv.visibility = if (shouldShow || (!isScreenActive && isTgKeepAlive)) View.VISIBLE else View.GONE
+            wv.alpha = if (shouldShow) 1f else 0f
+            val enableFocus = shouldShow && allowNativeWebFocus
+            wv.isFocusable = enableFocus
+            wv.isFocusableInTouchMode = enableFocus
             if (shouldShow || isTgKeepAlive) {
                 wv.onResume()
                 wv.resumeTimers()
@@ -2576,14 +2598,31 @@ fun BrowserScreen(
         // True Fullscreen HTML5 Video Overlay (for web.telegram.org & web video players)
         val fsView = fullscreenVideoView
         if (fsView != null) {
+            val fsFocus = remember { FocusRequester() }
+            TvAutoFocusEffect(focusRequester = fsFocus, enabled = true, keys = arrayOf(fsView))
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
+                    .focusRequester(fsFocus)
+                    .focusable()
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Back || ev.key == Key.Escape)) {
+                            fullscreenVideoView = null
+                            fullscreenViewCallback?.onCustomViewHidden()
+                            fullscreenViewCallback = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
             ) {
                 AndroidView(
                     factory = {
                         FrameLayout(it).apply {
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                             (fsView.parent as? ViewGroup)?.removeView(fsView)
                             addView(
                                 fsView,
@@ -2605,11 +2644,17 @@ fun BrowserScreen(
             val primaryUrl = menuTarget.linkUrl.ifBlank { menuTarget.imageUrl }
             val isTg = MediaSnifferEngine.isTelegramUrl(primaryUrl)
             val isDirectMedia = MediaSnifferEngine.isPotentialMediaUrl(primaryUrl)
+            val ctxCardFocus = remember { FocusRequester() }
+            TvAutoFocusEffect(
+                focusRequester = ctxCardFocus,
+                enabled = true,
+                keys = arrayOf(menuTarget.linkUrl, menuTarget.imageUrl)
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.62f))
-                    .clickable { contextMenuTarget = null },
+                    .tvModalBackdrop { contextMenuTarget = null },
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -2618,7 +2663,10 @@ fun BrowserScreen(
                         .clip(RoundedCornerShape(18.dp))
                         .background(palette.glossyCardBrush(true, false))
                         .border(1.dp, palette.glossyBorderBrush(true, false), RoundedCornerShape(18.dp))
-                        .clickable(enabled = false) {}
+                        .tvModalCardContainer(
+                            focusRequester = ctxCardFocus,
+                            onDismiss = { contextMenuTarget = null }
+                        )
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -2819,6 +2867,10 @@ private fun ShreeSurfStartDashboard(
     var newPinUrl by remember { mutableStateOf("") }
     var newPinUseVpn by remember { mutableStateOf(false) }
     val estimatedMbSaved = "%.1f MB".format(lifetimeBlocked * 0.14f)
+
+    BackHandler(enabled = showAddPin) {
+        showAddPin = false
+    }
 
     Column(
         modifier = Modifier

@@ -527,60 +527,66 @@ private fun GlossyFileGridCard(
     val cardMetrics = LocalNexusMetrics.current
     val cardShape = RoundedCornerShape(14.dp)
 
-    // Non-nested sibling focus structure: main tile opens file/folder, top-right trash icon deletes cleanly via D-Pad
-    Box(
+    // Non-overlapping sibling focus structure: left open tile & right trash icon never share screen bounds
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(cardShape)
             .background(palette.glossyCardBrush(false, false))
             .border(0.8.dp, palette.glossyBorderBrush(false, false), cardShape)
+            .padding(6.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .tvGlassFocusable(palette = palette, cornerRadius = 14.dp, borderlessWhenIdle = true, onClick = onOpen)
-                .padding(13.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(0.85.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .tvGlassFocusable(palette = palette, cornerRadius = 11.dp, borderlessWhenIdle = true, onClick = onOpen)
+                    .padding(7.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                VectorIcon(iconType, tint, Modifier.size(19.dp))
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(0.85.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon(iconType, tint, Modifier.size(19.dp))
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = entry.name,
+                        color = palette.textPrimary,
+                        fontSize = cardMetrics.bodySp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (entry.isDirectory) "Folder" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
+                        color = palette.textMuted,
+                        fontSize = cardMetrics.microSp,
+                        maxLines = 1
+                    )
+                }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = entry.name,
-                    color = palette.textPrimary,
-                    fontSize = cardMetrics.bodySp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (entry.isDirectory) "Folder" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
-                    color = palette.textMuted,
-                    fontSize = cardMetrics.microSp,
-                    maxLines = 1
-                )
-            }
-        }
-
-        if (!entry.isDirectory) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
-                        onRequestDelete()
-                    }
-                    .padding(6.dp)
-            ) {
-                VectorIcon("TRASH", palette.textMuted, Modifier.size(13.dp))
+            if (!entry.isDirectory) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp, end = 2.dp)
+                        .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
+                            onRequestDelete()
+                        }
+                        .padding(6.dp)
+                ) {
+                    VectorIcon("TRASH", palette.textMuted, Modifier.size(13.dp))
+                }
             }
         }
     }
