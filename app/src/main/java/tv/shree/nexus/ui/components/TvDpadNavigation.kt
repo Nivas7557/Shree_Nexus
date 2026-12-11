@@ -116,9 +116,9 @@ fun Modifier.tvNonFocusableChild(): Modifier = this.focusProperties {
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvKeepAliveFocusIsolation(isActive: Boolean): Modifier = this
     .focusProperties {
-        canFocus = isActive
+        canFocus = false
         enter = { if (isActive) FocusRequester.Default else FocusRequester.Cancel }
-        exit = { if (isActive) FocusRequester.Default else FocusRequester.Cancel }
+        exit = { FocusRequester.Default }
     }
     .focusGroup()
 

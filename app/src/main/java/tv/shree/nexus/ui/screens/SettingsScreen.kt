@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -51,6 +53,7 @@ fun SettingsScreen(
     settings: NexusSettingsState,
     palette: NexusPalette,
     isScreenActive: Boolean = true,
+    entryFocusRequester: FocusRequester? = null,
     onUpdateSettings: (NexusSettingsState) -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
@@ -100,12 +103,13 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            ThemeSurfaceStyle.entries.forEach { style ->
+            ThemeSurfaceStyle.entries.forEachIndexed { idx, style ->
                 val isSelected = settings.surfaceStyle == style
                 val isAurora = style == ThemeSurfaceStyle.AURORA_GRADIENT
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .then(if (idx == 0 && entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = isSelected,

@@ -143,6 +143,7 @@ fun LiveTvCinemaStageLayout(
     onToggleMute: () -> Unit,
     onCycleSleepTimer: () -> Unit,
     onEnterFullscreen: () -> Unit,
+    entryFocusRequester: FocusRequester? = null,
     videoSurface: @Composable (Modifier) -> Unit
 ) {
     val ch = activeChannel
@@ -261,6 +262,7 @@ fun LiveTvCinemaStageLayout(
             }
             Row(
                 modifier = Modifier
+                    .then(if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onOpenSources() }
                     .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -742,6 +744,7 @@ fun LiveTvAmbientCurtainLayout(
     onToggleFavorite: (LiveTvChannel) -> Unit,
     onToggleMute: () -> Unit,
     onEnterFullscreen: () -> Unit,
+    entryFocusRequester: FocusRequester? = null,
     videoSurface: @Composable (Modifier) -> Unit
 ) {
     val ch = activeChannel
@@ -837,6 +840,7 @@ fun LiveTvAmbientCurtainLayout(
         ) {
             Row(
                 modifier = Modifier
+                    .then(if (!curtainVisible && entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                     .focusRequester(summonPillRequester)
                     .clip(RoundedCornerShape(11.dp))
                     .background(Color(0xB8061015))
@@ -915,6 +919,7 @@ fun LiveTvAmbientCurtainLayout(
                         }
                         Box(
                             modifier = Modifier
+                                .then(if (curtainVisible && entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                                 .focusRequester(curtainFocusRequester)
                                 .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
                                     lastInteractionMs = System.currentTimeMillis()
@@ -1245,6 +1250,7 @@ fun LiveTvZenTwoPaneLayout(
     onToggleFavorite: (LiveTvChannel) -> Unit,
     onToggleMute: () -> Unit,
     onEnterFullscreen: () -> Unit,
+    entryFocusRequester: FocusRequester? = null,
     videoSurface: @Composable (Modifier) -> Unit
 ) {
     val ch = activeChannel
@@ -1336,6 +1342,7 @@ fun LiveTvZenTwoPaneLayout(
             ) { VectorIcon("GEAR", palette.accent, Modifier.size(15.dp)) }
             Row(
                 modifier = Modifier
+                    .then(if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onOpenSources() }
                     .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,

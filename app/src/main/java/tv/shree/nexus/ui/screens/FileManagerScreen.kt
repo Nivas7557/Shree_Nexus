@@ -66,6 +66,7 @@ private data class FileEntryUi(
 @Composable
 fun FileManagerScreen(
     isScreenActive: Boolean = true,
+    entryFocusRequester: FocusRequester? = null,
     palette: NexusPalette,
     hasStoragePermission: Boolean,
     onRequestStoragePermission: () -> Unit,
@@ -332,9 +333,10 @@ fun FileManagerScreen(
                 }
             }
 
-            listOf("ALL" to "All", "VIDEOS" to "Videos", "DOWNLOADS" to "Downloads", "APKS" to "APKs").forEach { (key, label) ->
+            listOf("ALL" to "All", "VIDEOS" to "Videos", "DOWNLOADS" to "Downloads", "APKS" to "APKs").forEachIndexed { idx, (key, label) ->
                 Box(
                     modifier = Modifier
+                        .then(if (idx == 0 && entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = selectedCategory == key,

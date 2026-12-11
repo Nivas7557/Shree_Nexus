@@ -118,6 +118,7 @@ import java.util.UUID
 @Composable
 fun LiveTvScreen(
     isScreenActive: Boolean,
+    entryFocusRequester: FocusRequester? = null,
     isFullscreen: Boolean,
     settings: NexusSettingsState,
     palette: NexusPalette,
@@ -1583,6 +1584,7 @@ fun LiveTvScreen(
                         onToggleMute = { isMuted = !isMuted },
                         onCycleSleepTimer = ::cycleSleepTimer,
                         onEnterFullscreen = { onToggleFullscreen(true) },
+                        entryFocusRequester = entryFocusRequester,
                         videoSurface = sharedVideoSurface
                     )
                 }
@@ -1618,6 +1620,7 @@ fun LiveTvScreen(
                         onToggleFavorite = ::toggleFavorite,
                         onToggleMute = { isMuted = !isMuted },
                         onEnterFullscreen = { onToggleFullscreen(true) },
+                        entryFocusRequester = entryFocusRequester,
                         videoSurface = sharedVideoSurface
                     )
                 }
@@ -1655,6 +1658,7 @@ fun LiveTvScreen(
                         onToggleFavorite = ::toggleFavorite,
                         onToggleMute = { isMuted = !isMuted },
                         onEnterFullscreen = { onToggleFullscreen(true) },
+                        entryFocusRequester = entryFocusRequester,
                         videoSurface = sharedVideoSurface
                     )
                 }
@@ -1840,6 +1844,7 @@ fun LiveTvScreen(
                     // 'All Channels' Tab
                     Row(
                         modifier = Modifier
+                            .then(if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = !favoritesOnlyTab,
@@ -2020,6 +2025,7 @@ fun LiveTvScreen(
                     Spacer(Modifier.height(18.dp))
                     Row(
                         modifier = Modifier
+                            .then(if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 12.dp) {
                                 showSourcesSheet = true
                             }

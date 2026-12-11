@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.LinearProgressIndicator
@@ -130,6 +131,7 @@ fun VideoPlayerScreen(
     isFullscreen: Boolean,
     isLeanbackMode: Boolean = false,
     isScreenActive: Boolean = true,
+    entryFocusRequester: FocusRequester? = null,
     hasStoragePermission: Boolean,
     onRequestStoragePermission: () -> Unit,
     savedStreams: List<SavedStream>,
@@ -891,6 +893,7 @@ fun VideoPlayerScreen(
                 palette = palette,
                 downloadManager = downloadManager,
                 activeDownloads = activeDownloads,
+                entryFocusRequester = entryFocusRequester,
                 onCustomUrlChange = { customStreamUrl = it },
                 onRequestStoragePermission = onRequestStoragePermission,
                 onPlaySession = onPlaySession,
@@ -1595,6 +1598,11 @@ fun VideoPlayerScreen(
                     isSelected = activeSubSection == section,
                     count = badgeCount,
                     palette = palette,
+                    modifier = if (section == activeSubSection && entryFocusRequester != null) {
+                        Modifier.focusRequester(entryFocusRequester)
+                    } else {
+                        Modifier
+                    },
                     onSelect = {
                         onSelectSubSection(section)
                         if (section == VideoSubSection.LOCAL_VIDEOS) selectedFolder = null
@@ -1645,12 +1653,13 @@ private fun FloatingRollingSubIcon(
     isSelected: Boolean,
     count: Int,
     palette: NexusPalette,
+    modifier: Modifier = Modifier,
     onSelect: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .then(if (isFocused) Modifier.shadow(12.dp, RoundedCornerShape(12.dp)) else Modifier)
             .clip(RoundedCornerShape(12.dp))
             .background(
@@ -1817,6 +1826,7 @@ private fun GlassEmptyState(
     title: String,
     subtitle: String,
     actionLabel: String? = null,
+    actionFocusRequester: FocusRequester? = null,
     onAction: (() -> Unit)? = null
 ) {
     Column(
@@ -1834,6 +1844,7 @@ private fun GlassEmptyState(
             Spacer(Modifier.height(2.dp))
             Row(
                 modifier = Modifier
+                    .then(if (actionFocusRequester != null) Modifier.focusRequester(actionFocusRequester) else Modifier)
                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp, onClick = onAction)
                     .padding(horizontal = 16.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1871,6 +1882,7 @@ private fun LeanbackVideoLibraryHub(
     palette: NexusPalette,
     downloadManager: StreamDownloadManager,
     activeDownloads: Map<String, tv.shree.nexus.engine.ActiveDownloadProgress>,
+    entryFocusRequester: FocusRequester? = null,
     onCustomUrlChange: (String) -> Unit,
     onRequestStoragePermission: () -> Unit,
     onPlaySession: (ActiveMediaSession) -> Unit,
@@ -1878,6 +1890,22 @@ private fun LeanbackVideoLibraryHub(
     onClearWatchHistory: () -> Unit,
     onOpenDownloadDialog: (SavedStream) -> Unit
 ) {
+    val firstFocusTarget = remember(
+        watchHistory.isEmpty(),
+        savedStreams.isEmpty(),
+        isScanning,
+        folderVideos.isEmpty(),
+        hasStoragePermission
+    ) {
+        when {
+            watchHistory.isNotEmpty() -> "CONTINUE"
+            savedStreams.isNotEmpty() -> "SAVED"
+            !isScanning && folderVideos.isNotEmpty() -> "LOCAL"
+            !isScanning && folderVideos.isEmpty() && !hasStoragePermission -> "PERMISSION"
+            else -> "DIRECT_URL"
+        }
+    }
+    val firstFolderKey = remember(folderVideos) { folderVideos.keys.firstOrNull() }
     val defaultSpotlight = remember(watchHistory.size, savedStreams.size, folderVideos.size) {
         val firstRecent = watchHistory.firstOrNull()
         val firstSaved = savedStreams.firstOrNull()
@@ -2014,13 +2042,18 @@ private fun LeanbackVideoLibraryHub(
                         modifier = Modifier.tvFocusSection(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(watchHistory, key = { it.uri }) { item ->
+                        itemsIndexed(watchHistory, key = { _, item -> item.uri }) { idx, item ->
                             val frac = if (item.durationMs > 0L) {
                                 (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
                             } else 0f
                             Column(
                                 modifier = Modifier
                                     .width(235.dp)
+                                    .then(
+                                        if (firstFocusTarget == "CONTINUE" && idx == 0 && entryFocusRequester != null) {
+                                            Modifier.focusRequester(entryFocusRequester)
+                                        } else Modifier
+                                    )
                                     .tvGlassFocusable(
                                         palette = palette,
                                         cornerRadius = 14.dp,
@@ -2110,13 +2143,18 @@ private fun LeanbackVideoLibraryHub(
                         modifier = Modifier.tvFocusSection(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(savedStreams, key = { it.id }) { stream ->
+                        itemsIndexed(savedStreams, key = { _, stream -> stream.id }) { idx, stream ->
                             val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                             val offlineRec = downloadManager.findOfflineRecord(stream.url)
                             val dlTask = activeDownloads[stream.url]
                             Column(
                                 modifier = Modifier
                                     .width(245.dp)
+                                    .then(
+                                        if (firstFocusTarget == "SAVED" && idx == 0 && entryFocusRequester != null) {
+                                            Modifier.focusRequester(entryFocusRequester)
+                                        } else Modifier
+                                    )
                                     .tvGlassFocusable(
                                         palette = palette,
                                         isSelected = offlineRec != null,
@@ -2223,6 +2261,7 @@ private fun LeanbackVideoLibraryHub(
                         "Copy videos to storage, download from ShreeSurf, or plug in a USB drive."
                     },
                     actionLabel = if (!hasStoragePermission) "Allow Video Access" else null,
+                    actionFocusRequester = if (firstFocusTarget == "PERMISSION") entryFocusRequester else null,
                     onAction = if (!hasStoragePermission) onRequestStoragePermission else null
                 )
             }
@@ -2238,12 +2277,22 @@ private fun LeanbackVideoLibraryHub(
                             modifier = Modifier.tvFocusSection(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(list, key = { it.id }) { video ->
+                            itemsIndexed(list, key = { _, video -> video.id }) { idx, video ->
                                 val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
                                 VideoThumbnailCard(
                                     video = video,
                                     palette = palette,
-                                    modifier = Modifier.width(228.dp),
+                                    modifier = Modifier
+                                        .width(228.dp)
+                                        .then(
+                                            if (firstFocusTarget == "LOCAL" &&
+                                                folderName == firstFolderKey &&
+                                                idx == 0 &&
+                                                entryFocusRequester != null
+                                            ) {
+                                                Modifier.focusRequester(entryFocusRequester)
+                                            } else Modifier
+                                        ),
                                     onFocused = {
                                         spotlight = LeanbackSpotlightItem(
                                             title = video.title,
@@ -2308,6 +2357,11 @@ private fun LeanbackVideoLibraryHub(
                     )
                     Row(
                         modifier = Modifier
+                            .then(
+                                if (firstFocusTarget == "DIRECT_URL" && entryFocusRequester != null) {
+                                    Modifier.focusRequester(entryFocusRequester)
+                                } else Modifier
+                            )
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
                                 if (customStreamUrl.isNotBlank()) {
                                     onPlaySession(

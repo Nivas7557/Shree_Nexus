@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -41,6 +42,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -156,22 +158,51 @@ fun ShreeNexusApp() {
         hasStoragePermission = result.values.all { it }
     }
 
-    // Helper to switch destination smoothly while keeping previously visited modules warm in memory
-    fun selectDestination(dest: NavDestination) {
-        if (dest != NavDestination.LIVE_TV) isLiveTvFullscreen = false
-        if (dest != NavDestination.VIDEO) isVideoFullscreen = false
-        if (dest != NavDestination.BROWSER) isBrowserFullWidth = false
-        mountedDestinations = mountedDestinations + dest
-        currentDestination = dest
-    }
-
     // Resolve Android TV Leanback UI mode (Auto-detects Android TV devices or follows user override)
     val isLeanbackMode = remember(settings.tvUiModeId) {
         resolveLeanbackMode(context, settings.tvUiMode)
     }
     var isSidebarFocused by remember { mutableStateOf(true) }
     val sidebarFocusRequester = remember { FocusRequester() }
+    val contentEntryRequesters = remember { NavDestination.entries.associateWith { FocusRequester() } }
+    var focusContentTarget by remember { mutableStateOf<NavDestination?>(null) }
+    var focusContentNonce by remember { mutableIntStateOf(0) }
+    val focusManager = LocalFocusManager.current
     val inputModeManager = LocalInputModeManager.current
+
+    // Helper to switch destination smoothly while keeping previously visited modules warm in memory
+    fun selectDestination(dest: NavDestination, moveFocusToContent: Boolean = true) {
+        if (dest != NavDestination.LIVE_TV) isLiveTvFullscreen = false
+        if (dest != NavDestination.VIDEO) isVideoFullscreen = false
+        if (dest != NavDestination.BROWSER) isBrowserFullWidth = false
+        mountedDestinations = mountedDestinations + dest
+        currentDestination = dest
+        if (moveFocusToContent) {
+            focusContentTarget = dest
+            focusContentNonce++
+        }
+    }
+
+    // Transfer D-Pad focus deterministically from the left sidebar into the opened right-side pane
+    LaunchedEffect(focusContentNonce) {
+        if (focusContentNonce <= 0) return@LaunchedEffect
+        val target = focusContentTarget ?: currentDestination
+        val requester = contentEntryRequesters[target]
+        if (isLeanbackMode) {
+            runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
+        }
+        var moved = false
+        repeat(6) {
+            withFrameNanos { }
+            if (requester != null && runCatching { requester.requestFocus() }.isSuccess) {
+                moved = true
+                return@LaunchedEffect
+            }
+        }
+        if (!moved) {
+            focusManager.moveFocus(FocusDirection.Right)
+        }
+    }
 
     // Ensure TV launch starts in Keyboard/D-Pad input mode so focus halos render immediately
     LaunchedEffect(isLeanbackMode) {
@@ -380,7 +411,11 @@ fun ShreeNexusApp() {
                         isCollapsed = shouldCollapseRail,
                         externalFocusRequester = sidebarFocusRequester,
                         onFocusWithinChanged = { hasFocus -> isSidebarFocused = hasFocus },
-                        onSelect = { dest -> selectDestination(dest) }
+                        onMoveRightToContent = {
+                            focusContentTarget = currentDestination
+                            focusContentNonce++
+                        },
+                        onSelect = { dest -> selectDestination(dest, moveFocusToContent = true) }
                     )
                 }
 
@@ -395,6 +430,7 @@ fun ShreeNexusApp() {
                         KeepAlivePane(isActive = currentDestination == NavDestination.LIVE_TV) {
                             LiveTvScreen(
                                 isScreenActive = currentDestination == NavDestination.LIVE_TV,
+                                entryFocusRequester = contentEntryRequesters.getValue(NavDestination.LIVE_TV),
                                 isFullscreen = isLiveTvFullscreen,
                                 settings = settings,
                                 palette = palette,
@@ -414,6 +450,7 @@ fun ShreeNexusApp() {
                         KeepAlivePane(isActive = currentDestination == NavDestination.VIDEO) {
                             VideoPlayerScreen(
                                 isScreenActive = currentDestination == NavDestination.VIDEO,
+                                entryFocusRequester = contentEntryRequesters.getValue(NavDestination.VIDEO),
                                 activeSession = activeSession,
                                 activeSubSection = activeVideoSubSection,
                                 onSelectSubSection = { section ->
@@ -491,6 +528,7 @@ fun ShreeNexusApp() {
                         KeepAlivePane(isActive = currentDestination == NavDestination.FILES) {
                             FileManagerScreen(
                                 isScreenActive = currentDestination == NavDestination.FILES,
+                                entryFocusRequester = contentEntryRequesters.getValue(NavDestination.FILES),
                                 palette = palette,
                                 hasStoragePermission = hasStoragePermission,
                                 onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
@@ -511,6 +549,7 @@ fun ShreeNexusApp() {
                         KeepAlivePane(isActive = currentDestination == NavDestination.BROWSER) {
                             BrowserScreen(
                                 isScreenActive = currentDestination == NavDestination.BROWSER,
+                                entryFocusRequester = contentEntryRequesters.getValue(NavDestination.BROWSER),
                                 isBrowserFullWidth = isBrowserFullWidth,
                                 settings = settings,
                                 palette = palette,
@@ -605,6 +644,7 @@ fun ShreeNexusApp() {
                         KeepAlivePane(isActive = currentDestination == NavDestination.SETTINGS) {
                             SettingsScreen(
                                 isScreenActive = currentDestination == NavDestination.SETTINGS,
+                                entryFocusRequester = contentEntryRequesters.getValue(NavDestination.SETTINGS),
                                 settings = settings,
                                 palette = palette,
                                 onUpdateSettings = { updateSettings(it) }
@@ -659,7 +699,7 @@ private fun KeepAlivePane(
             .tvKeepAliveFocusIsolation(isActive = isActive)
             .graphicsLayer { this.alpha = alpha }
             .then(
-                if (alpha <= 0.01f) {
+                if (!isActive && alpha <= 0.01f) {
                     Modifier.graphicsLayer { translationX = 100_000f }
                 } else {
                     Modifier

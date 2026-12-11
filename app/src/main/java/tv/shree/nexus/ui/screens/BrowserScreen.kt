@@ -120,6 +120,7 @@ private data class BrowserContextMenuTarget(
 @Composable
 fun BrowserScreen(
     isScreenActive: Boolean,
+    entryFocusRequester: FocusRequester? = null,
     isBrowserFullWidth: Boolean,
     settings: NexusSettingsState,
     palette: NexusPalette,
@@ -1867,7 +1868,12 @@ fun BrowserScreen(
                         }
                     }
                 }
-                GlassToolbarBtn("HOME", palette, isActive = isStartPage) {
+                GlassToolbarBtn(
+                    icon = "HOME",
+                    palette = palette,
+                    isActive = isStartPage,
+                    modifier = if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier
+                ) {
                     navigateTo(BrowserTab.START_PAGE_URL)
                 }
 
@@ -3189,11 +3195,12 @@ private fun GlassToolbarBtn(
     palette: NexusPalette,
     isActive: Boolean = false,
     enabledTint: Boolean = true,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(metrics.toolbarBtnHeight)
             .tvGlassFocusable(
                 palette = palette,
