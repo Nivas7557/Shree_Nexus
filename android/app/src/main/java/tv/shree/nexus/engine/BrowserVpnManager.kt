@@ -23,7 +23,6 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
-import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
@@ -54,7 +53,6 @@ object BrowserVpnManager {
     private val countryLookup: Map<String, CountrySpec> = supportedCountries.associateBy { it.code }
     private val mainLooperHandler = Handler(Looper.getMainLooper())
     private val mainThreadExecutor = Executor { runnable -> mainLooperHandler.post(runnable) }
-    private val dohCache = ConcurrentHashMap<String, Pair<String, Long>>()
 
     // Cached verified country server pool & active node for instant reconnect and auto-failover
     @Volatile
@@ -201,12 +199,12 @@ object BrowserVpnManager {
             }.awaitAll()
         }
 
-        // Pick up to 4 unique candidates per country and run REAL concurrent TCP + proxy reachability pings
+        // Pick up to 2 unique candidates per country (max 16 total) to avoid socket/RAM spikes on Android TV
         val boundedCandidates = rawCandidates
             .distinctBy { "${it.host}:${it.port}" }
             .groupBy { it.countryCode }
             .values
-            .flatMap { it.take(4) }
+            .flatMap { it.take(2) }
 
         val measured = coroutineScope {
             boundedCandidates.map { node ->
@@ -265,8 +263,9 @@ object BrowserVpnManager {
         }
     }
 
-    // Mark current relay as failed and switch to the next fastest verified node
+    // Mark current relay as failed (capped size) and switch to the next fastest verified node
     fun failoverNextNode(countryCode: String): VpnServerNode? {
+        if (failedNodeIds.size > 64) failedNodeIds.clear()
         activeRelayNode?.let { failedNodeIds.add(it.id) }
         return selectBestNodeForCountry(countryCode)
     }
@@ -420,46 +419,6 @@ object BrowserVpnManager {
                         viaTunnel = javaProxy != Proxy.NO_PROXY
                     )
                 }
-            } finally {
-                conn.disconnect()
-            }
-        }.getOrNull()
-    }
-
-    // Resolve a hostname via Cloudflare 1.1.1.1 DNS-over-HTTPS (JSON DoH)
-    suspend fun resolveHostViaDoH(host: String): String? = withContext(Dispatchers.IO) {
-        val cleanHost = host.trim().lowercase()
-        if (cleanHost.isBlank() || cleanHost == "localhost") return@withContext null
-
-        val now = System.currentTimeMillis()
-        dohCache[cleanHost]?.let { (cachedIp, exp) ->
-            if (now < exp) return@withContext cachedIp
-        }
-
-        runCatching {
-            val encoded = URLEncoder.encode(cleanHost, "UTF-8")
-            val conn = (URL("https://cloudflare-dns.com/dns-query?name=$encoded&type=A").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4500
-                readTimeout = 4500
-                setRequestProperty("Accept", "application/dns-json")
-            }
-            try {
-                if (conn.responseCode != 200) return@runCatching null
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val answers = JSONObject(body).optJSONArray("Answer") ?: return@runCatching null
-                for (i in 0 until answers.length()) {
-                    val item = answers.getJSONObject(i)
-                    if (item.optInt("type") == 1) {
-                        val ip = item.optString("data").trim()
-                        if (ip.isNotBlank()) {
-                            val ttlMs = (item.optLong("TTL", 300L).coerceIn(60L, 600L)) * 1000L
-                            dohCache[cleanHost] = ip to (now + ttlMs)
-                            return@runCatching ip
-                        }
-                    }
-                }
-                null
             } finally {
                 conn.disconnect()
             }

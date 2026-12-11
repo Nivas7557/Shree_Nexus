@@ -1,0 +1,279 @@
+package tv.shree.nexus.engine
+
+import android.content.Context
+import android.os.Environment
+import android.webkit.WebView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import tv.shree.nexus.data.NexusStore
+import java.io.File
+
+/**
+ * Snapshot of app-owned disk usage broken down by category so users can inspect
+ * and prune unwanted caches without disturbing logged-in browser sessions.
+ */
+data class StorageUsageSnapshot(
+    val webViewCacheBytes: Long = 0L,
+    val telegramTempBytes: Long = 0L,
+    val iptvCacheBytes: Long = 0L,
+    val downloadsBytes: Long = 0L,
+    val otherCacheBytes: Long = 0L
+) {
+    // Total reclaimable temporary cache bytes (excludes user-saved offline downloads)
+    val totalCleanableCacheBytes: Long
+        get() = webViewCacheBytes + telegramTempBytes + otherCacheBytes
+
+    // Total app-managed disk footprint across cache + IPTV snapshots + downloads
+    val totalTrackedBytes: Long
+        get() = webViewCacheBytes + telegramTempBytes + iptvCacheBytes + downloadsBytes + otherCacheBytes
+}
+
+/**
+ * Result returned after a safe storage hygiene pass showing exact reclaimed bytes.
+ */
+data class StorageCleanResult(
+    val bytesFreed: Long,
+    val filesRemoved: Int
+)
+
+/**
+ * Zero-bloat long-term storage hygiene manager for ShreeNexus TV.
+ * Automatically prunes unwanted WebView HTTP/code/GPU caches, stale Telegram progressive
+ * temp files, orphaned .part download fragments, and orphaned M3U/channel cache files
+ * while strictly preserving Cookies, IndexedDB, and Local Storage for logged-in sessions.
+ */
+object StorageHygieneEngine {
+
+    // Chromium cache subdirectories that are 100% safe to delete without logging users out of Telegram or websites
+    private val SAFE_WEBVIEW_CACHE_PATHS = listOf(
+        "app_webview/Default/Cache",
+        "app_webview/Default/Code Cache",
+        "app_webview/Default/GPUCache",
+        "app_webview/Default/Service Worker/CacheStorage",
+        "app_webview/Default/Service Worker/ScriptCache",
+        "app_webview/Cache",
+        "app_webview/GPUCache",
+        "app_webview/ShaderCache"
+    )
+
+    // CacheDir subdirectories owned by Chromium WebView HTTP/shader caches
+    private val SAFE_CACHE_DIR_WEBVIEW_NAMES = setOf(
+        "WebView",
+        "org.chromium.android_webview",
+        "webview_cache"
+    )
+
+    // Measure current app-owned storage footprint asynchronously on Dispatchers.IO
+    suspend fun inspectStorageUsage(context: Context): StorageUsageSnapshot = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val dataDir = appCtx.filesDir.parentFile
+        val cacheDir = appCtx.cacheDir
+
+        var webViewCache = 0L
+        if (dataDir != null) {
+            SAFE_WEBVIEW_CACHE_PATHS.forEach { rel ->
+                webViewCache += calculateSize(File(dataDir, rel))
+            }
+        }
+        SAFE_CACHE_DIR_WEBVIEW_NAMES.forEach { name ->
+            webViewCache += calculateSize(File(cacheDir, name))
+        }
+
+        val tgTemp = calculateSize(File(cacheDir, "tg_live_cache"))
+
+        var iptvCache = 0L
+        cacheDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith("iptv_channels_") && f.name.endsWith(".json")) {
+                iptvCache += f.length()
+            }
+        }
+        iptvCache += calculateSize(File(appCtx.filesDir, "iptv_playlists"))
+
+        val downloadsDir = File(
+            appCtx.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: appCtx.filesDir,
+            "ShreeNexusDownloads"
+        )
+        val downloadsBytes = calculateSize(downloadsDir)
+
+        var otherCache = 0L
+        cacheDir.listFiles()?.forEach { child ->
+            val name = child.name
+            val alreadyCounted = name == "tg_live_cache" ||
+                name in SAFE_CACHE_DIR_WEBVIEW_NAMES ||
+                (name.startsWith("iptv_channels_") && name.endsWith(".json"))
+            if (!alreadyCounted) {
+                otherCache += calculateSize(child)
+            }
+        }
+
+        StorageUsageSnapshot(
+            webViewCacheBytes = webViewCache,
+            telegramTempBytes = tgTemp,
+            iptvCacheBytes = iptvCache,
+            downloadsBytes = downloadsBytes,
+            otherCacheBytes = otherCache
+        )
+    }
+
+    // Run safe automatic storage hygiene on startup/exit/user tap without touching Cookies or logged-in sessions
+    suspend fun runSafeAutoHygiene(
+        context: Context,
+        store: NexusStore,
+        clearWebViewDiskCache: Boolean = true,
+        activeDownloadUrls: Set<String> = emptySet(),
+        activeTelegramFiles: Set<String> = emptySet()
+    ): StorageCleanResult = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        var bytesFreed = 0L
+        var filesRemoved = 0
+
+        // 1. Wipe idle Telegram progressive .bin temp files (skip any currently playing/active file)
+        val tgDir = File(appCtx.cacheDir, "tg_live_cache")
+        if (tgDir.exists() && tgDir.isDirectory) {
+            tgDir.listFiles()?.forEach { file ->
+                if (file.absolutePath !in activeTelegramFiles) {
+                    val len = file.length()
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        bytesFreed += len
+                        filesRemoved++
+                    }
+                }
+            }
+        }
+
+        // 2. Clean orphaned .part temp download files when no active download is running
+        val dlDir = File(
+            appCtx.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: appCtx.filesDir,
+            "ShreeNexusDownloads"
+        )
+        if (dlDir.exists() && dlDir.isDirectory && activeDownloadUrls.isEmpty()) {
+            dlDir.listFiles()?.forEach { file ->
+                if (file.isFile && (file.name.endsWith(".part", ignoreCase = true) || file.length() == 0L)) {
+                    val len = file.length()
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        bytesFreed += len
+                        filesRemoved++
+                    }
+                }
+            }
+        }
+
+        // 3. Remove orphaned local M3U files and channel cache JSONs for deleted IPTV sources
+        val validSourceIds = store.loadIptvSources().map { it.id }.toSet()
+        val validSafeIds = validSourceIds.map { it.replace(Regex("[^A-Za-z0-9_-]"), "_") }.toSet()
+
+        val playlistsDir = File(appCtx.filesDir, "iptv_playlists")
+        if (playlistsDir.exists() && playlistsDir.isDirectory) {
+            playlistsDir.listFiles()?.forEach { file ->
+                val rawId = file.name.removePrefix("playlist_").removeSuffix(".m3u")
+                if (rawId !in validSourceIds && rawId !in validSafeIds) {
+                    val len = file.length()
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        bytesFreed += len
+                        filesRemoved++
+                    }
+                }
+            }
+        }
+
+        appCtx.cacheDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.startsWith("iptv_channels_") && file.name.endsWith(".json")) {
+                val safeId = file.name.removePrefix("iptv_channels_").removeSuffix(".json")
+                if (safeId !in validSafeIds) {
+                    val len = file.length()
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        bytesFreed += len
+                        filesRemoved++
+                    }
+                }
+            }
+        }
+
+        // 4. Prune unwanted WebView HTTP/Code/GPU/SW caches while strictly keeping Cookies & IndexedDB logins intact
+        if (clearWebViewDiskCache) {
+            val dataDir = appCtx.filesDir.parentFile
+            if (dataDir != null) {
+                SAFE_WEBVIEW_CACHE_PATHS.forEach { rel ->
+                    val target = File(dataDir, rel)
+                    if (target.exists()) {
+                        val (freed, count) = deleteChildrenSafely(target)
+                        bytesFreed += freed
+                        filesRemoved += count
+                    }
+                }
+            }
+            SAFE_CACHE_DIR_WEBVIEW_NAMES.forEach { name ->
+                val target = File(appCtx.cacheDir, name)
+                if (target.exists()) {
+                    val (freed, count) = deleteChildrenSafely(target)
+                    bytesFreed += freed
+                    filesRemoved += count
+                }
+            }
+        }
+
+        // 5. Enforce SharedPreferences key bounds so preference XML never bloats over months of browsing
+        store.prunePreferencesBounds()
+
+        StorageCleanResult(bytesFreed = bytesFreed, filesRemoved = filesRemoved)
+    }
+
+    // Clear live Chromium WebView HTTP cache safely on main thread without deleting logged-in cookies
+    fun clearWebViewHttpCacheSafe(webView: WebView?) {
+        runCatching {
+            webView?.clearCache(true)
+            webView?.clearFormData()
+        }
+    }
+
+    // Format raw byte size into compact human-readable text (KB / MB / GB)
+    fun formatBytes(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        val kb = safe / 1024.0
+        val mb = kb / 1024.0
+        val gb = mb / 1024.0
+        return when {
+            gb >= 1.0 -> "%.2f GB".format(gb)
+            mb >= 1.0 -> "%.1f MB".format(mb)
+            kb >= 1.0 -> "%.0f KB".format(kb)
+            else -> "$safe B"
+        }
+    }
+
+    // Recursively compute total byte size of a file or directory without throwing on unreadable entries
+    private fun calculateSize(target: File): Long {
+        if (!target.exists()) return 0L
+        if (target.isFile) return target.length()
+        var total = 0L
+        target.listFiles()?.forEach { child ->
+            total += calculateSize(child)
+        }
+        return total
+    }
+
+    // Delete all files inside a cache directory while keeping the parent folder structure valid for Chromium
+    private fun deleteChildrenSafely(dir: File): Pair<Long, Int> {
+        if (!dir.exists()) return 0L to 0
+        if (dir.isFile) {
+            val len = dir.length()
+            return if (runCatching { dir.delete() }.getOrDefault(false)) len to 1 else 0L to 0
+        }
+        var freed = 0L
+        var count = 0
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                val (subFreed, subCount) = deleteChildrenSafely(child)
+                freed += subFreed
+                count += subCount
+                runCatching { child.delete() }
+            } else {
+                val len = child.length()
+                if (runCatching { child.delete() }.getOrDefault(false)) {
+                    freed += len
+                    count++
+                }
+            }
+        }
+        return freed to count
+    }
+}

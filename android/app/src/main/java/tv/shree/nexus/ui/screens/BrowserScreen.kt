@@ -74,6 +74,7 @@ import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.engine.EasyListEngine
 import tv.shree.nexus.engine.MediaSnifferEngine
 import tv.shree.nexus.engine.QrRemoteInputMode
+import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.engine.TvQrRemoteInputDialog
 import tv.shree.nexus.model.BrowserBookmark
@@ -81,6 +82,7 @@ import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.NexusUserAgents
 import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.VpnServerNode
 import tv.shree.nexus.ui.components.BrowserVpnPanel
@@ -105,11 +107,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-// Standard Mobile & Desktop Chrome User-Agent strings toggleable live via the toolbar PC/Mob button
-private const val MOBILE_CHROME_UA =
-    "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-private const val DESKTOP_CHROME_UA =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+// Centralized Mobile & Desktop Chrome User-Agent strings toggleable live via the toolbar PC/Mob button
+private const val MOBILE_CHROME_UA = NexusUserAgents.MOBILE_CHROME
+private const val DESKTOP_CHROME_UA = NexusUserAgents.DESKTOP_CHROME
 
 private data class BrowserContextMenuTarget(
     val linkUrl: String = "",
@@ -141,6 +141,7 @@ fun BrowserScreen(
     pendingRecapture: PendingRecaptureRequest? = null,
     onRecaptureCompleted: (PendingRecaptureRequest, DetectedMedia) -> Unit = { _, _ -> },
     onDismissRecapture: () -> Unit = {},
+    cacheClearNonce: Int = 0,
     onPlayStreamInPlayer: (DetectedMedia) -> Unit,
     onSaveStreamToPlayer: (DetectedMedia) -> Unit
 ) {
@@ -1014,6 +1015,16 @@ fun BrowserScreen(
                     }
                     transport.webView = tempWebView
                     resultMsg.sendToTarget()
+                    // Timeout guard: destroy orphaned popup WebView after 6s if no redirect or download fired
+                    mainHandler.postDelayed({
+                        if (!handledPopup) {
+                            handledPopup = true
+                            runCatching {
+                                tempWebView.stopLoading()
+                                tempWebView.destroy()
+                            }
+                        }
+                    }, 6_000L)
                     return true
                 }
             }
@@ -1486,13 +1497,56 @@ fun BrowserScreen(
 
     fun navigateTo(raw: String) = navigateInTab(activeTabId, raw)
 
-    // Open a URL in a brand-new tab (foreground or background) for Long-Press Context Menu
+    // Cleanly destroy one closed or evicted tab's WebView and document-start ScriptHandlers to reclaim RAM
+    fun destroyTabResources(tabId: String) {
+        tabDocStartHandlers.remove(tabId)?.forEach { runCatching { it.remove() } }
+        tabWebViews.remove(tabId)?.let { oldWv ->
+            (oldWv.parent as? ViewGroup)?.removeView(oldWv)
+            runCatching {
+                oldWv.stopLoading()
+                oldWv.onPause()
+                oldWv.destroy()
+            }
+        }
+    }
+
+    // Effective strict tab limit (1..3 tabs, default 3) to keep Chromium memory footprint ultra-low on Android TV
+    val maxAllowedTabs = settings.browserMaxTabs.coerceIn(1, 3)
+
+    // Pick the oldest non-active tab to recycle when at max capacity (prefers non-Telegram tabs to protect live streams)
+    fun findEvictableTab(currentTabs: List<BrowserTab>, keepTabId: String): BrowserTab? {
+        val candidates = currentTabs.filterNot { it.id == keepTabId }
+        if (candidates.isEmpty()) return null
+        return candidates.firstOrNull { tab ->
+            val wv = tabWebViews[tab.id]
+            wv == null || !TelegramStreamProxy.isKeepAliveWebView(wv)
+        } ?: candidates.first()
+    }
+
+    // Open a URL in a new tab while strictly honoring the 1..3 tab RAM cap (recycles oldest inactive tab if full)
     fun openUrlInNewTab(rawUrl: String, switchToNewTab: Boolean) {
+        if (maxAllowedTabs <= 1) {
+            navigateInTab(activeTabId, rawUrl)
+            return
+        }
+        var currentTabs = tabs
+        if (currentTabs.size >= maxAllowedTabs) {
+            val evict = findEvictableTab(currentTabs, activeTabId)
+            if (evict != null) {
+                destroyTabResources(evict.id)
+                currentTabs = currentTabs.filterNot { it.id == evict.id }
+                Toast.makeText(
+                    context,
+                    "Max $maxAllowedTabs tabs active — recycled oldest tab",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
         val newTab = BrowserTab(
             title = runCatching { Uri.parse(rawUrl).host.orEmpty() }.getOrDefault("").ifBlank { "New Tab" },
             url = rawUrl
         )
-        tabs = tabs + newTab
+        tabs = currentTabs + newTab
         if (switchToNewTab) {
             activeTabId = newTab.id
             resetSnifferForNewNavigation()
@@ -1627,7 +1681,15 @@ fun BrowserScreen(
     }
 
     // Manage native WebView visibility & focusability cleanly (keep Telegram WebView unthrottled while ExoPlayer pulls live chunks!)
-    LaunchedEffect(isScreenActive, activeTabId, isStartPage, webHostContainer, tabWebViews.size, settings.virtualCursorEnabled) {
+    LaunchedEffect(
+        isScreenActive,
+        activeTabId,
+        isStartPage,
+        webHostContainer,
+        tabWebViews.size,
+        settings.virtualCursorEnabled,
+        settings.browserPauseInactiveTabs
+    ) {
         val host = webHostContainer ?: return@LaunchedEffect
         val anyTgKeepAlive = tabWebViews.values.any { TelegramStreamProxy.isKeepAliveWebView(it) }
         host.visibility = if (isScreenActive || anyTgKeepAlive) View.VISIBLE else View.GONE
@@ -1654,9 +1716,13 @@ fun BrowserScreen(
                     wv.requestLayout()
                     wv.invalidate()
                 }
-            } else {
+            } else if (settings.browserPauseInactiveTabs) {
                 wv.onPause()
             }
+        }
+        // Pause global Chromium JS timers when browser is hidden and no Telegram live proxy needs WebView JS
+        if (!isScreenActive && !anyTgKeepAlive && settings.browserPauseInactiveTabs) {
+            tabWebViews.values.firstOrNull()?.pauseTimers()
         }
         if (isScreenActive && !isStartPage) {
             val active = tabWebViews[activeTabId]
@@ -1668,6 +1734,26 @@ fun BrowserScreen(
         } else {
             canGoBack = false
             canGoForward = false
+        }
+    }
+
+    // Immediately trim excess inactive tabs whenever user lowers Max Open Tabs in Settings (e.g., 3 -> 2 or 1)
+    LaunchedEffect(maxAllowedTabs) {
+        if (tabs.size > maxAllowedTabs) {
+            var remaining = tabs
+            while (remaining.size > maxAllowedTabs) {
+                val evict = findEvictableTab(remaining, activeTabId) ?: break
+                destroyTabResources(evict.id)
+                remaining = remaining.filterNot { it.id == evict.id }
+            }
+            tabs = remaining
+        }
+    }
+
+    // Flush live Chromium HTTP cache safely when triggered from Main Settings (strictly preserves logged-in cookies)
+    LaunchedEffect(cacheClearNonce) {
+        if (cacheClearNonce > 0) {
+            StorageHygieneEngine.clearWebViewHttpCacheSafe(tabWebViews.values.firstOrNull())
         }
     }
 
@@ -1698,16 +1784,29 @@ fun BrowserScreen(
         }
     }
 
-    // Cleanly destroy all pooled WebViews & script handlers only when the app itself is disposed
+    // Cleanly close leaked blob streams, flush safe HTTP cache if enabled, and destroy all pooled WebViews on exit
     DisposableEffect(Unit) {
         onDispose {
             flushBlockedStats()
+            // Close and remove any unfinished JS blob download file streams
+            activeBlobStreams.entries.forEach { (_, pair) ->
+                runCatching { pair.second.close() }
+                runCatching { pair.first.delete() }
+            }
+            activeBlobStreams.clear()
+            // Clear WebView HTTP cache safely on exit without deleting Telegram/website cookies
+            if (latestSettings.browserAutoCleanCache) {
+                StorageHygieneEngine.clearWebViewHttpCacheSafe(tabWebViews.values.firstOrNull())
+            }
             tabDocStartHandlers.values.forEach { list -> list.forEach { runCatching { it.remove() } } }
             tabDocStartHandlers.clear()
             tabWebViews.values.forEach { wv ->
                 (wv.parent as? ViewGroup)?.removeView(wv)
-                wv.stopLoading()
-                wv.destroy()
+                runCatching {
+                    wv.stopLoading()
+                    wv.onPause()
+                    wv.destroy()
+                }
             }
             tabWebViews.clear()
         }
@@ -1821,12 +1920,8 @@ fun BrowserScreen(
                                     modifier = Modifier
                                         .size(browserMetrics.tabHeight - 6.dp)
                                         .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
-                                            // Destroy closed tab's WebView immediately to free RAM
-                                            tabWebViews.remove(tab.id)?.let { oldWv ->
-                                                (oldWv.parent as? ViewGroup)?.removeView(oldWv)
-                                                oldWv.stopLoading()
-                                                oldWv.destroy()
-                                            }
+                                            // Destroy closed tab's WebView and ScriptHandlers immediately to free RAM
+                                            destroyTabResources(tab.id)
                                             val remaining = tabs.filterNot { it.id == tab.id }
                                             tabs = remaining
                                             if (activeTabId == tab.id) {
@@ -1843,23 +1938,40 @@ fun BrowserScreen(
                     }
                 }
 
-                // New Tab button (+)
+                // Compact tab count indicator (e.g., 1/3) so user always sees the low-RAM tab cap
+                Text(
+                    text = "${tabs.size}/$maxAllowedTabs",
+                    color = if (tabs.size >= maxAllowedTabs) palette.accent else palette.textMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+
+                // New Tab button (+) strictly enforcing user's max 1..3 tab cap
                 Box(
                     modifier = Modifier
                         .size(browserMetrics.tabHeight)
                         .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
-                            if (tabs.size < 6) {
+                            if (tabs.size < maxAllowedTabs) {
                                 val newTab = BrowserTab()
                                 tabs = tabs + newTab
                                 activeTabId = newTab.id
                                 resetSnifferForNewNavigation()
                             } else {
-                                Toast.makeText(context, "Max 6 tabs open for low-RAM speed", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    "Max $maxAllowedTabs tabs open — close a tab first",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("PLUS", palette.accent, Modifier.size(browserMetrics.toolbarIconSize - 2.dp))
+                    VectorIcon(
+                        "PLUS",
+                        if (tabs.size < maxAllowedTabs) palette.accent else palette.textMuted,
+                        Modifier.size(browserMetrics.toolbarIconSize - 2.dp)
+                    )
                 }
             }
 

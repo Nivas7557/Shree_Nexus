@@ -32,54 +32,19 @@ import androidx.compose.ui.unit.sp
 import tv.shree.nexus.R
 
 /**
- * Razor-sharp, frameless, dynamically percentage-scaled "Srinivas" calligraphy signature logo featuring:
- * 1. FilterQuality.High bicubic sampling for crisp anti-aliased strokes on 1080p/4K Android TVs.
- * 2. Colorful Google-inspired prismatic edge-lighting tightly clipped ONLY to the letter contours (`BlendMode.SrcIn`).
- * 3. Netflix-style diagonal specular cinema sheen strictly masked INSIDE the calligraphy strokes (`BlendMode.SrcAtop`)
- *    with zero unmasked background light spillover.
+ * Razor-sharp, frameless, dynamically percentage-scaled "Srinivas" calligraphy signature logo.
+ * - Default static mode (`animate = false`): zero infinite recompositions & zero idle GPU burn on TV boxes.
+ * - Optional cinema shimmer mode (`animate = true`): continuous prismatic contour & diagonal sheen sweep.
  */
 @Composable
 fun SrinivasSignatureLogo(
     palette: NexusPalette,
     modifier: Modifier = Modifier,
-    subtitle: String = "TV WORKSPACE"
+    subtitle: String = "TV WORKSPACE",
+    animate: Boolean = false
 ) {
     val logoBitmap = ImageBitmap.imageResource(id = R.drawable.srinivas_signature_logo)
     val edgeMaskBitmap = ImageBitmap.imageResource(id = R.drawable.srinivas_signature_edge_mask)
-
-    val infiniteTransition = rememberInfiniteTransition(label = "srinivasLogoFx")
-
-    // Smooth continuous prismatic color flow hugging every letter contour
-    val spectrumShift by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "edgeSpectrumShift"
-    )
-
-    // Cinematic diagonal specular sheen gliding strictly inside the letter strokes
-    val sheenProgress by infiniteTransition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.45f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "letterOnlySheenSweep"
-    )
-
-    val prismColors = listOf(
-        Color(0xFF4285F4), // Electric Blue
-        Color(0xFF00F5D4), // Neon Cyan
-        Color(0xFF34A853), // Emerald Green
-        Color(0xFFFBBC05), // Luminous Gold
-        Color(0xFFEA4335), // Crimson Red
-        Color(0xFFD946EF), // Radiant Magenta
-        Color(0xFF4285F4)  // Seamless Loop
-    )
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val logoHeight = (maxWidth * 0.34f).coerceIn(38.dp, 92.dp)
@@ -96,71 +61,18 @@ fun SrinivasSignatureLogo(
                     .fillMaxWidth()
                     .height(logoHeight)
             ) {
-                // LAYER 1: Crisp Prismatic Edge-Lighting tightly clipped to the letter rim alpha
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                ) {
-                    val dstSize = fitSignatureSize(size.width, size.height, edgeMaskBitmap.width, edgeMaskBitmap.height)
-                    val dstOffset = IntOffset(
-                        ((size.width - dstSize.width) / 2f).toInt(),
-                        ((size.height - dstSize.height) / 2f).toInt()
+                if (animate) {
+                    AnimatedSignatureCanvases(
+                        logoBitmap = logoBitmap,
+                        edgeMaskBitmap = edgeMaskBitmap
                     )
-                    drawImage(
-                        image = edgeMaskBitmap,
-                        dstOffset = dstOffset,
-                        dstSize = dstSize,
-                        filterQuality = FilterQuality.High
-                    )
-                    val shiftPx = size.width * spectrumShift
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            colors = prismColors,
-                            start = Offset(-size.width + shiftPx, 0f),
-                            end = Offset(shiftPx, size.height * 0.30f),
-                            tileMode = TileMode.Repeated
-                        ),
-                        blendMode = BlendMode.SrcIn
-                    )
-                }
-
-                // LAYER 2: Razor-Sharp "Srinivas" Calligraphy + Strictly Letter-Masked Diagonal Light Sweep
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                ) {
-                    val dstSize = fitSignatureSize(size.width, size.height, logoBitmap.width, logoBitmap.height)
-                    val dstOffset = IntOffset(
-                        ((size.width - dstSize.width) / 2f).toInt(),
-                        ((size.height - dstSize.height) / 2f).toInt()
-                    )
-                    drawImage(
-                        image = logoBitmap,
-                        dstOffset = dstOffset,
-                        dstSize = dstSize,
-                        filterQuality = FilterQuality.High
-                    )
-
-                    val w = size.width
-                    val h = size.height
-                    val cx = w * sheenProgress
-                    val ribbonHalf = w * 0.135f
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color(0x45EA4335),
-                                Color(0xD8FFF9EB),
-                                Color(0xF5FFFFFF),
-                                Color(0x6600F5D4),
-                                Color.Transparent
-                            ),
-                            start = Offset(cx - ribbonHalf, 0f),
-                            end = Offset(cx + ribbonHalf, h)
-                        ),
-                        blendMode = BlendMode.SrcAtop
+                } else {
+                    // Zero-recomposition static render (no infinite animation clock ticking in background)
+                    SignatureCanvases(
+                        logoBitmap = logoBitmap,
+                        edgeMaskBitmap = edgeMaskBitmap,
+                        spectrumShift = 0.28f,
+                        sheenProgress = null
                     )
                 }
             }
@@ -193,6 +105,131 @@ fun SrinivasSignatureLogo(
                     letterSpacing = subSpacing
                 )
             }
+        }
+    }
+}
+
+// Isolates infinite animation state so static mode allocates zero frame-driven transitions
+@Composable
+private fun AnimatedSignatureCanvases(
+    logoBitmap: ImageBitmap,
+    edgeMaskBitmap: ImageBitmap
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "srinivasLogoFx")
+
+    val spectrumShift by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "edgeSpectrumShift"
+    )
+
+    val sheenProgress by infiniteTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.45f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "letterOnlySheenSweep"
+    )
+
+    SignatureCanvases(
+        logoBitmap = logoBitmap,
+        edgeMaskBitmap = edgeMaskBitmap,
+        spectrumShift = spectrumShift,
+        sheenProgress = sheenProgress
+    )
+}
+
+// Shared two-layer offscreen canvas renderer for prismatic edge-light + crisp calligraphy strokes
+@Composable
+private fun SignatureCanvases(
+    logoBitmap: ImageBitmap,
+    edgeMaskBitmap: ImageBitmap,
+    spectrumShift: Float,
+    sheenProgress: Float?
+) {
+    val prismColors = listOf(
+        Color(0xFF4285F4), // Electric Blue
+        Color(0xFF00F5D4), // Neon Cyan
+        Color(0xFF34A853), // Emerald Green
+        Color(0xFFFBBC05), // Luminous Gold
+        Color(0xFFEA4335), // Crimson Red
+        Color(0xFFD946EF), // Radiant Magenta
+        Color(0xFF4285F4)  // Seamless Loop
+    )
+
+    // LAYER 1: Crisp Prismatic Edge-Lighting tightly clipped to the letter rim alpha
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    ) {
+        val dstSize = fitSignatureSize(size.width, size.height, edgeMaskBitmap.width, edgeMaskBitmap.height)
+        val dstOffset = IntOffset(
+            ((size.width - dstSize.width) / 2f).toInt(),
+            ((size.height - dstSize.height) / 2f).toInt()
+        )
+        drawImage(
+            image = edgeMaskBitmap,
+            dstOffset = dstOffset,
+            dstSize = dstSize,
+            filterQuality = FilterQuality.High
+        )
+        val shiftPx = size.width * spectrumShift
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = prismColors,
+                start = Offset(-size.width + shiftPx, 0f),
+                end = Offset(shiftPx, size.height * 0.30f),
+                tileMode = TileMode.Repeated
+            ),
+            blendMode = BlendMode.SrcIn
+        )
+    }
+
+    // LAYER 2: Razor-Sharp "Srinivas" Calligraphy + Optional Letter-Masked Diagonal Light Sweep
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    ) {
+        val dstSize = fitSignatureSize(size.width, size.height, logoBitmap.width, logoBitmap.height)
+        val dstOffset = IntOffset(
+            ((size.width - dstSize.width) / 2f).toInt(),
+            ((size.height - dstSize.height) / 2f).toInt()
+        )
+        drawImage(
+            image = logoBitmap,
+            dstOffset = dstOffset,
+            dstSize = dstSize,
+            filterQuality = FilterQuality.High
+        )
+
+        if (sheenProgress != null) {
+            val w = size.width
+            val h = size.height
+            val cx = w * sheenProgress
+            val ribbonHalf = w * 0.135f
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color(0x45EA4335),
+                        Color(0xD8FFF9EB),
+                        Color(0xF5FFFFFF),
+                        Color(0x6600F5D4),
+                        Color.Transparent
+                    ),
+                    start = Offset(cx - ribbonHalf, 0f),
+                    end = Offset(cx + ribbonHalf, h)
+                ),
+                blendMode = BlendMode.SrcAtop
+            )
         }
     }
 }

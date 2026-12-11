@@ -52,6 +52,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -110,6 +111,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * OwnTV-inspired Live TV Hub (Zero Hardcoded Channels):
@@ -493,31 +495,32 @@ fun LiveTvScreen(
     // Whether Live TV video should actively stream right now (respects tab visibility + Mini-Preview setting)
     val shouldPlayLive = isScreenActive && (isFullscreen || settings.liveTvMiniPreviewEnabled)
 
-    // Unified fast-zapping + rolling Timeshift Back-Buffer ExoPlayer dynamically driven by Live TV Settings
+    // Thread-safe holder for the active channel's HTTP headers so a single ExoPlayer can zap channels without rebuild
+    val activeHeadersRef = remember { AtomicReference<Map<String, String>>(emptyMap()) }
+    val hasActiveChannel = activeChannel != null
+
+    // Unified fast-zapping + rolling Timeshift Back-Buffer ExoPlayer reused across channel switches (capped at 32MB RAM)
     val livePlayer = remember(
-        activeChannel?.id,
+        hasActiveChannel,
         settings.liveTvBufferProfileId,
         settings.liveTvTimeshiftMinutes,
-        settings.liveTvDecoderPriorityId,
-        settings.liveTvUserAgentId,
-        reconnectTick
+        settings.liveTvDecoderPriorityId
     ) {
-        val ch = activeChannel ?: return@remember null
+        if (!hasActiveChannel) return@remember null
         val bufProfile = settings.liveTvBufferProfile
         val backBufferMs = (settings.liveTvTimeshiftMinutes.coerceIn(0, 20) * 60_000)
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(15_000)
-
-        val headers = ch.headers.toMutableMap()
-        if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-            headers["User-Agent"] = settings.liveTvUserAgent.userAgentValue
+        // Create per-request HTTP DataSource using the latest channel headers with zero stale-header bleed
+        val dynamicHttpFactory = DataSource.Factory {
+            DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(15_000)
+                .setDefaultRequestProperties(activeHeadersRef.get())
+                .createDataSource()
         }
-        httpFactory.setDefaultRequestProperties(headers)
 
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val dataSourceFactory = DefaultDataSource.Factory(context, dynamicHttpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         val renderersFactory = DefaultRenderersFactory(context).apply {
             setEnableDecoderFallback(true)
@@ -528,6 +531,7 @@ fun LiveTvScreen(
             }
             setExtensionRendererMode(extMode)
         }
+        // Cap timeshift RAM usage to 32 MB so 20-min back-buffer never OOMs 1-2GB Android TV boxes
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 bufProfile.minBufferMs,
@@ -535,6 +539,8 @@ fun LiveTvScreen(
                 bufProfile.startBufferMs,
                 bufProfile.rebufferMs
             )
+            .setTargetBufferBytes(32 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(backBufferMs, backBufferMs > 0)
             .build()
 
@@ -545,11 +551,23 @@ fun LiveTvScreen(
             .apply {
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 StreamQualityController.applyQualityCap(this, settings.streamQualityCap)
-                setMediaItem(MediaItem.fromUri(Uri.parse(ch.streamUrl)))
                 volume = if (isMuted) 0f else 1f
-                prepare()
-                playWhenReady = shouldPlayLive
             }
+    }
+
+    // Hot-swap Live TV channel streams on the reused ExoPlayer instance for instant zapping and zero MediaCodec churn
+    LaunchedEffect(livePlayer, activeChannel?.id, settings.liveTvUserAgentId, reconnectTick) {
+        val player = livePlayer ?: return@LaunchedEffect
+        val ch = activeChannel ?: return@LaunchedEffect
+        val headers = ch.headers.toMutableMap()
+        if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            headers["User-Agent"] = settings.liveTvUserAgent.userAgentValue
+        }
+        activeHeadersRef.set(headers.toMap())
+        player.stop()
+        player.setMediaItem(MediaItem.fromUri(Uri.parse(ch.streamUrl)))
+        player.prepare()
+        player.playWhenReady = shouldPlayLive
     }
 
     // Pause Live TV automatically when switching tabs OR when Mini-Preview is disabled outside Fullscreen
@@ -561,14 +579,8 @@ fun LiveTvScreen(
         livePlayer?.volume = if (isMuted) 0f else 1f
     }
 
-    DisposableEffect(
-        activeChannel?.id,
-        settings.liveTvBufferProfileId,
-        settings.liveTvTimeshiftMinutes,
-        settings.liveTvDecoderPriorityId,
-        settings.liveTvUserAgentId,
-        reconnectTick
-    ) {
+    // Release the reused ExoPlayer only when buffer/decoder config changes or LiveTvScreen is disposed
+    DisposableEffect(livePlayer) {
         onDispose {
             livePlayer?.release()
         }
@@ -591,8 +603,15 @@ fun LiveTvScreen(
     KeepScreenOnEffect(keepOn = isScreenActive && isPlaying)
     DialogueBoostEffect(audioSessionId = liveAudioSessionId, enabled = settings.dialogueBoostEnabled)
 
-    LaunchedEffect(livePlayer) {
-        while (livePlayer != null) {
+    // Poll ExoPlayer playback metrics only while actively playing (500ms fullscreen, 1000ms preview, 0ms when hidden)
+    LaunchedEffect(livePlayer, shouldPlayLive, isFullscreen) {
+        if (livePlayer == null || !shouldPlayLive) {
+            isBuffering = false
+            isPlaying = false
+            return@LaunchedEffect
+        }
+        val pollIntervalMs = if (isFullscreen) 500L else 1000L
+        while (true) {
             isBuffering = livePlayer.playbackState == Player.STATE_BUFFERING
             isPlaying = livePlayer.isPlaying
             val dur = livePlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
@@ -626,7 +645,7 @@ fun LiveTvScreen(
             } else {
                 ""
             }
-            delay(350)
+            delay(pollIntervalMs)
         }
     }
 

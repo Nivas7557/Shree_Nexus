@@ -28,8 +28,8 @@ import tv.shree.nexus.ui.components.cinemaCircleFocusable
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -64,7 +64,8 @@ class LanRemoteInputServer(
 ) {
     private val token = UUID.randomUUID().toString().replace("-", "").take(4)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newCachedThreadPool()
+    // Bounded small thread pool keeps ephemeral QR companion memory overhead minimal
+    private val executor = Executors.newFixedThreadPool(3)
 
     @Volatile
     private var running = false
@@ -101,19 +102,20 @@ class LanRemoteInputServer(
         }
     }
 
+    // Read raw HTTP request headers and exact UTF-8 byte body so non-ASCII text (e.g. Telugu) never hangs
     private fun handleClient(socket: Socket) {
         socket.use { s ->
             runCatching {
                 s.soTimeout = 10_000
-                val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-                val requestLine = reader.readLine() ?: return
+                val input = BufferedInputStream(s.getInputStream(), 8192)
+                val requestLine = readAsciiLine(input) ?: return
                 val parts = requestLine.split(" ")
                 val method = parts.getOrNull(0)?.uppercase() ?: "GET"
                 val path = parts.getOrNull(1) ?: "/"
 
                 var contentLength = 0
                 while (true) {
-                    val line = reader.readLine() ?: break
+                    val line = readAsciiLine(input) ?: break
                     if (line.isEmpty()) break
                     if (line.startsWith("Content-Length:", ignoreCase = true)) {
                         contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
@@ -126,14 +128,15 @@ class LanRemoteInputServer(
                 }
 
                 if (method == "POST" && path.startsWith("/submit/$token")) {
-                    val bodyChars = CharArray(contentLength.coerceIn(0, 64_000))
+                    val targetBytes = contentLength.coerceIn(0, 64_000)
+                    val bodyBytes = ByteArray(targetBytes)
                     var readTotal = 0
-                    while (readTotal < bodyChars.size) {
-                        val n = reader.read(bodyChars, readTotal, bodyChars.size - readTotal)
+                    while (readTotal < targetBytes) {
+                        val n = input.read(bodyBytes, readTotal, targetBytes - readTotal)
                         if (n <= 0) break
                         readTotal += n
                     }
-                    val form = parseForm(String(bodyChars, 0, readTotal))
+                    val form = parseForm(String(bodyBytes, 0, readTotal, Charsets.UTF_8))
                     val payload = PhoneQrPayload(
                         url = form["url"].orEmpty().trim(),
                         playlistType = form["type"].orEmpty().ifBlank { "m3u_url" },
@@ -149,6 +152,21 @@ class LanRemoteInputServer(
                 }
             }
         }
+    }
+
+    // Read a single CRLF/LF-terminated HTTP header line directly from the raw byte stream
+    private fun readAsciiLine(input: BufferedInputStream): String? {
+        val baos = ByteArrayOutputStream(128)
+        var b = input.read()
+        if (b == -1) return null
+        while (b != -1) {
+            if (b == '\n'.code) break
+            if (b != '\r'.code && baos.size() < 8192) {
+                baos.write(b)
+            }
+            b = input.read()
+        }
+        return baos.toString("UTF-8")
     }
 
     private fun parseForm(raw: String): Map<String, String> {

@@ -8,7 +8,9 @@ import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
+import android.view.SurfaceView
 import android.view.TextureView
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionOverride
@@ -20,6 +22,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
@@ -125,15 +129,176 @@ object StreamQualityController {
 }
 
 /**
- * Pure OpenGL ES 2.0 TextureView video surface with real-time GPU GLSL Cinema AI-Enhance Shader:
- * - CAS-inspired 4-tap edge-aware sharpening (with noise gate & halo-free neighborhood clamp)
- * - Non-linear filmic shadow detail recovery (brightens deep shadows without washing out black bars)
- * - Reinhard-style highlight roll-off (prevents bright scenes/lights from clipping or blowing out)
- * - Perceptual smart vibrance (boosts flat colors while preserving natural skin tones)
- * - Zero external dependencies, Compose-safe (supports RoundedCornerShape clipping & overlays!),
- *   and instant <1ms uniform updates when toggling AI+ modes.
+ * Hybrid Zero-Copy Video Surface container:
+ * - When AI+ is OFF: mounts a pure hardware SurfaceView (`player.setVideoSurfaceView`) with ZERO
+ *   EGL thread, ZERO GLES shader overhead, zero TextureView buffer copy, and full HDR/4K smoothness.
+ * - When AI+ is ON: seamlessly switches to an internal OpenGL ES 2.0 TextureView with real-time
+ *   8-tap CAS Super-Resolution, filmic pseudo-HDR, cached attribute locations, and synchronous
+ *   EGL teardown on surface destruction to prevent native GPU race conditions.
  */
-class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
+class AiEnhanceVideoView(context: Context) : FrameLayout(context) {
+
+    private var directSurfaceView: SurfaceView? = null
+    private var glShaderView: GlAiTextureView? = null
+
+    @Volatile
+    private var boundPlayer: ExoPlayer? = null
+
+    @Volatile
+    private var currentMode: AiEnhanceMode = AiEnhanceMode.OFF
+
+    @Volatile
+    private var currentStrength: Float = 1.0f
+
+    @Volatile
+    private var splitCompareEnabled: Boolean = false
+
+    @Volatile
+    private var videoW: Int = 1280
+
+    @Volatile
+    private var videoH: Int = 720
+
+    init {
+        // Default immediately to zero-copy SurfaceView so initial playback uses minimal RAM and GPU
+        mountDirectSurfaceView()
+    }
+
+    // Bind or re-bind an ExoPlayer instance to whichever surface pipeline is currently active
+    fun attachPlayer(player: ExoPlayer?) {
+        val previous = boundPlayer
+        boundPlayer = player
+        post {
+            if (previous != null && previous !== player) {
+                directSurfaceView?.let { sv -> runCatching { previous.clearVideoSurfaceView(sv) } }
+                glShaderView?.detachPlayer(previous)
+            }
+            if (currentMode == AiEnhanceMode.OFF) {
+                val sv = mountDirectSurfaceView()
+                if (player != null) {
+                    runCatching { player.setVideoSurfaceView(sv) }
+                }
+            } else {
+                val gl = mountGlShaderView()
+                gl.attachPlayer(player)
+            }
+        }
+    }
+
+    // Update decoded video frame dimensions so the CAS shader kernel matches exact pixel spacing
+    fun updateVideoDimensions(width: Int, height: Int) {
+        if (width > 0 && height > 0) {
+            videoW = width
+            videoH = height
+            glShaderView?.updateVideoDimensions(width, height)
+        }
+    }
+
+    // Switch between zero-copy SurfaceView (OFF) and live GLSL AI-Enhance pipeline (any active preset)
+    fun setEnhanceMode(mode: AiEnhanceMode) {
+        if (currentMode == mode) return
+        val wasOff = currentMode == AiEnhanceMode.OFF
+        val isNowOff = mode == AiEnhanceMode.OFF
+        currentMode = mode
+
+        if (wasOff != isNowOff) {
+            post {
+                if (isNowOff) {
+                    // Tear down GL shader view completely and switch to zero-copy hardware SurfaceView
+                    unmountGlShaderView()
+                    val sv = mountDirectSurfaceView()
+                    boundPlayer?.let { player -> runCatching { player.setVideoSurfaceView(sv) } }
+                } else {
+                    // Detach SurfaceView and spin up the GLES20 shader TextureView
+                    unmountDirectSurfaceView()
+                    val gl = mountGlShaderView()
+                    gl.setEnhanceMode(mode)
+                    gl.setEnhanceStrength(currentStrength)
+                    gl.setSplitCompare(splitCompareEnabled)
+                    gl.updateVideoDimensions(videoW, videoH)
+                    gl.attachPlayer(boundPlayer)
+                }
+            }
+        } else if (!isNowOff) {
+            // Instant <1ms uniform swap inside already-mounted GL shader surface
+            glShaderView?.setEnhanceMode(mode)
+        }
+    }
+
+    // Adjust global shader strength multiplier (Low 0.65f / Balanced 1.0f / High 1.35f)
+    fun setEnhanceStrength(strength: Float) {
+        val clamped = strength.coerceIn(0.55f, 1.45f)
+        if (currentStrength != clamped) {
+            currentStrength = clamped
+            glShaderView?.setEnhanceStrength(clamped)
+        }
+    }
+
+    // Toggle real-time 50/50 vertical Split-Screen Before | After comparison on GPU
+    fun setSplitCompare(enabled: Boolean) {
+        if (splitCompareEnabled != enabled) {
+            splitCompareEnabled = enabled
+            glShaderView?.setSplitCompare(enabled)
+        }
+    }
+
+    // Lazily create and attach the zero-copy hardware SurfaceView child
+    private fun mountDirectSurfaceView(): SurfaceView {
+        directSurfaceView?.let { return it }
+        val sv = SurfaceView(context).apply {
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        }
+        directSurfaceView = sv
+        addView(sv)
+        return sv
+    }
+
+    // Detach and remove the zero-copy SurfaceView before activating GLES20 TextureView
+    private fun unmountDirectSurfaceView() {
+        val sv = directSurfaceView ?: return
+        directSurfaceView = null
+        boundPlayer?.let { player -> runCatching { player.clearVideoSurfaceView(sv) } }
+        removeView(sv)
+    }
+
+    // Lazily create and attach the GLES20 AI-Enhance TextureView child
+    private fun mountGlShaderView(): GlAiTextureView {
+        glShaderView?.let { return it }
+        val gl = GlAiTextureView(context).apply {
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+            setEnhanceMode(currentMode)
+            setEnhanceStrength(currentStrength)
+            setSplitCompare(splitCompareEnabled)
+            updateVideoDimensions(videoW, videoH)
+        }
+        glShaderView = gl
+        addView(gl)
+        return gl
+    }
+
+    // Cleanly stop GL render thread and remove GL TextureView when returning to AI+ OFF
+    private fun unmountGlShaderView() {
+        val gl = glShaderView ?: return
+        glShaderView = null
+        boundPlayer?.let { gl.detachPlayer(it) }
+        gl.forceRelease()
+        removeView(gl)
+    }
+
+    // Release active surface bindings cleanly when detached from the Compose hierarchy
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        directSurfaceView?.let { sv -> boundPlayer?.let { p -> runCatching { p.clearVideoSurfaceView(sv) } } }
+        glShaderView?.forceRelease()
+    }
+}
+
+/**
+ * Internal OpenGL ES 2.0 TextureView mounted ONLY when AI+ enhancement is turned ON.
+ * Caches attribute/uniform locations once at shader link time and synchronizes EGL teardown
+ * on surface destruction so low-RAM Android TV GPUs never hit dangling SurfaceTexture crashes.
+ */
+private class GlAiTextureView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private val renderLock = Any()
     private var renderThread: HandlerThread? = null
@@ -148,7 +313,9 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
     private var glProgram = 0
     private var oesTextureId = 0
 
-    // Shader uniform locations
+    // Cached attribute and uniform locations (queried once during initGlPipeline, zero per-frame lookups)
+    private var aPosLoc = -1
+    private var aTexLoc = -1
     private var uTexMatrixLoc = -1
     private var uTexelSizeLoc = -1
     private var uSharpnessLoc = -1
@@ -223,7 +390,23 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
         }
     }
 
-    // Update the video frame dimensions so the 8-tap CAS kernel matches real pixel spacing & upscale ratio
+    // Detach an ExoPlayer from this GL surface before swapping back to zero-copy SurfaceView
+    fun detachPlayer(player: ExoPlayer) {
+        val oldSurface = videoSurface ?: fallbackDirectSurface
+        if (oldSurface != null) {
+            runCatching { player.clearVideoSurface(oldSurface) }
+        }
+        if (boundPlayer === player) {
+            boundPlayer = null
+        }
+    }
+
+    // Explicitly tear down the GL render thread when unmounting the view
+    fun forceRelease() {
+        stopRenderer(syncWait = true)
+    }
+
+    // Update video dimensions for accurate 8-tap CAS texel spacing
     fun updateVideoDimensions(width: Int, height: Int) {
         if (width > 0 && height > 0) {
             videoW = width
@@ -232,7 +415,7 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
         }
     }
 
-    // Update real-time GPU GLSL enhancement preset immediately (<1ms, zero player stutter)
+    // Update GLSL enhancement preset immediately
     fun setEnhanceMode(mode: AiEnhanceMode) {
         if (currentMode != mode) {
             currentMode = mode
@@ -240,7 +423,7 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
         }
     }
 
-    // Adjust global shader strength multiplier (Low 0.65f / Balanced 1.0f / High 1.35f)
+    // Adjust global shader strength multiplier
     fun setEnhanceStrength(strength: Float) {
         val clamped = strength.coerceIn(0.55f, 1.45f)
         if (currentStrength != clamped) {
@@ -249,7 +432,7 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
         }
     }
 
-    // Toggle real-time 50/50 vertical Split-Screen Before | After comparison on GPU
+    // Toggle 50/50 split-screen comparison
     fun setSplitCompare(enabled: Boolean) {
         if (splitCompareEnabled != enabled) {
             splitCompareEnabled = enabled
@@ -257,7 +440,7 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
         }
     }
 
-    // Trigger an immediate GL redraw (useful when toggling AI+ presets or split-compare while paused)
+    // Trigger an immediate GL redraw when parameters change while video is paused
     private fun requestRedraw() {
         if (!fallbackDirectMode) {
             renderHandler?.post { drawFrame(updateTexImage = false) }
@@ -280,13 +463,14 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-        stopRenderer()
+        // Wait synchronously (bounded to 350ms) so EGL destroys the window surface before Android frees SurfaceTexture
+        stopRenderer(syncWait = true)
         return true
     }
 
     // Spin up dedicated GL render thread and initialize EGL10 + GLES20 + OES SurfaceTexture
     private fun startRenderer(outputSurfaceTexture: SurfaceTexture) {
-        stopRenderer()
+        stopRenderer(syncWait = true)
         val thread = HandlerThread("NexusAiGlSurface").apply { start() }
         val handler = Handler(thread.looper)
         renderThread = thread
@@ -315,7 +499,7 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
     }
 
     // Safely release ExoPlayer surface binding, SurfaceTexture, GL program, and EGL context
-    private fun stopRenderer() {
+    private fun stopRenderer(syncWait: Boolean) {
         val thread = renderThread ?: return
         val handler = renderHandler
         renderThread = null
@@ -329,9 +513,17 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
         }
 
         if (handler != null) {
+            val latch = if (syncWait) CountDownLatch(1) else null
             handler.post {
-                releaseGlPipeline()
-                thread.quitSafely()
+                try {
+                    releaseGlPipeline()
+                } finally {
+                    latch?.countDown()
+                    thread.quitSafely()
+                }
+            }
+            if (latch != null) {
+                runCatching { latch.await(350, TimeUnit.MILLISECONDS) }
             }
         } else {
             thread.quitSafely()
@@ -380,6 +572,8 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
             if (program == 0) return false
             glProgram = program
 
+            aPosLoc = GLES20.glGetAttribLocation(program, "aPosition")
+            aTexLoc = GLES20.glGetAttribLocation(program, "aTexCoord")
             uTexMatrixLoc = GLES20.glGetUniformLocation(program, "uTexMatrix")
             uTexelSizeLoc = GLES20.glGetUniformLocation(program, "uTexelSize")
             uSharpnessLoc = GLES20.glGetUniformLocation(program, "uSharpness")
@@ -415,7 +609,7 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
         }.getOrDefault(false)
     }
 
-    // Render one video frame through the Cinema AI-Enhance GLSL fragment shader
+    // Render one video frame through the Cinema AI-Enhance GLSL fragment shader using cached attribute handles
     private fun drawFrame(updateTexImage: Boolean) {
         if (released.get() || fallbackDirectMode) return
         val eglInst = egl ?: return
@@ -436,8 +630,9 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
 
                 GLES20.glUseProgram(glProgram)
 
-                val posLoc = GLES20.glGetAttribLocation(glProgram, "aPosition")
-                val texLoc = GLES20.glGetAttribLocation(glProgram, "aTexCoord")
+                val posLoc = aPosLoc
+                val texLoc = aTexLoc
+                if (posLoc < 0 || texLoc < 0) return
 
                 quadBuffer.position(0)
                 GLES20.glEnableVertexAttribArray(posLoc)
@@ -500,6 +695,8 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
                 GLES20.glDeleteProgram(glProgram)
                 glProgram = 0
             }
+            aPosLoc = -1
+            aTexLoc = -1
             val eglInst = egl
             if (eglInst != null && eglDisplay != EGL10.EGL_NO_DISPLAY) {
                 eglInst.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT)
@@ -538,6 +735,7 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
         return prog
     }
 
+    // Compile a single GLSL vertex or fragment shader stage
     private fun compileShader(type: Int, src: String): Int {
         val shader = GLES20.glCreateShader(type)
         GLES20.glShaderSource(shader, src)
@@ -574,11 +772,11 @@ class AiEnhanceVideoView(context: Context) : TextureView(context), TextureView.S
         """
 
         // Real-Time On-Device Super-Resolution & Filmic HDR Fragment Shader (zero extra network data):
-        // 1) Edge-preserving compression denoise / de-blocking (smooths flat IPTV/MP4 blocks while sparing edges)
-        // 2) 8-tap AMD FidelityFX CAS-inspired Contrast-Adaptive Super-Resolution (cardinals + diagonals + halo clamp)
-        // 3) ACES Filmic Pseudo-HDR tone mapping + deep black anchor + shadow detail recovery + highlight knee
+        // 1) Edge-preserving compression denoise / de-blocking
+        // 2) 8-tap AMD FidelityFX CAS-inspired Contrast-Adaptive Super-Resolution with anti-halo clamp
+        // 3) Filmic Pseudo-HDR tone mapping + deep black anchor + shadow detail recovery + highlight knee
         // 4) Perceptual smart vibrance with warm skin-tone protection
-        // 5) Optional 50/50 GPU Split-Screen Compare (Left: Original, Right: Enhanced, glowing center hairline)
+        // 5) Optional 50/50 GPU Split-Screen Compare
         private const val FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
             precision mediump float;

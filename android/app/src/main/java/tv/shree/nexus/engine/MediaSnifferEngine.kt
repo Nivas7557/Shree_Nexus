@@ -206,8 +206,17 @@ object MediaSnifferEngine {
                     return@runCatching null
                 }
 
+                // Read up to 2048 bytes in a loop so short TCP/TLS chunks never truncate magic-byte headers
                 val headBuf = ByteArray(2048)
-                val readCount = runCatching { conn.inputStream.read(headBuf) }.getOrDefault(0).coerceAtLeast(0)
+                var readCount = 0
+                runCatching {
+                    val input = conn.inputStream
+                    while (readCount < headBuf.size) {
+                        val n = input.read(headBuf, readCount, headBuf.size - readCount)
+                        if (n <= 0) break
+                        readCount += n
+                    }
+                }
                 val headText = if (readCount > 0) String(headBuf, 0, readCount.coerceAtMost(256), Charsets.UTF_8).trimStart() else ""
 
                 // Magic-byte & Content-Type detection (catches disguised HLS, DASH, MP4, MOV, MKV, WEBM, AVI, FLV, HEVC!)
@@ -509,11 +518,11 @@ object MediaSnifferEngine {
                 }
                 segs[0].equals("c", ignoreCase = true) && segs.size >= 2 -> {
                     val chatId = segs[1]
-                    val postId = segs.getOrNull(2)
-                    return if (!postId.isNullOrBlank()) {
-                        "https://web.telegram.org/k/#-100$chatId"
+                    val postId = segs.getOrNull(2)?.takeIf { it.all(Char::isDigit) }
+                    if (!postId.isNullOrBlank()) {
+                        "tg://privatepost?channel=$chatId&post=$postId"
                     } else {
-                        "https://web.telegram.org/k/#-100$chatId"
+                        return "https://web.telegram.org/k/#-100$chatId"
                     }
                 }
                 else -> {

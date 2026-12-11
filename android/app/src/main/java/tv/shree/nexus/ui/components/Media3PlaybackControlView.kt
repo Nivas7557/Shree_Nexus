@@ -380,11 +380,6 @@ fun Media3SeekBar(
         animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
         label = "seekTrackHeight"
     )
-    val thumbRadius by animateDpAsState(
-        targetValue = if (isFocused || isDragging) 10.dp else 6.dp,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 420f),
-        label = "seekThumbRadius"
-    )
 
     val previewPosMs = (progress * safeDuration).toLong()
     val previewDeltaMs = previewPosMs - positionMs

@@ -11,6 +11,7 @@ import tv.shree.nexus.model.EpgProgram
 import tv.shree.nexus.model.IptvPlaylistSource
 import tv.shree.nexus.model.IptvSourceType
 import tv.shree.nexus.model.LiveTvChannel
+import tv.shree.nexus.model.NexusUserAgents
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.File
@@ -141,10 +142,9 @@ object LiveTvEngine {
                         // Ignore other directive comments
                     }
 
+                    // Accept HTTP/HTTPS streams supported natively by Media3 (skip unbundled rtmp/rtsp links)
                     trimmed.startsWith("http://", ignoreCase = true) ||
-                        trimmed.startsWith("https://", ignoreCase = true) ||
-                        trimmed.startsWith("rtmp://", ignoreCase = true) ||
-                        trimmed.startsWith("rtsp://", ignoreCase = true) -> {
+                        trimmed.startsWith("https://", ignoreCase = true) -> {
                         // Support Kodi-style inline pipe headers (e.g. url|User-Agent=...&Referer=...)
                         val headers = pendingHeaders.toMutableMap()
                         val cleanUrl = if (trimmed.contains("|")) {
@@ -265,6 +265,12 @@ object LiveTvEngine {
                 val parser = factory.newPullParser()
                 parser.setInput(xmlStream, "UTF-8")
 
+                // Reuse two SimpleDateFormat instances across the entire XMLTV stream (avoids 100k+ GC allocations)
+                val sdfWithTz = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
+                val sdfUtc = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+
                 var currentChannelId = ""
                 var currentStartMs = 0L
                 var currentEndMs = 0L
@@ -280,8 +286,8 @@ object LiveTvEngine {
                             currentTag = parser.name.lowercase()
                             if (currentTag == "programme") {
                                 currentChannelId = parser.getAttributeValue(null, "channel").orEmpty()
-                                currentStartMs = parseXmltvTime(parser.getAttributeValue(null, "start"))
-                                currentEndMs = parseXmltvTime(parser.getAttributeValue(null, "stop"))
+                                currentStartMs = parseXmltvTime(parser.getAttributeValue(null, "start"), sdfWithTz, sdfUtc)
+                                currentEndMs = parseXmltvTime(parser.getAttributeValue(null, "stop"), sdfWithTz, sdfUtc)
                                 currentTitle = ""
                                 currentDesc = ""
                                 inProgramme = currentChannelId.isNotBlank() &&
@@ -328,21 +334,14 @@ object LiveTvEngine {
             }
         }
 
-    // Parse standard XMLTV timestamp format (e.g. "20261208143000 +0530") into epoch milliseconds
-    private fun parseXmltvTime(raw: String?): Long {
+    // Parse standard XMLTV timestamp format (e.g. "20261208143000 +0530") using reused formatters
+    private fun parseXmltvTime(raw: String?, sdfWithTz: SimpleDateFormat, sdfUtc: SimpleDateFormat): Long {
         if (raw.isNullOrBlank()) return 0L
         val cleaned = raw.trim()
-        val formats = listOf("yyyyMMddHHmmss Z", "yyyyMMddHHmmss")
-        for (pattern in formats) {
-            runCatching {
-                val sdf = SimpleDateFormat(pattern, Locale.US).apply {
-                    if (!pattern.contains("Z")) timeZone = TimeZone.getTimeZone("UTC")
-                }
-                val parsed = sdf.parse(cleaned)
-                if (parsed != null) return parsed.time
-            }
-        }
-        return 0L
+        val parsedWithTz = runCatching { sdfWithTz.parse(cleaned) }.getOrNull()
+        if (parsedWithTz != null) return parsedWithTz.time
+        val parsedUtc = runCatching { sdfUtc.parse(cleaned) }.getOrNull()
+        return parsedUtc?.time ?: 0L
     }
 
     // Extract key="value" attributes from #EXTM3U / #EXTINF lines
@@ -372,10 +371,7 @@ object LiveTvEngine {
             instanceFollowRedirects = true
             connectTimeout = 15_000
             readTimeout = 20_000
-            setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
-            )
+            setRequestProperty("User-Agent", NexusUserAgents.DESKTOP_CHROME)
         }
     }
 

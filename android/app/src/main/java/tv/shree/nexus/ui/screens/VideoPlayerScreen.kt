@@ -81,6 +81,7 @@ import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.NexusUserAgents
 import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.StreamQualityCap
@@ -379,7 +380,7 @@ fun VideoPlayerScreen(
                 headers["X-Shree-Player"] = "1"
             }
             if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                headers["User-Agent"] = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+                headers["User-Agent"] = NexusUserAgents.DESKTOP_CHROME
             }
             // Forward original headers + optional Bearer token only when Experiments Cloud Transcoder Relay is active
             if (useCloudTranscoder) {
@@ -518,10 +519,11 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Purge expired downloads cleanly after leaving playback so watch-limited files never vanish mid-stream
+        // Purge expired downloads and reclaim idle Telegram progressive temp files immediately on playback exit
         DisposableEffect(activeSession.uri) {
             onDispose {
                 downloadManager.purgeExpiredDownloads()
+                TelegramStreamProxy.cleanupIdleCache(context, downloadManager.activeTasks.value.keys)
             }
         }
 

@@ -49,10 +49,11 @@ object TelegramStreamProxy {
         @Volatile var bytesWritten: Long = 0L,
         @Volatile var isPullStarted: Boolean = false,
         @Volatile var isFinished: Boolean = false,
-        @Volatile var isFailed: Boolean = false
+        @Volatile var isFailed: Boolean = false,
+        @Volatile var lastAccessMs: Long = System.currentTimeMillis()
     ) {
         val writeLock = Any()
-        // 16 x 512KB (8 MB max) LRU RAM cache for instant MKV header/Cues probes & -10s/+10s seeking!
+        // 16 x 512KB (8 MB max) LRU RAM cache for instant MKV header/Cues probes & -10s/+10s seeking
         val blockCacheLock = Any()
         val blockCache = object : LinkedHashMap<Long, ByteArray>(20, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean {
@@ -60,6 +61,21 @@ object TelegramStreamProxy {
             }
         }
         internal val inFlightBlocks = ConcurrentHashMap<Long, CompletableDeferred<RangeChunkResult?>>()
+
+        // Release RAM block cache and close any open temp file stream cleanly
+        fun releaseResources(deleteTempFile: Boolean) {
+            synchronized(blockCacheLock) {
+                blockCache.clear()
+            }
+            synchronized(writeLock) {
+                runCatching { cacheOutput?.flush() }
+                runCatching { cacheOutput?.close() }
+                cacheOutput = null
+            }
+            if (deleteTempFile) {
+                runCatching { cacheFile?.delete() }
+            }
+        }
     }
 
     internal data class RangeChunkResult(
@@ -76,8 +92,11 @@ object TelegramStreamProxy {
     private const val PROGRESSIVE_WAIT_TIMEOUT_MS = 45_000L
     private const val PROGRESSIVE_IDLE_TIMEOUT_MS = 90_000L
 
+    private const val MAX_CACHED_ENTRIES = 2 // Cap RAM block caches to at most 2 active Telegram videos (~16 MB max)
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val clientPool = Executors.newCachedThreadPool()
+    // Bounded thread pool avoids spawning dozens of idle threads during rapid ExoPlayer seeking
+    private val clientPool = Executors.newFixedThreadPool(6)
 
     private val entries = ConcurrentHashMap<String, StreamEntry>()
     private val urlToId = ConcurrentHashMap<String, String>()
@@ -226,6 +245,54 @@ object TelegramStreamProxy {
         }
     }
 
+    // Evict excess Telegram stream entries (LRU) so RAM blockCache and disk tg_live_cache files never accumulate
+    private fun evictExcessEntries(protectedId: String? = null) {
+        if (entries.size <= MAX_CACHED_ENTRIES) return
+        val removable = entries.values
+            .filter { it.id != protectedId }
+            .sortedBy { it.lastAccessMs }
+        var toDrop = entries.size - MAX_CACHED_ENTRIES
+        for (old in removable) {
+            if (toDrop <= 0) break
+            entries.remove(old.id)
+            urlToId.remove(old.sourceUrl)
+            old.releaseResources(deleteTempFile = true)
+            toDrop--
+        }
+    }
+
+    // Return absolute paths of progressive cache files currently required by active streams or offline downloads
+    fun getProtectedCacheFilePaths(activeUrls: Set<String> = emptySet()): Set<String> {
+        val activeIds = activeUrls.mapNotNull { extractStreamIdFromProxyUrl(it) }.toSet()
+        return entries.values
+            .filter { it.id in activeIds }
+            .mapNotNull { it.cacheFile?.absolutePath }
+            .toSet()
+    }
+
+    // Release RAM block caches and delete idle tg_live_cache .bin files once playback stops or app exits
+    fun cleanupIdleCache(context: Context, activeUrls: Set<String> = emptySet()) {
+        val activeIds = activeUrls.mapNotNull { extractStreamIdFromProxyUrl(it) }.toSet()
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val (id, entry) = iterator.next()
+            if (id !in activeIds) {
+                entry.releaseResources(deleteTempFile = true)
+                urlToId.remove(entry.sourceUrl)
+                iterator.remove()
+            }
+        }
+        val protectedPaths = getProtectedCacheFilePaths(activeUrls)
+        val dir = File(context.applicationContext.cacheDir, "tg_live_cache")
+        if (dir.exists() && dir.isDirectory) {
+            dir.listFiles()?.forEach { file ->
+                if (file.absolutePath !in protectedPaths) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
     // Register a Telegram Web K /d/, /stream/, or blob: video URL and return an ExoPlayer-ready local DetectedMedia
     fun registerTelegramMedia(
         context: Context,
@@ -280,10 +347,12 @@ object TelegramStreamProxy {
                 cacheFile = cacheFile,
                 cacheOutput = cacheFile?.let { runCatching { FileOutputStream(it) }.getOrNull() }
             )
+            evictExcessEntries(protectedId = id)
         }
         activeWebViews[System.identityHashCode(webView)] = WeakReference(webView)
 
         val entry = entries[id]!!
+        entry.lastAccessMs = System.currentTimeMillis()
         if (isProgressive && startProgressiveNow && !entry.isPullStarted) {
             triggerProgressivePull(entry)
         }

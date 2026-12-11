@@ -64,9 +64,9 @@ class NexusStore(context: Context) {
             elementBlockMode = prefs.getBoolean("element_block", false),
             virtualCursorEnabled = prefs.getBoolean("virtual_cursor", true),
             cursorSpeed = prefs.getFloat("cursor_speed", 18f).coerceIn(10f, 32f),
-            aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", true),
-            aiEnhanceModeId = prefs.getString("ai_enhance_mode", AiEnhanceMode.CINEMA_CLARITY.id)
-                ?: AiEnhanceMode.CINEMA_CLARITY.id,
+            aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", false),
+            aiEnhanceModeId = prefs.getString("ai_enhance_mode", AiEnhanceMode.OFF.id)
+                ?: AiEnhanceMode.OFF.id,
             aiEnhanceStrength = prefs.getFloat("ai_enhance_strength", 1.0f).coerceIn(0.55f, 1.45f),
             dialogueBoostEnabled = prefs.getBoolean("dialogue_boost_enabled", false),
             streamQualityCapId = prefs.getString("stream_quality_cap", StreamQualityCap.AUTO.id)
@@ -123,7 +123,11 @@ class NexusStore(context: Context) {
             uiIconStyleId = prefs.getString("ui_icon_style", UiIconStyle.COLORFUL_GRADIENTS.id)
                 ?: UiIconStyle.COLORFUL_GRADIENTS.id,
             liveTvUiModeId = prefs.getString("livetv_ui_mode", LiveTvUiMode.CINEMA_STAGE.id)
-                ?: LiveTvUiMode.CINEMA_STAGE.id
+                ?: LiveTvUiMode.CINEMA_STAGE.id,
+            browserMaxTabs = prefs.getInt("browser_max_tabs", 3).coerceIn(1, 3),
+            browserAutoCleanCache = prefs.getBoolean("browser_auto_clean_cache", true),
+            browserPauseInactiveTabs = prefs.getBoolean("browser_pause_inactive_tabs", true),
+            sidebarAnimateLogo = prefs.getBoolean("sidebar_animate_logo", false)
         )
     }
 
@@ -190,6 +194,10 @@ class NexusStore(context: Context) {
             .putBoolean("leanback_show_remote_hints", state.leanbackShowRemoteHints)
             .putString("ui_icon_style", state.uiIconStyleId)
             .putString("livetv_ui_mode", state.liveTvUiModeId)
+            .putInt("browser_max_tabs", state.browserMaxTabs.coerceIn(1, 3))
+            .putBoolean("browser_auto_clean_cache", state.browserAutoCleanCache)
+            .putBoolean("browser_pause_inactive_tabs", state.browserPauseInactiveTabs)
+            .putBoolean("sidebar_animate_logo", state.sidebarAnimateLogo)
             .apply()
     }
 
@@ -461,8 +469,9 @@ class NexusStore(context: Context) {
     fun loadLiveTvFavorites(): Set<String> =
         prefs.getStringSet("live_tv_favorites", emptySet())?.toSet() ?: emptySet()
 
+    // Persist Live TV favorite channel stream URLs with a safe upper cap to prevent unbounded XML growth
     fun saveLiveTvFavorites(favorites: Set<String>) {
-        prefs.edit().putStringSet("live_tv_favorites", favorites.toSet()).apply()
+        prefs.edit().putStringSet("live_tv_favorites", favorites.take(500).toSet()).apply()
     }
 
     // Fast app cacheDir snapshot of parsed IPTV channels so Live TV opens instantaneously on launch
@@ -523,9 +532,20 @@ class NexusStore(context: Context) {
         }
     }
 
+    // Delete cached channel JSON snapshot and any imported local M3U file for a removed IPTV source
     fun deleteCachedChannels(sourceId: String) {
         if (sourceId.isBlank()) return
         runCatching { channelCacheFile(sourceId).delete() }
+        deleteLocalPlaylistFile(sourceId)
+    }
+
+    // Delete imported local M3U copy stored in filesDir/iptv_playlists so removed playlists never leak storage
+    fun deleteLocalPlaylistFile(sourceId: String) {
+        if (sourceId.isBlank()) return
+        val dir = File(appContext.filesDir, "iptv_playlists")
+        runCatching { File(dir, "playlist_$sourceId.m3u").delete() }
+        val safeId = sourceId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        runCatching { File(dir, "playlist_$safeId.m3u").delete() }
     }
 
     // Retrieve custom CSS selectors blocked by the user for a specific website host
@@ -549,7 +569,7 @@ class NexusStore(context: Context) {
         return result
     }
 
-    // Permanently save a picked CSS element selector to hide on future visits to this host
+    // Permanently save a picked CSS element selector to hide on future visits to this host (bounded to 40 hosts)
     fun addBlockedSelector(host: String, selector: String) {
         if (host.isBlank() || selector.isBlank()) return
         val key = "blocked_css_${host.lowercase()}"
@@ -557,6 +577,7 @@ class NexusStore(context: Context) {
         if (current.size < 40) {
             current.add(selector)
             prefs.edit().putStringSet(key, current).apply()
+            prunePreferencesBounds()
         }
     }
 
@@ -564,6 +585,20 @@ class NexusStore(context: Context) {
     fun clearBlockedSelectors(host: String) {
         if (host.isBlank()) return
         prefs.edit().remove("blocked_css_${host.lowercase()}").apply()
+    }
+
+    // Enforce long-term bounds on SharedPreferences host sets so app data never grows indefinitely over months
+    fun prunePreferencesBounds() {
+        val cssKeys = prefs.all.keys.filter { it.startsWith("blocked_css_") }
+        if (cssKeys.size > 40) {
+            val editor = prefs.edit()
+            cssKeys.drop(40).forEach { editor.remove(it) }
+            editor.apply()
+        }
+        val paused = getPausedShieldHosts()
+        if (paused.size > 50) {
+            prefs.edit().putStringSet("shield_paused_hosts", paused.take(50).toSet()).apply()
+        }
     }
 
     // Per-Site Brave Shields Pause Allowlist: allows pausing ShreeShield for one specific site without disabling global protection
@@ -592,7 +627,7 @@ class NexusStore(context: Context) {
             next.add(clean)
             true
         }
-        prefs.edit().putStringSet("shield_paused_hosts", next).apply()
+        prefs.edit().putStringSet("shield_paused_hosts", next.take(50).toSet()).apply()
         return nowPaused
     }
 

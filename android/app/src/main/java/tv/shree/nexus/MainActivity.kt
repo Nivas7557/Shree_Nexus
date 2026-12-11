@@ -49,7 +49,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.model.ActiveMediaSession
@@ -130,6 +135,46 @@ fun ShreeNexusApp() {
     var isLiveTvFullscreen by remember { mutableStateOf(false) }
     var isVideoFullscreen by remember { mutableStateOf(false) }
     var isBrowserFullWidth by remember { mutableStateOf(false) }
+    var browserCacheClearNonce by remember { mutableIntStateOf(0) }
+    val latestSettings by rememberUpdatedState(settings)
+
+    // Automatic startup storage hygiene: prunes stale WebView/Telegram/orphan caches while preserving logged-in cookies
+    LaunchedEffect(Unit) {
+        if (latestSettings.browserAutoCleanCache) {
+            val activeUrls = downloadManager.activeTasks.value.keys
+            val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeUrls)
+            StorageHygieneEngine.runSafeAutoHygiene(
+                context = context,
+                store = store,
+                clearWebViewDiskCache = true,
+                activeDownloadUrls = activeUrls,
+                activeTelegramFiles = protectedTg
+            )
+        } else {
+            store.prunePreferencesBounds()
+        }
+    }
+
+    // Release download coroutines and prune idle temp files cleanly when ShreeNexus closes
+    DisposableEffect(Unit) {
+        onDispose {
+            val activeUrls = downloadManager.activeTasks.value.keys
+            downloadManager.shutdown()
+            TelegramStreamProxy.cleanupIdleCache(context, emptySet())
+            if (latestSettings.browserAutoCleanCache) {
+                val appCtx = context.applicationContext
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    StorageHygieneEngine.runSafeAutoHygiene(
+                        context = appCtx,
+                        store = store,
+                        clearWebViewDiskCache = true,
+                        activeDownloadUrls = activeUrls,
+                        activeTelegramFiles = emptySet()
+                    )
+                }
+            }
+        }
+    }
 
     // Resolve palette dynamically from both Theme Preset and Surface Style (Multi-Tone Aurora vs Pure Solid Glass)
     val palette = remember(settings.themePresetId, settings.themeSurfaceStyleId) {
@@ -389,6 +434,7 @@ fun ShreeNexusApp() {
                         palette = palette,
                         savedStreamsCount = savedStreams.size,
                         isCollapsed = shouldCollapseRail,
+                        animateLogo = settings.sidebarAnimateLogo,
                         externalFocusRequester = sidebarFocusRequester,
                         onFocusWithinChanged = { hasFocus -> isSidebarFocused = hasFocus },
                         onSelect = { dest -> selectDestination(dest) }
@@ -527,6 +573,9 @@ fun ShreeNexusApp() {
                                 isScreenActive = true,
                                 settings = settings,
                                 palette = palette,
+                                store = store,
+                                activeDownloadUrls = downloadManager.activeTasks.value.keys,
+                                onClearBrowserCacheNow = { browserCacheClearNonce++ },
                                 onUpdateSettings = { updateSettings(it) }
                             )
                         }
@@ -607,6 +656,7 @@ fun ShreeNexusApp() {
                                     )
                                 },
                                 onDismissRecapture = { pendingRecapture = null },
+                                cacheClearNonce = browserCacheClearNonce,
                                 onPlayStreamInPlayer = { media ->
                                     launchInUnifiedPlayer(
                                         ActiveMediaSession(

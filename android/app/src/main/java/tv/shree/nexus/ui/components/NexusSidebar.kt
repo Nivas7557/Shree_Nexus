@@ -40,6 +40,7 @@ fun NexusSidebar(
     palette: NexusPalette,
     savedStreamsCount: Int,
     isCollapsed: Boolean = false,
+    animateLogo: Boolean = false,
     externalFocusRequester: FocusRequester? = null,
     onFocusWithinChanged: (Boolean) -> Unit = {},
     onSelect: (NavDestination) -> Unit
@@ -99,6 +100,7 @@ fun NexusSidebar(
                     SrinivasSignatureLogo(
                         palette = palette,
                         subtitle = "TV WORKSPACE",
+                        animate = animateLogo,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

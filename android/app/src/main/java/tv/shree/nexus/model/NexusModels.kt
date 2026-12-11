@@ -2,6 +2,14 @@ package tv.shree.nexus.model
 
 import java.util.UUID
 
+// Centralized Chrome User-Agent constants shared across ShreeSurf, Live TV, and stream downloaders
+object NexusUserAgents {
+    const val MOBILE_CHROME =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    const val DESKTOP_CHROME =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+}
+
 // Primary top-level modules shown in the left navigation rail (Live TV leads as primary TV hub)
 enum class NavDestination(val title: String, val iconType: String) {
     LIVE_TV("Live TV", "LIVE_TV"),
@@ -445,7 +453,7 @@ enum class LiveTvUserAgentPreset(val id: String, val label: String, val userAgen
     CHROME_DESKTOP(
         id = "chrome",
         label = "Desktop Web",
-        userAgentValue = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
+        userAgentValue = NexusUserAgents.DESKTOP_CHROME
     ),
     MEDIA_COMPAT(
         id = "media_compat",
@@ -554,8 +562,8 @@ data class NexusSettingsState(
     val elementBlockMode: Boolean = false,
     val virtualCursorEnabled: Boolean = true,
     val cursorSpeed: Float = 18f,
-    val aiEnhanceEnabled: Boolean = true,
-    val aiEnhanceModeId: String = AiEnhanceMode.CINEMA_CLARITY.id,
+    val aiEnhanceEnabled: Boolean = false,
+    val aiEnhanceModeId: String = AiEnhanceMode.OFF.id,
     val aiEnhanceStrength: Float = 1.0f,
     val dialogueBoostEnabled: Boolean = false,
     val streamQualityCapId: String = StreamQualityCap.AUTO.id,
@@ -609,7 +617,12 @@ data class NexusSettingsState(
     // Global UI Icon Rendering Style (Colourful Gradients, Smart Focus Glow, or Normal single-color tint)
     val uiIconStyleId: String = UiIconStyle.COLORFUL_GRADIENTS.id,
     // Live TV Hub Layout Mode (Cinema Stage, Ambient Curtain, Zen 2-Pane, Classic 3-Column)
-    val liveTvUiModeId: String = LiveTvUiMode.CINEMA_STAGE.id
+    val liveTvUiModeId: String = LiveTvUiMode.CINEMA_STAGE.id,
+    // Browser RAM & Long-Term Storage Hygiene controls (strictly capped tabs + safe cache cleanup keeping logins)
+    val browserMaxTabs: Int = 3,
+    val browserAutoCleanCache: Boolean = true,
+    val browserPauseInactiveTabs: Boolean = true,
+    val sidebarAnimateLogo: Boolean = false
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)

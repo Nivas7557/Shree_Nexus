@@ -1,5 +1,6 @@
 package tv.shree.nexus.ui.screens
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +22,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -28,7 +30,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import tv.shree.nexus.BuildConfig
+import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.StorageHygieneEngine
+import tv.shree.nexus.engine.StorageUsageSnapshot
+import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.NexusSettingsState
@@ -47,15 +54,30 @@ import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.components.tvSkipFocus
 
-// Dynamic Settings screen controlling themes, split ratio, AI+ video enhance, search engine, ShreeShield & Experiments
+// Dynamic Settings screen controlling themes, split ratio, AI+ video enhance, browser tabs, storage hygiene, ShreeShield & Experiments
 @Composable
 fun SettingsScreen(
     settings: NexusSettingsState,
     palette: NexusPalette,
+    store: NexusStore,
     isScreenActive: Boolean = true,
+    activeDownloadUrls: Set<String> = emptySet(),
+    onClearBrowserCacheNow: () -> Unit = {},
     onUpdateSettings: (NexusSettingsState) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val metrics = LocalNexusMetrics.current
+
+    // Live app storage breakdown measured asynchronously when Settings opens or after cache cleanup
+    var storageSnapshot by remember { mutableStateOf<StorageUsageSnapshot?>(null) }
+    var isCleaningCache by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isScreenActive) {
+        if (isScreenActive) {
+            storageSnapshot = StorageHygieneEngine.inspectStorageUsage(context)
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -412,6 +434,12 @@ fun SettingsScreen(
                 checked = settings.leanbackShowRemoteHints,
                 palette = palette
             ) { onUpdateSettings(settings.copy(leanbackShowRemoteHints = it)) }
+            GlassToggleRow(
+                label = "Animated Sidebar Signature Shimmer",
+                subtitle = "OFF by default for zero idle GPU load on TV boxes; turn ON for continuous logo sheen",
+                checked = settings.sidebarAnimateLogo,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(sidebarAnimateLogo = it)) }
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -492,8 +520,8 @@ fun SettingsScreen(
             ) { onUpdateSettings(settings.copy(autoHideSidebarInFullscreen = it)) }
         }
 
-        // 4. ShreeSurf Browser, Dynamic Search Engine & ShreeShield
-        SettingsGroupHeader("4. ShreeSurf & ShreeShield", palette)
+        // 4. ShreeSurf Browser, Tab Cap, Auto-Cache Hygiene & ShreeShield
+        SettingsGroupHeader("4. ShreeSurf Browser, Cache Hygiene & ShreeShield", palette)
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -506,7 +534,38 @@ fun SettingsScreen(
             }
         }
 
+        // Strict Browser Tab Limit (1..3 tabs max) to guarantee low RAM usage on Android TV boxes
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Max Open Tabs:", color = palette.textSecondary, fontSize = 12.sp)
+            listOf(
+                1 to "1 Tab (Ultra Light)",
+                2 to "2 Tabs",
+                3 to "3 Tabs (Max)"
+            ).forEach { (limit, label) ->
+                GlassOptionPill(label, settings.browserMaxTabs.coerceIn(1, 3) == limit, palette) {
+                    onUpdateSettings(settings.copy(browserMaxTabs = limit))
+                }
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassToggleRow(
+                label = "Auto-Clean Unwanted Cache (Keeps Logins Safe)",
+                subtitle = "Automatically wipes WebView HTTP/GPU cache, Telegram temp files & orphan data while keeping cookies & Telegram logged in",
+                checked = settings.browserAutoCleanCache,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(browserAutoCleanCache = it)) }
+
+            GlassToggleRow(
+                label = "Pause Background Tabs to Save RAM & CPU",
+                subtitle = "Freezes hidden browser tabs and JS timers while watching Live TV or Movies",
+                checked = settings.browserPauseInactiveTabs,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(browserPauseInactiveTabs = it)) }
+
             GlassToggleRow(
                 label = "ShreeShield Ad & Tracker Protection",
                 subtitle = "Blocks ad networks and trackers with cached O(1) filter list",
@@ -542,6 +601,98 @@ fun SettingsScreen(
             }
             GlassOptionPill("Fast", settings.cursorSpeed >= 22f, palette) {
                 onUpdateSettings(settings.copy(cursorSpeed = 26f))
+            }
+        }
+
+        // Live Storage Hygiene Dashboard: inspect exact app cache sizes and clean unwanted files with 1 click
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0x28000000))
+                .border(0.85.dp, palette.glassHairline, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "STORAGE HYGIENE & CACHE MONITOR",
+                        color = palette.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp
+                    )
+                    Text(
+                        text = "Cleaning removes temporary browser/Telegram caches only — your logins, cookies & offline videos stay untouched",
+                        color = palette.textMuted,
+                        fontSize = 10.sp
+                    )
+                }
+                GlassOptionPill(
+                    label = if (isCleaningCache) "Cleaning..." else "Clean Cache Now",
+                    isSelected = !isCleaningCache,
+                    palette = palette
+                ) {
+                    if (!isCleaningCache) {
+                        isCleaningCache = true
+                        onClearBrowserCacheNow()
+                        scope.launch {
+                            TelegramStreamProxy.cleanupIdleCache(context, activeDownloadUrls)
+                            val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeDownloadUrls)
+                            val result = StorageHygieneEngine.runSafeAutoHygiene(
+                                context = context,
+                                store = store,
+                                clearWebViewDiskCache = true,
+                                activeDownloadUrls = activeDownloadUrls,
+                                activeTelegramFiles = protectedTg
+                            )
+                            storageSnapshot = StorageHygieneEngine.inspectStorageUsage(context)
+                            isCleaningCache = false
+                            val msg = if (result.bytesFreed > 0L) {
+                                "Cleaned ${StorageHygieneEngine.formatBytes(result.bytesFreed)} (${result.filesRemoved} files) • Logins kept safe"
+                            } else {
+                                "Already clean! Zero unwanted cache found"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+
+            val snap = storageSnapshot
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                StorageStatTile(
+                    label = "Browser Cache",
+                    value = snap?.let { StorageHygieneEngine.formatBytes(it.webViewCacheBytes) } ?: "...",
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
+                StorageStatTile(
+                    label = "Telegram Temp",
+                    value = snap?.let { StorageHygieneEngine.formatBytes(it.telegramTempBytes) } ?: "...",
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
+                StorageStatTile(
+                    label = "IPTV Cache",
+                    value = snap?.let { StorageHygieneEngine.formatBytes(it.iptvCacheBytes) } ?: "...",
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
+                StorageStatTile(
+                    label = "Offline Videos",
+                    value = snap?.let { StorageHygieneEngine.formatBytes(it.downloadsBytes) } ?: "...",
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 
@@ -766,6 +917,39 @@ private fun GlassToggleRow(
                 checkedThumbColor = Color.Black,
                 checkedTrackColor = palette.accent
             )
+        )
+    }
+}
+
+// Compact non-focusable storage metric tile displayed inside the Storage Hygiene Monitor card
+@Composable
+private fun StorageStatTile(
+    label: String,
+    value: String,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x26FFFFFF))
+            .border(0.6.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            color = palette.textMuted,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
         )
     }
 }

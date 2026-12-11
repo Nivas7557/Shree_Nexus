@@ -99,9 +99,15 @@ fun ChannelMonogramBadge(
     }
 }
 
+// Thread-local clock formatter reused across EPG rows to avoid per-item DateFormat allocations
+private val EPG_CLOCK_FORMAT = ThreadLocal.withInitial {
+    SimpleDateFormat("hh:mm a", Locale.getDefault())
+}
+
+// Format epoch millis into a short local clock label for EPG cards
 private fun formatEpgClock(epochMs: Long): String {
     return runCatching {
-        SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(epochMs))
+        EPG_CLOCK_FORMAT.get()?.format(Date(epochMs)).orEmpty()
     }.getOrDefault("")
 }
 

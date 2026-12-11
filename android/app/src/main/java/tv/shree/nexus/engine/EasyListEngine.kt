@@ -9,7 +9,6 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Collections
 
 // ShreeShield Pro (Brave + 1DM Grade Engine):
 // 1. Safe multi-list pre-flight network filter (pure unconditional domain rules only + protected core CDN whitelist!)
@@ -104,13 +103,21 @@ object EasyListEngine {
         "telegram.org", "web.telegram.org", "t.me", "telegram.me", "telegram.dog"
     )
 
-    // Merged pure-domain ad filter set (strictly unconditional ||domain^ entries only!)
-    private val blockedSubresourceHosts: MutableSet<String> =
-        Collections.synchronizedSet(HashSet(strictAdHosts))
+    // Lock-free volatile immutable domain sets swapped atomically after background sync (zero IO-thread lock contention)
+    @Volatile
+    private var blockedSubresourceHosts: Set<String> = strictAdHosts
 
     // Brave Unbreak allowlist (@@||domain^ hosts that must stay unblocked for site compatibility)
-    private val braveUnbreakHosts: MutableSet<String> =
-        Collections.synchronizedSet(HashSet())
+    @Volatile
+    private var braveUnbreakHosts: Set<String> = emptySet()
+
+    // Common two-part public suffixes so sites like foo.co.in and ad.co.in are never misclassified as same-site
+    private val multiPartSuffixes: Set<String> = hashSetOf(
+        "co.in", "org.in", "net.in", "ac.in", "gov.in", "edu.in", "gen.in", "ind.in",
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk",
+        "com.au", "net.au", "org.au", "co.nz", "co.jp", "ne.jp", "or.jp",
+        "com.br", "com.sg", "com.my", "com.pk", "com.bd", "com.tr", "com.mx", "co.za", "co.id"
+    )
 
     @Volatile
     private var isSynced = false
@@ -127,25 +134,29 @@ object EasyListEngine {
         val unbreakFile = File(dir, UNBREAK_CACHE_FILE)
         try {
             if (cacheFile.exists() && (System.currentTimeMillis() - cacheFile.lastModified() < CACHE_TTL_MS)) {
+                val loadedUnbreak = HashSet<String>()
                 if (unbreakFile.exists()) {
                     unbreakFile.bufferedReader().useLines { lines ->
                         lines.forEach { domain ->
                             val clean = domain.trim().lowercase()
-                            if (clean.isNotBlank()) braveUnbreakHosts.add(clean)
+                            if (clean.isNotBlank()) loadedUnbreak.add(clean)
                         }
                     }
                 }
+                val loadedBlocked = HashSet<String>(strictAdHosts)
                 cacheFile.bufferedReader().useLines { lines ->
                     lines.forEach { domain ->
                         val clean = domain.trim().lowercase()
                         if (clean.isNotBlank() &&
                             !matchesSet(clean, protectedCoreHosts) &&
-                            !matchesSet(clean, braveUnbreakHosts)
+                            !matchesSet(clean, loadedUnbreak)
                         ) {
-                            blockedSubresourceHosts.add(clean)
+                            loadedBlocked.add(clean)
                         }
                     }
                 }
+                braveUnbreakHosts = loadedUnbreak
+                blockedSubresourceHosts = loadedBlocked
                 isSynced = true
                 return@withContext
             }
@@ -166,7 +177,6 @@ object EasyListEngine {
                                 if (trimmed.startsWith("@@||") && trimmed.endsWith("^") && !trimmed.contains("$")) {
                                     val domain = trimmed.substring(4, trimmed.length - 1).lowercase()
                                     if (domain.length in 4..64 && !domain.contains("/") && !domain.contains("*") && domain.contains(".")) {
-                                        braveUnbreakHosts.add(domain)
                                         parsedUnbreak.add(domain)
                                     }
                                 }
@@ -204,9 +214,8 @@ object EasyListEngine {
                                             !domain.contains("*") &&
                                             domain.contains(".") &&
                                             !matchesSet(domain, protectedCoreHosts) &&
-                                            !matchesSet(domain, braveUnbreakHosts)
+                                            !matchesSet(domain, parsedUnbreak)
                                         ) {
-                                            blockedSubresourceHosts.add(domain)
                                             parsed.add(domain)
                                         }
                                     }
@@ -221,6 +230,13 @@ object EasyListEngine {
             if (parsed.isNotEmpty()) {
                 cacheFile.writeText(parsed.joinToString("\n"))
             }
+            // Atomic lock-free publication of refreshed filter snapshots
+            val mergedBlocked = HashSet<String>(strictAdHosts.size + parsed.size).apply {
+                addAll(strictAdHosts)
+                addAll(parsed)
+            }
+            braveUnbreakHosts = parsedUnbreak
+            blockedSubresourceHosts = mergedBlocked
             isSynced = true
         } catch (_: Exception) {
             // Silently fall back to built-in strict ad host set when offline
@@ -239,14 +255,26 @@ object EasyListEngine {
         return false
     }
 
+    // Extract registrable eTLD+1 root while respecting multi-part TLDs like .co.in and .co.uk
+    private fun extractSiteRoot(host: String): String {
+        val parts = host.split(".").filter { it.isNotBlank() }
+        if (parts.size <= 2) return host
+        val lastTwo = "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+        return if (lastTwo in multiPartSuffixes) {
+            "${parts[parts.size - 3]}.$lastTwo"
+        } else {
+            lastTwo
+        }
+    }
+
     // Check if two hosts share the same registrable site (first-party check)
     fun isSameSite(hostA: String?, hostB: String?): Boolean {
         if (hostA.isNullOrBlank() || hostB.isNullOrBlank()) return false
         val a = hostA.lowercase().removePrefix("www.")
         val b = hostB.lowercase().removePrefix("www.")
         if (a == b) return true
-        val rootA = a.split(".").takeLast(2).joinToString(".")
-        val rootB = b.split(".").takeLast(2).joinToString(".")
+        val rootA = extractSiteRoot(a)
+        val rootB = extractSiteRoot(b)
         return rootA.isNotBlank() && rootA == rootB
     }
 
