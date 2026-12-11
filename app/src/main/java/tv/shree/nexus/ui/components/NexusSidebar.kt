@@ -10,11 +10,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -29,7 +31,7 @@ import tv.shree.nexus.model.NavDestination
  * - Uses ONE permanent stable Row focus node per nav item across both expanded and collapsed states.
  * - NEVER unmounts/destroys the focused node when Leanback rail collapses/expands, eliminating the
  *   classic Android TV focus-drop trap when pressing Left/Right between Sidebar and Content!
- * - Zero forced TvAutoFocusEffect on launch — lets natural 2D D-Pad navigation flow effortlessly.
+ * - Zero forced focus stealing — lets pure native 2D D-Pad navigation flow effortlessly.
  */
 @Composable
 fun NexusSidebar(
@@ -216,7 +218,10 @@ private fun SidebarNavItem(
     onClick: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
+    val focusManager = LocalFocusManager.current
     var isFocused by remember { mutableStateOf(false) }
+
+    fun enterActiveContent(): Boolean = focusManager.moveFocus(FocusDirection.Right)
 
     Row(
         modifier = Modifier
@@ -229,7 +234,13 @@ private fun SidebarNavItem(
                 cornerRadius = tokens.radiusMd,
                 borderlessWhenIdle = compactRail && !isSelected,
                 onFocusStateChanged = { isFocused = it },
-                onClick = onClick
+                onClick = {
+                    if (isSelected) {
+                        enterActiveContent()
+                    } else {
+                        onClick()
+                    }
+                }
             )
             .padding(horizontal = padH),
         verticalAlignment = Alignment.CenterVertically,

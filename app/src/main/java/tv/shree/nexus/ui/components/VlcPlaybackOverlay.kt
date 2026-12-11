@@ -489,7 +489,7 @@ fun VlcPlaybackOverlay(
             }
     ) {
         // Dedicated idle fullscreen D-Pad anchor (disabled & non-focusable whenever OSD, Mini-Mode, or sheets are open)
-        TvAutoFocusEffect(
+        TvModalFocusAnchor(
             focusRequester = overlayRootRequester,
             enabled = overlayIdleFocus,
             keys = arrayOf(isFullscreen, osdVisible, panelMode)
@@ -650,9 +650,7 @@ fun VlcPlaybackOverlay(
                     }
                 }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvFocusSection(),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -705,7 +703,7 @@ fun VlcPlaybackOverlay(
                 modifier = Modifier.fillMaxSize()
             ) {
                 if (isLocked) {
-                    TvAutoFocusEffect(
+                    TvModalFocusAnchor(
                         focusRequester = unlockRequester,
                         enabled = isFullscreen && osdVisible && isLocked,
                         keys = arrayOf(osdVisible, isLocked)
@@ -960,7 +958,7 @@ fun VlcPlaybackOverlay(
                                         hudToast = "-${settings.seekStepSec}s"
                                     }
 
-                                    TvAutoFocusEffect(
+                                    TvModalFocusAnchor(
                                         focusRequester = playPauseRequester,
                                         enabled = isFullscreen && osdVisible && !isLocked && panelMode == OverlayPanelMode.NONE,
                                         keys = arrayOf(isFullscreen, osdVisible, isLocked, panelMode)
@@ -1165,7 +1163,7 @@ fun VlcPlaybackOverlay(
 
                             val trackMetrics = LocalNexusMetrics.current
                             val trackFocusRequester = remember { FocusRequester() }
-                            TvAutoFocusEffect(focusRequester = trackFocusRequester, enabled = true, keys = arrayOf(panelMode))
+                            TvModalFocusAnchor(focusRequester = trackFocusRequester, enabled = true, keys = arrayOf(panelMode))
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
@@ -1174,13 +1172,14 @@ fun VlcPlaybackOverlay(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(Color(0xEB081312))
                                     .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
-                                    .tvModalCardContainer(focusRequester = trackFocusRequester, onDismiss = { panelMode = OverlayPanelMode.NONE })
+                                    .tvModalSurface(onDismiss = { panelMode = OverlayPanelMode.NONE })
                                     .padding(trackMetrics.gapMd),
                                 verticalArrangement = Arrangement.spacedBy(trackMetrics.gapSm)
                             ) {
                                 SheetHeader(
                                     title = if (isAudio) "Audio Tracks" else "Subtitles (CC)",
                                     palette = palette,
+                                    closeFocusRequester = trackFocusRequester,
                                     onClose = { panelMode = OverlayPanelMode.NONE }
                                 )
 
@@ -1378,7 +1377,7 @@ private fun BoxScope.BrightnessControlSheet(
     )
     val metrics = LocalNexusMetrics.current
     val brightnessFocusRequester = remember { FocusRequester() }
-    TvAutoFocusEffect(focusRequester = brightnessFocusRequester, enabled = true, keys = arrayOf("brightnessSheet"))
+    TvModalFocusAnchor(focusRequester = brightnessFocusRequester, enabled = true, keys = arrayOf("brightnessSheet"))
     Column(
         modifier = Modifier
             .align(Alignment.BottomStart)
@@ -1387,13 +1386,14 @@ private fun BoxScope.BrightnessControlSheet(
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xEE071412))
             .border(0.85.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-            .tvModalCardContainer(focusRequester = brightnessFocusRequester, onDismiss = onClose)
+            .tvModalSurface(onDismiss = onClose)
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         SheetHeader(
             title = if (pct < 0) "Screen Brightness • Auto" else "Screen Brightness • $pct%",
             palette = palette,
+            closeFocusRequester = brightnessFocusRequester,
             onClose = onClose
         )
         Text(
@@ -1478,7 +1478,7 @@ private fun BoxScope.PlayerSettingsDrawer(
 ) {
     val metrics = LocalNexusMetrics.current
     val settingsFocusRequester = remember { FocusRequester() }
-    TvAutoFocusEffect(focusRequester = settingsFocusRequester, enabled = true, keys = arrayOf("playerSettingsDrawer"))
+    TvModalFocusAnchor(focusRequester = settingsFocusRequester, enabled = true, keys = arrayOf("playerSettingsDrawer"))
     Column(
         modifier = Modifier
             .align(Alignment.CenterEnd)
@@ -1487,11 +1487,16 @@ private fun BoxScope.PlayerSettingsDrawer(
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF0071312))
             .border(0.85.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
-            .tvModalCardContainer(focusRequester = settingsFocusRequester, onDismiss = onClose)
+            .tvModalSurface(onDismiss = onClose)
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
-        SheetHeader(title = "Player Settings", palette = palette, onClose = onClose)
+        SheetHeader(
+            title = "Player Settings",
+            palette = palette,
+            closeFocusRequester = settingsFocusRequester,
+            onClose = onClose
+        )
 
         Column(
             modifier = Modifier
@@ -1665,7 +1670,7 @@ fun BoxScope.StreamDownloadValiditySheet(
 ) {
     val metrics = LocalNexusMetrics.current
     val downloadFocusRequester = remember { FocusRequester() }
-    TvAutoFocusEffect(focusRequester = downloadFocusRequester, enabled = true, keys = arrayOf("downloadSheet", title))
+    TvModalFocusAnchor(focusRequester = downloadFocusRequester, enabled = true, keys = arrayOf("downloadSheet", title))
     Column(
         modifier = Modifier
             .align(Alignment.Center)
@@ -1674,13 +1679,14 @@ fun BoxScope.StreamDownloadValiditySheet(
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xF5071412))
             .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
-            .tvModalCardContainer(focusRequester = downloadFocusRequester, onDismiss = onClose)
+            .tvModalSurface(onDismiss = onClose)
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         SheetHeader(
             title = if (downloadedRecord != null) "Offline Copy • ${downloadedRecord.remainingLabel()}" else "Download Stream Offline",
             palette = palette,
+            closeFocusRequester = downloadFocusRequester,
             onClose = onClose
         )
 
@@ -1855,7 +1861,12 @@ private fun ValidityOptionList(
 }
 
 @Composable
-private fun SheetHeader(title: String, palette: NexusPalette, onClose: () -> Unit) {
+private fun SheetHeader(
+    title: String,
+    palette: NexusPalette,
+    closeFocusRequester: FocusRequester? = null,
+    onClose: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1873,6 +1884,7 @@ private fun SheetHeader(title: String, palette: NexusPalette, onClose: () -> Uni
         Box(
             modifier = Modifier
                 .size(28.dp)
+                .then(if (closeFocusRequester != null) Modifier.focusRequester(closeFocusRequester) else Modifier)
                 .cinemaCircleFocusable(palette.accent) { onClose() },
             contentAlignment = Alignment.Center
         ) {
@@ -2129,7 +2141,7 @@ fun BoxScope.StreamQualitySheet(
 
     val metrics = LocalNexusMetrics.current
     val qualityFocusRequester = remember { FocusRequester() }
-    TvAutoFocusEffect(focusRequester = qualityFocusRequester, enabled = true, keys = arrayOf("qualitySheet"))
+    TvModalFocusAnchor(focusRequester = qualityFocusRequester, enabled = true, keys = arrayOf("qualitySheet"))
     Column(
         modifier = Modifier
             .align(Alignment.CenterEnd)
@@ -2138,11 +2150,16 @@ fun BoxScope.StreamQualitySheet(
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF2071312))
             .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .tvModalCardContainer(focusRequester = qualityFocusRequester, onDismiss = onClose)
+            .tvModalSurface(onDismiss = onClose)
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
-        SheetHeader(title = "Stream Quality (Data Saver)", palette = palette, onClose = onClose)
+        SheetHeader(
+            title = "Stream Quality (Data Saver)",
+            palette = palette,
+            closeFocusRequester = qualityFocusRequester,
+            onClose = onClose
+        )
 
         // Live active resolution & stream bitrate readout
         Row(

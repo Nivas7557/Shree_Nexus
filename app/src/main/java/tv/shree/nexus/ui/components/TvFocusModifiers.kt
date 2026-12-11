@@ -202,7 +202,7 @@ fun Modifier.tvGlassFocusable(
         baseModifier
     }
 
-    bordered.tvSingleFocusClickable(
+    bordered.tvInteractive(
         onFocusChanged = { focused ->
             isFocused = focused
             onFocusStateChanged?.invoke(focused)
@@ -283,7 +283,7 @@ fun Modifier.cinemaCircleFocusable(
                 Modifier
             }
         )
-        .tvSingleFocusClickable(
+        .tvInteractive(
             onFocusChanged = { focused ->
                 isFocused = focused
                 onFocusStateChanged?.invoke(focused)

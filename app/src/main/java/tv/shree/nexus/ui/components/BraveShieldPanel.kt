@@ -123,8 +123,8 @@ fun RollingSnifferContainer(
             exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(200)) + fadeOut(tween(140))
         ) {
             val metrics = LocalNexusMetrics.current
-            val drawerFocusRequester = remember { FocusRequester() }
-            TvAutoFocusEffect(focusRequester = drawerFocusRequester, enabled = isExpanded, keys = arrayOf(activeTab))
+            val closeFocusRequester = remember { FocusRequester() }
+            TvModalFocusAnchor(focusRequester = closeFocusRequester, enabled = isExpanded, keys = arrayOf(activeTab))
 
             Column(
                 modifier = Modifier
@@ -132,7 +132,7 @@ fun RollingSnifferContainer(
                     .fillMaxHeight()
                     .background(palette.bgTop.copy(alpha = 0.96f))
                     .border(0.75.dp, palette.glassHairline)
-                    .tvModalCardContainer(focusRequester = drawerFocusRequester, onDismiss = onCollapse)
+                    .tvModalSurface(onDismiss = onCollapse)
                     .padding(metrics.gapMd),
                 verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
             ) {
@@ -158,6 +158,7 @@ fun RollingSnifferContainer(
 
                     Box(
                         modifier = Modifier
+                            .focusRequester(closeFocusRequester)
                             .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                 onCollapse()
                             }
@@ -357,7 +358,7 @@ fun RollingSnifferContainer(
                                 Switch(
                                     checked = settings.shieldEnabled,
                                     onCheckedChange = { onToggleShield() },
-                                    modifier = Modifier.tvNonFocusableChild(),
+                                    modifier = Modifier.tvSkipFocus(),
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = Color.Black,
                                         checkedTrackColor = palette.accent
@@ -401,7 +402,7 @@ fun RollingSnifferContainer(
                                     Switch(
                                         checked = siteUp,
                                         onCheckedChange = { onToggleCurrentSitePause() },
-                                        modifier = Modifier.tvNonFocusableChild(),
+                                        modifier = Modifier.tvSkipFocus(),
                                         colors = SwitchDefaults.colors(
                                             checkedThumbColor = Color.Black,
                                             checkedTrackColor = palette.accent
@@ -578,7 +579,7 @@ private fun ShieldOptionRow(
         Switch(
             checked = checked,
             onCheckedChange = { onToggle() },
-            modifier = Modifier.tvNonFocusableChild(),
+            modifier = Modifier.tvSkipFocus(),
             colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = palette.accent)
         )
     }

@@ -88,13 +88,13 @@ import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.RightPanelTab
 import tv.shree.nexus.ui.components.RollingSnifferContainer
-import tv.shree.nexus.ui.components.TvAutoFocusEffect
+import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.VirtualCursorOverlay
 import tv.shree.nexus.ui.components.tvGlassFocusable
-import tv.shree.nexus.ui.components.tvModalBackdrop
-import tv.shree.nexus.ui.components.tvModalCardContainer
+import tv.shree.nexus.ui.components.tvScrimDismiss
+import tv.shree.nexus.ui.components.tvModalSurface
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLEncoder
@@ -122,7 +122,6 @@ private data class BrowserContextMenuTarget(
 @Composable
 fun BrowserScreen(
     isScreenActive: Boolean,
-    entryFocusRequester: FocusRequester? = null,
     isBrowserFullWidth: Boolean,
     settings: NexusSettingsState,
     palette: NexusPalette,
@@ -1874,8 +1873,7 @@ fun BrowserScreen(
                 GlassToolbarBtn(
                     icon = "HOME",
                     palette = palette,
-                    isActive = isStartPage,
-                    modifier = if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier
+                    isActive = isStartPage
                 ) {
                     navigateTo(BrowserTab.START_PAGE_URL)
                 }
@@ -2636,7 +2634,7 @@ fun BrowserScreen(
         val fsView = fullscreenVideoView
         if (fsView != null) {
             val fsFocus = remember { FocusRequester() }
-            TvAutoFocusEffect(focusRequester = fsFocus, enabled = true, keys = arrayOf(fsView))
+            TvModalFocusAnchor(focusRequester = fsFocus, enabled = true, keys = arrayOf(fsView))
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2682,7 +2680,7 @@ fun BrowserScreen(
             val isTg = MediaSnifferEngine.isTelegramUrl(primaryUrl)
             val isDirectMedia = MediaSnifferEngine.isPotentialMediaUrl(primaryUrl)
             val ctxCardFocus = remember { FocusRequester() }
-            TvAutoFocusEffect(
+            TvModalFocusAnchor(
                 focusRequester = ctxCardFocus,
                 enabled = true,
                 keys = arrayOf(menuTarget.linkUrl, menuTarget.imageUrl)
@@ -2691,7 +2689,7 @@ fun BrowserScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.62f))
-                    .tvModalBackdrop { contextMenuTarget = null },
+                    .tvScrimDismiss { contextMenuTarget = null },
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -2700,10 +2698,7 @@ fun BrowserScreen(
                         .clip(RoundedCornerShape(18.dp))
                         .background(palette.glossyCardBrush(true, false))
                         .border(1.dp, palette.glossyBorderBrush(true, false), RoundedCornerShape(18.dp))
-                        .tvModalCardContainer(
-                            focusRequester = ctxCardFocus,
-                            onDismiss = { contextMenuTarget = null }
-                        )
+                        .tvModalSurface(onDismiss = { contextMenuTarget = null })
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -2729,7 +2724,8 @@ fun BrowserScreen(
                             icon = "PLUS",
                             label = if (isTg) "Open Telegram In-App (New Tab)" else "Open in New Tab",
                             palette = palette,
-                            highlighted = true
+                            highlighted = true,
+                            modifier = Modifier.focusRequester(ctxCardFocus)
                         ) {
                             contextMenuTarget = null
                             openUrlInNewTab(menuTarget.linkUrl, switchToNewTab = true)
@@ -2798,7 +2794,8 @@ fun BrowserScreen(
                     ContextMenuActionRow(
                         icon = "LINK",
                         label = "Copy Link Address",
-                        palette = palette
+                        palette = palette,
+                        modifier = if (menuTarget.linkUrl.isBlank()) Modifier.focusRequester(ctxCardFocus) else Modifier
                     ) {
                         runCatching {
                             val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -2857,11 +2854,13 @@ private fun ContextMenuActionRow(
     label: String,
     palette: NexusPalette,
     highlighted: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(modifier)
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = highlighted,

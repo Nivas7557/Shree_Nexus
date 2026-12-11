@@ -1,18 +1,9 @@
 package tv.shree.nexus.ui.components
 
-import android.app.UiModeManager
 import android.content.Context
-import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -21,19 +12,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -49,148 +40,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import tv.shree.nexus.model.TvUiMode
 
 /**
- * Clean, Natural Android TV D-Pad & Hybrid Touch Navigation Engine for ShreeNexus.
- *
- * Principles:
- * 1. Single Focus Target per interactive element (never chain `.focusable()` + `.clickable()`).
- * 2. Zero focus-group walls: lets Compose's native 2D spatial engine glide naturally across frames.
- * 3. Active KeepAlive containers NEVER steal focus (`canFocus = false` always on container boxes).
- * 4. Guaranteed TV Remote Text Input: pressing OK on any TextField triggers native IME AND opens a
- *    sleek built-in D-Pad TV Keypad Dialog so typing works on 100% of Android TV boxes & remotes!
- */
-
-@OptIn(ExperimentalFoundationApi::class)
-fun Modifier.tvSingleFocusClickable(
-    enabled: Boolean = true,
-    onFocusChanged: ((Boolean) -> Unit)? = null,
-    onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit
-): Modifier = composed {
-    val interactionSource = remember { MutableInteractionSource() }
-    val base = this.onFocusChanged { state ->
-        onFocusChanged?.invoke(state.isFocused)
-    }
-    if (onLongClick != null) {
-        base.combinedClickable(
-            enabled = enabled,
-            interactionSource = interactionSource,
-            indication = null,
-            onClick = onClick,
-            onLongClick = onLongClick
-        )
-    } else {
-        base.clickable(
-            enabled = enabled,
-            interactionSource = interactionSource,
-            indication = null,
-            onClick = onClick
-        )
-    }
-}
-
-/**
- * Prevents decorative child controls (e.g., Switch inside a clickable toggle row) from creating
- * a duplicate D-Pad focus stop. Touch taps still work naturally.
- */
-fun Modifier.tvNonFocusableChild(): Modifier = this.focusProperties {
-    canFocus = false
-}
-
-/**
- * Isolates inactive KeepAlive panes from D-Pad traversal WITHOUT stealing focus on the active pane!
- * CRITICAL: `canFocus` is ALWAYS `false` on the container Box so the wrapper never traps focus;
- * only `enter` blocks navigation into hidden panes while active panes stay 100% transparent.
- */
-@OptIn(ExperimentalComposeUiApi::class)
-fun Modifier.tvKeepAliveFocusIsolation(isActive: Boolean): Modifier =
-    if (isActive) {
-        this.focusProperties {
-            canFocus = false
-        }
-    } else {
-        this
-            .focusProperties {
-                canFocus = false
-                enter = { FocusRequester.Cancel }
-            }
-            .focusGroup()
-    }
-
-/**
- * Non-trapping pass-through region modifier: keeps Compose's natural 2D spatial D-Pad traversal
- * completely fluid across panes without creating focusGroup/focusRestorer walls that trap users
- * inside a single frame.
- */
-fun Modifier.tvFocusSection(
-    fallbackRequester: (() -> FocusRequester)? = null
-): Modifier = this
-
-/**
- * Touch-only modal scrim backdrop: tapping outside dismisses on touchscreens,
- * while remaining completely invisible to Android TV D-Pad traversal.
- */
-fun Modifier.tvModalBackdrop(onDismiss: () -> Unit): Modifier = this
-    .focusProperties { canFocus = false }
-    .pointerInput(onDismiss) {
-        detectTapGestures { onDismiss() }
-    }
-
-/**
- * Scopes D-Pad navigation cleanly inside a floating modal/drawer/dialog without stealing focus
- * on the container itself.
- */
-fun Modifier.tvModalCardContainer(
-    focusRequester: FocusRequester? = null,
-    onDismiss: (() -> Unit)? = null
-): Modifier = this
-    .pointerInput(Unit) {
-        detectTapGestures { /* consume background tap inside card */ }
-    }
-    .then(
-        if (onDismiss != null) {
-            Modifier.onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                    onDismiss()
-                    true
-                } else {
-                    false
-                }
-            }
-        } else {
-            Modifier
-        }
-    )
-    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-    .focusProperties { canFocus = false }
-
-/**
- * Soft initial focus helper used ONLY for newly opened modal dialogs / fullscreen overlays.
- */
-@Composable
-fun TvAutoFocusEffect(
-    focusRequester: FocusRequester,
-    enabled: Boolean = true,
-    vararg keys: Any?
-) {
-    LaunchedEffect(enabled, *keys) {
-        if (!enabled) return@LaunchedEffect
-        withFrameNanos { }
-        withFrameNanos { }
-        runCatching { focusRequester.requestFocus() }
-    }
-}
-
-/**
- * Hybrid Android TV + Touch Glass Text Field (Zero-Trap, Guaranteed TV Remote Keypad!):
+ * Hybrid Android TV + Touch Glass Text Field (Zero-Trap, Guaranteed TV Remote Keypad):
  * - On Touchscreens: taps open the normal Android soft keyboard instantaneously.
  * - On TV Remotes:
  *   - D-Pad Up/Down exits cleanly to adjacent controls (zero trap).
  *   - D-Pad Left exits cleanly to Sidebar/left neighbor when text is empty.
  *   - Pressing OK (Center/Enter/NumPadEnter) opens the built-in ShreeNexus D-Pad TV Keypad Dialog
- *     (which ALSO accepts native system IME / Gboard TV / USB / Bluetooth keyboard input!).
+ *     while also supporting native system IME / Gboard TV / Bluetooth keyboards.
  */
 @Composable
 fun TvGlassTextField(
@@ -272,7 +130,6 @@ fun TvGlassTextField(
                         }
                     }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                        // Trigger native TV IME AND open guaranteed D-Pad On-Screen TV Keypad!
                         showNativeSoftKeyboard()
                         showTvKeypad = true
                         true
@@ -342,10 +199,8 @@ fun TvGlassTextField(
 }
 
 /**
- * Built-in 100% D-Pad Friendly TV On-Screen Keypad Dialog:
- * - Guaranteed to open on EVERY Android TV / Fire TV / Amlogic box when pressing OK on any text box!
- * - Also has a live system-IME BasicTextField at top so Bluetooth keyboards & Gboard TV work simultaneously.
- * - Includes quick URL & IPTV chips (https://, .com, .m3u, .m3u8, /, :, .) for effortless remote typing.
+ * Built-in 100% D-Pad Friendly TV On-Screen Keypad Dialog.
+ * Works on every Android TV / Fire TV / Amlogic box with instant D-Pad navigation + quick URL/IPTV chips.
  */
 @Composable
 fun TvOnScreenKeyboardDialog(
@@ -387,7 +242,7 @@ fun TvOnScreenKeyboardDialog(
         listOf("https://", "http://", "www.", ".com", ".in", ".m3u", ".m3u8")
     }
 
-    TvAutoFocusEffect(focusRequester = firstKeyRequester, enabled = true, keys = arrayOf("tvKeypad"))
+    TvModalFocusAnchor(focusRequester = firstKeyRequester, enabled = true, keys = arrayOf("tvKeypad"))
 
     Dialog(
         onDismissRequest = { onDismiss(draft) },
@@ -397,7 +252,7 @@ fun TvOnScreenKeyboardDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xC8000000))
-                .tvModalBackdrop { onDismiss(draft) },
+                .tvScrimDismiss { onDismiss(draft) },
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -406,10 +261,10 @@ fun TvOnScreenKeyboardDialog(
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF8071512))
                     .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
+                    .tvModalSurface(onDismiss = { onDismiss(draft) })
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -451,7 +306,6 @@ fun TvOnScreenKeyboardDialog(
                     }
                 }
 
-                // Live Editable Display Field (also accepts physical/BT/system keyboard directly)
                 BasicTextField(
                     value = draft,
                     onValueChange = { draft = it },
@@ -474,7 +328,6 @@ fun TvOnScreenKeyboardDialog(
                     }
                 )
 
-                // Quick URL / Playlist Helper Chips
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -494,7 +347,6 @@ fun TvOnScreenKeyboardDialog(
                     }
                 }
 
-                // Main Key Matrix (3 rows of 10 keys)
                 val rows = if (symbolMode) symbolRows else alphaRows
                 rows.forEachIndexed { rIdx, rowKeys ->
                     Row(
@@ -524,7 +376,6 @@ fun TvOnScreenKeyboardDialog(
                     }
                 }
 
-                // Bottom Action Deck: 123/ABC, Shift, Space, Backspace, Clear, Done/Go
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -597,74 +448,6 @@ fun TvOnScreenKeyboardDialog(
                         Text(submitLabel, color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
-            }
-        }
-    }
-}
-
-fun KeyEvent.isTvConfirmKey(): Boolean =
-    type == KeyEventType.KeyDown &&
-        (key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter)
-
-fun KeyEvent.isTvDirectionKey(): Boolean =
-    key == Key.DirectionUp ||
-        key == Key.DirectionDown ||
-        key == Key.DirectionLeft ||
-        key == Key.DirectionRight
-
-fun isAndroidTvDevice(context: Context): Boolean {
-    val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-    val hasLeanback = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-    val noTouchscreen = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-    return isTvMode || hasLeanback || noTouchscreen
-}
-
-fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean = when (mode) {
-    TvUiMode.LEANBACK -> true
-    TvUiMode.STANDARD -> false
-    TvUiMode.AUTO -> isAndroidTvDevice(context)
-}
-
-@Composable
-fun LeanbackRemoteHintsBar(
-    palette: NexusPalette,
-    hints: List<Pair<String, String>>,
-    modifier: Modifier = Modifier
-) {
-    val tokens = LocalNexusTokens.current
-    Row(
-        modifier = modifier
-            .focusProperties { canFocus = false }
-            .clip(RoundedCornerShape(tokens.radiusSm))
-            .background(Color(0xB8050D0A))
-            .border(tokens.idleBorderWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusSm))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        hints.forEach { (keyBadge, actionLabel) ->
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = keyBadge,
-                    color = Color.Black,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(palette.accent.copy(alpha = 0.92f))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                )
-                Text(
-                    text = actionLabel,
-                    color = palette.textSecondary,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
-                )
             }
         }
     }

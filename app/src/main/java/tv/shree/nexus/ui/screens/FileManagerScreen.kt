@@ -34,9 +34,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
-import tv.shree.nexus.ui.components.TvAutoFocusEffect
+import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
-import tv.shree.nexus.ui.components.tvFocusSection
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.io.File
 
@@ -66,7 +65,6 @@ private data class FileEntryUi(
 @Composable
 fun FileManagerScreen(
     isScreenActive: Boolean = true,
-    entryFocusRequester: FocusRequester? = null,
     palette: NexusPalette,
     hasStoragePermission: Boolean,
     onRequestStoragePermission: () -> Unit,
@@ -336,7 +334,6 @@ fun FileManagerScreen(
             listOf("ALL" to "All", "VIDEOS" to "Videos", "DOWNLOADS" to "Downloads", "APKS" to "APKs").forEachIndexed { idx, (key, label) ->
                 Box(
                     modifier = Modifier
-                        .then(if (idx == 0 && entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = selectedCategory == key,
@@ -392,7 +389,7 @@ fun FileManagerScreen(
 
         pendingDeleteFile?.let { target ->
             val cancelFocusRequester = remember { FocusRequester() }
-            TvAutoFocusEffect(focusRequester = cancelFocusRequester, enabled = true, keys = arrayOf(target.path))
+            TvModalFocusAnchor(focusRequester = cancelFocusRequester, enabled = true, keys = arrayOf(target.path))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -464,9 +461,7 @@ fun FileManagerScreen(
                 columns = GridCells.Fixed(gridCols),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .tvFocusSection()
+                modifier = Modifier.fillMaxSize()
             ) {
                 items(files, key = { it.path }) { entry ->
                     GlossyFileGridCard(
@@ -479,9 +474,7 @@ fun FileManagerScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .tvFocusSection()
+                modifier = Modifier.fillMaxSize()
             ) {
                 items(files, key = { it.path }) { entry ->
                     GlossyFileListRow(

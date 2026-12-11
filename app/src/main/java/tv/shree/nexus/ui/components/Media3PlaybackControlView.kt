@@ -162,9 +162,7 @@ fun Media3PlaybackControlView(
 
         // 2. Transport Controls Row (Rewind • Play/Pause • Fast-Forward • Time/LIVE • Optional Trailing Tools)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .tvFocusSection(),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -648,7 +646,7 @@ fun AiEnhanceDropUpMenu(
     onDismiss: () -> Unit
 ) {
     val firstPresetFocus = remember { FocusRequester() }
-    TvAutoFocusEffect(focusRequester = firstPresetFocus, enabled = visible)
+    TvModalFocusAnchor(focusRequester = firstPresetFocus, enabled = visible)
 
     AnimatedVisibility(
         visible = visible,
@@ -660,7 +658,7 @@ fun AiEnhanceDropUpMenu(
             modifier = Modifier
                 .widthIn(min = 285.dp, max = 335.dp)
                 .heightIn(max = 365.dp)
-                .tvModalCardContainer(onDismiss = onDismiss)
+                .tvModalSurface(onDismiss = onDismiss)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xEE091418))
                 .border(

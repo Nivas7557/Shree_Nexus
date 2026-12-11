@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -65,8 +66,8 @@ fun BrowserVpnPanel(
     val fastestOverall = remember(vpnNodes) { vpnNodes.filter { it.reachable }.minByOrNull { it.pingMs } }
 
     val metrics = LocalNexusMetrics.current
-    val panelFocusRequester = remember { FocusRequester() }
-    TvAutoFocusEffect(focusRequester = panelFocusRequester, enabled = true, keys = arrayOf("vpnPanel"))
+    val closeFocusRequester = remember { FocusRequester() }
+    TvModalFocusAnchor(focusRequester = closeFocusRequester, enabled = true, keys = arrayOf("vpnPanel"))
 
     Column(
         modifier = modifier
@@ -76,7 +77,7 @@ fun BrowserVpnPanel(
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xF40A121C))
             .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-            .tvModalCardContainer(focusRequester = panelFocusRequester, onDismiss = onClose)
+            .tvModalSurface(onDismiss = onClose)
             .padding(metrics.gapMd)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
@@ -126,6 +127,7 @@ fun BrowserVpnPanel(
             }
             Box(
                 modifier = Modifier
+                    .focusRequester(closeFocusRequester)
                     .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) { onClose() }
                     .padding(6.dp)
             ) {
@@ -167,7 +169,7 @@ fun BrowserVpnPanel(
             Switch(
                 checked = settings.browserVpnEnabled,
                 onCheckedChange = { onUpdateSettings(settings.copy(browserVpnEnabled = it)) },
-                modifier = Modifier.tvNonFocusableChild(),
+                modifier = Modifier.tvSkipFocus(),
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.Black,
                     checkedTrackColor = palette.accent
@@ -651,7 +653,7 @@ private fun VpnMiniToggle(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            modifier = Modifier.tvNonFocusableChild(),
+            modifier = Modifier.tvSkipFocus(),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.Black,
                 checkedTrackColor = palette.accent

@@ -22,12 +22,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusPalette
-import tv.shree.nexus.ui.components.TvAutoFocusEffect
+import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
 import tv.shree.nexus.ui.components.tvGlassFocusable
-import tv.shree.nexus.ui.components.tvModalBackdrop
-import tv.shree.nexus.ui.components.tvModalCardContainer
+import tv.shree.nexus.ui.components.tvModalSurface
+import tv.shree.nexus.ui.components.tvScrimDismiss
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.Inet4Address
@@ -343,7 +343,7 @@ fun TvQrRemoteInputDialog(
         onDispose { server.stop() }
     }
 
-    TvAutoFocusEffect(focusRequester = closeBtnRequester, enabled = true, keys = arrayOf("qrDialog", mode))
+    TvModalFocusAnchor(focusRequester = closeBtnRequester, enabled = true, keys = arrayOf("qrDialog", mode))
 
     val title = if (mode == QrRemoteInputMode.LIVE_TV_PLAYLIST) {
         "Scan with Phone — Live TV Playlist"
@@ -361,7 +361,7 @@ fun TvQrRemoteInputDialog(
             .fillMaxSize()
             .zIndex(70f)
             .background(Color(0xC2000000))
-            .tvModalBackdrop { onDismiss() },
+            .tvScrimDismiss { onDismiss() },
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -370,7 +370,7 @@ fun TvQrRemoteInputDialog(
                 .clip(RoundedCornerShape(tokens.radiusXl))
                 .background(Color(0xF6071512))
                 .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
-                .tvModalCardContainer(onDismiss = onDismiss)
+                .tvModalSurface(onDismiss = onDismiss)
                 .padding(24.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(24.dp)

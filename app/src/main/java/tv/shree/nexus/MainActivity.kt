@@ -42,7 +42,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -66,9 +65,9 @@ import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.LocalUiIconStyle
 import tv.shree.nexus.ui.components.NexusSidebar
 import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
+import tv.shree.nexus.ui.components.WarmBrowserHost
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
-import tv.shree.nexus.ui.components.tvKeepAliveFocusIsolation
 import tv.shree.nexus.ui.screens.BrowserScreen
 import tv.shree.nexus.ui.screens.FileManagerScreen
 import tv.shree.nexus.ui.screens.LiveTvScreen
@@ -118,8 +117,8 @@ fun ShreeNexusApp() {
 
     // Core reactive states loaded dynamically from persistent local storage (Live TV leads as primary tab)
     var currentDestination by remember { mutableStateOf(NavDestination.LIVE_TV) }
-    // Track visited screens so each screen mounts lazily on first visit and stays alive forever (0ms re-switching!)
-    var mountedDestinations by remember { mutableStateOf(setOf(NavDestination.LIVE_TV)) }
+    // Keep ONLY WebView-backed Browser warm in memory once visited (zero focus interference when hidden!)
+    var hasMountedBrowser by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
     var bookmarks by remember { mutableStateOf(store.loadBookmarks()) }
     var savedStreams by remember { mutableStateOf(store.loadSavedStreams()) }
@@ -168,19 +167,25 @@ fun ShreeNexusApp() {
     val sidebarFocusRequester = remember { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
 
-    // Helper to switch destination smoothly while keeping previously visited modules warm in memory
+    // Helper to switch destination cleanly
     fun selectDestination(dest: NavDestination) {
         if (dest != NavDestination.LIVE_TV) isLiveTvFullscreen = false
         if (dest != NavDestination.VIDEO) isVideoFullscreen = false
         if (dest != NavDestination.BROWSER) isBrowserFullWidth = false
-        mountedDestinations = mountedDestinations + dest
+        if (dest == NavDestination.BROWSER) hasMountedBrowser = true
         currentDestination = dest
     }
 
-    // Ensure TV launch starts in Keyboard/D-Pad input mode so focus halos render immediately
+    // Ensure TV launch starts in Keyboard/D-Pad input mode and highlights the Sidebar rail once on boot
     LaunchedEffect(isLeanbackMode) {
         if (isLeanbackMode) {
             runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (isLeanbackMode) {
+            withFrameNanos { }
+            runCatching { sidebarFocusRequester.requestFocus() }
         }
     }
 
@@ -307,7 +312,6 @@ fun ShreeNexusApp() {
         isLiveTvFullscreen = false
         isVideoFullscreen = false
         isBrowserFullWidth = false
-        mountedDestinations = mountedDestinations + NavDestination.VIDEO
         currentDestination = NavDestination.VIDEO
         // Immediately stop any background Telegram <video> buffering or bubble download so ZERO extra data is wasted!
         val isProgressiveTg = resolvedSession.uri.contains("/tg/p/", ignoreCase = true)
@@ -390,18 +394,19 @@ fun ShreeNexusApp() {
                     )
                 }
 
-                // Keep-Alive GPU-Animated Workspace Stack:
-                // Never destroys BrowserScreen/WebView or FileManager on tab switch -> 0ms instant navigation!
+                // Pure Single-Active-Screen Workspace:
+                // Only the active screen participates in Compose's 2D D-Pad focus tree (ZERO hidden overlapping walls!).
+                // Native 2D focus search moves cleanly across all inner columns and naturally enters/exits the Sidebar.
+                // Browser stays warm via WarmBrowserHost (unplaced Layout -> 0 bounds & 0 focus nodes when hidden).
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
-                    if (NavDestination.LIVE_TV in mountedDestinations) {
-                        KeepAlivePane(isActive = currentDestination == NavDestination.LIVE_TV) {
+                    when (currentDestination) {
+                        NavDestination.LIVE_TV -> {
                             LiveTvScreen(
-                                isScreenActive = currentDestination == NavDestination.LIVE_TV,
-                                entryFocusRequester = null,
+                                isScreenActive = true,
                                 isFullscreen = isLiveTvFullscreen,
                                 settings = settings,
                                 palette = palette,
@@ -415,13 +420,10 @@ fun ShreeNexusApp() {
                                 }
                             )
                         }
-                    }
 
-                    if (NavDestination.VIDEO in mountedDestinations) {
-                        KeepAlivePane(isActive = currentDestination == NavDestination.VIDEO) {
+                        NavDestination.VIDEO -> {
                             VideoPlayerScreen(
-                                isScreenActive = currentDestination == NavDestination.VIDEO,
-                                entryFocusRequester = null,
+                                isScreenActive = true,
                                 activeSession = activeSession,
                                 activeSubSection = activeVideoSubSection,
                                 onSelectSubSection = { section ->
@@ -493,13 +495,10 @@ fun ShreeNexusApp() {
                                 }
                             )
                         }
-                    }
 
-                    if (NavDestination.FILES in mountedDestinations) {
-                        KeepAlivePane(isActive = currentDestination == NavDestination.FILES) {
+                        NavDestination.FILES -> {
                             FileManagerScreen(
-                                isScreenActive = currentDestination == NavDestination.FILES,
-                                entryFocusRequester = null,
+                                isScreenActive = true,
                                 palette = palette,
                                 hasStoragePermission = hasStoragePermission,
                                 onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
@@ -514,13 +513,26 @@ fun ShreeNexusApp() {
                                 }
                             )
                         }
+
+                        NavDestination.SETTINGS -> {
+                            SettingsScreen(
+                                isScreenActive = true,
+                                settings = settings,
+                                palette = palette,
+                                onUpdateSettings = { updateSettings(it) }
+                            )
+                        }
+
+                        NavDestination.BROWSER -> Unit
                     }
 
-                    if (NavDestination.BROWSER in mountedDestinations) {
-                        KeepAlivePane(isActive = currentDestination == NavDestination.BROWSER) {
+                    if (hasMountedBrowser) {
+                        WarmBrowserHost(
+                            isVisible = currentDestination == NavDestination.BROWSER,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
                             BrowserScreen(
                                 isScreenActive = currentDestination == NavDestination.BROWSER,
-                                entryFocusRequester = null,
                                 isBrowserFullWidth = isBrowserFullWidth,
                                 settings = settings,
                                 palette = palette,
@@ -610,18 +622,6 @@ fun ShreeNexusApp() {
                             )
                         }
                     }
-
-                    if (NavDestination.SETTINGS in mountedDestinations) {
-                        KeepAlivePane(isActive = currentDestination == NavDestination.SETTINGS) {
-                            SettingsScreen(
-                                isScreenActive = currentDestination == NavDestination.SETTINGS,
-                                entryFocusRequester = null,
-                                settings = settings,
-                                palette = palette,
-                                onUpdateSettings = { updateSettings(it) }
-                            )
-                        }
-                    }
                 }
             }
 
@@ -649,37 +649,6 @@ fun ShreeNexusApp() {
         }
     }
     }
-    }
-}
-
-// GPU-accelerated Keep-Alive pane container: stays warm in memory (zero state loss),
-// smoothly fades on GPU, and isolates inactive panes cleanly without stealing focus on the active pane
-@Composable
-private fun KeepAlivePane(
-    isActive: Boolean,
-    content: @Composable () -> Unit
-) {
-    val tokens = LocalNexusTokens.current
-    val alpha by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0f,
-        animationSpec = tween(durationMillis = tokens.animFastMs, easing = FastOutSlowInEasing),
-        label = "paneAlpha"
-    )
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(if (isActive) 10f else 0f)
-            .tvKeepAliveFocusIsolation(isActive = isActive)
-            .graphicsLayer { this.alpha = alpha }
-            .then(
-                if (!isActive && alpha <= 0.01f) {
-                    Modifier.graphicsLayer { translationX = 100_000f }
-                } else {
-                    Modifier
-                }
-            )
-    ) {
-        content()
     }
 }
 

@@ -43,9 +43,8 @@ import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
-import tv.shree.nexus.ui.components.tvFocusSection
 import tv.shree.nexus.ui.components.tvGlassFocusable
-import tv.shree.nexus.ui.components.tvNonFocusableChild
+import tv.shree.nexus.ui.components.tvSkipFocus
 
 // Dynamic Settings screen controlling themes, split ratio, AI+ video enhance, search engine, ShreeShield & Experiments
 @Composable
@@ -53,14 +52,12 @@ fun SettingsScreen(
     settings: NexusSettingsState,
     palette: NexusPalette,
     isScreenActive: Boolean = true,
-    entryFocusRequester: FocusRequester? = null,
     onUpdateSettings: (NexusSettingsState) -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .tvFocusSection()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = metrics.padH, vertical = metrics.padV),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
@@ -109,7 +106,6 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .then(if (idx == 0 && entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = isSelected,
@@ -763,7 +759,7 @@ private fun GlassToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            modifier = Modifier.tvNonFocusableChild(),
+            modifier = Modifier.tvSkipFocus(),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.Black,
                 checkedTrackColor = palette.accent
