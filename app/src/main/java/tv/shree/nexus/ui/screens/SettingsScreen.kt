@@ -34,9 +34,11 @@ import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.TvUiMode
+import tv.shree.nexus.model.UiIconStyle
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.TvGlassTextField
+import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.tvFocusSection
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvNonFocusableChild
@@ -244,6 +246,60 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // UI Icon Style Switcher (Colourful Gradients vs Smart Focus Glow vs Normal single-color tint)
+        Text(
+            text = "UI ICON STYLE",
+            color = palette.textMuted,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.2.sp,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            UiIconStyle.entries.forEach { iconStyle ->
+                val isSelected = settings.uiIconStyle == iconStyle
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = isSelected,
+                            cornerRadius = 13.dp
+                        ) { onUpdateSettings(settings.copy(uiIconStyleId = iconStyle.id)) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        val previewTint = if (isSelected) palette.accent else palette.textSecondary
+                        VectorIcon("LIVE_TV", previewTint, Modifier.size(16.dp), overrideStyle = iconStyle)
+                        VectorIcon("VIDEO", previewTint, Modifier.size(16.dp), overrideStyle = iconStyle)
+                        VectorIcon("BROWSER", previewTint, Modifier.size(16.dp), overrideStyle = iconStyle)
+                        VectorIcon("SEARCH", palette.textSecondary, Modifier.size(14.dp), overrideStyle = iconStyle)
+                    }
+                    Text(
+                        text = iconStyle.label,
+                        color = if (isSelected) palette.accent else palette.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = iconStyle.subtitle,
+                        color = palette.textMuted,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

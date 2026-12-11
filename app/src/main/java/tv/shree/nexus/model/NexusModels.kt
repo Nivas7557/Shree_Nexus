@@ -605,7 +605,9 @@ data class NexusSettingsState(
     val tvUiModeId: String = TvUiMode.AUTO.id,
     val leanbackAutoCollapseRail: Boolean = true,
     val leanbackOverscanSafeArea: Boolean = false,
-    val leanbackShowRemoteHints: Boolean = true
+    val leanbackShowRemoteHints: Boolean = true,
+    // Global UI Icon Rendering Style (Colourful Gradients, Smart Focus Glow, or Normal single-color tint)
+    val uiIconStyleId: String = UiIconStyle.COLORFUL_GRADIENTS.id
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
@@ -621,6 +623,22 @@ data class NexusSettingsState(
     val liveTvStartupMode: LiveTvStartupMode get() = LiveTvStartupMode.fromId(liveTvStartupModeId)
     val browserVpnMode: BrowserVpnMode get() = BrowserVpnMode.fromId(browserVpnModeId)
     val tvUiMode: TvUiMode get() = TvUiMode.fromId(tvUiModeId)
+    val uiIconStyle: UiIconStyle get() = UiIconStyle.fromId(uiIconStyleId)
+}
+
+// Global UI Icon Style selectable live in Main Settings
+enum class UiIconStyle(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    COLORFUL_GRADIENTS("colorful", "Colourful Gradients", "Vibrant multi-color gradient icons across all menus"),
+    SMART_FOCUS("smart_focus", "Smart Focus Glow", "Sidebar stays colourful; action icons glow when active"),
+    NORMAL("normal", "Normal", "Clean single-color icons synced with your active theme");
+
+    companion object {
+        fun fromId(id: String?): UiIconStyle = entries.firstOrNull { it.id == id } ?: COLORFUL_GRADIENTS
+    }
 }
 
 // Android TV Leanback UI mode: Auto-detect TV devices, force Leanback 10-foot UI, or keep Classic Split UI

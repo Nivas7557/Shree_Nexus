@@ -24,6 +24,7 @@ import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.TvUiMode
+import tv.shree.nexus.model.UiIconStyle
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
 import java.io.File
@@ -117,7 +118,9 @@ class NexusStore(context: Context) {
             tvUiModeId = prefs.getString("tv_ui_mode", TvUiMode.AUTO.id) ?: TvUiMode.AUTO.id,
             leanbackAutoCollapseRail = prefs.getBoolean("leanback_auto_collapse_rail", true),
             leanbackOverscanSafeArea = prefs.getBoolean("leanback_overscan_safe_area", false),
-            leanbackShowRemoteHints = prefs.getBoolean("leanback_show_remote_hints", true)
+            leanbackShowRemoteHints = prefs.getBoolean("leanback_show_remote_hints", true),
+            uiIconStyleId = prefs.getString("ui_icon_style", UiIconStyle.COLORFUL_GRADIENTS.id)
+                ?: UiIconStyle.COLORFUL_GRADIENTS.id
         )
     }
 
@@ -182,6 +185,7 @@ class NexusStore(context: Context) {
             .putBoolean("leanback_auto_collapse_rail", state.leanbackAutoCollapseRail)
             .putBoolean("leanback_overscan_safe_area", state.leanbackOverscanSafeArea)
             .putBoolean("leanback_show_remote_hints", state.leanbackShowRemoteHints)
+            .putString("ui_icon_style", state.uiIconStyleId)
             .apply()
     }
 
@@ -586,6 +590,26 @@ class NexusStore(context: Context) {
         }
         prefs.edit().putStringSet("shield_paused_hosts", next).apply()
         return nowPaused
+    }
+
+    // Load & persist recently watched Live TV channel stream URLs (most recent first, up to 8)
+    fun loadRecentLiveChannels(): List<String> {
+        val raw = prefs.getString("livetv_recent_channels_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val url = arr.optString(i)
+                    if (url.isNotBlank()) add(url)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveRecentLiveChannels(urls: List<String>) {
+        val arr = JSONArray()
+        urls.distinct().take(8).forEach { arr.put(it) }
+        prefs.edit().putString("livetv_recent_channels_json", arr.toString()).apply()
     }
 
     // Helper: serialize a String->String header map to JSONObject

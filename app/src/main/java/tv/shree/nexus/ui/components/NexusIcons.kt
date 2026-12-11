@@ -3,6 +3,7 @@ package tv.shree.nexus.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -14,9 +15,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import tv.shree.nexus.model.UiIconStyle
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+
+// Global CompositionLocal controlling whether all VectorIcons render as Colourful Gradients, Smart Focus Glow, or Normal single-color tint
+val LocalUiIconStyle = compositionLocalOf { UiIconStyle.COLORFUL_GRADIENTS }
+
+// Primary navigation & hero semantic icons that stay colourful even in Smart Focus Glow mode
+private val PRIMARY_HERO_ICONS = setOf(
+    "LIVE_TV", "VIDEO", "FILES", "FOLDER", "BROWSER", "SETTINGS",
+    "STAR_FILLED", "SHIELD", "VPN", "SPARKLE", "STREAM", "APK"
+)
 
 // Curated vibrant jewel-tone gradient palettes for each semantic icon category across the ShreeNexus UI
 private fun iconPaletteFor(type: String): List<Color> = when (type) {
@@ -66,14 +77,16 @@ private fun vibrancyFromTint(tint: Color): Float {
     }
 }
 
-// Creative, compact, colorful dual-layer gradient pure-Compose Canvas vector icon system (zero external font bloat)
+// Creative, compact, dual-layer pure-Compose Canvas vector icon system supporting Colourful Gradients, Smart Focus Glow & Normal tint
 @Composable
 fun VectorIcon(
     type: String,
     tint: Color,
     modifier: Modifier = Modifier.size(20.dp),
-    colorful: Boolean = true
+    colorful: Boolean = true,
+    overrideStyle: UiIconStyle? = null
 ) {
+    val activeStyle = overrideStyle ?: LocalUiIconStyle.current
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -82,8 +95,15 @@ fun VectorIcon(
         val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
         val thinStroke = Stroke(width = thinSw, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
+        val sat = maxOf(tint.red, tint.green, tint.blue) - minOf(tint.red, tint.green, tint.blue)
+        val useGradient = colorful && when (activeStyle) {
+            UiIconStyle.COLORFUL_GRADIENTS -> true
+            UiIconStyle.SMART_FOCUS -> type in PRIMARY_HERO_ICONS || sat >= 0.12f
+            UiIconStyle.NORMAL -> false
+        }
+
         val alphaMul = vibrancyFromTint(tint)
-        val gradColors = if (colorful) {
+        val gradColors = if (useGradient) {
             iconPaletteFor(type).map { it.copy(alpha = alphaMul) }
         } else {
             listOf(tint, tint)

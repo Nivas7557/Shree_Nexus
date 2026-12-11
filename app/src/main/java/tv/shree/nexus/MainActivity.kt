@@ -57,6 +57,7 @@ import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
 import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
+import tv.shree.nexus.ui.components.LocalUiIconStyle
 import tv.shree.nexus.ui.components.NexusSidebar
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
@@ -309,6 +310,7 @@ fun ShreeNexusApp() {
         )
     val shouldCollapseRail = isLeanbackMode && settings.leanbackAutoCollapseRail && !isSidebarFocused
 
+    CompositionLocalProvider(LocalUiIconStyle provides settings.uiIconStyle) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -620,6 +622,7 @@ fun ShreeNexusApp() {
                 )
             }
         }
+    }
     }
 }
 

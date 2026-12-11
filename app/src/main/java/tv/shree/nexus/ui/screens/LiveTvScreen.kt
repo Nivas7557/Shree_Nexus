@@ -129,6 +129,11 @@ fun LiveTvScreen(
         )
     }
     var favorites by remember { mutableStateOf(store.loadLiveTvFavorites()) }
+    var recentChannelUrls by remember { mutableStateOf(store.loadRecentLiveChannels()) }
+    var deadChannelUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var sleepTimerMinutes by remember { mutableIntStateOf(0) }
+    var sleepTimerEndMs by remember { mutableLongStateOf(0L) }
+    var sleepRemainingMin by remember { mutableIntStateOf(0) }
 
     // Loaded live channels, XMLTV EPG map, and filter state (including top-level Favorites Only tab)
     var allChannels by remember { mutableStateOf<List<LiveTvChannel>>(emptyList()) }
@@ -155,6 +160,7 @@ fun LiveTvScreen(
     var zapBannerText by remember { mutableStateOf<String?>(null) }
     var numberZapBuffer by remember { mutableStateOf("") }
     var reconnectTick by remember { mutableIntStateOf(0) }
+    var channelFailCount by remember { mutableIntStateOf(0) }
     var resizeMode by remember {
         mutableIntStateOf(
             when (settings.liveTvAspectPreset) {
@@ -166,13 +172,47 @@ fun LiveTvScreen(
     }
     var isMuted by remember { mutableStateOf(false) }
 
-    // Helper: select a channel cleanly while remembering previousChannel for 1-click Last CH recall
+    // Resolve persisted Recently Watched channels against the loaded playlist (up to 8 quick-switch pills)
+    val recentChannels = remember(allChannels, recentChannelUrls) {
+        if (allChannels.isEmpty() || recentChannelUrls.isEmpty()) emptyList()
+        else {
+            val byUrl = allChannels.associateBy { it.streamUrl }
+            recentChannelUrls.mapNotNull { byUrl[it] }.take(8)
+        }
+    }
+
+    // Cycle Live TV Sleep Timer (Off -> 15m -> 30m -> 60m -> 90m -> Off)
+    fun cycleSleepTimer() {
+        val nextMin = when (sleepTimerMinutes) {
+            0 -> 15
+            15 -> 30
+            30 -> 60
+            60 -> 90
+            else -> 0
+        }
+        sleepTimerMinutes = nextMin
+        if (nextMin > 0) {
+            sleepTimerEndMs = System.currentTimeMillis() + nextMin * 60_000L
+            sleepRemainingMin = nextMin
+            zapBannerText = "Sleep Timer: ${nextMin}m"
+        } else {
+            sleepTimerEndMs = 0L
+            sleepRemainingMin = 0
+            zapBannerText = "Sleep Timer OFF"
+        }
+    }
+
+    // Helper: select a channel cleanly while remembering previousChannel & persisted Recent Channels strip
     fun tuneChannel(target: LiveTvChannel, enterFullscreen: Boolean = false) {
         val current = activeChannel
         if (current != null && current.id != target.id) {
             previousChannel = current
         }
+        channelFailCount = 0
         activeChannel = target
+        val updatedRecents = (listOf(target.streamUrl) + recentChannelUrls.filterNot { it == target.streamUrl }).take(8)
+        recentChannelUrls = updatedRecents
+        store.saveRecentLiveChannels(updatedRecents)
         onUpdateSettings(
             settings.copy(
                 liveTvLastSourceId = target.sourceId.ifBlank { activeSourceId.orEmpty() },
@@ -616,19 +656,65 @@ fun LiveTvScreen(
                 }
             }
 
-            // Auto-reconnect dropped live streams smoothly when Auto-Reconnect is enabled in Live TV Settings
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    channelFailCount = 0
+                    val liveUrl = activeChannel?.streamUrl
+                    if (liveUrl != null && liveUrl in deadChannelUrls) {
+                        deadChannelUrls = deadChannelUrls - liveUrl
+                    }
+                }
+            }
+
+            // Auto-reconnect dropped live streams; after 2 consecutive failures mark channel offline & smart-skip!
             override fun onPlayerError(error: PlaybackException) {
-                if (settings.liveTvAutoReconnect && shouldPlayLive) {
-                    zapBannerText = "Stream interrupted — reconnecting..."
-                    scope.launch {
-                        delay(2200)
-                        reconnectTick++
+                val failing = activeChannel
+                if (shouldPlayLive && failing != null) {
+                    if (settings.liveTvAutoReconnect && channelFailCount < 2) {
+                        channelFailCount++
+                        zapBannerText = "Stream interrupted — reconnecting ($channelFailCount/2)..."
+                        scope.launch {
+                            delay(2200)
+                            reconnectTick++
+                        }
+                    } else {
+                        deadChannelUrls = deadChannelUrls + failing.streamUrl
+                        if (isFullscreen && filteredChannels.size > 1) {
+                            zapBannerText = "${failing.name} offline — skipping next..."
+                            scope.launch {
+                                delay(1400)
+                                if (activeChannel?.id == failing.id) {
+                                    zapChannel(+1)
+                                }
+                            }
+                        } else {
+                            zapBannerText = "${failing.name} stream offline"
+                        }
                     }
                 }
             }
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
+    }
+
+    // Live TV Sleep Timer background countdown (pauses playback & exits fullscreen smoothly when done)
+    LaunchedEffect(sleepTimerEndMs, livePlayer) {
+        if (sleepTimerEndMs <= 0L) return@LaunchedEffect
+        while (sleepTimerEndMs > 0L) {
+            val remMs = sleepTimerEndMs - System.currentTimeMillis()
+            if (remMs <= 0L) {
+                sleepTimerMinutes = 0
+                sleepTimerEndMs = 0L
+                sleepRemainingMin = 0
+                livePlayer?.pause()
+                onToggleFullscreen(false)
+                zapBannerText = "Sleep Timer finished — playback paused"
+                break
+            }
+            sleepRemainingMin = ((remMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+            delay(15_000)
+        }
     }
 
     // Re-bind GPU GLSL video surface cleanly whenever livePlayer changes
@@ -813,16 +899,21 @@ fun LiveTvScreen(
                 }
             }
 
-            // TV Remote 0–9 Number Key Zapping floating badge
+            // TV Remote 0–9 Number Key Zapping floating badge with live channel name preview
             if (numberZapBuffer.isNotEmpty()) {
-                Box(
+                val previewMatch = numberZapBuffer.toIntOrNull()?.let { n ->
+                    allChannels.find { it.channelNumber == n }
+                }
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 24.dp, end = 28.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xDC081417))
+                        .background(Color(0xE6081417))
                         .border(1.5.dp, palette.accent, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = "CH $numberZapBuffer",
@@ -831,6 +922,16 @@ fun LiveTvScreen(
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 2.sp
                     )
+                    if (previewMatch != null) {
+                        Text(
+                            text = previewMatch.name,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -903,6 +1004,27 @@ fun LiveTvScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+
+                        // 1-Click Sleep Timer pill (Off -> 15m -> 30m -> 60m -> 90m)
+                        Row(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .cinemaCircleFocusable(palette.accent, isActive = sleepRemainingMin > 0) {
+                                    lastOsdTouchMs = System.currentTimeMillis()
+                                    cycleSleepTimer()
+                                }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            VectorIcon("CLOCK", if (sleepRemainingMin > 0) palette.accent else Color.White, Modifier.size(13.dp))
+                            Text(
+                                text = if (sleepRemainingMin > 0) "${sleepRemainingMin}m" else "Sleep",
+                                color = if (sleepRemainingMin > 0) palette.accent else Color.White,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
 
                         // 1-Click Last Channel Recall button
@@ -1233,10 +1355,38 @@ fun LiveTvScreen(
                             VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
                         }
                     }
+                    if (recentChannels.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(recentChannels, key = { "drawer_rec_${it.id}" }) { rec ->
+                                val isCur = rec.id == activeChannel?.id
+                                Box(
+                                    modifier = Modifier
+                                        .tvGlassFocusable(palette = palette, isSelected = isCur, cornerRadius = 8.dp) {
+                                            tuneChannel(rec)
+                                            showFullscreenDrawer = false
+                                            zapBannerText = "CH ${rec.channelNumber.toString().padStart(3, '0')}  •  ${rec.name}"
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = rec.name,
+                                        color = if (isCur) palette.accent else Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(filteredChannels, key = { it.id }) { item ->
                             val isCurrent = item.id == activeChannel?.id
                             val itemFav = item.streamUrl in favorites
+                            val (itemNow, _) = resolveNowNext(item)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1260,15 +1410,25 @@ fun LiveTvScreen(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Text(
-                                    text = item.name,
-                                    color = if (isCurrent) palette.accent else Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = item.name,
+                                        color = if (isCurrent) palette.accent else Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (itemNow != null) {
+                                        Text(
+                                            text = itemNow.title,
+                                            color = palette.textMuted,
+                                            fontSize = 9.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                                 if (itemFav) {
                                     VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(12.dp))
                                 }
@@ -1527,6 +1687,71 @@ fun LiveTvScreen(
                         )
                     }
                 }
+
+                // Recently Watched Channels Quick-Switch Strip (1-tap jump between recent Cricket / News / Movies)
+                if (recentChannels.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            VectorIcon("HISTORY", palette.accent, Modifier.size(13.dp))
+                            Text(
+                                text = "Recent",
+                                color = palette.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            items(recentChannels, key = { "recent_${it.id}" }) { rec ->
+                                val isCur = activeChannel?.id == rec.id
+                                Row(
+                                    modifier = Modifier
+                                        .tvGlassFocusable(
+                                            palette = palette,
+                                            isSelected = isCur,
+                                            cornerRadius = 9.dp,
+                                            borderlessWhenIdle = !isCur
+                                        ) {
+                                            if (isCur) {
+                                                onToggleFullscreen(true)
+                                            } else {
+                                                tuneChannel(
+                                                    target = rec,
+                                                    enterFullscreen = settings.liveTvDirectFullscreenOnSelect
+                                                )
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = rec.channelNumber.toString().padStart(3, '0'),
+                                        color = palette.accent,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = rec.name,
+                                        color = if (isCur) palette.accent else palette.textPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Status / Loading Indicator Strip
@@ -1732,15 +1957,33 @@ fun LiveTvScreen(
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
+                                        val isDead = channel.streamUrl in deadChannelUrls
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                            Text(
-                                                text = channel.name,
-                                                color = if (isCurrent) palette.accent else palette.textPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = channel.name,
+                                                    color = if (isCurrent) palette.accent else palette.textPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (isDead) {
+                                                    Text(
+                                                        text = "OFFLINE",
+                                                        color = Color(0xFFFF8A80),
+                                                        fontSize = 8.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .background(Color(0x28FF5252), RoundedCornerShape(4.dp))
+                                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = nowProg?.title ?: channel.groupTitle,
                                                 color = palette.textMuted,
