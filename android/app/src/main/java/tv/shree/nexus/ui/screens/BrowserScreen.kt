@@ -20,7 +20,6 @@ import android.webkit.*
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1993,7 +1992,7 @@ fun BrowserScreen(
                     }
 
                     // Auto Re-Capture Banner
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = pendingRecapture != null,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),
@@ -2035,7 +2034,7 @@ fun BrowserScreen(
                     }
 
                     // Interactive Element Picker Pro Control Bar
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = settings.elementBlockMode,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),
@@ -2212,7 +2211,7 @@ fun BrowserScreen(
         )
 
         // Floating ShreeVPN Pro Drawer
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = showVpnPanel,
             enter = fadeIn(tween(140)),
             exit = fadeOut(tween(120)),
