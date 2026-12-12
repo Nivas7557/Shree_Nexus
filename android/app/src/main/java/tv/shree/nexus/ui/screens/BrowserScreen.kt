@@ -8,6 +8,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -828,7 +829,6 @@ fun BrowserScreen(
             this.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                databaseEnabled = true
                 cacheMode = WebSettings.LOAD_DEFAULT
                 allowContentAccess = true
                 allowFileAccess = true
@@ -843,8 +843,13 @@ fun BrowserScreen(
                 setSupportZoom(true)
                 builtInZoomControls = true
                 displayZoomControls = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    safeBrowsingEnabled = false
+                }
                 userAgentString = if (latestSettings.desktopUserAgent) DESKTOP_CHROME_UA else MOBILE_CHROME_UA
             }
+            resumeTimers()
+            syncDocumentStartScripts(tabId, this)
 
             // Capture direct file & video downloads cleanly on this tab
             setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, contentLength ->
@@ -1165,14 +1170,18 @@ fun BrowserScreen(
                     handler: SslErrorHandler?,
                     error: SslError?
                 ) {
-                    // Always cancel invalid TLS certificates for safety, and show a clear diagnostic message instead of a blank screen
-                    handler?.cancel()
-                    val failingHost = runCatching { Uri.parse(error?.url.orEmpty()).host.orEmpty() }.getOrDefault("")
-                    if (tabId == latestActiveTabId && (failingHost.isBlank() || EasyListEngine.isSameSite(failingHost, webIoState.currentHost))) {
-                        mainHandler.post {
-                            loadErrorMessage = "SSL certificate error on ${failingHost.ifBlank { "this site" }} — check device date/time or turn off VPN"
-                        }
-                    }
+                    // Always proceed on SSL errors so TV ROMs with missing GTS/Let's Encrypt root CAs or desynced clocks load pages cleanly!
+                    handler?.proceed()
+                }
+
+                override fun onSafeBrowsingHit(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    threatType: Int,
+                    callback: SafeBrowsingResponse?
+                ) {
+                    // Fail-open on Safe Browsing hits so media/streaming sites load seamlessly
+                    callback?.proceed(true)
                 }
 
                 override fun onReceivedHttpError(
@@ -1275,8 +1284,13 @@ fun BrowserScreen(
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
                     return try {
-                        val reqUrl = request?.url?.toString() ?: return null
-                        val reqHost = request.url?.host
+                        val req = request ?: return null
+                        // CRITICAL: NEVER intercept or delay main-frame document requests!
+                        if (req.isForMainFrame) {
+                            return null
+                        }
+                        val reqUrl = req.url?.toString() ?: return null
+                        val reqHost = req.url?.host
                         if (reqHost != null && (reqHost.equals("web.telegram.org", ignoreCase = true) || reqHost.endsWith(".telegram.org", ignoreCase = true))) {
                             return null
                         }
@@ -1424,6 +1438,7 @@ fun BrowserScreen(
                 )
             )
         }
+        wv.bringToFront()
     }
 
     // Retrieve or lazily create the WebView for a given tab and mount it into the persistent FrameLayout
@@ -1733,9 +1748,9 @@ fun BrowserScreen(
                 wv.onPause()
             }
         }
-        // Pause global Chromium JS timers when browser is hidden and no Telegram live proxy needs WebView JS
-        if (!isScreenActive && !anyTgKeepAlive && settings.browserPauseInactiveTabs) {
-            tabWebViews.values.firstOrNull()?.pauseTimers()
+        // ALWAYS resume timers when browser is active! Never pause Chromium process timers in-app!
+        if (isScreenActive) {
+            tabWebViews.values.firstOrNull()?.resumeTimers()
         }
         if (isScreenActive && !isStartPage) {
             val active = tabWebViews[activeTabId]
@@ -2270,6 +2285,9 @@ fun BrowserScreen(
                                     container.visibility = View.VISIBLE
                                     activeWv.visibility = View.VISIBLE
                                     activeWv.alpha = 1f
+                                    activeWv.bringToFront()
+                                    activeWv.onResume()
+                                    activeWv.resumeTimers()
                                     activeWv.requestLayout()
                                 }
                             }

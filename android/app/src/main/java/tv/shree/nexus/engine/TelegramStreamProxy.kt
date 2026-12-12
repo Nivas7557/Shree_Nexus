@@ -836,8 +836,7 @@ object TelegramStreamProxy {
                 blockStart + RANGE_CHUNK_BYTES - 1L
             }
             val res = fetchSingleRangeFromWebView(wv, entry.sourceUrl, blockStart, blockEnd)
-            val valid = res != null && (res.statusCode in 200..299 || res.statusCode == 206) && res.bytes.isNotEmpty()
-            if (valid && res != null) {
+            if (res != null && (res.statusCode in 200..299 || res.statusCode == 206) && res.bytes.isNotEmpty()) {
                 if (res.totalSize > 0L && entry.knownSize <= 0L) {
                     entry.knownSize = res.totalSize
                 }

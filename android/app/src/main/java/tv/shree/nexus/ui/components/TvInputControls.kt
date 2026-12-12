@@ -299,7 +299,7 @@ fun TvOnScreenKeyboardDialog(
                                 .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
                                     runCatching {
                                         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                                        imm?.showSoftInput(view, InputMethodManager.SHOW_FORCED)
+                                        imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
                                     }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
