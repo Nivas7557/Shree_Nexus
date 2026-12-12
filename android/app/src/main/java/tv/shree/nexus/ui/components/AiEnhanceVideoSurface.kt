@@ -166,9 +166,14 @@ class AiEnhanceVideoView(context: Context) : FrameLayout(context) {
 
     // Bind or re-bind an ExoPlayer instance to whichever surface pipeline is currently active
     fun attachPlayer(player: ExoPlayer?) {
+        if (boundPlayer === player && directSurfaceView != null && currentMode == AiEnhanceMode.OFF) {
+            // Already cleanly attached to this player instance on zero-copy SurfaceView; avoid codec renegotiation jitter
+            return
+        }
         val previous = boundPlayer
         boundPlayer = player
-        post {
+
+        fun doAttach() {
             if (previous != null && previous !== player) {
                 directSurfaceView?.let { sv -> runCatching { previous.clearVideoSurfaceView(sv) } }
                 glShaderView?.detachPlayer(previous)
@@ -182,6 +187,12 @@ class AiEnhanceVideoView(context: Context) : FrameLayout(context) {
                 val gl = mountGlShaderView()
                 gl.attachPlayer(player)
             }
+        }
+
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            doAttach()
+        } else {
+            post { doAttach() }
         }
     }
 

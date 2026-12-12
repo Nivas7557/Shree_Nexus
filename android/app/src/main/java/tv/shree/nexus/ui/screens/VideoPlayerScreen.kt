@@ -412,35 +412,45 @@ fun VideoPlayerScreen(
             }
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 
+            val isLocalPlayback = !isNetworkStream && !isTelegramLiveProxy
             val renderersFactory = DefaultRenderersFactory(context).apply {
                 setEnableDecoderFallback(true)
                 val extMode = when (settings.decoderPriority) {
-                    DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                    DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
                     DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                    DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                    DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 }
                 setExtensionRendererMode(extMode)
             }
 
-            val minBufMs = (settings.minBufferSec.coerceIn(5, 120)) * 1000
-            val maxBufMs = (settings.maxBufferSec.coerceIn(15, 300)).coerceAtLeast(minBufMs + 5000)
-            val startBufMs = if (isTelegramLiveProxy) {
-                settings.startBufferMs.coerceIn(500, 1500)
-            } else {
-                settings.startBufferMs.coerceIn(500, minBufMs)
-            }
-            val rebufMs = if (isTelegramLiveProxy) {
-                settings.rebufferMs.coerceIn(startBufMs, 2500)
-            } else {
-                settings.rebufferMs.coerceIn(startBufMs, minBufMs)
-            }
-
             val loadControlBuilder = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)
-                .setPrioritizeTimeOverSizeThresholds(settings.bufferSizeMb <= 0 || isTelegramLiveProxy)
-
-            if (settings.bufferSizeMb > 0 && !isTelegramLiveProxy) {
-                loadControlBuilder.setTargetBufferBytes(settings.bufferSizeMb * 1024 * 1024)
+            if (isLocalPlayback) {
+                // High-bitrate local videos (MKV/MP4 1080p/4K): generous durations and zero byte-capping so playback is butter smooth
+                loadControlBuilder.setBufferDurationsMs(
+                    DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                    DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                    500,
+                    1000
+                )
+                loadControlBuilder.setPrioritizeTimeOverSizeThresholds(true)
+            } else {
+                val minBufMs = (settings.minBufferSec.coerceIn(5, 120)) * 1000
+                val maxBufMs = (settings.maxBufferSec.coerceIn(15, 300)).coerceAtLeast(minBufMs + 5000)
+                val startBufMs = if (isTelegramLiveProxy) {
+                    settings.startBufferMs.coerceIn(500, 1500)
+                } else {
+                    settings.startBufferMs.coerceIn(500, minBufMs)
+                }
+                val rebufMs = if (isTelegramLiveProxy) {
+                    settings.rebufferMs.coerceIn(startBufMs, 2500)
+                } else {
+                    settings.rebufferMs.coerceIn(startBufMs, minBufMs)
+                }
+                loadControlBuilder.setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)
+                loadControlBuilder.setPrioritizeTimeOverSizeThresholds(settings.bufferSizeMb <= 0 || isTelegramLiveProxy)
+                if (settings.bufferSizeMb > 0 && !isTelegramLiveProxy) {
+                    loadControlBuilder.setTargetBufferBytes(settings.bufferSizeMb * 1024 * 1024)
+                }
             }
 
             ExoPlayer.Builder(context, renderersFactory)

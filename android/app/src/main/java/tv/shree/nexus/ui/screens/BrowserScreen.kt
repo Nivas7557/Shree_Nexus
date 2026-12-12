@@ -828,15 +828,16 @@ fun BrowserScreen(
             this.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                databaseEnabled = true
                 cacheMode = WebSettings.LOAD_DEFAULT
                 allowContentAccess = true
                 allowFileAccess = true
                 loadsImagesAutomatically = true
                 blockNetworkImage = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                mediaPlaybackRequiresUserGesture = true
-                setSupportMultipleWindows(true)
-                javaScriptCanOpenWindowsAutomatically = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                mediaPlaybackRequiresUserGesture = false
+                setSupportMultipleWindows(false)
+                javaScriptCanOpenWindowsAutomatically = true
                 loadWithOverviewMode = true
                 useWideViewPort = true
                 setSupportZoom(true)
@@ -1073,7 +1074,7 @@ fun BrowserScreen(
                             }
 
                             if (shieldActiveHere && !EasyListEngine.isSameSite(destHost, activeHost)) {
-                                if (EasyListEngine.isSuspiciousRedirectUrl(urlStr, destHost)) {
+                                if (!req.hasGesture() && EasyListEngine.isSuspiciousRedirectUrl(urlStr, destHost)) {
                                     recordBlock()
                                     return true
                                 }
@@ -1103,6 +1104,18 @@ fun BrowserScreen(
                         }
                     } catch (_: Throwable) {
                         // Brave fail-open rule: never break navigation on unexpected URL parsing edge cases
+                        false
+                    }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    if (url.isNullOrBlank()) return false
+                    return try {
+                        val uri = Uri.parse(url)
+                        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+                        if (scheme == "http" || scheme == "https") false else true
+                    } catch (_: Throwable) {
                         false
                     }
                 }

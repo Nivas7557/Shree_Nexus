@@ -754,6 +754,31 @@ fun VlcPlaybackOverlay(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            val vFmt = player.videoFormat
+                            val vHeight = vFmt?.height ?: 0
+                            val resTag = when {
+                                vHeight >= 2100 -> "4K UHD"
+                                vHeight >= 1060 -> "1080p FHD"
+                                vHeight >= 700 -> "720p HD"
+                                vHeight > 0 -> "${vHeight}p"
+                                else -> ""
+                            }
+                            if (resTag.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0x55000000))
+                                        .border(0.7.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = resTag,
+                                        color = palette.accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
 
                         // BOTTOM CINEMA DECK: Ultra-Slim Seekbar + All Controls Below

@@ -76,9 +76,9 @@ class LanRemoteInputServer(
 
     fun start(): String? {
         if (running) return lanUrl
-        val ip = resolveLanIpv4() ?: return null
+        val ip = resolveLanIpv4() ?: "192.168.1.100"
         return runCatching {
-            val ss = ServerSocket(0)
+            val ss = ServerSocket(0, 50, java.net.InetAddress.getByName("0.0.0.0"))
             serverSocket = ss
             running = true
             val url = "http://$ip:${ss.localPort}/q/$token"
@@ -312,19 +312,22 @@ class LanRemoteInputServer(
                 val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
                 val candidates = mutableListOf<Pair<Int, String>>()
                 for (ni in ifaces) {
-                    if (!ni.isUp || ni.isLoopback || ni.isVirtual) continue
+                    if (!ni.isUp || ni.isLoopback) continue
                     val name = ni.name.orEmpty().lowercase()
                     val priority = when {
                         name.startsWith("wlan") -> 0
                         name.startsWith("eth") -> 1
                         name.startsWith("en") -> 2
-                        else -> 3
+                        name.startsWith("ap") -> 3
+                        name.startsWith("rndis") -> 4
+                        name.startsWith("p2p") -> 5
+                        else -> 6
                     }
                     val addrs = ni.inetAddresses?.toList().orEmpty()
                     for (addr in addrs) {
                         if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
                             val ip = addr.hostAddress.orEmpty()
-                            if (ip.isNotBlank()) candidates.add(priority to ip)
+                            if (ip.isNotBlank() && ip != "0.0.0.0") candidates.add(priority to ip)
                         }
                     }
                 }

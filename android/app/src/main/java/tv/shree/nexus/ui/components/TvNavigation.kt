@@ -133,10 +133,13 @@ fun Modifier.tvModalSurface(
     .pointerInput(Unit) {
         detectTapGestures { /* absorb tap inside modal card */ }
     }
+    .focusProperties {
+        exit = { FocusRequester.Cancel }
+    }
     .then(
         if (onDismiss != null) {
             Modifier.onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                if (event.type == KeyEventType.KeyDown && (event.key == Key.Escape || event.key == Key.Back)) {
                     onDismiss()
                     true
                 } else {

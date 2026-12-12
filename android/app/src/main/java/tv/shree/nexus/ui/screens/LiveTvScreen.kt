@@ -65,7 +65,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.LanRemoteInputServer
+import tv.shree.nexus.engine.LargeTvQrCodeCard
 import tv.shree.nexus.engine.LiveTvEngine
+import tv.shree.nexus.engine.PhoneQrPayload
 import tv.shree.nexus.engine.QrRemoteInputMode
 import tv.shree.nexus.engine.TvQrRemoteInputDialog
 import tv.shree.nexus.model.AiEnhanceMode
@@ -2686,7 +2689,15 @@ private fun LiveAudioSubtitleSheet(
     }
 }
 
-// Modal sheet for adding M3U URL, importing Local .m3u file, or connecting Xtream Codes + EPG
+// Redesigned Cinema-Grade Live TV Setup Hub (Phone QR pairing, Remote M3U/Xtream forms, Local file picker, and Playlist manager)
+private enum class LiveTvSetupHubTab(val label: String, val icon: String) {
+    PHONE_QR("Phone QR", "QR_CODE"),
+    M3U_URL("M3U URL", "LINK"),
+    XTREAM("Xtream Codes", "CLOUD"),
+    LOCAL_FILE("Local File", "FOLDER"),
+    SAVED("Saved Playlists", "LIST")
+}
+
 @Composable
 private fun IptvSourcesManagerSheet(
     sources: List<IptvPlaylistSource>,
@@ -2698,16 +2709,59 @@ private fun IptvSourcesManagerSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var sourceType by remember { mutableStateOf(IptvSourceType.M3U_URL) }
+    var activeTab by remember {
+        mutableStateOf(if (sources.isEmpty()) LiveTvSetupHubTab.PHONE_QR else LiveTvSetupHubTab.SAVED)
+    }
+
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var epgUrl by remember { mutableStateOf("") }
     var pickedLocalPath by remember { mutableStateOf("") }
-    var pendingLocalId by remember { mutableStateOf(UUID.randomUUID().toString()) }
+    val pendingLocalId = remember { UUID.randomUUID().toString() }
     var errorNote by remember { mutableStateOf<String?>(null) }
-    var showQrPlaylistDialog by remember { mutableStateOf(false) }
+    var successNote by remember { mutableStateOf<String?>(null) }
+
+    // Ephemeral LAN HTTP Companion Server running exclusively while Phone QR tab is visible
+    var lanUrl by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(activeTab) {
+        if (activeTab != LiveTvSetupHubTab.PHONE_QR) return@DisposableEffect onDispose {}
+        val server = LanRemoteInputServer(QrRemoteInputMode.LIVE_TV_PLAYLIST) { payload ->
+            val cleanUrl = payload.url.trim()
+            val cleanName = payload.playlistName.trim().ifBlank { "Live TV Playlist" }
+            val cleanEpg = payload.epgUrl.trim()
+            if (payload.playlistType == "xtream") {
+                if (cleanUrl.startsWith("http", ignoreCase = true) && payload.username.isNotBlank() && payload.password.isNotBlank()) {
+                    successNote = "Received from Phone: $cleanName"
+                    errorNote = null
+                    onAddSource(
+                        IptvPlaylistSource(
+                            name = cleanName,
+                            typeId = IptvSourceType.XTREAM.id,
+                            url = cleanUrl,
+                            username = payload.username.trim(),
+                            password = payload.password.trim(),
+                            epgUrl = cleanEpg
+                        )
+                    )
+                }
+            } else if (cleanUrl.startsWith("http", ignoreCase = true)) {
+                successNote = "Received from Phone: $cleanName"
+                errorNote = null
+                onAddSource(
+                    IptvPlaylistSource(
+                        name = cleanName,
+                        typeId = IptvSourceType.M3U_URL.id,
+                        url = cleanUrl,
+                        epgUrl = cleanEpg
+                    )
+                )
+            }
+        }
+        lanUrl = server.start()
+        onDispose { server.stop() }
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -2726,277 +2780,406 @@ private fun IptvSourcesManagerSheet(
         }
     }
 
-    val qrButtonRequester = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = qrButtonRequester, enabled = !showQrPlaylistDialog, keys = arrayOf("iptvSourcesModal", showQrPlaylistDialog))
+    val closeBtnRequester = remember { FocusRequester() }
+    TvModalFocusAnchor(focusRequester = closeBtnRequester, enabled = true, keys = arrayOf("iptvSetupHub", activeTab))
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .zIndex(40f)
-            .background(Color(0xA6000000))
+            .zIndex(50f)
+            .background(Color(0xC4000000))
             .tvScrimDismiss { onClose() },
         contentAlignment = Alignment.Center
     ) {
         val modalMetrics = LocalNexusMetrics.current
         Column(
             modifier = Modifier
-                .width(modalMetrics.modalWidth)
-                .heightIn(max = modalMetrics.pctH(0.88f))
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xF5071412))
-                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                .widthIn(min = 640.dp, max = 840.dp)
+                .heightIn(max = modalMetrics.pctH(0.90f))
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0xF5081614))
+                .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
                 .tvModalSurface(onDismiss = onClose)
-                .padding(modalMetrics.padH),
-            verticalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Modal Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("IPTV Playlists & Sources", color = palette.accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Large 5-Foot Scannable Phone QR Setup Button (Exclusive to Live TV Playlist Configuration)
-                    Row(
-                        modifier = Modifier
-                            .focusRequester(qrButtonRequester)
-                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
-                                showQrPlaylistDialog = true
-                            }
-                            .padding(horizontal = 11.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        VectorIcon("QR_CODE", palette.accent, Modifier.size(14.dp))
-                        Text("Phone QR", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
-                            .cinemaCircleFocusable(palette.accent) { onClose() },
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.accent.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                        VectorIcon("LIVE_TV", palette.accent, Modifier.size(18.dp))
                     }
-                }
-            }
-
-            // Source Type Selector Tabs
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IptvSourceType.entries.forEach { t ->
-                    val active = sourceType == t
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
-                                sourceType = t
-                                errorNote = null
-                            }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Column {
                         Text(
-                            text = t.label,
-                            color = if (active) palette.accent else palette.textPrimary,
-                            fontSize = 11.sp,
+                            text = "Live TV Setup Hub",
+                            color = Color.White,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Add playlists via phone QR scan, remote URL, or local file",
+                            color = palette.textMuted,
+                            fontSize = 11.sp
                         )
                     }
                 }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .focusRequester(closeBtnRequester)
+                        .cinemaCircleFocusable(palette.accent) { onClose() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("CLOSE", Color.White, Modifier.size(14.dp))
+                }
             }
 
-            Column(
+            // Top Navigation Tabs
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x35000000))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LiveTvSetupHubTab.entries.forEach { tab ->
+                    val isSelected = activeTab == tab
+                    val tabBadge = if (tab == LiveTvSetupHubTab.SAVED) " (${sources.size})" else ""
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = isSelected,
+                                cornerRadius = 9.dp
+                            ) {
+                                activeTab = tab
+                                errorNote = null
+                            }
+                            .padding(vertical = 9.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            VectorIcon(
+                                type = tab.icon,
+                                tint = if (isSelected) palette.accent else palette.textSecondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "${tab.label}$tabBadge",
+                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Tab Content
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                GlassInputField("Playlist Name (e.g. Telugu Live TV)", name, { name = it }, palette)
-
-                when (sourceType) {
-                    IptvSourceType.M3U_URL -> {
-                        GlassInputField("M3U / M3U8 URL (https://.../playlist.m3u)", url, { url = it }, palette)
-                    }
-                    IptvSourceType.M3U_LOCAL -> {
+                when (activeTab) {
+                    LiveTvSetupHubTab.PHONE_QR -> {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, isSelected = pickedLocalPath.isNotBlank(), cornerRadius = 10.dp) {
-                                    filePicker.launch(arrayOf("*/*"))
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(22.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            VectorIcon("FOLDER", palette.accent, Modifier.size(16.dp))
-                            Text(
-                                text = if (pickedLocalPath.isNotBlank()) "Selected: ${pickedLocalPath.substringAfterLast('/')}" else "Choose .m3u / .m3u8 file from device...",
-                                color = palette.textPrimary,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    IptvSourceType.XTREAM -> {
-                        GlassInputField("Portal URL (http://host:port)", url, { url = it }, palette)
-                        GlassInputField("Username", username, { username = it }, palette)
-                        GlassInputField("Password", password, { password = it }, palette)
-                    }
-                }
-
-                GlassInputField("Optional XMLTV EPG URL (.xml / .xml.gz)", epgUrl, { epgUrl = it }, palette)
-
-                if (errorNote != null) {
-                    Text(errorNote!!, color = palette.danger, fontSize = 11.sp)
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
-                            val cleanName = name.trim().ifBlank { "Live TV Playlist" }
-                            when (sourceType) {
-                                IptvSourceType.M3U_URL -> {
-                                    if (!url.trim().startsWith("http", ignoreCase = true)) {
-                                        errorNote = "Enter a valid http:// or https:// M3U URL"
-                                        return@tvGlassFocusable
-                                    }
-                                    onAddSource(
-                                        IptvPlaylistSource(
-                                            name = cleanName,
-                                            typeId = IptvSourceType.M3U_URL.id,
-                                            url = url.trim(),
-                                            epgUrl = epgUrl.trim()
-                                        )
-                                    )
-                                }
-                                IptvSourceType.M3U_LOCAL -> {
-                                    if (pickedLocalPath.isBlank()) {
-                                        errorNote = "Please select a local .m3u or .m3u8 file first"
-                                        return@tvGlassFocusable
-                                    }
-                                    onAddSource(
-                                        IptvPlaylistSource(
-                                            id = pendingLocalId,
-                                            name = cleanName,
-                                            typeId = IptvSourceType.M3U_LOCAL.id,
-                                            localFilePath = pickedLocalPath,
-                                            epgUrl = epgUrl.trim()
-                                        )
-                                    )
-                                }
-                                IptvSourceType.XTREAM -> {
-                                    if (!url.trim().startsWith("http", ignoreCase = true) || username.isBlank() || password.isBlank()) {
-                                        errorNote = "Enter Portal URL, Username, and Password"
-                                        return@tvGlassFocusable
-                                    }
-                                    onAddSource(
-                                        IptvPlaylistSource(
-                                            name = cleanName,
-                                            typeId = IptvSourceType.XTREAM.id,
-                                            url = url.trim(),
-                                            username = username.trim(),
-                                            password = password.trim(),
-                                            epgUrl = epgUrl.trim()
-                                        )
-                                    )
+                            val activeUrl = lanUrl
+                            if (activeUrl != null) {
+                                LargeTvQrCodeCard(
+                                    data = activeUrl,
+                                    size = 210.dp,
+                                    quietZonePadding = 12.dp
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(210.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0x30FFFFFF)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp)
                                 }
                             }
-                        }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("Save & Load Channels", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
 
-                // Existing Saved Playlists
-                if (sources.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("Saved Playlists (${sources.size})", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    sources.forEach { src ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0x28FFFFFF))
-                                .padding(horizontal = 11.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(src.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                Text("${src.type.label}  •  ${src.lastChannelCount} ch", color = palette.textMuted, fontSize = 10.sp)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
-                                        onDeleteSource(src.id)
-                                    }
-                                    .padding(6.dp)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                VectorIcon("TRASH", palette.danger, Modifier.size(15.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(palette.accent.copy(alpha = 0.2f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "⚡ INSTANT PHONE SETUP",
+                                        color = palette.accent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = "1. Open camera on your phone or tablet\n2. Scan this QR code (must be on same Wi-Fi)\n3. Paste your M3U link or Xtream login and hit Send",
+                                    color = palette.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp
+                                )
+                                Text(
+                                    text = "Direct URL: ${lanUrl ?: "Starting LAN companion..."}",
+                                    color = palette.accent.copy(alpha = 0.9f),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (successNote != null) {
+                                    Text(
+                                        text = "✓ $successNote",
+                                        color = palette.accent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    LiveTvSetupHubTab.M3U_URL -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            GlassInputField("Playlist Name (e.g. Telugu Live TV)", name, { name = it }, palette)
+                            GlassInputField("M3U / M3U8 URL (https://.../playlist.m3u)", url, { url = it }, palette)
+                            GlassInputField("Optional XMLTV EPG URL (.xml / .xml.gz)", epgUrl, { epgUrl = it }, palette)
+
+                            if (errorNote != null) {
+                                Text(errorNote!!, color = palette.danger, fontSize = 11.sp)
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                        val cleanName = name.trim().ifBlank { "Live TV Playlist" }
+                                        if (!url.trim().startsWith("http", ignoreCase = true)) {
+                                            errorNote = "Enter a valid http:// or https:// M3U URL"
+                                            return@tvGlassFocusable
+                                        }
+                                        onAddSource(
+                                            IptvPlaylistSource(
+                                                name = cleanName,
+                                                typeId = IptvSourceType.M3U_URL.id,
+                                                url = url.trim(),
+                                                epgUrl = epgUrl.trim()
+                                            )
+                                        )
+                                        activeTab = LiveTvSetupHubTab.SAVED
+                                    }
+                                    .padding(vertical = 11.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                                Spacer(Modifier.width(7.dp))
+                                Text("Save & Load Channels", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    LiveTvSetupHubTab.XTREAM -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            GlassInputField("Playlist Name (e.g. Xtream IPTV)", name, { name = it }, palette)
+                            GlassInputField("Portal Server URL (http://host:port)", url, { url = it }, palette)
+                            GlassInputField("Xtream Username", username, { username = it }, palette)
+                            GlassInputField("Xtream Password", password, { password = it }, palette)
+                            GlassInputField("Optional XMLTV EPG URL (.xml / .xml.gz)", epgUrl, { epgUrl = it }, palette)
+
+                            if (errorNote != null) {
+                                Text(errorNote!!, color = palette.danger, fontSize = 11.sp)
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                        val cleanName = name.trim().ifBlank { "Xtream Playlist" }
+                                        if (!url.trim().startsWith("http", ignoreCase = true) || username.isBlank() || password.isBlank()) {
+                                            errorNote = "Enter Portal Server URL, Username, and Password"
+                                            return@tvGlassFocusable
+                                        }
+                                        onAddSource(
+                                            IptvPlaylistSource(
+                                                name = cleanName,
+                                                typeId = IptvSourceType.XTREAM.id,
+                                                url = url.trim(),
+                                                username = username.trim(),
+                                                password = password.trim(),
+                                                epgUrl = epgUrl.trim()
+                                            )
+                                        )
+                                        activeTab = LiveTvSetupHubTab.SAVED
+                                    }
+                                    .padding(vertical = 11.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                                Spacer(Modifier.width(7.dp))
+                                Text("Connect & Load Channels", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    LiveTvSetupHubTab.LOCAL_FILE -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(11.dp)
+                        ) {
+                            GlassInputField("Playlist Name", name, { name = it }, palette)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(
+                                        palette = palette,
+                                        isSelected = pickedLocalPath.isNotBlank(),
+                                        cornerRadius = 10.dp
+                                    ) {
+                                        filePicker.launch(arrayOf("*/*"))
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                VectorIcon("FOLDER", palette.accent, Modifier.size(18.dp))
+                                Text(
+                                    text = if (pickedLocalPath.isNotBlank()) "Selected: ${pickedLocalPath.substringAfterLast('/')}" else "Choose .m3u / .m3u8 file from TV storage...",
+                                    color = palette.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            GlassInputField("Optional XMLTV EPG URL", epgUrl, { epgUrl = it }, palette)
+
+                            if (errorNote != null) {
+                                Text(errorNote!!, color = palette.danger, fontSize = 11.sp)
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                        val cleanName = name.trim().ifBlank { "Local M3U Playlist" }
+                                        if (pickedLocalPath.isBlank()) {
+                                            errorNote = "Please select a local .m3u file first"
+                                            return@tvGlassFocusable
+                                        }
+                                        onAddSource(
+                                            IptvPlaylistSource(
+                                                id = pendingLocalId,
+                                                name = cleanName,
+                                                typeId = IptvSourceType.M3U_LOCAL.id,
+                                                localFilePath = pickedLocalPath,
+                                                epgUrl = epgUrl.trim()
+                                            )
+                                        )
+                                        activeTab = LiveTvSetupHubTab.SAVED
+                                    }
+                                    .padding(vertical = 11.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                                Spacer(Modifier.width(7.dp))
+                                Text("Import & Load Channels", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    LiveTvSetupHubTab.SAVED -> {
+                        if (sources.isEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("No playlists added yet", color = palette.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Scan the Phone QR code or enter an M3U URL to load your channels.", color = palette.textMuted, fontSize = 11.5.sp)
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                sources.forEach { src ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0x28FFFFFF))
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(src.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                            Text("${src.type.label}  •  ${src.lastChannelCount} channels", color = palette.textMuted, fontSize = 10.5.sp)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                                    onDeleteSource(src.id)
+                                                }
+                                                .padding(6.dp)
+                                        ) {
+                                            VectorIcon("TRASH", palette.danger, Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-
-        if (showQrPlaylistDialog) {
-            TvQrRemoteInputDialog(
-                mode = QrRemoteInputMode.LIVE_TV_PLAYLIST,
-                palette = palette,
-                onReceived = { payload ->
-                    showQrPlaylistDialog = false
-                    val cleanUrl = payload.url.trim()
-                    val cleanName = payload.playlistName.trim().ifBlank { "Live TV Playlist" }
-                    val cleanEpg = payload.epgUrl.trim()
-                    if (payload.playlistType == "xtream") {
-                        sourceType = IptvSourceType.XTREAM
-                        name = cleanName
-                        url = cleanUrl
-                        username = payload.username.trim()
-                        password = payload.password.trim()
-                        epgUrl = cleanEpg
-                        if (cleanUrl.startsWith("http", ignoreCase = true) && username.isNotBlank() && password.isNotBlank()) {
-                            onAddSource(
-                                IptvPlaylistSource(
-                                    name = cleanName,
-                                    typeId = IptvSourceType.XTREAM.id,
-                                    url = cleanUrl,
-                                    username = username,
-                                    password = password,
-                                    epgUrl = cleanEpg
-                                )
-                            )
-                        }
-                    } else {
-                        sourceType = IptvSourceType.M3U_URL
-                        name = cleanName
-                        url = cleanUrl
-                        epgUrl = cleanEpg
-                        if (cleanUrl.startsWith("http", ignoreCase = true)) {
-                            onAddSource(
-                                IptvPlaylistSource(
-                                    name = cleanName,
-                                    typeId = IptvSourceType.M3U_URL.id,
-                                    url = cleanUrl,
-                                    epgUrl = cleanEpg
-                                )
-                            )
-                        }
-                    }
-                },
-                onDismiss = { showQrPlaylistDialog = false }
-            )
         }
     }
 }
