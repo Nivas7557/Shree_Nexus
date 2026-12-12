@@ -432,17 +432,25 @@ fun BrowserScreen(
         }
     }
 
-    // Convert raw address-bar text into a full HTTPS URL or dynamic search-engine query
     fun resolveNavigationTarget(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed == BrowserTab.START_PAGE_URL) return BrowserTab.START_PAGE_URL
         if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
             return trimmed
         }
-        val looksLikeDomain = !trimmed.contains(" ") && (
-            trimmed.contains(".") || trimmed.startsWith("localhost")
-            )
-        if (looksLikeDomain) return "https://$trimmed"
+        val lower = trimmed.lowercase(Locale.US)
+        // Handle voice typing & space-separated domains (e.g. "movieswood cloud" -> "movieswood.cloud", "google com" -> "google.com")
+        val domainTlds = listOf("cloud", "com", "org", "net", "in", "co", "io", "tv", "to", "app", "xyz", "site", "live")
+        val spaceDomainMatch = domainTlds.firstOrNull { lower.endsWith(" $it") }
+        val effective = if (spaceDomainMatch != null) {
+            trimmed.substring(0, trimmed.length - spaceDomainMatch.length - 1).trim() + "." + spaceDomainMatch
+        } else {
+            trimmed
+        }
+        val looksLikeDomain = !effective.contains(" ") && (
+            effective.contains(".") || effective.startsWith("localhost")
+        )
+        if (looksLikeDomain) return "https://$effective"
         val encoded = runCatching { URLEncoder.encode(trimmed, "UTF-8") }.getOrDefault(trimmed)
         return "${latestSettings.searchEngine.searchUrlPrefix}$encoded"
     }
@@ -940,26 +948,14 @@ fun BrowserScreen(
                     }
                     if (!hitUrl.isNullOrBlank() && (hitUrl.startsWith("http://") || hitUrl.startsWith("https://"))) {
                         val destHost = runCatching { Uri.parse(hitUrl).host }.getOrNull().orEmpty()
-                        if (st.shieldEnabled && EasyListEngine.isSuspiciousRedirectUrl(hitUrl, destHost)) {
+                        if (st.shieldEnabled && EasyListEngine.isStrictAdHost(destHost) && !isUserGesture) {
                             recordBlock()
-                            return false
-                        }
-                        val isThirdPartyHijack = st.shieldEnabled &&
-                            st.browserBlockThirdPartyRedirects &&
-                            currentHost.isNotBlank() &&
-                            !EasyListEngine.isSameSite(destHost, currentHost) &&
-                            !EasyListEngine.isTrustedNavigationOrigin(currentHost) &&
-                            !MediaSnifferEngine.isPotentialMediaUrl(hitUrl) &&
-                            destHost != allowedOnceRedirectHost
-                        if (isThirdPartyHijack) {
-                            recordBlock()
-                            mainHandler.post { blockedRedirectBanner = hitUrl to destHost.ifBlank { hitUrl.take(36) } }
                             return false
                         }
                         mainHandler.post { navigateInTab(tabId, hitUrl) }
                         return false
                     }
-                    // Capture JS window.open() downloads & Telegram buttons cleanly while blocking ad/3rd-party redirect popups
+                    // Capture JS window.open() downloads & popup links cleanly and open in active tab
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                     var handledPopup = false
                     val tempWebView = WebView(context).apply {
@@ -988,21 +984,10 @@ fun BrowserScreen(
                                 if (dest.startsWith("http://") || dest.startsWith("https://")) {
                                     handledPopup = true
                                     val destHost = runCatching { Uri.parse(dest).host }.getOrNull().orEmpty()
-                                    val isSuspicious = st.shieldEnabled && EasyListEngine.isSuspiciousRedirectUrl(dest, destHost)
-                                    val isBlockedThirdParty = st.shieldEnabled &&
-                                        st.browserBlockThirdPartyRedirects &&
-                                        currentHost.isNotBlank() &&
-                                        !EasyListEngine.isSameSite(destHost, currentHost) &&
-                                        !EasyListEngine.isTrustedNavigationOrigin(currentHost) &&
-                                        !MediaSnifferEngine.isPotentialMediaUrl(dest) &&
-                                        destHost != allowedOnceRedirectHost
-                                    when {
-                                        isSuspicious -> recordBlock()
-                                        isBlockedThirdParty -> {
-                                            recordBlock()
-                                            mainHandler.post { blockedRedirectBanner = dest to destHost.ifBlank { dest.take(36) } }
-                                        }
-                                        else -> mainHandler.post { navigateInTab(tabId, dest) }
+                                    if (st.shieldEnabled && EasyListEngine.isStrictAdHost(destHost) && !isUserGesture) {
+                                        recordBlock()
+                                    } else {
+                                        mainHandler.post { navigateInTab(tabId, dest) }
                                     }
                                     v?.stopLoading()
                                     v?.destroy()
@@ -1036,23 +1021,20 @@ fun BrowserScreen(
             }
 
             webViewClient = object : WebViewClient() {
-                // Brave/1DM Main-Frame Navigation Guard:
-                // - Never breaks <iframe> embeds, normal user clicks, or initial HTTP 301/302 site mirror redirects
-                // - Blocks strict ad/popunder URLs and unsolicited post-load 3rd-party JS redirects with [Allow Once]
+                // Main-Frame Navigation: never breaks normal link clicks, search results, or download hosters
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
                     return try {
                         val req = request ?: return false
-                        // Never interfere with cross-origin <iframe> video players or sub-frame navigations
                         if (!req.isForMainFrame) return false
 
                         val uri = req.url ?: return false
                         val urlStr = uri.toString()
                         val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
 
-                        // Zero-bloat In-App Telegram Router: handle t.me / telegram.me / tg:// right inside ShreeSurf (no external app!)
+                        // Zero-bloat In-App Telegram Router: handle t.me / telegram.me / tg:// right inside ShreeSurf
                         if (MediaSnifferEngine.isTelegramUrl(urlStr) && !urlStr.contains("embed=1")) {
                             val tgMedia = MediaSnifferEngine.buildTelegramDetectedMedia(urlStr, webIoState.activeTitle)
                             registerDetectedMedia(tgMedia, expandHls = false)
@@ -1063,52 +1045,17 @@ fun BrowserScreen(
 
                         if (scheme == "http" || scheme == "https") {
                             val destHost = uri.host.orEmpty()
-                            val activeHost = webIoState.currentHost
-                            val shieldActiveHere = webIoState.shieldEnabled &&
-                                !webIoState.isHostPaused(activeHost) &&
-                                !webIoState.isHostPaused(destHost)
-
-                            // 1. Brave Debounce + De-AMP + Query Sanitizer: unwrap bounce redirects BEFORE loading!
-                            if (shieldActiveHere) {
-                                val cleaned = BravePrivacyRulesEngine.cleanNavigationUrl(urlStr)
-                                if ((cleaned.wasDebounced || cleaned.wasDeAmped) && cleaned.url != urlStr) {
-                                    recordBlock()
-                                    mainHandler.post { view?.loadUrl(cleaned.url) }
-                                    return true
-                                }
+                            // Only block strict background ad popups when not clicked with gesture
+                            if (webIoState.shieldEnabled && !req.hasGesture() && EasyListEngine.isStrictAdHost(destHost)) {
+                                recordBlock()
+                                return true
                             }
-
-                            if (shieldActiveHere && !EasyListEngine.isSameSite(destHost, activeHost)) {
-                                if (!req.hasGesture() && EasyListEngine.isSuspiciousRedirectUrl(urlStr, destHost)) {
-                                    recordBlock()
-                                    return true
-                                }
-                                // Only guard unsolicited background JS redirects AFTER initial page load has finished
-                                val isUnsolicitedJsRedirect = webIoState.pageFinishedInitialLoad &&
-                                    !req.hasGesture() &&
-                                    !req.isRedirect &&
-                                    webIoState.blockThirdPartyRedirects &&
-                                    activeHost.isNotBlank() &&
-                                    !EasyListEngine.isProtectedCoreHost(destHost) &&
-                                    !EasyListEngine.isTrustedNavigationOrigin(activeHost) &&
-                                    !MediaSnifferEngine.isPotentialMediaUrl(urlStr) &&
-                                    destHost != allowedOnceRedirectHost
-                                if (isUnsolicitedJsRedirect) {
-                                    recordBlock()
-                                    mainHandler.post { blockedRedirectBanner = urlStr to destHost.ifBlank { urlStr.take(36) } }
-                                    return true
-                                }
-                            }
-                            if (destHost == allowedOnceRedirectHost) {
-                                allowedOnceRedirectHost = null
-                            }
+                            // Allow all normal site, search, and streaming link navigations!
                             false
                         } else {
-                            // Ignore unrelated external app schemes (intent://, market://) cleanly
                             true
                         }
                     } catch (_: Throwable) {
-                        // Brave fail-open rule: never break navigation on unexpected URL parsing edge cases
                         false
                     }
                 }
@@ -1868,6 +1815,7 @@ fun BrowserScreen(
 
     val browserMetrics = LocalNexusMetrics.current
     var showQrUrlDialog by remember { mutableStateOf(false) }
+    var qrDialogMode by remember { mutableStateOf(QrRemoteInputMode.BROWSER_URL) }
 
     Box(
         modifier = Modifier
@@ -2118,7 +2066,8 @@ fun BrowserScreen(
                 Box(
                     modifier = Modifier
                         .size(browserMetrics.toolbarBtnHeight)
-                        .tvGlassFocusable(palette = palette, isSelected = showQrUrlDialog, cornerRadius = 9.dp) {
+                        .tvGlassFocusable(palette = palette, isSelected = showQrUrlDialog && qrDialogMode == QrRemoteInputMode.BROWSER_URL, cornerRadius = 9.dp) {
+                            qrDialogMode = QrRemoteInputMode.BROWSER_URL
                             showQrUrlDialog = true
                         },
                     contentAlignment = Alignment.Center
@@ -2584,7 +2533,11 @@ fun BrowserScreen(
                             isRightPanelExpanded = false
                         },
                         onAddBookmark = onAddBookmark,
-                        onRemoveBookmark = onRemoveBookmark
+                        onRemoveBookmark = onRemoveBookmark,
+                        onOpenQrDialog = { mode ->
+                            qrDialogMode = mode
+                            showQrUrlDialog = true
+                        }
                     )
                 }
             }
@@ -2798,14 +2751,24 @@ fun BrowserScreen(
             }
         }
 
-        // 5-Foot Scannable Phone QR Address Bar Dialog
+        // 5-Foot Scannable Phone QR Address Bar & Quick Sites Dialog
         if (showQrUrlDialog) {
             TvQrRemoteInputDialog(
-                mode = QrRemoteInputMode.BROWSER_URL,
+                mode = qrDialogMode,
                 palette = palette,
                 onReceived = { payload ->
                     showQrUrlDialog = false
-                    if (payload.url.isNotBlank()) {
+                    if (payload.actionType == "add_quick_site" || qrDialogMode == QrRemoteInputMode.BROWSER_QUICK_SITE) {
+                        val cleanUrl = payload.url.trim()
+                        if (cleanUrl.isNotBlank()) {
+                            val normalized = if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) cleanUrl else "https://$cleanUrl"
+                            val title = payload.siteTitle.ifBlank { payload.playlistName }.ifBlank {
+                                runCatching { Uri.parse(normalized).host.orEmpty() }.getOrDefault(cleanUrl)
+                            }
+                            onAddBookmark(title, normalized, payload.useVpn)
+                            Toast.makeText(context, "Pinned '$title' to Speed Dial!", Toast.LENGTH_SHORT).show()
+                        }
+                    } else if (payload.url.isNotBlank()) {
                         urlInput = payload.url
                         navigateTo(payload.url)
                     }
@@ -3079,7 +3042,8 @@ private fun ShreeSurfStartDashboard(
     onToggleBookmarkVpn: (String) -> Unit,
     onOpenVpnPanel: () -> Unit,
     onAddBookmark: (title: String, url: String, useVpn: Boolean) -> Unit,
-    onRemoveBookmark: (String) -> Unit
+    onRemoveBookmark: (String) -> Unit,
+    onOpenQrDialog: (QrRemoteInputMode) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var showAddPin by remember { mutableStateOf(false) }
@@ -3147,6 +3111,22 @@ private fun ShreeSurfStartDashboard(
             ) {
                 Text("Go", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
+            Box(
+                modifier = Modifier
+                    .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                        onOpenQrDialog(QrRemoteInputMode.BROWSER_URL)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    VectorIcon("QR_CODE", palette.accent, Modifier.size(14.dp))
+                    Text("Phone QR", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
 
         // Speed Dial Header + VPN Settings & Inline Add Site Buttons
@@ -3176,6 +3156,18 @@ private fun ShreeSurfStartDashboard(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                            onOpenQrDialog(QrRemoteInputMode.BROWSER_QUICK_SITE)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    VectorIcon("QR_CODE", palette.accent, Modifier.size(12.dp))
+                    Text("Phone QR Site", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(
                     modifier = Modifier
@@ -3244,6 +3236,21 @@ private fun ShreeSurfStartDashboard(
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text("Pin", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                            onOpenQrDialog(QrRemoteInputMode.BROWSER_QUICK_SITE)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        VectorIcon("QR_CODE", palette.accent, Modifier.size(13.dp))
+                        Text("Phone QR", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

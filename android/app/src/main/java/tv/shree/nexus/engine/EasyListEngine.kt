@@ -451,7 +451,7 @@ object EasyListEngine {
             applyEarlyCosmetics();
             document.addEventListener('DOMContentLoaded', applyEarlyCosmetics, true);
 
-            // 1. Kill popunder window.open & synthetic off-screen <a target="_blank">.click() traps BEFORE page scripts load
+            // 1. Never break normal user link clicks or cross-origin window.open navigations
             if (BLOCK_POPUPS) {
                 try {
                     var origOpen = window.open;
@@ -459,42 +459,10 @@ object EasyListEngine {
                         try {
                             var u = String(url || '');
                             if (!u || u === 'about:blank') return null;
-                            var parsed = new URL(u, location.href);
-                            var curRoot = location.hostname.split('.').slice(-2).join('.');
-                            var dstRoot = parsed.hostname.split('.').slice(-2).join('.');
-                            if (curRoot && dstRoot && curRoot !== dstRoot) {
-                                if (window.ShreeBridge && window.ShreeBridge.onRedirectBlocked) {
-                                    window.ShreeBridge.onRedirectBlocked(parsed.href, parsed.hostname);
-                                }
-                                return null;
-                            }
                             return origOpen ? origOpen.apply(window, arguments) : null;
                         } catch (e) {
                             return null;
                         }
-                    };
-                } catch (e) {}
-
-                try {
-                    var origAnchorClick = HTMLAnchorElement.prototype.click;
-                    HTMLAnchorElement.prototype.click = function() {
-                        try {
-                            var href = this.href || '';
-                            if (href && this.target === '_blank') {
-                                var parsed = new URL(href, location.href);
-                                var curRoot = location.hostname.split('.').slice(-2).join('.');
-                                var dstRoot = parsed.hostname.split('.').slice(-2).join('.');
-                                var rect = this.getBoundingClientRect();
-                                var isHiddenOrOffscreen = !this.isConnected || (rect.width <= 2 && rect.height <= 2);
-                                if (curRoot && dstRoot && curRoot !== dstRoot && isHiddenOrOffscreen) {
-                                    if (window.ShreeBridge && window.ShreeBridge.onRedirectBlocked) {
-                                        window.ShreeBridge.onRedirectBlocked(parsed.href, parsed.hostname);
-                                    }
-                                    return;
-                                }
-                            }
-                        } catch (e) {}
-                        return origAnchorClick.apply(this, arguments);
                     };
                 } catch (e) {}
             }

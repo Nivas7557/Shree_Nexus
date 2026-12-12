@@ -44,11 +44,15 @@ data class PhoneQrPayload(
     val playlistName: String = "",
     val username: String = "",
     val password: String = "",
-    val epgUrl: String = ""
+    val epgUrl: String = "",
+    val actionType: String = "open_url", // "open_url" or "add_quick_site"
+    val siteTitle: String = "",
+    val useVpn: Boolean = false
 )
 
 enum class QrRemoteInputMode {
     BROWSER_URL,
+    BROWSER_QUICK_SITE,
     LIVE_TV_PLAYLIST
 }
 
@@ -137,16 +141,27 @@ class LanRemoteInputServer(
                         readTotal += n
                     }
                     val form = parseForm(String(bodyBytes, 0, readTotal, Charsets.UTF_8))
+                    val action = form["action"].orEmpty().ifBlank {
+                        if (mode == QrRemoteInputMode.BROWSER_QUICK_SITE) "add_quick_site" else "open_url"
+                    }
+                    val submittedUrl = if (action == "add_quick_site") {
+                        form["quick_url"].orEmpty().ifBlank { form["url"].orEmpty() }.trim()
+                    } else {
+                        form["url"].orEmpty().trim()
+                    }
                     val payload = PhoneQrPayload(
-                        url = form["url"].orEmpty().trim(),
+                        url = submittedUrl,
                         playlistType = form["type"].orEmpty().ifBlank { "m3u_url" },
                         playlistName = form["name"].orEmpty().trim(),
                         username = form["username"].orEmpty().trim(),
                         password = form["password"].orEmpty().trim(),
-                        epgUrl = form["epg"].orEmpty().trim()
+                        epgUrl = form["epg"].orEmpty().trim(),
+                        actionType = action,
+                        siteTitle = form["site_title"].orEmpty().ifBlank { form["name"].orEmpty() }.trim(),
+                        useVpn = form["use_vpn"] == "1" || form["use_vpn"].equals("true", ignoreCase = true)
                     )
                     mainHandler.post { onReceived(payload) }
-                    writeHttp(s, 200, "text/html; charset=utf-8", buildSuccessHtml())
+                    writeHttp(s, 200, "text/html; charset=utf-8", buildSuccessHtml(action))
                 } else {
                     writeHttp(s, 200, "text/html; charset=utf-8", buildCompanionHtml())
                 }
@@ -201,11 +216,15 @@ class LanRemoteInputServer(
 
     private fun buildCompanionHtml(): String {
         val isPlaylist = mode == QrRemoteInputMode.LIVE_TV_PLAYLIST
-        val heading = if (isPlaylist) "Live TV Playlist Setup" else "ShreeSurf TV Address Bar"
-        val sub = if (isPlaylist) {
-            "Paste your M3U URL or Xtream Codes below and send straight to ShreeNexus TV."
-        } else {
-            "Type or paste any website URL or search query to open immediately on your TV."
+        val heading = when (mode) {
+            QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Live TV Playlist Setup"
+            QrRemoteInputMode.BROWSER_QUICK_SITE -> "Add Quick Site to TV"
+            QrRemoteInputMode.BROWSER_URL -> "ShreeSurf TV Companion"
+        }
+        val sub = when (mode) {
+            QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Paste your M3U URL or Xtream Codes below and send straight to ShreeNexus TV."
+            QrRemoteInputMode.BROWSER_QUICK_SITE -> "Type site name and URL to pin favorite sites to your TV Speed Dial."
+            QrRemoteInputMode.BROWSER_URL -> "Search, open websites, or pin Quick Sites straight to your TV from your phone."
         }
         val formBody = if (isPlaylist) {
             """
@@ -239,10 +258,50 @@ class LanRemoteInputServer(
             </script>
             """.trimIndent()
         } else {
+            val defaultMode = if (mode == QrRemoteInputMode.BROWSER_QUICK_SITE) "add_quick_site" else "open_url"
             """
-            <label>Website URL or Search Query</label>
-            <input type="text" id="urlInput" name="url" required autofocus placeholder="e.g. youtube.com or Telugu movies..." autocomplete="off" />
-            <button type="submit" class="btn">Open on ShreeNexus TV</button>
+            <div class="tabs">
+              <button type="button" id="tSearch" class="tab ${if (defaultMode == "open_url") "active" else ""}" onclick="setBrowserMode('open_url')">&#128269; Search / Open URL</button>
+              <button type="button" id="tQuick" class="tab ${if (defaultMode == "add_quick_site") "active" else ""}" onclick="setBrowserMode('add_quick_site')">&#11088; Add Quick Site</button>
+            </div>
+            <input type="hidden" id="actionField" name="action" value="$defaultMode" />
+
+            <div id="searchFields" style="${if (defaultMode == "open_url") "display:block;" else "display:none;"}">
+              <label>Website URL or Search Query</label>
+              <input type="text" id="urlInput" name="url" autofocus placeholder="e.g. movieswood.cloud or Telugu movies..." autocomplete="off" />
+              <div class="chips">
+                <button type="button" class="chip" onclick="fillUrl('https://movieswood.cloud/')">MoviesWood</button>
+                <button type="button" class="chip" onclick="fillUrl('https://www.youtube.com')">YouTube</button>
+                <button type="button" class="chip" onclick="fillUrl('https://www.google.com')">Google</button>
+                <button type="button" class="chip" onclick="fillUrl('https://web.telegram.org/k/')">Telegram Web</button>
+              </div>
+              <button type="submit" class="btn">Open on ShreeNexus TV</button>
+            </div>
+
+            <div id="quickFields" style="${if (defaultMode == "add_quick_site") "display:block;" else "display:none;"}">
+              <label>Site Name / Title</label>
+              <input type="text" id="siteTitleInput" name="site_title" placeholder="e.g. MoviesWood" autocomplete="off" />
+              <label>Website URL</label>
+              <input type="text" id="quickUrlInput" name="quick_url" placeholder="https://movieswood.cloud/" autocomplete="off" />
+              <label class="toggle-row">
+                <input type="checkbox" name="use_vpn" value="1" />
+                <span>Route via ShreeVPN Tunnel (Direct if unchecked)</span>
+              </label>
+              <button type="submit" class="btn" style="background: linear-gradient(135deg, #0284c7, #10b981);">Add to TV Speed Dial</button>
+            </div>
+
+            <script>
+              function fillUrl(u) {
+                document.getElementById('urlInput').value = u;
+              }
+              function setBrowserMode(m) {
+                document.getElementById('actionField').value = m;
+                document.getElementById('tSearch').className = m === 'open_url' ? 'tab active' : 'tab';
+                document.getElementById('tQuick').className = m === 'add_quick_site' ? 'tab active' : 'tab';
+                document.getElementById('searchFields').style.display = m === 'open_url' ? 'block' : 'none';
+                document.getElementById('quickFields').style.display = m === 'add_quick_site' ? 'block' : 'none';
+              }
+            </script>
             """.trimIndent()
         }
 
@@ -263,9 +322,13 @@ class LanRemoteInputServer(
             label { display: block; font-size: 12px; font-weight: 600; color: #a7f3d0; margin: 12px 0 6px; }
             input[type="text"], input[type="url"] { width: 100%; padding: 13px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.18); background: rgba(0,0,0,0.42); color: #fff; font-size: 15px; outline: none; }
             input:focus { border-color: #34d399; box-shadow: 0 0 0 3px rgba(52,211,153,0.2); }
-            .tabs { display: flex; gap: 8px; margin-bottom: 10px; }
-            .tab { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.16); background: rgba(0,0,0,0.3); color: #b7d3cb; font-weight: 700; font-size: 13px; }
+            .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+            .tab { flex: 1; padding: 10px 6px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.16); background: rgba(0,0,0,0.3); color: #b7d3cb; font-weight: 700; font-size: 12.5px; cursor: pointer; }
             .tab.active { background: rgba(16,185,129,0.25); border-color: #34d399; color: #6ee7b7; }
+            .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 16px; }
+            .chip { padding: 6px 11px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.06); color: #a7f3d0; font-size: 12px; font-weight: 600; cursor: pointer; }
+            .toggle-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #a7f3d0; margin: 14px 0 16px; cursor: pointer; }
+            .toggle-row input { width: 18px; height: 18px; accent-color: #10b981; }
             .btn { margin-top: 18px; width: 100%; padding: 14px; border-radius: 13px; border: none; background: linear-gradient(135deg, #10b981, #06b6d4); color: #031510; font-size: 15.5px; font-weight: 800; cursor: pointer; }
           </style>
         </head>
@@ -283,28 +346,36 @@ class LanRemoteInputServer(
         """.trimIndent()
     }
 
-    private fun buildSuccessHtml(): String = """
+    private fun buildSuccessHtml(actionType: String = "open_url"): String {
+        val title = if (actionType == "add_quick_site") "Pinned to TV Speed Dial!" else "Sent to TV!"
+        val desc = if (actionType == "add_quick_site") {
+            "Site has been pinned to ShreeSurf Speed Dial on your TV."
+        } else {
+            "ShreeNexus TV received your input and is loading the page."
+        }
+        return """
         <!doctype html>
         <html lang="en">
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width,initial-scale=1" />
-          <title>Sent to ShreeNexus TV</title>
+          <title>$title</title>
           <style>
             body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px; background: #061410; color: #ecfdf5; font-family: -apple-system, sans-serif; text-align: center; }
             .box { max-width: 360px; padding: 28px 24px; border-radius: 20px; background: rgba(16,185,129,0.14); border: 1px solid #34d399; }
-            h2 { margin: 0 0 8px; color: #6ee7b7; }
-            p { margin: 0; color: #c8e6dd; font-size: 14px; }
+            h2 { margin: 0 0 8px; color: #6ee7b7; font-size: 20px; }
+            p { margin: 0; color: #c8e6dd; font-size: 14px; line-height: 1.45; }
           </style>
         </head>
         <body>
           <div class="box">
-            <h2>Sent to TV!</h2>
-            <p>ShreeNexus TV received your input. You can close this page now.</p>
+            <h2>$title</h2>
+            <p>$desc You can close this page now.</p>
           </div>
         </body>
         </html>
-    """.trimIndent()
+        """.trimIndent()
+    }
 
     companion object {
         fun resolveLanIpv4(): String? {
@@ -366,15 +437,15 @@ fun TvQrRemoteInputDialog(
 
     TvModalFocusAnchor(focusRequester = closeBtnRequester, enabled = true, keys = arrayOf("qrDialog", mode))
 
-    val title = if (mode == QrRemoteInputMode.LIVE_TV_PLAYLIST) {
-        "Scan with Phone — Live TV Playlist"
-    } else {
-        "Scan with Phone — Browser Address Bar"
+    val title = when (mode) {
+        QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Scan with Phone — Live TV Setup"
+        QrRemoteInputMode.BROWSER_QUICK_SITE -> "Scan with Phone — Add Quick Site"
+        QrRemoteInputMode.BROWSER_URL -> "Scan with Phone — Search & Quick Sites"
     }
-    val subtitle = if (mode == QrRemoteInputMode.LIVE_TV_PLAYLIST) {
-        "Scan from 5–8 ft away on the same Wi-Fi to paste M3U URL, Xtream login, or EPG URL straight into TV."
-    } else {
-        "Scan from 5–8 ft away on the same Wi-Fi to type or paste any URL or search straight into ShreeSurf."
+    val subtitle = when (mode) {
+        QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Scan from 5–8 ft away on the same Wi-Fi to send M3U URL or Xtream Codes."
+        QrRemoteInputMode.BROWSER_QUICK_SITE -> "Scan to type site title & URL on your phone and pin it directly to TV Speed Dial."
+        QrRemoteInputMode.BROWSER_URL -> "Scan to search, open any URL, or pin Quick Sites directly from your phone."
     }
 
     Box(
