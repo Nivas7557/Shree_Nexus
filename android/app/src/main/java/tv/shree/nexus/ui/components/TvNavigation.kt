@@ -127,6 +127,7 @@ fun Modifier.tvScrimDismiss(onDismiss: () -> Unit): Modifier = this
  * Clean modal card surface modifier: swallows background taps inside the card and supports
  * hardware Escape key dismissal WITHOUT stealing or blocking child D-Pad focus.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvModalSurface(
     onDismiss: (() -> Unit)? = null
 ): Modifier = this
