@@ -1,0 +1,518 @@
+package tv.shree.nexus.ui.components
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import tv.shree.nexus.engine.QrRemoteInputMode
+import tv.shree.nexus.model.BrowserBookmark
+import tv.shree.nexus.model.BrowserHistoryItem
+
+// Fresh ShreeSurf Start Dashboard:
+// Privacy stats header, omnibox search + Phone QR, VPN-aware Speed Dial pins, and Recent History ribbon.
+@Composable
+fun ShreeSurfStartDashboard(
+    palette: NexusPalette,
+    searchEngineLabel: String,
+    lifetimeBlocked: Int,
+    lifetimeStreams: Int,
+    bookmarks: List<BrowserBookmark>,
+    historyItems: List<BrowserHistoryItem>,
+    isVpnActive: Boolean,
+    onSearchOrNavigate: (String) -> Unit,
+    onOpenBookmark: (BrowserBookmark) -> Unit,
+    onToggleBookmarkVpn: (String) -> Unit,
+    onOpenVpnPanel: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onAddBookmark: (title: String, url: String, useVpn: Boolean) -> Unit,
+    onRemoveBookmark: (String) -> Unit,
+    onOpenQrDialog: (QrRemoteInputMode) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var showAddPin by remember { mutableStateOf(false) }
+    var newPinTitle by remember { mutableStateOf("") }
+    var newPinUrl by remember { mutableStateOf("") }
+    var newPinUseVpn by remember { mutableStateOf(false) }
+    val estimatedMbSaved = "%.1f MB".format(lifetimeBlocked * 0.14f)
+
+    BackHandler(enabled = showAddPin) {
+        showAddPin = false
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.rootGradient)
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Privacy & Media Stats Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StartStatTile(lifetimeBlocked.toString(), "Ads & Trackers Blocked", palette.accent, palette, Modifier.weight(1f))
+            StartStatTile(estimatedMbSaved, "Est. Bandwidth Saved", palette.secondary, palette, Modifier.weight(1f))
+            StartStatTile(lifetimeStreams.toString(), "Streams Captured", palette.textPrimary, palette, Modifier.weight(1f))
+        }
+
+        // 2. Centered Search & URL Bar with Mobile QR Input
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.glossyCardBrush(false, false))
+                .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            VectorIcon("BROWSER", palette.accent, Modifier.size(17.dp))
+            TvGlassTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Search $searchEngineLabel or enter website URL...",
+                palette = palette,
+                fontSize = 14.sp,
+                cornerRadius = 9.dp,
+                horizontalPadding = 8.dp,
+                verticalPadding = 4.dp,
+                backgroundColor = Color.Transparent,
+                imeAction = ImeAction.Search,
+                onSubmitText = { submitted ->
+                    if (submitted.isNotBlank()) onSearchOrNavigate(submitted)
+                },
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
+                        if (query.isNotBlank()) onSearchOrNavigate(query)
+                    }
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text("Go", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                modifier = Modifier
+                    .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                        onOpenQrDialog(QrRemoteInputMode.BROWSER_URL)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                VectorIcon("QR_CODE", palette.accent, Modifier.size(14.dp))
+                Text("Phone QR", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // 3. Speed Dial Header & Quick Actions
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Speed Dial", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = isVpnActive, cornerRadius = 9.dp) {
+                            onOpenVpnPanel()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    VectorIcon("VPN", if (isVpnActive) palette.accent else palette.textSecondary, Modifier.size(13.dp))
+                    Text(
+                        text = if (isVpnActive) "VPN Active" else "VPN Tunnel",
+                        color = if (isVpnActive) palette.accent else palette.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                            onOpenHistory()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    VectorIcon("HISTORY", palette.secondary, Modifier.size(13.dp))
+                    Text(
+                        text = if (historyItems.isNotEmpty()) "History (${historyItems.size})" else "History",
+                        color = palette.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                            onOpenQrDialog(QrRemoteInputMode.BROWSER_QUICK_SITE)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    VectorIcon("QR_CODE", palette.accent, Modifier.size(12.dp))
+                    Text("Phone QR Site", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = showAddPin, cornerRadius = 9.dp) {
+                            showAddPin = !showAddPin
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    VectorIcon("PLUS", palette.accent, Modifier.size(12.dp))
+                    Text(
+                        text = if (showAddPin) "Cancel" else "Add Site",
+                        color = palette.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // Inline Add Quick Site Bar
+        if (showAddPin) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.glossyCardBrush(false, false))
+                    .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StartInlineField(newPinTitle, "Title (e.g. Movies)", palette, Modifier.weight(0.28f)) { newPinTitle = it }
+                StartInlineField(newPinUrl, "URL (e.g. movieswood.cloud)", palette, Modifier.weight(0.46f)) { newPinUrl = it }
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = newPinUseVpn, cornerRadius = 8.dp) {
+                            newPinUseVpn = !newPinUseVpn
+                        }
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    VectorIcon("VPN", if (newPinUseVpn) palette.accent else palette.textMuted, Modifier.size(12.dp))
+                    Text(
+                        text = if (newPinUseVpn) "VPN" else "Direct",
+                        color = if (newPinUseVpn) palette.accent else palette.textMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                            val cleanUrl = newPinUrl.trim()
+                            if (cleanUrl.isNotBlank()) {
+                                val normalized = if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
+                                    cleanUrl
+                                } else {
+                                    "https://$cleanUrl"
+                                }
+                                val title = newPinTitle.trim().ifBlank {
+                                    runCatching { Uri.parse(normalized).host.orEmpty() }.getOrDefault(cleanUrl)
+                                }
+                                onAddBookmark(title, normalized, newPinUseVpn)
+                                newPinTitle = ""
+                                newPinUrl = ""
+                                showAddPin = false
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Pin", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // 4. Speed Dial Grid
+        if (bookmarks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.glossyCardBrush(false, false))
+                    .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(14.dp))
+                    .padding(20.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = "Your Speed Dial is empty — tap '+ Add Site', 'Phone QR Site', or bookmark any open webpage from the address bar.",
+                    color = palette.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 195.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .tvLazyFocusMemory()
+            ) {
+                items(bookmarks, key = { it.id }) { bm ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.glossyCardBrush(false, false))
+                            .border(0.8.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvGlassFocusable(palette = palette, cornerRadius = 9.dp, borderlessWhenIdle = true) {
+                                    onOpenBookmark(bm)
+                                }
+                                .padding(horizontal = 5.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.accent.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = bm.title.firstOrNull()?.uppercase() ?: "S",
+                                    color = palette.accent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bm.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = bm.url.removePrefix("https://").removePrefix("http://"),
+                                    color = palette.textMuted,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = bm.useVpn,
+                                    cornerRadius = 7.dp,
+                                    borderlessWhenIdle = !bm.useVpn
+                                ) {
+                                    onToggleBookmarkVpn(bm.id)
+                                }
+                                .padding(5.dp)
+                        ) {
+                            VectorIcon(
+                                type = "VPN",
+                                tint = if (bm.useVpn) palette.accent else palette.textMuted,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
+                                    onRemoveBookmark(bm.id)
+                                }
+                                .padding(4.dp)
+                        ) {
+                            VectorIcon("CLOSE", palette.textMuted, Modifier.size(10.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Recent History Ribbon (quick 1-click reopen + Manage/Clear All shortcut)
+        if (historyItems.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon("HISTORY", palette.secondary, Modifier.size(14.dp))
+                        Text(
+                            text = "Recent History",
+                            color = palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                onOpenHistory()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "View All / Clear",
+                            color = palette.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvLazyFocusMemory()
+                ) {
+                    items(historyItems.take(8), key = { it.id }) { item ->
+                        val host = remember(item.url) {
+                            runCatching { Uri.parse(item.url).host.orEmpty().removePrefix("www.") }.getOrDefault(item.url)
+                        }
+                        val initial = host.firstOrNull()?.uppercaseChar()?.toString() ?: "W"
+                        Row(
+                            modifier = Modifier
+                                .widthIn(min = 140.dp, max = 210.dp)
+                                .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                    onSearchOrNavigate(item.url)
+                                }
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.secondary.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = initial,
+                                    color = palette.secondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title.ifBlank { host },
+                                    color = palette.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = host,
+                                    color = palette.textMuted,
+                                    fontSize = 9.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartStatTile(
+    value: String,
+    label: String,
+    valueColor: Color,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(13.dp))
+            .background(palette.glossyCardBrush(false, false))
+            .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(13.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(text = value, color = valueColor, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Text(text = label, color = palette.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun StartInlineField(
+    value: String,
+    placeholder: String,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier,
+    onValueChange: (String) -> Unit
+) {
+    TvGlassTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        palette = palette,
+        fontSize = 12.sp,
+        cornerRadius = 8.dp,
+        horizontalPadding = 10.dp,
+        verticalPadding = 7.dp,
+        backgroundColor = Color(0x45000000),
+        modifier = modifier
+    )
+}

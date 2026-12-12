@@ -696,6 +696,14 @@ data class BrowserBookmark(
     val useVpn: Boolean = false
 )
 
+// Browsing history record with title, URL, and timestamp
+data class BrowserHistoryItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val url: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 // Represents a single browser tab state inside ShreeSurf
 data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),

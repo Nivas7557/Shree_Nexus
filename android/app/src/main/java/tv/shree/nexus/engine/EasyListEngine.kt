@@ -467,7 +467,7 @@ object EasyListEngine {
                 } catch (e) {}
             }
 
-            // 2. Lightweight Click-Hijack Overlay Guard + Brave Anti-Adblock Defuser + Light Farbling
+            // 2. Lightweight Click-Hijack Overlay Guard + Brave Anti-Adblock Defuser
             var isCorePortal = /(^|\.)(google\.|youtube\.com|duckduckgo\.com|bing\.com|wikipedia\.org|github\.com|reddit\.com|vimeo\.com|twitch\.tv|imdb\.com)$/.test(curHost);
 
             // Brave adblock-resources style Anti-Adblock Defuser on streaming/media sites
@@ -482,27 +482,6 @@ object EasyListEngine {
                     }
                 } catch (e) {}
             }
-
-            // Brave Light Farbling (session-scoped subtle canvas fingerprint noise, zero visual/video impact)
-            try {
-                var farbSeed = (Math.floor(Math.random() * 3) - 1);
-                var origToDataURL = HTMLCanvasElement.prototype.toDataURL;
-                if (origToDataURL && farbSeed !== 0) {
-                    HTMLCanvasElement.prototype.toDataURL = function() {
-                        try {
-                            if (this.width > 0 && this.width <= 400 && this.height > 0 && this.height <= 200) {
-                                var ctx = this.getContext && this.getContext('2d');
-                                if (ctx) {
-                                    var img = ctx.getImageData(0, 0, 1, 1);
-                                    img.data[0] = (img.data[0] + farbSeed + 256) % 256;
-                                    ctx.putImageData(img, 0, 0);
-                                }
-                            }
-                        } catch (e) {}
-                        return origToDataURL.apply(this, arguments);
-                    };
-                }
-            } catch (e) {}
 
             function isInvisibleClickTrap(el) {
                 if (isCorePortal || !el || el.nodeType !== 1) return false;

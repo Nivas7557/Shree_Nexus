@@ -2,10 +2,13 @@ package tv.shree.nexus.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.BrowserBookmark
+import tv.shree.nexus.model.BrowserHistoryItem
+import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
@@ -255,6 +258,67 @@ class NexusStore(context: Context) {
             )
         }
         prefs.edit().putString("browser_bookmarks_json", arr.toString()).apply()
+    }
+
+    // Load persisted browsing history (capped at 150 items to keep memory ultra-low)
+    fun getBrowserHistory(): List<BrowserHistoryItem> {
+        val raw = prefs.getString("browser_history_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val url = obj.optString("url")
+                    if (url.isNotBlank() && url != BrowserTab.START_PAGE_URL) {
+                        add(
+                            BrowserHistoryItem(
+                                id = obj.optString("id"),
+                                title = obj.optString("title", url),
+                                url = url,
+                                timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // Save browser history as JSON capped at 150 items
+    fun saveBrowserHistory(history: List<BrowserHistoryItem>) {
+        val arr = JSONArray()
+        history.take(150).forEach { h ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", h.id)
+                    put("title", h.title)
+                    put("url", h.url)
+                    put("timestamp", h.timestamp)
+                }
+            )
+        }
+        prefs.edit().putString("browser_history_json", arr.toString()).apply()
+    }
+
+    // Add a single visited page to history (deduplicates recent visits and puts newest at front)
+    fun recordBrowserHistory(title: String, url: String) {
+        if (url.isBlank() || url == BrowserTab.START_PAGE_URL || url == "about:blank") return
+        val current = getBrowserHistory().toMutableList()
+        current.removeAll { it.url.equals(url, ignoreCase = true) }
+        val cleanTitle = title.ifBlank { runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault(url) }
+        current.add(0, BrowserHistoryItem(title = cleanTitle.take(64), url = url))
+        saveBrowserHistory(current)
+    }
+
+    // Delete a single history record
+    fun deleteBrowserHistoryItem(id: String) {
+        val filtered = getBrowserHistory().filterNot { it.id == id }
+        saveBrowserHistory(filtered)
+    }
+
+    // Clear all browsing history
+    fun clearBrowserHistory() {
+        prefs.edit().remove("browser_history_json").apply()
     }
 
     // Load saved browser streams (with their auth/referer headers & origin page for 1DM-style refresh)
