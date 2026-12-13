@@ -4,27 +4,21 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.os.SystemClock
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -38,433 +32,262 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import tv.shree.nexus.model.TvUiMode
 
-/**
- * Fresh, Zero-Hack Android TV D-Pad & Hybrid Touch Navigation Primitives for ShreeNexus.
- *
- * Core Design Rules:
- * 1. Exactly ONE focusable node per interactive button/card (never stack `.focusable()` + `.clickable()`).
- * 2. ZERO hidden overlapping focus trees & ZERO `FocusRequester.Cancel` traps.
- * 3. Active screens render cleanly through Compose's native 2D spatial focus engine.
- * 4. Background WebView stays warm via an unplaced [WarmBrowserHost] layout (`layout(0, 0) {}` when hidden),
- *    which preserves `remember`/WebView state while contributing ZERO bounds and ZERO focus nodes.
- */
+// ============================================================================
+// SHREENEXUS TV FOCUS, D-PAD NAVIGATION & FOCUS-TRAP ENGINE (CLEAN REBUILD)
+// ============================================================================
+// Architecture guarantees:
+// 1. Every modal, drawer, dialog, and fullscreen OSD traps D-Pad focus by default
+//    (exit = FocusRequester.Cancel) so focus can NEVER escape to background UI.
+// 2. Backdrop scrims are strictly non-focusable (canFocus = false) and never steal D-Pad.
+// 3. TvModalFocusAnchor acquires focus deterministically on first frame attachment and
+//    immediately stops retrying once acquired — never yanking focus away from the user.
+// 4. Hidden kept-alive hosts (WarmBrowserHost) hard-block both focus entry and key leaks.
+// ============================================================================
 
 /**
- * Coordinates hardware OK/Enter press release across transitions (e.g., long-pressing an item opens
- * a Dialog or overlay submenu whose first action immediately gains focus). Without this guard,
- * lingering KeyDown repeats and the eventual KeyUp from the held OK press immediately click item #0.
+ * Resolves whether Android TV 10-foot Leanback UX should be active.
+ * AUTO detects hardware Android TV / Google TV / Leanback devices automatically.
  */
-internal object TvOkKeyGuard {
-    @Volatile
-    private var waitingForRelease: Boolean = false
-
-    @Volatile
-    private var suppressUntilUptimeMs: Long = 0L
-
-    fun markLongPressTriggered(cooldownMs: Long = 360L) {
-        waitingForRelease = true
-        val deadline = SystemClock.uptimeMillis() + cooldownMs
-        if (deadline > suppressUntilUptimeMs) {
-            suppressUntilUptimeMs = deadline
+fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean {
+    return when (mode) {
+        TvUiMode.LEANBACK_TV -> true
+        TvUiMode.CLASSIC_GLASS -> false
+        TvUiMode.AUTO -> {
+            val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            val isTvUi = uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+            val hasLeanback = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            isTvUi || hasLeanback
         }
-    }
-
-    // Returns true when an incoming OK KeyDown must be suppressed (held repeat or inside cooldown)
-    fun onOkKeyDown(repeatCount: Int): Boolean {
-        val now = SystemClock.uptimeMillis()
-        if (waitingForRelease) {
-            // If OS dropped the previous KeyUp across a window transition, allow a fresh press once cooldown elapses
-            if (repeatCount == 0 && now >= suppressUntilUptimeMs) {
-                waitingForRelease = false
-                return false
-            }
-            return true
-        }
-        return now < suppressUntilUptimeMs
-    }
-
-    // Returns true when an incoming OK KeyUp belongs to the suppressed long-press release
-    fun onOkKeyUp(): Boolean {
-        val now = SystemClock.uptimeMillis()
-        if (waitingForRelease) {
-            waitingForRelease = false
-            val debounceDeadline = now + 90L
-            if (debounceDeadline > suppressUntilUptimeMs) {
-                suppressUntilUptimeMs = debounceDeadline
-            }
-            return true
-        }
-        return now < suppressUntilUptimeMs
-    }
-
-    fun isClickSuppressed(): Boolean =
-        waitingForRelease || SystemClock.uptimeMillis() < suppressUntilUptimeMs
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-fun Modifier.tvInteractive(
-    enabled: Boolean = true,
-    onFocusChanged: ((Boolean) -> Unit)? = null,
-    onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit
-): Modifier = composed {
-    val interactionSource = remember { MutableInteractionSource() }
-    val latestOnClick by rememberUpdatedState(onClick)
-    val latestOnLongClick by rememberUpdatedState(onLongClick)
-    val scope = rememberCoroutineScope()
-    var longPressJob by remember { mutableStateOf<Job?>(null) }
-    var okPressedDown by remember { mutableStateOf(false) }
-    var okLongTriggered by remember { mutableStateOf(false) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            longPressJob?.cancel()
-            longPressJob = null
-        }
-    }
-
-    val tracked = this.onFocusChanged { state ->
-        if (!state.isFocused) {
-            longPressJob?.cancel()
-            longPressJob = null
-            okPressedDown = false
-            okLongTriggered = false
-        }
-        onFocusChanged?.invoke(state.isFocused)
-    }
-
-    if (onLongClick != null) {
-        tracked
-            .onPreviewKeyEvent { event ->
-                if (!enabled) return@onPreviewKeyEvent false
-                val isOkKey = event.key == Key.DirectionCenter ||
-                    event.key == Key.Enter ||
-                    event.key == Key.NumPadEnter
-                if (!isOkKey) return@onPreviewKeyEvent false
-
-                when (event.type) {
-                    KeyEventType.KeyDown -> {
-                        val nativeRepeat = event.nativeKeyEvent.repeatCount
-                        if (TvOkKeyGuard.onOkKeyDown(nativeRepeat)) {
-                            longPressJob?.cancel()
-                            longPressJob = null
-                            okPressedDown = false
-                            okLongTriggered = false
-                            return@onPreviewKeyEvent true
-                        }
-                        if (!okPressedDown && nativeRepeat == 0) {
-                            okPressedDown = true
-                            okLongTriggered = false
-                            longPressJob?.cancel()
-                            longPressJob = scope.launch {
-                                delay(480L)
-                                if (okPressedDown && !okLongTriggered) {
-                                    okLongTriggered = true
-                                    TvOkKeyGuard.markLongPressTriggered()
-                                    latestOnLongClick?.invoke()
-                                }
-                            }
-                        } else if (okPressedDown && !okLongTriggered && nativeRepeat >= 2) {
-                            // Some TV remotes emit fast key repeats without waiting a full 480ms
-                            val downDuration = event.nativeKeyEvent.eventTime - event.nativeKeyEvent.downTime
-                            if (downDuration >= 420L) {
-                                longPressJob?.cancel()
-                                longPressJob = null
-                                okLongTriggered = true
-                                TvOkKeyGuard.markLongPressTriggered()
-                                latestOnLongClick?.invoke()
-                            }
-                        }
-                        true
-                    }
-                    KeyEventType.KeyUp -> {
-                        longPressJob?.cancel()
-                        longPressJob = null
-                        val wasPressedHere = okPressedDown
-                        val wasLong = okLongTriggered
-                        okPressedDown = false
-                        okLongTriggered = false
-                        if (TvOkKeyGuard.onOkKeyUp()) {
-                            return@onPreviewKeyEvent true
-                        }
-                        if (wasPressedHere && !wasLong && !TvOkKeyGuard.isClickSuppressed()) {
-                            latestOnClick()
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .combinedClickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = { if (!TvOkKeyGuard.isClickSuppressed()) latestOnClick() },
-                onLongClick = {
-                    TvOkKeyGuard.markLongPressTriggered()
-                    latestOnLongClick?.invoke()
-                }
-            )
-    } else {
-        tracked
-            .onPreviewKeyEvent { event ->
-                if (!enabled) return@onPreviewKeyEvent false
-                val isOkKey = event.key == Key.DirectionCenter ||
-                    event.key == Key.Enter ||
-                    event.key == Key.NumPadEnter
-                if (!isOkKey) return@onPreviewKeyEvent false
-
-                when (event.type) {
-                    KeyEventType.KeyDown -> {
-                        val nativeRepeat = event.nativeKeyEvent.repeatCount
-                        if (TvOkKeyGuard.onOkKeyDown(nativeRepeat)) {
-                            okPressedDown = false
-                            return@onPreviewKeyEvent true
-                        }
-                        if (nativeRepeat == 0) {
-                            okPressedDown = true
-                        }
-                        // Consume all hardware OK KeyDown repeats so .clickable never fires mid-hold
-                        true
-                    }
-                    KeyEventType.KeyUp -> {
-                        val suppressed = TvOkKeyGuard.onOkKeyUp()
-                        val shouldClick = !suppressed && okPressedDown && !TvOkKeyGuard.isClickSuppressed()
-                        okPressedDown = false
-                        if (shouldClick) {
-                            latestOnClick()
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = { if (!TvOkKeyGuard.isClickSuppressed()) latestOnClick() }
-            )
     }
 }
 
 /**
- * Excludes decorative child widgets (such as a `Switch` inside a clickable settings row)
- * from creating a redundant D-Pad focus stop while keeping touch clicks working.
- */
-fun Modifier.tvSkipFocus(): Modifier = this.focusProperties {
-    canFocus = false
-}
-
-/**
- * Native Compose 1.7 TV focus memory for standard layout containers (`Row`, `Column`, `Box`).
- * Automatically remembers the last focused child when focus leaves (e.g. to the Sidebar)
- * and restores focus back to that exact child when re-entering.
+ * Focus group with last-focused child restoration for static navigation containers
+ * (sidebar rail, workspace shell, non-recycled control panels).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvFocusMemory(): Modifier = this
+    .focusRestorer()
     .focusGroup()
-    .focusRestorer()
 
 /**
- * Native Compose 1.7 TV focus memory for lazy containers (`LazyRow`, `LazyColumn`, `LazyVerticalGrid`).
- * Lazy containers already form a focus group, so `focusRestorer()` alone restores the exact
- * last-focused card/row/channel when navigating away and returning (Netflix / YouTube TV feel).
+ * Safe focus grouping for recycled LazyRow / LazyColumn / LazyVerticalGrid lists.
+ * Intentionally omits focusRestorer on recycled viewports so scrolled-off items never
+ * throw stale requester errors or snap focus randomly back to item 0.
+ */
+fun Modifier.tvLazyFocusMemory(): Modifier = this.focusGroup()
+
+/**
+ * Excludes decorative, non-interactive, or touch-only elements from TV D-Pad traversal.
+ */
+fun Modifier.tvSkipFocus(): Modifier = this.focusProperties { canFocus = false }
+
+/**
+ * Ironclad TV D-Pad Focus Trap for dialogs, drawers, side panels, and fullscreen overlays.
+ *
+ * - Locks D-Pad exit (`exit = { FocusRequester.Cancel }`) while [enabled] is true so
+ *   pressing Up/Down/Left/Right at any edge stays cleanly inside the container.
+ * - Handles Back / Escape cleanly once per key press without leaking KeyUp to parent screens.
+ * - Absorbs pointer taps inside the surface without creating a focusable background node.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-fun Modifier.tvLazyFocusMemory(): Modifier = this
-    .focusRestorer()
+fun Modifier.tvFocusTrap(
+    enabled: Boolean = true,
+    onDismiss: (() -> Unit)? = null
+): Modifier = composed {
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    var backArmed by remember { mutableStateOf(false) }
+
+    this
+        .focusProperties {
+            if (enabled) {
+                exit = { FocusRequester.Cancel }
+            }
+        }
+        .focusGroup()
+        .onFocusChanged { state ->
+            if (!state.hasFocus) {
+                backArmed = false
+            }
+        }
+        .onPreviewKeyEvent { event ->
+            val dismiss = latestDismiss ?: return@onPreviewKeyEvent false
+            if (event.key != Key.Back && event.key != Key.Escape) {
+                return@onPreviewKeyEvent false
+            }
+            when (event.type) {
+                KeyEventType.KeyDown -> {
+                    val isInitial = event.nativeKeyEvent.repeatCount == 0
+                    if (isInitial) {
+                        backArmed = true
+                    }
+                    true
+                }
+                KeyEventType.KeyUp -> {
+                    if (backArmed) {
+                        backArmed = false
+                        dismiss()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        .pointerInput(Unit) {
+            // Consume taps on the panel background without adding a focusable node
+            detectTapGestures { }
+        }
+}
 
 /**
- * Touch-only modal backdrop scrim: dismisses on touchscreen tap outside the modal,
- * while remaining completely invisible to Android TV D-Pad focus traversal.
+ * Modal / sheet / drawer surface wrapper.
+ *
+ * Defaults [lockFocusExit] to `true` so ALL dialogs, side drawers, context menus,
+ * and player sheets across the app trap D-Pad focus cleanly by default and never leak
+ * focus into underlying screens or the navigation sidebar.
  */
-fun Modifier.tvScrimDismiss(onDismiss: () -> Unit): Modifier = this
-    .focusProperties { canFocus = false }
-    .pointerInput(onDismiss) {
-        detectTapGestures { onDismiss() }
-    }
-
-/**
- * Clean modal card surface modifier: swallows background taps inside the card and supports
- * hardware Escape key dismissal WITHOUT stealing or blocking child D-Pad focus.
- */
-@OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvModalSurface(
     onDismiss: (() -> Unit)? = null,
-    lockFocusExit: Boolean = false
-): Modifier = this
-    .pointerInput(Unit) {
-        detectTapGestures { /* absorb tap inside modal card */ }
-    }
-    .then(
-        if (lockFocusExit) {
-            Modifier
-                .focusGroup()
-                .focusProperties {
-                    exit = { FocusRequester.Cancel }
-                }
-        } else {
-            Modifier
-        }
-    )
-    .then(
-        if (onDismiss != null) {
-            Modifier.onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && (event.key == Key.Escape || event.key == Key.Back)) {
-                    onDismiss()
-                    true
-                } else {
-                    false
-                }
-            }
-        } else {
-            Modifier
-        }
-    )
+    lockFocusExit: Boolean = true
+): Modifier = this.tvFocusTrap(
+    enabled = lockFocusExit,
+    onDismiss = onDismiss
+)
 
 /**
- * Places initial focus onto a real interactive child button when a modal dialog or fullscreen
- * overlay appears. Never attach to non-focusable container layouts.
+ * Non-focusable dark scrim backdrop behind modals and drawers.
+ * Never receives TV D-Pad focus; taps outside dismiss cleanly on touch/pointer devices.
+ */
+fun Modifier.tvScrimDismiss(onDismiss: () -> Unit): Modifier = composed {
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    this
+        .tvSkipFocus()
+        .pointerInput(Unit) {
+            detectTapGestures { latestDismiss() }
+        }
+}
+
+/**
+ * Deterministic, race-free TV focus anchor for newly opened modals, drawers, and overlays.
+ *
+ * Waits for Compose layout attachment and calls `focusRequester.requestFocus()` on the first
+ * available frame. Retries lightly ONLY if the FocusRequester is not yet attached (for example
+ * while a Dialog window is still initializing), and stops immediately once acquired so it
+ * NEVER fights or steals focus when the user presses D-Pad right after opening a menu.
  */
 @Composable
 fun TvModalFocusAnchor(
     focusRequester: FocusRequester,
     enabled: Boolean = true,
-    vararg keys: Any?,
-    extraSettleDelayMs: Long = 0L,
-    skipRetryIfFocused: (() -> Boolean)? = null
+    vararg keys: Any?
 ) {
+    val inputModeManager = LocalInputModeManager.current
     LaunchedEffect(enabled, *keys) {
         if (!enabled) return@LaunchedEffect
-        withFrameNanos { }
-        withFrameNanos { }
-        if (skipRetryIfFocused?.invoke() != true) {
-            runCatching { focusRequester.requestFocus() }
-        }
-        delay(60L)
-        if (skipRetryIfFocused?.invoke() != true) {
-            runCatching { focusRequester.requestFocus() }
-        }
-        if (extraSettleDelayMs > 0L) {
-            delay(extraSettleDelayMs)
-            if (skipRetryIfFocused?.invoke() != true) {
-                runCatching { focusRequester.requestFocus() }
+        runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
+        val retryDelaysMs = longArrayOf(0L, 28L, 64L, 120L)
+        for (waitMs in retryDelaysMs) {
+            if (waitMs == 0L) {
+                withFrameNanos { }
+            } else {
+                delay(waitMs)
             }
+            val acquired = runCatching {
+                focusRequester.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (acquired) break
         }
     }
 }
 
 /**
- * Keeps the WebView-backed Browser screen alive in composition across tab switches WITHOUT
- * placing it in the layout or focus tree when hidden.
- *
- * Unlike `graphicsLayer { translationX = ... }` + `FocusRequester.Cancel` (which leaves an invisible
- * overlapping focus wall that breaks D-Pad Right from the Sidebar!), an unplaced `Layout` produces
- * zero layout bounds, zero hit-test area, and zero focus nodes when `isVisible == false`.
+ * Keep-Alive WebView host that preserves open browser tabs & live Telegram Web streams
+ * in memory while HARD-BLOCKING all focus entry, D-Pad keys, and pointer events whenever
+ * another workspace tab is active.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun WarmBrowserHost(
     isVisible: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    Layout(
-        content = content,
+    Box(
         modifier = modifier
-    ) { measurables, constraints ->
-        if (!isVisible) {
-            // Keep child alive in Composition (WebViews & tabs stay in RAM), but DO NOT place it!
-            layout(0, 0) {}
-        } else {
-            val placeables = measurables.map { it.measure(constraints) }
-            val width = placeables.maxOfOrNull { it.width } ?: constraints.maxWidth
-            val height = placeables.maxOfOrNull { it.height } ?: constraints.maxHeight
-            layout(width, height) {
-                placeables.forEach { it.placeRelative(0, 0) }
+            .graphicsLayer {
+                alpha = if (isVisible) 1f else 0f
+                // Keep offscreen layer off when visible; translate away when hidden so Android
+                // View-interop WebView hit-testing and focus search cannot collide with active UI
+                translationX = if (isVisible) 0f else -20_000f
             }
-        }
+            .focusProperties {
+                canFocus = isVisible
+                if (!isVisible) {
+                    enter = { FocusRequester.Cancel }
+                }
+            }
+            .onPreviewKeyEvent { !isVisible }
+    ) {
+        content()
     }
 }
 
-fun KeyEvent.isTvConfirmKey(): Boolean =
-    type == KeyEventType.KeyDown &&
-        (key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter)
-
-fun KeyEvent.isTvDirectionKey(): Boolean =
-    key == Key.DirectionUp ||
-        key == Key.DirectionDown ||
-        key == Key.DirectionLeft ||
-        key == Key.DirectionRight
-
-fun isAndroidTvDevice(context: Context): Boolean {
-    val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-    val hasLeanback = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-    val noTouchscreen = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-    return isTvMode || hasLeanback || noTouchscreen
-}
-
-fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean = when (mode) {
-    TvUiMode.LEANBACK -> true
-    TvUiMode.STANDARD -> false
-    TvUiMode.AUTO -> isAndroidTvDevice(context)
-}
-
+/**
+ * Subtle non-focusable Android TV Leanback remote key legend pill bar.
+ */
 @Composable
 fun LeanbackRemoteHintsBar(
     palette: NexusPalette,
     hints: List<Pair<String, String>>,
     modifier: Modifier = Modifier
 ) {
-    val tokens = LocalNexusTokens.current
+    if (hints.isEmpty()) return
     Row(
         modifier = modifier
             .tvSkipFocus()
-            .clip(RoundedCornerShape(tokens.radiusSm))
-            .background(Color(0xB8050D0A))
-            .border(tokens.idleBorderWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusSm))
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xB8071112))
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
             .padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        hints.forEach { (keyBadge, actionLabel) ->
+        hints.forEach { (keyCap, action) ->
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = keyBadge,
-                    color = Color.Black,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = keyCap,
+                    color = palette.accent,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(palette.accent.copy(alpha = 0.92f))
+                        .background(palette.accent.copy(alpha = 0.16f))
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
                 Text(
-                    text = actionLabel,
-                    color = palette.textSecondary,
+                    text = action,
+                    color = Color.White.copy(alpha = 0.84f),
                     fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
+                    fontWeight = FontWeight.Medium
                 )
             }
         }

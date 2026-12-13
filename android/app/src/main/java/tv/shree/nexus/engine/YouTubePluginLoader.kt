@@ -1,0 +1,479 @@
+package tv.shree.nexus.engine
+
+import android.content.Context
+import dalvik.system.DexClassLoader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import tv.shree.nexus.BuildConfig
+import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.model.ActiveMediaSession
+import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.model.YouTubeVideoItem
+import tv.shree.nexus.plugin.YouTubeExtractorPlugin
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
+
+data class YouTubePluginStatus(
+    val isInstalled: Boolean = false,
+    val installedVersion: String = "",
+    val latestRemoteVersion: String = "",
+    val isSyncing: Boolean = false,
+    val statusMessage: String = "Plugin not loaded (0 MB RAM used)"
+)
+
+/**
+ * CloudStream-style Dynamic .dex Hot-Swap Loader for YouTube In-App Mode (~15 MB active RAM, 0 MB idle):
+ * - Downloads automated NewPipeExtractor .dex builds from the `yt-plugin-latest` release tag in GitHub.
+ * - Verifies DEX magic header + SHA-256 checksum and enforces read-only file permissions (required on Android 14+).
+ * - Releases plugin instances cleanly whenever user switches back to 0 MB SmartTube Hybrid mode.
+ */
+object YouTubePluginLoader {
+
+    private const val PLUGIN_RELEASE_TAG = "yt-plugin-latest"
+    private const val PLUGIN_DIR = "yt_plugins"
+    private const val PLUGIN_DEX_NAME = "shree-youtube-plugin.dex"
+    private const val DEFAULT_ENTRY_CLASS = "tv.shree.nexus.plugin.NewPipeBridgePlugin"
+    private const val AUTO_CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L
+
+    private val mutex = Mutex()
+
+    @Volatile
+    private var activePlugin: YouTubeExtractorPlugin? = null
+
+    @Volatile
+    private var activeClassLoader: DexClassLoader? = null
+
+    private val _status = MutableStateFlow(YouTubePluginStatus())
+    val status: StateFlow<YouTubePluginStatus> = _status.asStateFlow()
+
+    fun refreshLocalStatus(context: Context, store: NexusStore) {
+        val dexFile = dexFile(context)
+        val installedVer = store.getYouTubePluginVersion()
+        val ready = dexFile.exists() && isValidDexMagic(dexFile)
+        _status.value = _status.value.copy(
+            isInstalled = ready,
+            installedVersion = if (ready) installedVer.ifBlank { "installed" } else "",
+            statusMessage = when {
+                activePlugin != null -> "Active in memory ($installedVer)"
+                ready -> "Cached on disk ($installedVer) — loads only when playing"
+                else -> "Plugin not downloaded yet"
+            }
+        )
+    }
+
+    fun unload() {
+        activePlugin = null
+        activeClassLoader = null
+        _status.value = _status.value.copy(
+            statusMessage = if (_status.value.isInstalled) {
+                "Unloaded from RAM (${_status.value.installedVersion})"
+            } else {
+                "Plugin unloaded (0 MB RAM)"
+            }
+        )
+    }
+
+    suspend fun ensurePluginSynced(
+        context: Context,
+        store: NexusStore,
+        repoSlugRaw: String,
+        force: Boolean = false
+    ): Result<YouTubeExtractorPlugin> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val appCtx = context.applicationContext
+            val localDex = dexFile(appCtx)
+            val localExists = localDex.exists() && localDex.length() > 8_192L && isValidDexMagic(localDex)
+            val localVer = store.getYouTubePluginVersion()
+
+            val cooldownElapsed = (System.currentTimeMillis() - store.getLastYouTubePluginCheckAtMs()) >= AUTO_CHECK_COOLDOWN_MS
+            val shouldCheckRemote = force || !localExists || cooldownElapsed
+
+            if (shouldCheckRemote) {
+                _status.value = _status.value.copy(isSyncing = true, statusMessage = "Checking GitHub .dex plugin updates...")
+                val repoSlug = AppUpdaterEngine.normalizeRepoSlug(repoSlugRaw) ?: "Nivas7557/ShreeNexus"
+                val syncOutcome = runCatching {
+                    syncRemotePluginIfNewer(appCtx, store, repoSlug, localVer, force || !localExists)
+                }
+                syncOutcome.onFailure { err ->
+                    if (!localExists) {
+                        _status.value = _status.value.copy(
+                            isSyncing = false,
+                            isInstalled = false,
+                            statusMessage = err.message ?: "Failed to download YouTube .dex plugin"
+                        )
+                        return@withLock Result.failure(err)
+                    }
+                }
+            }
+
+            loadIntoMemoryLocked(appCtx, store)
+        }
+    }
+
+    suspend fun searchVideos(
+        context: Context,
+        store: NexusStore,
+        repoSlugRaw: String,
+        query: String
+    ): Result<List<YouTubeVideoItem>> = withContext(Dispatchers.IO) {
+        val pluginRes = ensurePluginSynced(context, store, repoSlugRaw, force = false)
+        val plugin = pluginRes.getOrElse { return@withContext Result.failure(it) }
+        runCatching {
+            val raw = plugin.searchVideosJson(query)
+            val obj = JSONObject(raw)
+            if (obj.has("error") && obj.optString("error").isNotBlank()) {
+                error(obj.optString("error"))
+            }
+            val arr = obj.optJSONArray("items") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val videoId = item.optString("videoId").trim()
+                    val title = item.optString("title").trim()
+                    if (videoId.isNotBlank() && title.isNotBlank()) {
+                        add(
+                            YouTubeVideoItem(
+                                videoId = videoId,
+                                title = title,
+                                channelName = item.optString("channelName").trim().ifBlank { "YouTube" },
+                                channelId = item.optString("channelId").trim(),
+                                publishedLabel = item.optString("published").trim(),
+                                durationLabel = item.optString("duration").trim(),
+                                thumbnailUrl = item.optString("thumbnailUrl").trim()
+                                    .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun extractPlayableSession(
+        context: Context,
+        store: NexusStore,
+        repoSlugRaw: String,
+        video: YouTubeVideoItem,
+        qualityCap: StreamQualityCap
+    ): Result<ActiveMediaSession> = withContext(Dispatchers.IO) {
+        val pluginRes = ensurePluginSynced(context, store, repoSlugRaw, force = false)
+        val plugin = pluginRes.getOrElse { return@withContext Result.failure(it) }
+        runCatching {
+            val raw = plugin.extractStreamJson(video.watchUrl)
+            val json = JSONObject(raw)
+            if (json.has("error") && json.optString("error").isNotBlank()) {
+                error(json.optString("error"))
+            }
+            val title = json.optString("title").trim().ifBlank { video.title }
+            val maxHeight = qualityCap.maxHeight.takeIf { it > 0 } ?: 2160
+
+            val videoOnly = parseStreamCandidates(json.optJSONArray("videoOnlyStreams"))
+            val audioStreams = parseStreamCandidates(json.optJSONArray("audioStreams"))
+            val muxed = parseStreamCandidates(json.optJSONArray("muxedStreams"))
+            val hlsUrl = json.optString("hlsUrl").trim()
+
+            // Prefer adaptive Video + best M4A/Opus audio for 1080p/4K playback, with muxed MP4 / HLS fallback
+            val bestVideoOnly = videoOnly
+                .filter { it.height in 144..maxHeight }
+                .maxByOrNull { it.height * 10_000 + it.bitrate }
+                ?: videoOnly.minByOrNull { it.height }
+            val bestAudio = audioStreams
+                .sortedByDescending { (if (it.format.contains("M4A", true)) 100_000 else 0) + it.bitrate }
+                .firstOrNull()
+
+            if (bestVideoOnly != null && bestAudio != null) {
+                return@runCatching ActiveMediaSession(
+                    uri = bestVideoOnly.url,
+                    audioUri = bestAudio.url,
+                    title = title,
+                    format = "YT ${bestVideoOnly.height}p",
+                    originPageUrl = video.watchUrl
+                )
+            }
+
+            val bestMuxed = muxed
+                .filter { it.height in 144..maxHeight }
+                .maxByOrNull { it.height * 10_000 + it.bitrate }
+                ?: muxed.firstOrNull()
+
+            if (bestMuxed != null) {
+                return@runCatching ActiveMediaSession(
+                    uri = bestMuxed.url,
+                    title = title,
+                    format = "MP4 ${bestMuxed.height}p",
+                    originPageUrl = video.watchUrl
+                )
+            }
+
+            if (hlsUrl.startsWith("http")) {
+                return@runCatching ActiveMediaSession(
+                    uri = hlsUrl,
+                    title = title,
+                    format = "HLS",
+                    originPageUrl = video.watchUrl
+                )
+            }
+
+            error("No playable YouTube stream found for ${video.videoId}")
+        }
+    }
+
+    private data class StreamCandidate(
+        val url: String,
+        val height: Int,
+        val bitrate: Int,
+        val format: String
+    )
+
+    private fun parseStreamCandidates(arr: JSONArray?): List<StreamCandidate> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url").trim()
+                if (url.startsWith("http")) {
+                    add(
+                        StreamCandidate(
+                            url = url,
+                            height = o.optInt("height", 0),
+                            bitrate = o.optInt("bitrate", 0),
+                            format = o.optString("format", "")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun syncRemotePluginIfNewer(
+        appCtx: Context,
+        store: NexusStore,
+        repoSlug: String,
+        localVer: String,
+        forceDownload: Boolean
+    ) {
+        val apiUrl = "https://api.github.com/repos/$repoSlug/releases/tags/$PLUGIN_RELEASE_TAG"
+        val releaseConn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 10_000
+            readTimeout = 12_000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
+        }
+        val manifestUrl: String
+        val dexUrl: String
+        try {
+            val code = releaseConn.responseCode
+            if (code == 404) error("Run 'Build YouTube Plugin DEX' workflow in GitHub Actions first")
+            if (code !in 200..299) error("GitHub returned HTTP $code")
+            val json = JSONObject(releaseConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            val assets = json.optJSONArray("assets") ?: error("Plugin release has no assets")
+            var foundManifest = ""
+            var foundDex = ""
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name").trim()
+                val dl = asset.optString("browser_download_url").trim()
+                if (name == "plugin-manifest.json") foundManifest = dl
+                if (name == PLUGIN_DEX_NAME) foundDex = dl
+            }
+            if (foundDex.isBlank()) error("Missing $PLUGIN_DEX_NAME asset in release")
+            manifestUrl = foundManifest
+            dexUrl = foundDex
+        } finally {
+            releaseConn.disconnect()
+        }
+
+        var remoteVersion = ""
+        var expectedSha256 = ""
+        var entryClass = DEFAULT_ENTRY_CLASS
+        if (manifestUrl.isNotBlank()) {
+            val manifestConn = openRedirectSafeConnection(manifestUrl)
+            try {
+                if (manifestConn.responseCode in 200..299) {
+                    val mJson = JSONObject(manifestConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                    remoteVersion = mJson.optString("version").trim()
+                    expectedSha256 = mJson.optString("sha256").trim().lowercase(Locale.US)
+                    entryClass = mJson.optString("entryClass").trim().ifBlank { DEFAULT_ENTRY_CLASS }
+                }
+            } finally {
+                manifestConn.disconnect()
+            }
+        }
+
+        store.setLastYouTubePluginCheckAtMs(System.currentTimeMillis())
+        if (!forceDownload && remoteVersion.isNotBlank() && remoteVersion == localVer) {
+            _status.value = _status.value.copy(
+                isSyncing = false,
+                isInstalled = true,
+                installedVersion = localVer,
+                latestRemoteVersion = remoteVersion,
+                statusMessage = "Plugin up to date ($localVer)"
+            )
+            return
+        }
+
+        val dir = pluginDir(appCtx).apply { if (!exists()) mkdirs() }
+        val partFile = File(dir, "$PLUGIN_DEX_NAME.part")
+        val targetFile = dexFile(appCtx)
+
+        val dexConn = openRedirectSafeConnection(dexUrl)
+        try {
+            if (dexConn.responseCode !in 200..299) error("DEX download failed (HTTP ${dexConn.responseCode})")
+            BufferedInputStream(dexConn.inputStream, 32 * 1024).use { input ->
+                FileOutputStream(partFile).use { out ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            }
+        } finally {
+            dexConn.disconnect()
+        }
+
+        if (!partFile.exists() || !isValidDexMagic(partFile)) {
+            runCatching { partFile.delete() }
+            error("Downloaded plugin is not a valid Android DEX file")
+        }
+        if (expectedSha256.isNotBlank()) {
+            val actualSha = computeSha256(partFile)
+            if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
+                runCatching { partFile.delete() }
+                error("Plugin SHA-256 verification failed")
+            }
+        }
+
+        if (targetFile.exists()) {
+            targetFile.setWritable(true)
+            targetFile.delete()
+        }
+        if (!partFile.renameTo(targetFile)) {
+            partFile.copyTo(targetFile, overwrite = true)
+            partFile.delete()
+        }
+        // Mandatory read-only lock before DexClassLoader on Android 14+ (API 34+)
+        targetFile.setWritable(false, false)
+        targetFile.setReadOnly()
+
+        entryClassFile(appCtx).writeText(entryClass)
+        val savedVer = remoteVersion.ifBlank { "latest" }
+        store.setYouTubePluginVersion(savedVer)
+        activePlugin = null
+        activeClassLoader = null
+        _status.value = _status.value.copy(
+            isSyncing = false,
+            isInstalled = true,
+            installedVersion = savedVer,
+            latestRemoteVersion = savedVer,
+            statusMessage = "Updated plugin to $savedVer"
+        )
+    }
+
+    private fun loadIntoMemoryLocked(appCtx: Context, store: NexusStore): Result<YouTubeExtractorPlugin> {
+        activePlugin?.let { return Result.success(it) }
+        val target = dexFile(appCtx)
+        if (!target.exists() || !isValidDexMagic(target)) {
+            return Result.failure(IllegalStateException("YouTube .dex plugin not installed"))
+        }
+        return runCatching {
+            // Ensure read-only permission even for files upgraded from prior app sessions
+            target.setWritable(false, false)
+            target.setReadOnly()
+            val optDir = File(appCtx.codeCacheDir, "yt_plugins_opt").apply { if (!exists()) mkdirs() }
+            val loader = DexClassLoader(
+                target.absolutePath,
+                optDir.absolutePath,
+                null,
+                appCtx.classLoader
+            )
+            val className = runCatching {
+                entryClassFile(appCtx).readText().trim().ifBlank { DEFAULT_ENTRY_CLASS }
+            }.getOrDefault(DEFAULT_ENTRY_CLASS)
+            val clazz = loader.loadClass(className)
+            val instance = clazz.getDeclaredConstructor().newInstance() as YouTubeExtractorPlugin
+            activeClassLoader = loader
+            activePlugin = instance
+            val ver = runCatching { instance.getPluginVersion() }.getOrDefault(store.getYouTubePluginVersion())
+            _status.value = _status.value.copy(
+                isSyncing = false,
+                isInstalled = true,
+                installedVersion = ver,
+                statusMessage = "Active in memory ($ver)"
+            )
+            instance
+        }.onFailure { err ->
+            activePlugin = null
+            activeClassLoader = null
+            _status.value = _status.value.copy(
+                isSyncing = false,
+                statusMessage = "Plugin load failed: ${err.message}"
+            )
+        }
+    }
+
+    private fun pluginDir(context: Context): File = File(context.codeCacheDir, PLUGIN_DIR)
+    private fun dexFile(context: Context): File = File(pluginDir(context), PLUGIN_DEX_NAME)
+    private fun entryClassFile(context: Context): File = File(pluginDir(context), "entry_class.txt")
+
+    private fun isValidDexMagic(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val b = ByteArray(4)
+            input.read(b) == 4 && b[0] == 0x64.toByte() && b[1] == 0x65.toByte() &&
+                b[2] == 0x78.toByte() && b[3] == 0x0A.toByte()
+        }
+    }.getOrDefault(false)
+
+    private fun computeSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun openRedirectSafeConnection(initialUrl: String): HttpURLConnection {
+        var current = initialUrl
+        var hops = 0
+        while (hops < 6) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 12_000
+                readTimeout = 25_000
+                setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 307, 308)) {
+                val loc = conn.getHeaderField("Location").orEmpty().trim()
+                conn.disconnect()
+                if (loc.isBlank()) error("Empty redirect")
+                current = URL(URL(current), loc).toString()
+                hops++
+            } else {
+                return conn
+            }
+        }
+        error("Too many redirects")
+    }
+}

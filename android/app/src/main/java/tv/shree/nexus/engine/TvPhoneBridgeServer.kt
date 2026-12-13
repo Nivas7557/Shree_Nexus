@@ -61,7 +61,8 @@ data class PhoneQrPayload(
 enum class QrRemoteInputMode {
     BROWSER_URL,
     BROWSER_QUICK_SITE,
-    LIVE_TV_PLAYLIST
+    LIVE_TV_PLAYLIST,
+    YOUTUBE_SEARCH
 }
 
 /**
@@ -256,15 +257,18 @@ class TvPhoneBridgeServer(
 
     private fun renderCompanionHtml(): String {
         val isPlaylist = mode == QrRemoteInputMode.LIVE_TV_PLAYLIST
+        val isYouTube = mode == QrRemoteInputMode.YOUTUBE_SEARCH
         val pageTitle = when (mode) {
             QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Live TV Playlist Setup"
             QrRemoteInputMode.BROWSER_QUICK_SITE -> "Pin Quick Site to TV"
             QrRemoteInputMode.BROWSER_URL -> "ShreeSurf TV Companion"
+            QrRemoteInputMode.YOUTUBE_SEARCH -> "YouTube TV Companion"
         }
         val subtitle = when (mode) {
             QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Send any M3U playlist link or Xtream Codes directly to ShreeNexus TV."
             QrRemoteInputMode.BROWSER_QUICK_SITE -> "Enter site title and URL to pin to your TV Speed Dial."
             QrRemoteInputMode.BROWSER_URL -> "Search, open websites, or launch Quick Sites on your TV."
+            QrRemoteInputMode.YOUTUBE_SEARCH -> "Search videos, paste a YouTube video link, or type a @channel handle."
         }
         val defaultMode = if (mode == QrRemoteInputMode.BROWSER_QUICK_SITE) "add_quick_site" else "open_url"
 
@@ -315,6 +319,15 @@ class TvPhoneBridgeServer(
                 document.getElementById('xtreamFields').style.display = (v === 'xtream') ? 'block' : 'none';
               }
             </script>
+            """.trimIndent()
+        } else if (isYouTube) {
+            """
+            <form method="POST" action="/submit">
+              <input type="hidden" name="actionType" value="open_url" />
+              <label>Search Query, YouTube Video URL, or @Channel Handle</label>
+              <input name="url" type="text" required autofocus placeholder="e.g. Telugu trailers, https://youtu.be/..., or @MKBHD" />
+              <button type="submit">Send to TV YouTube Hub</button>
+            </form>
             """.trimIndent()
         } else {
             """
@@ -484,11 +497,13 @@ fun TvQrRemoteInputDialog(
         QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Scan with Phone - Live TV Setup"
         QrRemoteInputMode.BROWSER_QUICK_SITE -> "Scan with Phone - Pin Quick Site"
         QrRemoteInputMode.BROWSER_URL -> "Scan with Phone - Browser Companion"
+        QrRemoteInputMode.YOUTUBE_SEARCH -> "Scan with Phone - YouTube Hub"
     }
     val dialogSubtitle = when (mode) {
         QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Open your phone camera on the same Wi-Fi to paste an M3U URL or Xtream login."
         QrRemoteInputMode.BROWSER_QUICK_SITE -> "Open your phone camera to type a site name and URL and pin it to Speed Dial."
         QrRemoteInputMode.BROWSER_URL -> "Open your phone camera to search, open websites, or launch Quick Sites on TV."
+        QrRemoteInputMode.YOUTUBE_SEARCH -> "Open your phone camera to search YouTube, send a video URL, or type a @channel."
     }
 
     val closeFocus = remember { FocusRequester() }

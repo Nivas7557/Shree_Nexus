@@ -57,6 +57,7 @@ import androidx.compose.ui.zIndex
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -68,6 +69,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
@@ -84,6 +86,7 @@ import tv.shree.nexus.engine.ExoPlayerPool
 import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.model.ActiveMediaSession
+import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.NexusSettingsState
@@ -314,7 +317,6 @@ fun VideoPlayerScreen(
     if (activeSession != null) {
         var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
         var speedIdx by remember { mutableIntStateOf(0) }
-        var osdVisible by remember { mutableStateOf(true) }
         val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
 
         // Streaming quality controls apply STRICTLY to active network streams (never local/offline files!)
@@ -490,12 +492,20 @@ fun VideoPlayerScreen(
                 }
             }
 
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build()
+
             ExoPlayer.Builder(appCtx, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControlBuilder.build())
+                .setAudioAttributes(audioAttrs, true)
+                .setHandleAudioBecomingNoisy(true)
                 .build()
                 .apply {
                     videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                    videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
                     if (isNetworkStream && !useCloudTranscoder && !isTelegramLiveProxy) {
                         StreamQualityController.applyQualityCap(this, settings.streamQualityCap)
                     }
@@ -508,7 +518,16 @@ fun VideoPlayerScreen(
                         }
                     }
                     if (!isDeadLocalProxy) {
-                        setMediaItem(mediaItemBuilder.build())
+                        val primaryItem = mediaItemBuilder.build()
+                        if (!useCloudTranscoder && activeSession.audioUri.isNotBlank()) {
+                            val videoSrc = mediaSourceFactory.createMediaSource(primaryItem)
+                            val audioSrc = mediaSourceFactory.createMediaSource(
+                                MediaItem.fromUri(Uri.parse(activeSession.audioUri))
+                            )
+                            setMediaSource(MergingMediaSource(videoSrc, audioSrc))
+                        } else {
+                            setMediaItem(primaryItem)
+                        }
                         prepare()
                         val resumeAt = livePositionRef.longValue
                         if (resumeAt > 3000L && !useCloudTranscoder && !isTelegramProgressiveOnly) {
@@ -597,26 +616,26 @@ fun VideoPlayerScreen(
         KeepScreenOnEffect(keepOn = videoIsPlaying)
         DialogueBoostEffect(audioSessionId = videoAudioSessionId, enabled = settings.dialogueBoostEnabled)
 
-        LaunchedEffect(exoPlayer) {
-            while (true) {
-                val ok = runCatching {
-                    videoIsPlaying = exoPlayer.isPlaying
-                    videoAudioSessionId = exoPlayer.audioSessionId
-                }.isSuccess
-                if (!ok) break
-                delay(500)
-            }
-        }
-
         var liveAutoRetries by remember(playerConfigKey) { mutableIntStateOf(0) }
 
         DisposableEffect(exoPlayer, aspectFrameRef, aiSurfaceRef, subtitleViewRef, isTelegramLiveProxy) {
+            runCatching {
+                videoIsPlaying = exoPlayer.isPlaying
+                videoAudioSessionId = exoPlayer.audioSessionId
+            }
             val listener = object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     if (videoSize.width > 0 && videoSize.height > 0) {
                         val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
                         aspectFrameRef?.setAspectRatio(ratio)
                         aiSurfaceRef?.updateVideoDimensions(videoSize.width, videoSize.height)
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    videoIsPlaying = isPlaying
+                    if (isPlaying) {
+                        videoAudioSessionId = runCatching { exoPlayer.audioSessionId }.getOrDefault(videoAudioSessionId)
                     }
                 }
 
@@ -627,6 +646,7 @@ fun VideoPlayerScreen(
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_READY) {
                         playbackErrorMessage = null
+                        videoAudioSessionId = runCatching { exoPlayer.audioSessionId }.getOrDefault(videoAudioSessionId)
                     }
                 }
 
@@ -685,80 +705,49 @@ fun VideoPlayerScreen(
             subtitleViewRef?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleScale)
         }
 
-        // Lift subtitles cleanly above bottom controls whenever OSD is visible
-        LaunchedEffect(osdVisible, isFullscreen, subtitleViewRef) {
-            val bottomFraction = if (isFullscreen && osdVisible) 0.27f else if (!isFullscreen) 0.25f else 0.08f
-            subtitleViewRef?.setBottomPaddingFraction(bottomFraction)
+        // Sync subtitle bottom clearance when fullscreen state toggles without recomposing the video surface
+        LaunchedEffect(isFullscreen, subtitleViewRef) {
+            subtitleViewRef?.setBottomPaddingFraction(if (isFullscreen) 0.27f else 0.25f)
         }
 
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            // 1. Isolated Video Surface Layer (completely decoupled from SubtitleView layout & OSD toggles!)
+            IsolatedVideoPlaybackSurface(
+                player = exoPlayer,
+                resizeMode = resizeMode,
+                aiEnhanceMode = settings.effectiveAiEnhanceMode,
+                aiEnhanceStrength = settings.aiEnhanceStrength,
+                splitCompare = splitCompareEnabled,
+                onRefsReady = { af, glView ->
+                    aspectFrameRef = af
+                    aiSurfaceRef = glView
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // 2. Independent Subtitle Layer (adjusting subtitle bottom padding NEVER triggers requestLayout on SurfaceView!)
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
-                    FrameLayout(ctx).apply {
-                        setBackgroundColor(android.graphics.Color.BLACK)
-                        keepScreenOn = true
+                    SubtitleView(ctx).apply {
                         isFocusable = false
                         isFocusableInTouchMode = false
-                        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-
-                        val aspectFrame = AspectRatioFrameLayout(ctx).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                Gravity.CENTER
+                        setApplyEmbeddedStyles(false)
+                        setApplyEmbeddedFontSizes(false)
+                        setStyle(
+                            CaptionStyleCompat(
+                                android.graphics.Color.WHITE,
+                                android.graphics.Color.TRANSPARENT,
+                                android.graphics.Color.TRANSPARENT,
+                                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                                android.graphics.Color.BLACK,
+                                null
                             )
-                            this.resizeMode = resizeMode
-                        }
-
-                        // Real-time OpenGL ES 2.0 Cinema AI+ Super-Res Video View
-                        val glVideo = AiEnhanceVideoView(ctx).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT
-                            )
-                            setEnhanceMode(settings.effectiveAiEnhanceMode)
-                            setEnhanceStrength(settings.aiEnhanceStrength)
-                            setSplitCompare(splitCompareEnabled)
-                            attachPlayer(exoPlayer)
-                        }
-                        aspectFrame.addView(glVideo)
-
-                        // Crisp Cinema Subtitles (transparent background + soft drop shadow — zero ugly black box!)
-                        val subs = SubtitleView(ctx).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT
-                            )
-                            setApplyEmbeddedStyles(false)
-                            setApplyEmbeddedFontSizes(false)
-                            setStyle(
-                                CaptionStyleCompat(
-                                    android.graphics.Color.WHITE,
-                                    android.graphics.Color.TRANSPARENT,
-                                    android.graphics.Color.TRANSPARENT,
-                                    CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                                    android.graphics.Color.BLACK,
-                                    null
-                                )
-                            )
-                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleScale)
-                            setBottomPaddingFraction(0.25f)
-                        }
-
-                        addView(aspectFrame)
-                        addView(subs)
-
-                        aspectFrameRef = aspectFrame
-                        aiSurfaceRef = glVideo
-                        subtitleViewRef = subs
+                        )
+                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleScale)
+                        setBottomPaddingFraction(if (isFullscreen) 0.27f else 0.25f)
+                        subtitleViewRef = this
                     }
-                },
-                update = {
-                    aspectFrameRef?.resizeMode = resizeMode
-                    aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
-                    aiSurfaceRef?.setEnhanceStrength(settings.aiEnhanceStrength)
-                    aiSurfaceRef?.setSplitCompare(splitCompareEnabled)
                 }
             )
 
@@ -851,7 +840,11 @@ fun VideoPlayerScreen(
                     onExitPlayback()
                 },
                 onBackToLibrary = onExitPlayback,
-                onOsdVisibilityChanged = { visible -> osdVisible = visible }
+                onOsdVisibilityChanged = { visible ->
+                    // Lift subtitles directly on the independent SubtitleView — ZERO VideoPlayerScreen recomposition!
+                    val bottomFraction = if (isFullscreen && visible) 0.27f else if (!isFullscreen) 0.25f else 0.08f
+                    subtitleViewRef?.setBottomPaddingFraction(bottomFraction)
+                }
             )
 
             // Non-stuck Stream Expired / Failed Recovery Card (1DM-style Auto Re-Capture, Retry, or Back to Library)
@@ -2813,3 +2806,78 @@ private fun LeanbackShelfSection(
         content()
     }
 }
+
+/**
+ * Isolated hardware/GLSL video surface host for VideoPlayerScreen.
+ * Decoupled from OSD visibility, timeline ticks, and SubtitleView layout updates so controls
+ * appearing or hiding never trigger AndroidView surface churn or frame jitter.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+private fun IsolatedVideoPlaybackSurface(
+    player: ExoPlayer,
+    resizeMode: Int,
+    aiEnhanceMode: AiEnhanceMode,
+    aiEnhanceStrength: Float,
+    splitCompare: Boolean,
+    onRefsReady: (AspectRatioFrameLayout, AiEnhanceVideoView) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var localAspect by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
+    var localGlView by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
+    var lastAttachedPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            FrameLayout(ctx).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                keepScreenOn = true
+                isFocusable = false
+                isFocusableInTouchMode = false
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+
+                val aspectFrame = AspectRatioFrameLayout(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        Gravity.CENTER
+                    )
+                    this.resizeMode = resizeMode
+                }
+
+                val glVideo = AiEnhanceVideoView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                    setEnhanceMode(aiEnhanceMode)
+                    setEnhanceStrength(aiEnhanceStrength)
+                    setSplitCompare(splitCompare)
+                    attachPlayer(player)
+                }
+
+                aspectFrame.addView(glVideo)
+                addView(aspectFrame)
+
+                localAspect = aspectFrame
+                localGlView = glVideo
+                lastAttachedPlayer = player
+                onRefsReady(aspectFrame, glVideo)
+            }
+        },
+        update = {
+            if (localAspect?.resizeMode != resizeMode) {
+                localAspect?.resizeMode = resizeMode
+            }
+            localGlView?.setEnhanceMode(aiEnhanceMode)
+            localGlView?.setEnhanceStrength(aiEnhanceStrength)
+            localGlView?.setSplitCompare(splitCompare)
+            if (lastAttachedPlayer !== player) {
+                localGlView?.attachPlayer(player)
+                lastAttachedPlayer = player
+            }
+        }
+    )
+}
+

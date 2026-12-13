@@ -121,6 +121,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -158,4 +159,7 @@ dependencies {
 
     // AndroidX WebKit for real per-browser WebView ProxyController VPN/Proxy tunnel routing
     implementation("androidx.webkit:webkit:1.12.1")
+
+    // Core library desugaring for dynamic NewPipeExtractor .dex plugins on Android 8-13 TV boxes
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 }

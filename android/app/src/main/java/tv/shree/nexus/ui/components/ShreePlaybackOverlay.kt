@@ -246,17 +246,45 @@ fun ShreePlaybackOverlay(
         onUpdateSettings(settings.copy(fullscreenBrightness = clamped))
     }
 
-    // Poll ExoPlayer playback state & timeline position safely every 320ms (guarded against release transitions)
-    LaunchedEffect(player) {
-        while (true) {
-            runCatching {
-                isPlaying = player.isPlaying
-                isBuffering = player.playbackState == Player.STATE_BUFFERING
-                currentPos = player.currentPosition.coerceAtLeast(0L)
-                duration = player.duration.coerceAtLeast(1L)
-                bufferedPos = player.bufferedPosition.coerceAtLeast(currentPos)
+    // Event-driven playback state (0ms polling overhead while fullscreen OSD is hidden!)
+    DisposableEffect(player) {
+        runCatching {
+            isPlaying = player.isPlaying
+            isBuffering = player.playbackState == Player.STATE_BUFFERING
+            duration = player.duration.coerceAtLeast(1L)
+            currentPos = player.currentPosition.coerceAtLeast(0L)
+            bufferedPos = player.bufferedPosition.coerceAtLeast(currentPos)
+        }
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
             }
-            delay(320)
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    runCatching { duration = player.duration.coerceAtLeast(1L) }
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose { runCatching { player.removeListener(listener) } }
+    }
+
+    // Poll seekbar timeline ONLY while controls are visible on screen (500ms cadence, 0fps when hidden)
+    LaunchedEffect(player, isFullscreen, osdVisible) {
+        if (isFullscreen && !osdVisible) return@LaunchedEffect
+        while (true) {
+            val ok = runCatching {
+                val dur = player.duration.coerceAtLeast(1L)
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                val buf = player.bufferedPosition.coerceAtLeast(pos)
+                duration = dur
+                currentPos = pos
+                bufferedPos = buf
+            }.isSuccess
+            if (!ok) break
+            delay(500L)
         }
     }
 
@@ -389,7 +417,7 @@ fun ShreePlaybackOverlay(
                     }
                 )
             }
-            .pointerInput(isFullscreen, isLocked, panelMode, seekStepMs, duration) {
+            .pointerInput(isFullscreen, isLocked, panelMode, seekStepMs) {
                 if (!isFullscreen) return@pointerInput
                 detectTapGestures(
                     onTap = {
@@ -403,6 +431,7 @@ fun ShreePlaybackOverlay(
                     onDoubleTap = { tapOffset ->
                         if (isLocked || panelMode != OverlayPanelMode.NONE) return@detectTapGestures
                         val w = size.width.toFloat().coerceAtLeast(1f)
+                        val durMs = runCatching { player.duration.coerceAtLeast(1L) }.getOrDefault(1L)
                         when {
                             tapOffset.x < w * 0.35f -> {
                                 runCatching {
@@ -413,7 +442,7 @@ fun ShreePlaybackOverlay(
                             }
                             tapOffset.x > w * 0.65f -> {
                                 runCatching {
-                                    val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
+                                    val target = (player.currentPosition + seekStepMs).coerceAtMost(durMs)
                                     player.seekTo(target)
                                     hudToast = "⏩ +${settings.seekStepSec}s  •  ${formatTime(target)}"
                                 }
@@ -665,8 +694,11 @@ fun ShreePlaybackOverlay(
                             fontWeight = FontWeight.SemiBold,
                             style = TextStyle(fontFeatureSettings = "tnum"),
                             modifier = Modifier
+                                .tvSkipFocus()
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { showRemainingTime = !showRemainingTime }
+                                .pointerInput(Unit) {
+                                    detectTapGestures { showRemainingTime = !showRemainingTime }
+                                }
                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
@@ -716,21 +748,20 @@ fun ShreePlaybackOverlay(
             }
         } else {
             // FULLSCREEN CINEMA MODE:
-            // Top = STRICTLY Back + File Name ONLY!
-            // Bottom = Ultra-slim Seekbar + Complete Organized Controls!
-            AnimatedVisibility(
-                visible = osdVisible,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(220)),
-                modifier = Modifier.fillMaxSize()
-            ) {
+            // Direct conditional mount (zero full-screen offscreen alpha layer over hardware SurfaceView -> zero jitter!)
+            if (osdVisible) {
                 if (isLocked) {
                     TvModalFocusAnchor(
                         focusRequester = unlockRequester,
                         enabled = isFullscreen && osdVisible && isLocked,
                         keys = arrayOf(osdVisible, isLocked)
                     )
-                    Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .tvFocusTrap(enabled = true)
+                            .padding(24.dp)
+                    ) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
@@ -748,7 +779,18 @@ fun ShreePlaybackOverlay(
                         }
                     }
                 } else {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .tvFocusTrap(
+                                enabled = panelMode == OverlayPanelMode.NONE,
+                                onDismiss = if (panelMode == OverlayPanelMode.NONE) {
+                                    { osdVisible = false }
+                                } else {
+                                    null
+                                }
+                            )
+                    ) {
                         // TOP BAR: STRICTLY Back Button + File Name ONLY
                         Row(
                             modifier = Modifier
@@ -868,11 +910,14 @@ fun ShreePlaybackOverlay(
                                         fontWeight = FontWeight.Bold,
                                         style = TextStyle(fontFeatureSettings = "tnum"),
                                         modifier = Modifier
+                                            .tvSkipFocus()
                                             .padding(bottom = 8.dp)
                                             .clip(RoundedCornerShape(6.dp))
-                                            .clickable {
-                                                touchOsd()
-                                                showRemainingTime = !showRemainingTime
+                                            .pointerInput(Unit) {
+                                                detectTapGestures {
+                                                    touchOsd()
+                                                    showRemainingTime = !showRemainingTime
+                                                }
                                             }
                                             .padding(horizontal = 4.dp, vertical = 1.dp)
                                     )

@@ -145,7 +145,11 @@ class NexusStore(context: Context) {
             skippedUpdateTag = prefs.getString("updater_skipped_tag", "") ?: "",
             autoSyncContentLists = prefs.getBoolean("updater_auto_sync_content", true),
             contentSyncIntervalHours = prefs.getInt("updater_sync_interval_hours", 24).coerceIn(24, 168),
-            contentSyncWifiOnly = prefs.getBoolean("updater_sync_wifi_only", true)
+            contentSyncWifiOnly = prefs.getBoolean("updater_sync_wifi_only", true),
+            youtubeModeId = prefs.getString("youtube_mode_id", tv.shree.nexus.model.YouTubeMode.SMARTTUBE_HYBRID.id)
+                ?: tv.shree.nexus.model.YouTubeMode.SMARTTUBE_HYBRID.id,
+            smartTubeChannelId = prefs.getString("smarttube_channel_id", tv.shree.nexus.model.SmartTubeChannel.STABLE.id)
+                ?: tv.shree.nexus.model.SmartTubeChannel.STABLE.id
         )
     }
 
@@ -222,6 +226,8 @@ class NexusStore(context: Context) {
             .putBoolean("updater_auto_sync_content", state.autoSyncContentLists)
             .putInt("updater_sync_interval_hours", state.contentSyncIntervalHours.coerceIn(24, 168))
             .putBoolean("updater_sync_wifi_only", state.contentSyncWifiOnly)
+            .putString("youtube_mode_id", state.youtubeModeId)
+            .putString("smarttube_channel_id", state.smartTubeChannelId)
             .apply()
     }
 
@@ -874,4 +880,53 @@ class NexusStore(context: Context) {
         }
         return result
     }
+
+    // Load & persist pinned YouTube channels for zero-RAM official RSS feeds
+    fun loadYouTubeChannels(): List<tv.shree.nexus.model.YouTubeChannelPin> {
+        val raw = prefs.getString("youtube_pinned_channels_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val channelId = obj.optString("channelId").trim()
+                    val title = obj.optString("title").trim()
+                    if (channelId.isNotBlank() && title.isNotBlank()) {
+                        add(
+                            tv.shree.nexus.model.YouTubeChannelPin(
+                                channelId = channelId,
+                                title = title,
+                                handle = obj.optString("handle").trim(),
+                                addedAtMs = obj.optLong("addedAtMs", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveYouTubeChannels(channels: List<tv.shree.nexus.model.YouTubeChannelPin>) {
+        val arr = JSONArray()
+        channels.distinctBy { it.channelId }.take(50).forEach { ch ->
+            arr.put(
+                JSONObject().apply {
+                    put("channelId", ch.channelId)
+                    put("title", ch.title)
+                    put("handle", ch.handle)
+                    put("addedAtMs", ch.addedAtMs)
+                }
+            )
+        }
+        prefs.edit().putString("youtube_pinned_channels_json", arr.toString()).apply()
+    }
+
+    // Persist installed dynamic YouTube extractor .dex plugin metadata & last sync timestamp
+    fun getYouTubePluginVersion(): String = prefs.getString("yt_dex_plugin_version", "") ?: ""
+    fun setYouTubePluginVersion(version: String) =
+        prefs.edit().putString("yt_dex_plugin_version", version.trim()).apply()
+
+    fun getLastYouTubePluginCheckAtMs(): Long = prefs.getLong("yt_dex_plugin_checked_ms", 0L)
+    fun setLastYouTubePluginCheckAtMs(ts: Long) =
+        prefs.edit().putLong("yt_dex_plugin_checked_ms", ts).apply()
 }

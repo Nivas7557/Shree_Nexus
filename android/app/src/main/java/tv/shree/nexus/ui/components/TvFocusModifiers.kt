@@ -1,223 +1,219 @@
 package tv.shree.nexus.ui.components
 
+import android.app.Activity
+import android.media.audiofx.LoudnessEnhancer
+import android.view.WindowManager
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import tv.shree.nexus.model.NexusThemePreset
-import tv.shree.nexus.model.ThemeSurfaceStyle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-// Immutable color & glossy shining-rim glass palette derived dynamically from theme preset + surface style
-@Immutable
-data class NexusPalette(
-    val bgTop: Color,
-    val bgMid: Color,
-    val bgBottom: Color,
-    val solidBg: Color,
-    val glow: Color,
-    val tertiaryGlow: Color,
-    val accent: Color,
-    val secondary: Color,
-    val isMultiGradient: Boolean = true,
-    val glassSurface: Color = Color(0x0AFFFFFF),
-    val glassSurfaceElevated: Color = Color(0x14FFFFFF),
-    val glassTopHighlight: Color = Color(0x45FFFFFF),
-    val glassHairline: Color = Color(0x28FFFFFF),
-    val textPrimary: Color = Color(0xFFF4F8F7),
-    val textSecondary: Color = Color(0xFFB4C8C3),
-    val textMuted: Color = Color(0xFF7A918B),
-    val danger: Color = Color(0xFFFF5E6C)
-) {
-    val rootGradient: Brush
-        get() = if (isMultiGradient) {
-            Brush.linearGradient(colors = listOf(bgTop, bgMid, bgBottom))
-        } else {
-            Brush.verticalGradient(colors = listOf(solidBg, solidBg))
-        }
+// ============================================================================
+// SHREENEXUS TV INTERACTION & FOCUS VISUAL ENGINE (CLEAN REBUILD)
+// ============================================================================
+// Design rules:
+// 1. Strict SINGLE focus node per interactive control (never combine clickable + focusable).
+// 2. Phantom-click-proof OK/Enter state machine: KeyDown arms press, long-press fires at
+//    480ms and disarms short click, KeyUp triggers onClick ONLY if armed on this same node,
+//    and losing focus immediately cancels any armed press or long-press timer.
+// 3. Zero-clip GPU scaling with snappy 110ms timing and crisp high-contrast TV focus ring.
+// ============================================================================
 
-    val railGradient: Brush
-        get() = Brush.verticalGradient(colors = listOf(Color.Transparent, Color.Transparent))
+private const val TV_LONG_PRESS_MS = 480L
 
-    fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush = when {
-        focused -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.16f),
-                accent.copy(alpha = 0.22f),
-                secondary.copy(alpha = 0.11f)
-            )
-        )
-        selected -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.075f),
-                accent.copy(alpha = 0.095f),
-                Color.Transparent
-            )
-        )
-        else -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.035f),
-                Color.Transparent
-            )
-        )
-    }
-
-    fun glossyBorderBrush(focused: Boolean, selected: Boolean): Brush = when {
-        focused -> Brush.linearGradient(
-            colors = listOf(
-                Color.White,
-                accent,
-                secondary,
-                Color.White.copy(alpha = 0.85f)
-            )
-        )
-        selected -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.78f),
-                accent.copy(alpha = 0.88f),
-                secondary.copy(alpha = 0.62f),
-                Color.White.copy(alpha = 0.30f)
-            )
-        )
-        else -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.38f),
-                accent.copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.09f),
-                secondary.copy(alpha = 0.24f)
-            )
-        )
-    }
-}
-
-fun NexusThemePreset.toPalette(
-    surfaceStyle: ThemeSurfaceStyle = ThemeSurfaceStyle.AURORA_GRADIENT
-): NexusPalette = NexusPalette(
-    bgTop = Color(bgTopHex),
-    bgMid = Color(bgMidHex),
-    bgBottom = Color(bgBottomHex),
-    solidBg = Color(solidBgHex),
-    glow = Color(glowHex),
-    tertiaryGlow = Color(tertiaryGlowHex),
-    accent = Color(accentHex),
-    secondary = Color(secondaryHex),
-    isMultiGradient = surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
-)
+private fun isTvConfirmKey(key: Key): Boolean =
+    key == Key.DirectionCenter ||
+        key == Key.Enter ||
+        key == Key.NumPadEnter ||
+        key == Key.Spacebar
 
 /**
- * Ultra-Light, Butter-Smooth 60fps Glass Focus Modifier driven from [LocalNexusTokens]:
- * - Zero heavy `while(true)` infinite coroutine loops (eliminates D-Pad fast-scroll stutter!).
- * - Instant luminous focus halo + crisp specular gradient rim + gentle spring GPU scale.
- * - Single unified focus + click + long-click target for Android TV D-Pad & Touch.
+ * Low-level single-node TV Remote + Touch interaction modifier.
+ * Guarantees zero duplicate focus nodes, zero phantom click leaks across modal opens,
+ * reliable Hold-OK / Menu-key context triggers, and clean focus-state reporting.
+ */
+fun Modifier.tvInteractive(
+    enabled: Boolean = true,
+    onFocusStateChanged: ((Boolean) -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnLongClick by rememberUpdatedState(onLongClick)
+    val latestOnFocusChanged by rememberUpdatedState(onFocusStateChanged)
+
+    var armedByKeyDown by remember { mutableStateOf(false) }
+    var longPressConsumed by remember { mutableStateOf(false) }
+    var longPressJob by remember { mutableStateOf<Job?>(null) }
+
+    fun resetKeyPressState() {
+        longPressJob?.cancel()
+        longPressJob = null
+        armedByKeyDown = false
+        longPressConsumed = false
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { resetKeyPressState() }
+    }
+
+    val hasLongPress = onLongClick != null
+
+    this
+        .onFocusChanged { state ->
+            val focused = state.isFocused
+            if (!focused) {
+                resetKeyPressState()
+            }
+            latestOnFocusChanged?.invoke(focused)
+        }
+        .onPreviewKeyEvent { event ->
+            if (!enabled) return@onPreviewKeyEvent false
+
+            // Hardware TV Remote Menu key triggers context actions on focused cards/rows
+            if (event.key == Key.Menu && latestOnLongClick != null) {
+                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                    resetKeyPressState()
+                    latestOnLongClick?.invoke()
+                    return@onPreviewKeyEvent true
+                }
+                return@onPreviewKeyEvent event.type == KeyEventType.KeyUp
+            }
+
+            if (!isTvConfirmKey(event.key)) return@onPreviewKeyEvent false
+
+            when (event.type) {
+                KeyEventType.KeyDown -> {
+                    val isInitial = event.nativeKeyEvent.repeatCount == 0
+                    if (isInitial) {
+                        resetKeyPressState()
+                        armedByKeyDown = true
+                        if (latestOnLongClick != null) {
+                            longPressJob = scope.launch {
+                                delay(TV_LONG_PRESS_MS)
+                                if (armedByKeyDown) {
+                                    armedByKeyDown = false
+                                    longPressConsumed = true
+                                    latestOnLongClick?.invoke()
+                                }
+                            }
+                        }
+                    }
+                    true
+                }
+
+                KeyEventType.KeyUp -> {
+                    longPressJob?.cancel()
+                    longPressJob = null
+                    val shouldClick = armedByKeyDown && !longPressConsumed
+                    val wasHandled = armedByKeyDown || longPressConsumed
+                    armedByKeyDown = false
+                    longPressConsumed = false
+                    if (shouldClick) {
+                        latestOnClick()
+                    }
+                    wasHandled
+                }
+
+                else -> false
+            }
+        }
+        .focusable(enabled = enabled)
+        .pointerInput(enabled, hasLongPress) {
+            if (!enabled) return@pointerInput
+            detectTapGestures(
+                onTap = { latestOnClick() },
+                onLongPress = if (hasLongPress) {
+                    { latestOnLongClick?.invoke() }
+                } else {
+                    null
+                }
+            )
+        }
+}
+
+/**
+ * Primary Glassmorphic Android TV + Touch card/button focus modifier.
+ * Renders a crisp high-visibility focus border + subtle GPU pop without clipping edges.
  */
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
     isSelected: Boolean = false,
     cornerRadius: Dp = 14.dp,
+    scaleOnFocus: Float = 1.0f,
     borderlessWhenIdle: Boolean = false,
-    scaleOnFocus: Float? = null,
-    onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
-    // Zero-crop focus physics: idle rests cleanly inset (e.g. 0.93f) and expands smoothly to 1.0f on focus!
-    val focusedScale = (scaleOnFocus ?: tokens.focusScaleCard).coerceAtMost(1.0f)
-    val idleScale = if (scaleOnFocus != null && scaleOnFocus < 1.02f) {
-        (tokens.idleScaleCard + 0.03f).coerceAtMost(0.97f)
-    } else {
-        tokens.idleScaleCard
-    }
+
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val targetFocusedScale = if (scaleOnFocus > 1.0f) scaleOnFocus.coerceAtMost(1.04f) else tokens.focusScaleCard
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) focusedScale else idleScale,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 600f),
-        label = "tvGlassScale"
+        targetValue = if (isFocused) targetFocusedScale else tokens.idleScaleCard,
+        animationSpec = tween(durationMillis = 110),
+        label = "tvCardScale"
     )
 
-    val shape = RoundedCornerShape(cornerRadius)
-    val showIdleBorder = isSelected || !borderlessWhenIdle
-    val focusedBrush = remember(palette.accent, palette.secondary) {
-        palette.glossyBorderBrush(focused = true, selected = false)
-    }
-
-    val baseModifier = this
-        .zIndex(if (isFocused) 6f else 0f)
+    val cardModifier = this
+        .zIndex(if (isFocused) 4f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
-            cameraDistance = 12f * density
-        }
-        .drawWithContent {
-            drawContent()
-
-            if (isFocused) {
-                val haloPx = tokens.focusHaloWidth.toPx()
-                val haloInset = haloPx * 0.5f
-                val crHalo = (cornerRadius.toPx() - haloInset).coerceAtLeast(0f)
-                drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.28f),
-                    topLeft = Offset(haloInset, haloInset),
-                    size = Size(
-                        (size.width - haloPx).coerceAtLeast(1f),
-                        (size.height - haloPx).coerceAtLeast(1f)
-                    ),
-                    cornerRadius = CornerRadius(crHalo, crHalo),
-                    style = Stroke(width = haloPx)
-                )
-
-                val strokePx = tokens.focusBorderWidth.toPx()
-                val inset = strokePx * 0.5f
-                val cr = (cornerRadius.toPx() - inset).coerceAtLeast(0f)
-                drawRoundRect(
-                    brush = focusedBrush,
-                    topLeft = Offset(inset, inset),
-                    size = Size(
-                        (size.width - strokePx).coerceAtLeast(1f),
-                        (size.height - strokePx).coerceAtLeast(1f)
-                    ),
-                    cornerRadius = CornerRadius(cr, cr),
-                    style = Stroke(width = strokePx)
-                )
-            }
         }
         .clip(shape)
         .background(
-            brush = if (borderlessWhenIdle && !isFocused && !isSelected) {
-                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-            } else {
-                palette.glossyCardBrush(isFocused, isSelected)
-            },
+            brush = palette.glossyCardBrush(isFocused = isFocused, isSelected = isSelected),
             shape = shape
         )
 
-    val bordered = if (!isFocused && showIdleBorder) {
-        baseModifier.border(
-            width = if (isSelected) tokens.selectedBorderWidth else tokens.idleBorderWidth,
-            brush = palette.glossyBorderBrush(focused = false, selected = isSelected),
-            shape = shape
-        )
-    } else {
-        baseModifier
+    val bordered = when {
+        isFocused -> cardModifier
+            .border(tokens.focusBorderWidth, palette.accent, shape)
+            .border(0.9.dp, Color.White.copy(alpha = 0.85f), shape)
+        isSelected -> cardModifier
+            .border(tokens.selectedBorderWidth, palette.glossyBorderBrush(false, true), shape)
+        !borderlessWhenIdle -> cardModifier
+            .border(tokens.idleBorderWidth, palette.glossyBorderBrush(false, false), shape)
+        else -> cardModifier
     }
 
     bordered.tvInteractive(
-        onFocusChanged = { focused ->
+        onFocusStateChanged = { focused ->
             isFocused = focused
             onFocusStateChanged?.invoke(focused)
         },
@@ -227,82 +223,104 @@ fun Modifier.tvGlassFocusable(
 }
 
 /**
- * Ultra-Light circular focus modifier for Cinema Player & Modal controls (zero infinite loops).
+ * Lightweight circular/pill playback control modifier for Video Player & Live TV OSD.
+ * Zero heavy animations or gradient churn while video is decoding underneath.
  */
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
     isActive: Boolean = false,
     onFocusStateChanged: ((Boolean) -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
+
     val scale by animateFloatAsState(
         targetValue = if (isFocused) tokens.focusScaleCircle else tokens.idleScaleCircle,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 600f),
-        label = "cinemaCircleScale"
+        animationSpec = tween(durationMillis = 95),
+        label = "cinemaControlScale"
     )
 
-    val shape = RoundedCornerShape(50)
-    val focusRingBrush = remember(accentColor) {
-        Brush.linearGradient(listOf(Color.White, accentColor, Color.White.copy(alpha = 0.85f), accentColor))
+    val bgColor = when {
+        isFocused -> accentColor.copy(alpha = 0.34f)
+        isActive -> accentColor.copy(alpha = 0.20f)
+        else -> Color(0x700A1414)
     }
+
+    val borderColor = when {
+        isFocused -> Color.White
+        isActive -> accentColor.copy(alpha = 0.78f)
+        else -> Color(0x42FFFFFF)
+    }
+
+    val borderWidth = if (isFocused) tokens.focusBorderWidth else 0.9.dp
 
     this
         .zIndex(if (isFocused) 6f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
-            cameraDistance = 12f * density
         }
-        .drawWithContent {
-            drawContent()
-            if (isFocused) {
-                val r = minOf(size.width, size.height) * 0.5f
-                val haloPx = tokens.focusHaloWidth.toPx()
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.30f),
-                    radius = (r - haloPx * 0.5f).coerceAtLeast(1f),
-                    style = Stroke(width = haloPx)
-                )
-                drawCircle(
-                    brush = focusRingBrush,
-                    radius = (r - 1.dp.toPx()).coerceAtLeast(1f),
-                    style = Stroke(width = tokens.focusBorderWidth.toPx())
-                )
-            }
-        }
-        .clip(shape)
-        .background(
-            color = when {
-                isFocused -> accentColor.copy(alpha = 0.30f)
-                isActive -> accentColor.copy(alpha = 0.16f)
-                else -> Color(0x42000000)
-            },
-            shape = shape
-        )
-        .then(
-            if (!isFocused) {
-                Modifier.border(
-                    width = if (isActive) tokens.selectedBorderWidth else tokens.idleBorderWidth,
-                    brush = Brush.linearGradient(
-                        colors = if (isActive) {
-                            listOf(Color.White.copy(alpha = 0.85f), accentColor, Color.White.copy(alpha = 0.55f))
-                        } else {
-                            listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.32f))
-                        }
-                    ),
-                    shape = shape
-                )
-            } else {
-                Modifier
-            }
-        )
+        .clip(CircleShape)
+        .background(bgColor, CircleShape)
+        .border(borderWidth, borderColor, CircleShape)
         .tvInteractive(
-            onFocusChanged = { focused ->
+            onFocusStateChanged = { focused ->
                 isFocused = focused
                 onFocusStateChanged?.invoke(focused)
             },
+            onLongClick = onLongClick,
             onClick = onClick
         )
+}
+
+/**
+ * Keeps the Android TV / phone screen awake while video or Live TV is actively playing.
+ */
+@Composable
+fun KeepScreenOnEffect(keepOn: Boolean) {
+    val context = LocalContext.current
+    val activity = remember(context) {
+        var ctx = context
+        while (ctx is android.content.ContextWrapper) {
+            if (ctx is Activity) break
+            ctx = ctx.baseContext
+        }
+        ctx as? Activity
+    }
+    DisposableEffect(activity, keepOn) {
+        if (keepOn) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+}
+
+/**
+ * Hardware-assisted Voice / Dialogue Clarity Boost via Android AudioEffect LoudnessEnhancer.
+ */
+@Composable
+fun DialogueBoostEffect(audioSessionId: Int, enabled: Boolean) {
+    DisposableEffect(audioSessionId, enabled) {
+        var enhancer: LoudnessEnhancer? = null
+        if (enabled && audioSessionId > 0) {
+            runCatching {
+                enhancer = LoudnessEnhancer(audioSessionId).apply {
+                    setTargetGain(650) // +6.5 dB clean speech/dialogue boost without harsh clipping
+                    this.enabled = true
+                }
+            }
+        }
+        onDispose {
+            runCatching {
+                enhancer?.enabled = false
+                enhancer?.release()
+            }
+        }
+    }
 }

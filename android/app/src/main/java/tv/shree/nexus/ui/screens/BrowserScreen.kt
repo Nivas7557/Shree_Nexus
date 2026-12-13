@@ -90,6 +90,7 @@ import tv.shree.nexus.engine.QrRemoteInputMode
 import tv.shree.nexus.engine.ShieldFilterPreset
 import tv.shree.nexus.engine.ShreePrivacyRulesEngine
 import tv.shree.nexus.engine.ShreeSurfCoreEngine
+import tv.shree.nexus.engine.SmartTubeBridge
 import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.engine.TvQrRemoteInputDialog
@@ -2856,6 +2857,15 @@ fun BrowserScreen(
                                 onAddBookmark(host, url, settings.browserVpnEnabled)
                                 contextMenuTarget = null
                                 Toast.makeText(context, "Pinned $host to Speed Dial", Toast.LENGTH_SHORT).show()
+                            }
+                            if (SmartTubeBridge.isYouTubeUrl(menuTarget.linkUrl) &&
+                                SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel).installed
+                            ) {
+                                SurfContextAction("YOUTUBE", "Open in SmartTube (4K Ad-Free)", palette, true) {
+                                    val ytUrl = menuTarget.linkUrl
+                                    contextMenuTarget = null
+                                    SmartTubeBridge.openVideo(context, ytUrl, settings.smartTubeChannel)
+                                }
                             }
                         }
                         if (isDirectMedia) {

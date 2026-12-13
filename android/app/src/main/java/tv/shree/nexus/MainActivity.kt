@@ -69,6 +69,8 @@ import tv.shree.nexus.engine.ExoPlayerPool
 import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.engine.YouTubeHubEngine
+import tv.shree.nexus.engine.YouTubePluginLoader
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.NavDestination
@@ -77,6 +79,7 @@ import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
+import tv.shree.nexus.model.YouTubeMode
 import tv.shree.nexus.ui.components.AppUpdateDialog
 import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
 import tv.shree.nexus.ui.components.LocalNexusTokens
@@ -93,6 +96,7 @@ import tv.shree.nexus.ui.screens.LiveTvScreen
 import tv.shree.nexus.ui.screens.SettingsScreen
 import tv.shree.nexus.ui.screens.VideoPlayerScreen
 import tv.shree.nexus.ui.screens.VideoThumbCache
+import tv.shree.nexus.ui.screens.YouTubeScreen
 
 // Main entry Activity for ShreeNexus TV Suite
 class MainActivity : ComponentActivity() {
@@ -138,6 +142,7 @@ class MainActivity : ComponentActivity() {
         ) {
             ExoPlayerPool.evictIdle()
             VideoThumbCache.clear()
+            YouTubeHubEngine.clearThumbCache()
             WorkspaceSessionCache.evictOnLowMemory(
                 keepActiveLiveChannels = level < ComponentCallbacks2.TRIM_MEMORY_COMPLETE
             )
@@ -224,6 +229,8 @@ fun ShreeNexusApp() {
             val activeUrls = downloadManager.activeTasks.value.keys
             ExoPlayerPool.evictAll()
             VideoThumbCache.clear()
+            YouTubeHubEngine.clearThumbCache()
+            YouTubePluginLoader.unload()
             downloadManager.shutdown()
             TelegramStreamProxy.cleanupIdleCache(context, emptySet())
             if (latestSettings.browserAutoCleanCache) {
@@ -335,6 +342,9 @@ fun ShreeNexusApp() {
     fun updateSettings(newSettings: NexusSettingsState) {
         settings = newSettings
         store.saveSettings(newSettings)
+        if (newSettings.youtubeMode == YouTubeMode.SMARTTUBE_HYBRID) {
+            YouTubePluginLoader.unload()
+        }
     }
 
     // Replace an expired stream URL across Saved Streams & Continue Watching cleanly after rehydration or 1DM re-capture
@@ -600,6 +610,18 @@ fun ShreeNexusApp() {
                             )
                         }
 
+                        NavDestination.YOUTUBE -> {
+                            YouTubeScreen(
+                                isScreenActive = true,
+                                settings = settings,
+                                palette = palette,
+                                store = store,
+                                onUpdateSettings = { updated -> updateSettings(updated) },
+                                onPlaySession = { session -> launchInUnifiedPlayer(session) },
+                                onOpenSettings = { selectDestination(NavDestination.SETTINGS) }
+                            )
+                        }
+
                         NavDestination.FILES -> {
                             FileManagerScreen(
                                 isScreenActive = true,
@@ -779,6 +801,7 @@ fun ShreeNexusApp() {
                 val contextHints = when (currentDestination) {
                     NavDestination.LIVE_TV -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Favorite", "Back" to "Menu")
                     NavDestination.VIDEO -> listOf("◄" to "Sidebar", "OK" to "Play", "Hold OK" to "Rename / Info / Del", "Back" to "Menu")
+                    NavDestination.YOUTUBE -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Channel Menu", "Back" to "Menu")
                     NavDestination.FILES -> listOf("◄" to "Sidebar", "OK" to "Open", "Hold OK" to "Rename / Info / Del", "Back" to "Up")
                     NavDestination.BROWSER -> listOf("D-Pad" to "Pointer", "OK" to "Click", "Hold OK" to "Link Menu", "Ch±" to "Scroll")
                     else -> listOf("◄" to "Sidebar", "OK" to "Select", "Back" to "Back")

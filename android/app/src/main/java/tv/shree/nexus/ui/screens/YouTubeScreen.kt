@@ -1,0 +1,953 @@
+package tv.shree.nexus.ui.screens
+
+import android.graphics.Bitmap
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.AppUpdaterEngine
+import tv.shree.nexus.engine.QrRemoteInputMode
+import tv.shree.nexus.engine.SmartTubeBridge
+import tv.shree.nexus.engine.SmartTubeInstallInfo
+import tv.shree.nexus.engine.SmartTubeUpdateUiState
+import tv.shree.nexus.engine.TvQrRemoteInputDialog
+import tv.shree.nexus.engine.YouTubeHubEngine
+import tv.shree.nexus.engine.YouTubePluginLoader
+import tv.shree.nexus.model.ActiveMediaSession
+import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.SmartTubeChannel
+import tv.shree.nexus.model.YouTubeChannelPin
+import tv.shree.nexus.model.YouTubeMode
+import tv.shree.nexus.model.YouTubeVideoItem
+import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.TvGlassTextField
+import tv.shree.nexus.ui.components.TvModalFocusAnchor
+import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.cinemaCircleFocusable
+import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvLazyFocusMemory
+import tv.shree.nexus.ui.components.tvModalSurface
+import tv.shree.nexus.ui.components.tvScrimDismiss
+
+/**
+ * Dual-Mode Zero/Low-RAM YouTube TV Hub:
+ * 1. SMARTTUBE_HYBRID (Default, 0 MB RAM): Lightweight RSS feeds + light search inside glass UI,
+ *    launches 4K ad-free SmartTube directly + built-in yuliskov/SmartTube GitHub auto-updater.
+ * 2. IN_APP_DEX (~15 MB Active RAM): CloudStream-style dynamic NewPipeExtractor .dex plugin
+ *    hot-swapped from GitHub, playing straight inside ShreeNexus Cinema Player with AI Enhance.
+ */
+@Composable
+fun YouTubeScreen(
+    isScreenActive: Boolean,
+    settings: NexusSettingsState,
+    palette: NexusPalette,
+    store: NexusStore,
+    onUpdateSettings: (NexusSettingsState) -> Unit,
+    onPlaySession: (ActiveMediaSession) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val context = LocalContext.current
+    val metrics = LocalNexusMetrics.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val isSmartTubeMode = settings.youtubeMode == YouTubeMode.SMARTTUBE_HYBRID
+    val smartTubeUpdateState by SmartTubeBridge.updateState.collectAsStateWithLifecycle()
+    val pluginStatus by YouTubePluginLoader.status.collectAsStateWithLifecycle()
+
+    var installInfo by remember {
+        mutableStateOf(SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel))
+    }
+    var pinnedChannels by remember { mutableStateOf(store.loadYouTubeChannels()) }
+    var selectedChannelId by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeSearchLabel by remember { mutableStateOf("") }
+    var videos by remember { mutableStateOf<List<YouTubeVideoItem>>(emptyList()) }
+    var isLoadingFeed by remember { mutableStateOf(false) }
+    var isResolvingStream by remember { mutableStateOf(false) }
+    var showPinBar by remember { mutableStateOf(false) }
+    var pinInput by remember { mutableStateOf("") }
+    var isPinning by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var errorBanner by remember { mutableStateOf<String?>(null) }
+    var selectedChannelForMenu by remember { mutableStateOf<YouTubeChannelPin?>(null) }
+
+    // Refresh SmartTube package detection + resume pending APK install when returning from settings/installer
+    DisposableEffect(lifecycleOwner, settings.smartTubeChannel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                installInfo = SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)
+                SmartTubeBridge.resumeInstallIfPermitted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Strict RAM discipline: unload dynamic .dex extractor and thumbnail bitmaps when SmartTube 0 MB mode is active
+    LaunchedEffect(isScreenActive, settings.youtubeMode, settings.smartTubeChannel) {
+        if (!isScreenActive) return@LaunchedEffect
+        installInfo = SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)
+        if (isSmartTubeMode) {
+            YouTubePluginLoader.unload()
+        } else {
+            YouTubePluginLoader.refreshLocalStatus(context, store)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            YouTubeHubEngine.clearThumbCache()
+            if (settings.youtubeMode == YouTubeMode.SMARTTUBE_HYBRID) {
+                YouTubePluginLoader.unload()
+            }
+        }
+    }
+
+    suspend fun loadPinnedFeeds(filterChannelId: String? = selectedChannelId) {
+        val targetChannels = if (filterChannelId != null) {
+            pinnedChannels.filter { it.channelId == filterChannelId }
+        } else {
+            pinnedChannels
+        }
+        if (targetChannels.isEmpty()) {
+            videos = emptyList()
+            return
+        }
+        isLoadingFeed = true
+        errorBanner = null
+        activeSearchLabel = ""
+        val fetched = coroutineScope {
+            targetChannels.take(12).map { ch ->
+                async { YouTubeHubEngine.fetchChannelFeed(ch.channelId).getOrDefault(emptyList()) }
+            }.awaitAll().flatten()
+        }
+        videos = fetched
+            .distinctBy { it.videoId }
+            .sortedByDescending { it.publishedLabel }
+        isLoadingFeed = false
+    }
+
+    LaunchedEffect(isScreenActive, pinnedChannels.size, selectedChannelId) {
+        if (isScreenActive && activeSearchLabel.isBlank() && pinnedChannels.isNotEmpty()) {
+            loadPinnedFeeds(selectedChannelId)
+        }
+    }
+
+    fun runSearch(rawInput: String) {
+        val q = rawInput.trim()
+        if (q.isBlank()) return
+
+        // Direct YouTube watch URL -> play/open immediately
+        val directVid = SmartTubeBridge.extractYouTubeVideoId(q)
+        if (directVid != null) {
+            val item = YouTubeVideoItem(
+                videoId = directVid,
+                title = "YouTube Video ($directVid)",
+                channelName = "YouTube"
+            )
+            if (isSmartTubeMode && installInfo.installed) {
+                SmartTubeBridge.openVideo(context, directVid, settings.smartTubeChannel)
+            } else {
+                scope.launch {
+                    isResolvingStream = true
+                    val res = YouTubePluginLoader.extractPlayableSession(
+                        context = context,
+                        store = store,
+                        repoSlugRaw = settings.githubReleaseRepo,
+                        video = item,
+                        qualityCap = settings.streamQualityCap
+                    )
+                    isResolvingStream = false
+                    res.onSuccess(onPlaySession).onFailure {
+                        errorBanner = it.message ?: "Unable to extract stream"
+                    }
+                }
+            }
+            return
+        }
+
+        // Handle @channel shortcut directly inside Search bar too
+        if (q.startsWith("@") || q.contains("youtube.com/@") || q.contains("youtube.com/channel/")) {
+            scope.launch {
+                isPinning = true
+                errorBanner = null
+                YouTubeHubEngine.resolveChannelPin(q).onSuccess { pin ->
+                    val updated = (listOf(pin) + pinnedChannels.filterNot { it.channelId == pin.channelId }).take(50)
+                    pinnedChannels = updated
+                    store.saveYouTubeChannels(updated)
+                    selectedChannelId = pin.channelId
+                    activeSearchLabel = ""
+                    searchQuery = ""
+                    loadPinnedFeeds(pin.channelId)
+                    Toast.makeText(context, "Pinned ${pin.title}", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    errorBanner = it.message ?: "Could not resolve channel"
+                }
+                isPinning = false
+            }
+            return
+        }
+
+        scope.launch {
+            isLoadingFeed = true
+            errorBanner = null
+            activeSearchLabel = q
+            val result = if (!isSmartTubeMode) {
+                YouTubePluginLoader.searchVideos(context, store, settings.githubReleaseRepo, q)
+                    .recoverCatching { YouTubeHubEngine.searchLight(q).getOrThrow() }
+            } else {
+                YouTubeHubEngine.searchLight(q)
+            }
+            result.onSuccess { list ->
+                videos = list
+                if (list.isEmpty()) errorBanner = "No videos found for \"$q\""
+            }.onFailure { err ->
+                errorBanner = err.message ?: "Search failed"
+            }
+            isLoadingFeed = false
+        }
+    }
+
+    fun playVideoItem(item: YouTubeVideoItem) {
+        if (isSmartTubeMode) {
+            if (installInfo.installed) {
+                SmartTubeBridge.openVideo(context, item.videoId, settings.smartTubeChannel)
+            } else {
+                Toast.makeText(
+                    context,
+                    "Install SmartTube above or switch to In-App Engine in Settings",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } else {
+            scope.launch {
+                isResolvingStream = true
+                errorBanner = null
+                val res = YouTubePluginLoader.extractPlayableSession(
+                    context = context,
+                    store = store,
+                    repoSlugRaw = settings.githubReleaseRepo,
+                    video = item,
+                    qualityCap = settings.streamQualityCap
+                )
+                isResolvingStream = false
+                res.onSuccess { session ->
+                    onPlaySession(session)
+                }.onFailure { err ->
+                    errorBanner = err.message ?: "Failed to extract YouTube stream"
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = showPinBar || activeSearchLabel.isNotBlank() || selectedChannelId != null) {
+        when {
+            showPinBar -> showPinBar = false
+            activeSearchLabel.isNotBlank() -> {
+                activeSearchLabel = ""
+                searchQuery = ""
+                scope.launch { loadPinnedFeeds(selectedChannelId) }
+            }
+            selectedChannelId != null -> {
+                selectedChannelId = null
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Header Banner: Active Mode Indicator + SmartTube / Plugin Controls
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(15.dp))
+                .background(palette.glossyCardBrush(false, false))
+                .border(0.85.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(15.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                VectorIcon("YOUTUBE", palette.accent, Modifier.size(22.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "YouTube Hub",
+                            color = palette.textPrimary,
+                            fontSize = metrics.titleSp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isSmartTubeMode) "SMARTTUBE HUB • 0 MB RAM" else "IN-APP ENGINE • ~15 MB",
+                            color = Color.Black,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(palette.accent)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    val statusLine = if (isSmartTubeMode) {
+                        if (installInfo.installed) {
+                            val chLabel = if (installInfo.isBeta) "Beta" else "Stable"
+                            "SmartTube $chLabel v${installInfo.versionName.ifBlank { "?" }} ready — clicks play directly in 4K ad-free SmartTube"
+                        } else {
+                            "SmartTube not installed — tap 'Install SmartTube' to download official ${settings.smartTubeChannel.label} APK"
+                        }
+                    } else {
+                        pluginStatus.statusMessage
+                    }
+                    Text(
+                        text = statusLine,
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isSmartTubeMode) {
+                    if (installInfo.installed) {
+                        YouTubeActionChip(
+                            label = "Launch SmartTube",
+                            icon = "PLAY",
+                            palette = palette,
+                            highlighted = true
+                        ) {
+                            SmartTubeBridge.launchHome(context, settings.smartTubeChannel)
+                        }
+                    }
+                    when (val st = smartTubeUpdateState) {
+                        is SmartTubeUpdateUiState.Checking -> {
+                            YouTubeActionChip("Checking...", "REFRESH", palette, false) {}
+                        }
+                        is SmartTubeUpdateUiState.Downloading -> {
+                            val pct = (st.progress * 100).toInt()
+                            YouTubeActionChip("Cancel ($pct%)", "CLOSE", palette, true) {
+                                SmartTubeBridge.cancelDownload()
+                            }
+                        }
+                        is SmartTubeUpdateUiState.UpdateAvailable -> {
+                            YouTubeActionChip(
+                                label = if (installInfo.installed) "Update v${st.release.versionName}" else "Install v${st.release.versionName}",
+                                icon = "DOWNLOAD",
+                                palette = palette,
+                                highlighted = true
+                            ) {
+                                SmartTubeBridge.startDownloadAndInstall(context, st.release)
+                            }
+                        }
+                        is SmartTubeUpdateUiState.PermissionRequired -> {
+                            YouTubeActionChip("Allow Install", "SETTINGS", palette, true) {
+                                AppUpdaterEngine.openUnknownSourcesSettings(context)
+                            }
+                        }
+                        else -> {
+                            YouTubeActionChip(
+                                label = if (installInfo.installed) "Check Update" else "Install SmartTube",
+                                icon = if (installInfo.installed) "REFRESH" else "DOWNLOAD",
+                                palette = palette,
+                                highlighted = !installInfo.installed
+                            ) {
+                                scope.launch {
+                                    val res = SmartTubeBridge.checkLatestRelease(context, settings.smartTubeChannel)
+                                    if (res is SmartTubeUpdateUiState.UpdateAvailable && !installInfo.installed) {
+                                        SmartTubeBridge.startDownloadAndInstall(context, res.release)
+                                    } else if (res is SmartTubeUpdateUiState.UpToDate) {
+                                        Toast.makeText(context, "SmartTube v${res.currentVersion} is up to date", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    YouTubeActionChip(
+                        label = when {
+                            pluginStatus.isSyncing -> "Syncing .dex..."
+                            pluginStatus.isInstalled -> "Update .dex"
+                            else -> "Download .dex"
+                        },
+                        icon = if (pluginStatus.isInstalled) "REFRESH" else "DOWNLOAD",
+                        palette = palette,
+                        highlighted = !pluginStatus.isInstalled
+                    ) {
+                        if (!pluginStatus.isSyncing) {
+                            scope.launch {
+                                val res = YouTubePluginLoader.ensurePluginSynced(
+                                    context = context,
+                                    store = store,
+                                    repoSlugRaw = settings.githubReleaseRepo,
+                                    force = true
+                                )
+                                res.onSuccess {
+                                    Toast.makeText(context, "YouTube .dex plugin synced", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    errorBanner = err.message ?: "Plugin sync failed"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                YouTubeActionChip("Mode", "SLIDERS", palette, false) {
+                    val nextMode = if (isSmartTubeMode) YouTubeMode.IN_APP_DEX else YouTubeMode.SMARTTUBE_HYBRID
+                    onUpdateSettings(settings.copy(youtubeModeId = nextMode.id))
+                    Toast.makeText(context, "YouTube Mode: ${nextMode.label}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        if (smartTubeUpdateState is SmartTubeUpdateUiState.Downloading) {
+            val dl = smartTubeUpdateState as SmartTubeUpdateUiState.Downloading
+            LinearProgressIndicator(
+                progress = { dl.progress },
+                color = palette.accent,
+                trackColor = Color(0x33FFFFFF),
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+            )
+        }
+
+        // 2. Search, URL Launch & Phone QR Companion Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(13.dp))
+                .background(palette.glossyCardBrush(false, false))
+                .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(13.dp))
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            VectorIcon("SEARCH", palette.accent, Modifier.size(16.dp))
+            TvGlassTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = "Search YouTube, paste video link, or type @channel...",
+                palette = palette,
+                fontSize = 13.sp,
+                cornerRadius = 9.dp,
+                horizontalPadding = 8.dp,
+                verticalPadding = 4.dp,
+                backgroundColor = Color.Transparent,
+                imeAction = ImeAction.Search,
+                onSubmitText = { runSearch(it) },
+                modifier = Modifier.weight(1f)
+            )
+            YouTubeActionChip("Search", "SEARCH", palette, searchQuery.isNotBlank()) {
+                runSearch(searchQuery)
+            }
+            if (isSmartTubeMode && installInfo.installed && searchQuery.isNotBlank()) {
+                YouTubeActionChip("In SmartTube", "PLAY", palette, false) {
+                    SmartTubeBridge.openSearch(context, searchQuery, settings.smartTubeChannel)
+                }
+            }
+            YouTubeActionChip("Phone QR", "QR_CODE", palette, false) {
+                showQrDialog = true
+            }
+            YouTubeActionChip(if (showPinBar) "Cancel" else "+ Pin Channel", "PLUS", palette, showPinBar) {
+                showPinBar = !showPinBar
+            }
+        }
+
+        // Optional Inline Channel Pin Bar
+        if (showPinBar) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.glossyCardBrush(false, false))
+                    .border(0.75.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TvGlassTextField(
+                    value = pinInput,
+                    onValueChange = { pinInput = it },
+                    placeholder = "Enter @channel, youtube.com/@handle, or UC... channel ID",
+                    palette = palette,
+                    fontSize = 12.sp,
+                    cornerRadius = 8.dp,
+                    horizontalPadding = 10.dp,
+                    verticalPadding = 6.dp,
+                    backgroundColor = Color(0x45000000),
+                    imeAction = ImeAction.Done,
+                    onSubmitText = { raw ->
+                        if (!isPinning && raw.isNotBlank()) {
+                            scope.launch {
+                                isPinning = true
+                                errorBanner = null
+                                YouTubeHubEngine.resolveChannelPin(raw).onSuccess { pin ->
+                                    val updated = (listOf(pin) + pinnedChannels.filterNot { it.channelId == pin.channelId }).take(50)
+                                    pinnedChannels = updated
+                                    store.saveYouTubeChannels(updated)
+                                    pinInput = ""
+                                    showPinBar = false
+                                    selectedChannelId = pin.channelId
+                                    loadPinnedFeeds(pin.channelId)
+                                }.onFailure { errorBanner = it.message ?: "Failed to pin channel" }
+                                isPinning = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                YouTubeActionChip(if (isPinning) "Resolving..." else "Pin Feed", "CHECK", palette, true) {
+                    if (!isPinning && pinInput.isNotBlank()) {
+                        scope.launch {
+                            isPinning = true
+                            errorBanner = null
+                            YouTubeHubEngine.resolveChannelPin(pinInput).onSuccess { pin ->
+                                val updated = (listOf(pin) + pinnedChannels.filterNot { it.channelId == pin.channelId }).take(50)
+                                pinnedChannels = updated
+                                store.saveYouTubeChannels(updated)
+                                pinInput = ""
+                                showPinBar = false
+                                selectedChannelId = pin.channelId
+                                loadPinnedFeeds(pin.channelId)
+                            }.onFailure { errorBanner = it.message ?: "Failed to pin channel" }
+                            isPinning = false
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Pinned Channels Ribbon (0-RAM Official RSS Subscriptions)
+        if (pinnedChannels.isNotEmpty() || activeSearchLabel.isNotBlank()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().tvLazyFocusMemory()
+            ) {
+                if (activeSearchLabel.isNotBlank()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
+                                    activeSearchLabel = ""
+                                    searchQuery = ""
+                                    scope.launch { loadPinnedFeeds(selectedChannelId) }
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text("Clear Search: \"$activeSearchLabel\"", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                if (pinnedChannels.isNotEmpty()) {
+                    item {
+                        val allSelected = selectedChannelId == null && activeSearchLabel.isBlank()
+                        Box(
+                            modifier = Modifier
+                                .tvGlassFocusable(palette = palette, isSelected = allSelected, cornerRadius = 9.dp) {
+                                    activeSearchLabel = ""
+                                    selectedChannelId = null
+                                    scope.launch { loadPinnedFeeds(null) }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("All Subscriptions (${pinnedChannels.size})", color = if (allSelected) palette.accent else palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    items(pinnedChannels, key = { it.channelId }) { ch ->
+                        val active = selectedChannelId == ch.channelId && activeSearchLabel.isBlank()
+                        Box(
+                            modifier = Modifier
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = active,
+                                    cornerRadius = 9.dp,
+                                    onLongClick = { selectedChannelForMenu = ch }
+                                ) {
+                                    activeSearchLabel = ""
+                                    selectedChannelId = ch.channelId
+                                    scope.launch { loadPinnedFeeds(ch.channelId) }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(ch.title, color = if (active) palette.accent else palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (errorBanner != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x457F1D1D))
+                    .border(0.8.dp, palette.danger.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(errorBanner ?: "", color = Color(0xFFFCA5A5), fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                YouTubeActionChip("Dismiss", "CLOSE", palette, false) { errorBanner = null }
+            }
+        }
+
+        // 4. Main Content Area (Zero-RAM Video Cards Grid or Clean Setup Guide)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                isLoadingFeed -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text("Loading YouTube feed...", color = palette.textSecondary, fontSize = 12.sp)
+                    }
+                }
+                videos.isEmpty() -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.glossyCardBrush(false, false))
+                            .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        Text(
+                            text = if (isSmartTubeMode) {
+                                "SmartTube Hybrid Hub (0 MB RAM)"
+                            } else {
+                                "In-App YouTube Cinema Engine (~15 MB RAM)"
+                            },
+                            color = palette.textPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = if (isSmartTubeMode) {
+                                "Search any video above, scan Phone QR to paste links, or tap '+ Pin Channel' to build an ad-free subscription wall. Selecting a video launches 4K SmartTube directly — or tap 'Launch SmartTube' for your full SmartTube home screen."
+                            } else {
+                                "Tap 'Download .dex' (once) to pull the auto-synced NewPipeExtractor plugin from GitHub. Search or pin channels above to play videos directly inside ShreeNexus Video Player with GPU AI+ Enhance."
+                            },
+                            color = palette.textSecondary,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (isSmartTubeMode && installInfo.installed) {
+                                YouTubeActionChip("Open SmartTube Home", "PLAY", palette, true) {
+                                    SmartTubeBridge.launchHome(context, settings.smartTubeChannel)
+                                }
+                            }
+                            YouTubeActionChip("Switch Engine Mode", "SETTINGS", palette, false) {
+                                onOpenSettings()
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 235.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize().tvLazyFocusMemory()
+                    ) {
+                        gridItems(videos, key = { it.videoId }) { video ->
+                            YouTubeVideoCard(
+                                video = video,
+                                palette = palette,
+                                onClick = { playVideoItem(video) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isResolvingStream) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x99000000)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xF50B1615))
+                            .border(1.dp, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 24.dp, vertical = 18.dp)
+                    ) {
+                        CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(30.dp))
+                        Text("Resolving 4K/HD stream via .dex plugin...", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQrDialog) {
+        TvQrRemoteInputDialog(
+            mode = QrRemoteInputMode.YOUTUBE_SEARCH,
+            palette = palette,
+            onReceived = { payload ->
+                showQrDialog = false
+                val text = payload.url.ifBlank { payload.query }.trim()
+                if (text.isNotBlank()) {
+                    searchQuery = text
+                    runSearch(text)
+                }
+            },
+            onDismiss = { showQrDialog = false }
+        )
+    }
+
+    val channelMenuTarget = selectedChannelForMenu
+    if (channelMenuTarget != null) {
+        val closeFocus = remember { FocusRequester() }
+        Dialog(
+            onDismissRequest = { selectedChannelForMenu = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            BackHandler { selectedChannelForMenu = null }
+            TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf(channelMenuTarget.channelId))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xA6000000))
+                    .tvScrimDismiss { selectedChannelForMenu = null },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 340.dp, max = 440.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xF5091514))
+                        .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                        .tvModalSurface(onDismiss = { selectedChannelForMenu = null })
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(channelMenuTarget.title, color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .focusRequester(closeFocus)
+                                .cinemaCircleFocusable(palette.accent) { selectedChannelForMenu = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                        }
+                    }
+                    if (installInfo.installed) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                    selectedChannelForMenu = null
+                                    SmartTubeBridge.openChannel(context, channelMenuTarget.channelId, settings.smartTubeChannel)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Text("Open Channel in SmartTube", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                val updated = pinnedChannels.filterNot { it.channelId == channelMenuTarget.channelId }
+                                pinnedChannels = updated
+                                store.saveYouTubeChannels(updated)
+                                if (selectedChannelId == channelMenuTarget.channelId) selectedChannelId = null
+                                selectedChannelForMenu = null
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    ) {
+                        Text("Unpin Channel", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeVideoCard(
+    video: YouTubeVideoItem,
+    palette: NexusPalette,
+    onClick: () -> Unit
+) {
+    var thumb by remember(video.videoId) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(video.thumbnailUrl) {
+        thumb = YouTubeHubEngine.loadThumbnailBitmap(video.thumbnailUrl)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvGlassFocusable(palette = palette, cornerRadius = 13.dp, onClick = onClick)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(9.dp))
+                .background(Color(0x45000000)),
+            contentAlignment = Alignment.Center
+        ) {
+            val bmp = thumb
+            if (bmp != null && !bmp.isRecycled) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = video.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                VectorIcon("YOUTUBE", palette.accent.copy(alpha = 0.65f), Modifier.size(30.dp))
+            }
+
+            if (video.durationLabel.isNotBlank()) {
+                Text(
+                    text = video.durationLabel,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xCC000000))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        Text(
+            text = video.title,
+            color = palette.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 16.sp
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = video.channelName,
+                color = palette.accent,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (video.publishedLabel.isNotBlank()) {
+                Text(
+                    text = video.publishedLabel,
+                    color = palette.textMuted,
+                    fontSize = 9.5.sp,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeActionChip(
+    label: String,
+    icon: String,
+    palette: NexusPalette,
+    highlighted: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .tvGlassFocusable(palette = palette, isSelected = highlighted, cornerRadius = 9.dp, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        VectorIcon(icon, if (highlighted) palette.accent else palette.textSecondary, Modifier.size(13.dp))
+        Text(
+            text = label,
+            color = if (highlighted) palette.accent else palette.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}

@@ -172,8 +172,12 @@ class AiEnhanceVideoView(context: Context) : FrameLayout(context) {
 
     // Bind or re-bind an ExoPlayer instance to whichever surface pipeline is currently active
     fun attachPlayer(player: ExoPlayer?) {
-        if (boundPlayer === player && directSurfaceView != null && currentMode == AiEnhanceMode.OFF) {
-            // Already cleanly attached to this player instance on zero-copy SurfaceView; avoid codec renegotiation jitter
+        val alreadyBound = boundPlayer === player && (
+            (currentMode == AiEnhanceMode.OFF && directSurfaceView != null) ||
+                (currentMode != AiEnhanceMode.OFF && glShaderView != null)
+            )
+        if (alreadyBound) {
+            // Already cleanly attached to this player instance; avoid codec/surface renegotiation jitter
             return
         }
         val previous = boundPlayer

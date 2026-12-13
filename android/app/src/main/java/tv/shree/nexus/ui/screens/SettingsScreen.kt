@@ -39,19 +39,23 @@ import tv.shree.nexus.engine.AppUpdateUiState
 import tv.shree.nexus.engine.AppUpdaterEngine
 import tv.shree.nexus.engine.BackgroundSyncEngine
 import tv.shree.nexus.engine.CrashLogger
+import tv.shree.nexus.engine.SmartTubeBridge
 import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.StorageUsageSnapshot
 import tv.shree.nexus.engine.SystemMemorySnapshot
 import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.engine.YouTubePluginLoader
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.SearchEnginePreset
+import tv.shree.nexus.model.SmartTubeChannel
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.TvUiMode
 import tv.shree.nexus.model.UiIconStyle
+import tv.shree.nexus.model.YouTubeMode
 import tv.shree.nexus.ui.components.CrashLogViewerDialog
 import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
 import tv.shree.nexus.ui.components.LocalNexusMetrics
@@ -86,14 +90,18 @@ fun SettingsScreen(
     var lastApkCheckMs by remember { mutableLongStateOf(store.getLastApkCheckAtMs()) }
     val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
     val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
+    val ytPluginStatus by YouTubePluginLoader.status.collectAsStateWithLifecycle()
+    var smartTubeInfo by remember { mutableStateOf(SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)) }
 
-    LaunchedEffect(isScreenActive) {
+    LaunchedEffect(isScreenActive, settings.smartTubeChannel, settings.youtubeModeId) {
         if (isScreenActive) {
             storageSnapshot = StorageHygieneEngine.inspectStorageUsage(context)
             systemMemory = StorageHygieneEngine.inspectSystemMemory(context)
             crashLogCount = CrashLogger.listLogs(context).size
             lastApkCheckMs = store.getLastApkCheckAtMs()
             BackgroundSyncEngine.refreshSnapshotFromStore(store)
+            smartTubeInfo = SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)
+            YouTubePluginLoader.refreshLocalStatus(context, store)
         }
     }
     Column(
@@ -538,8 +546,131 @@ fun SettingsScreen(
             ) { onUpdateSettings(settings.copy(autoHideSidebarInFullscreen = it)) }
         }
 
-        // 4. ShreeSurf Browser, Tab Cap, Auto-Cache Hygiene & ShreeShield
-        SettingsGroupHeader("4. ShreeSurf Browser, Cache Hygiene & ShreeShield", palette)
+        // 4. YouTube Mode (0 MB RAM SmartTube Hybrid Default vs Dynamic .dex In-App Engine)
+        SettingsGroupHeader("4. YouTube Mode & Companion Engine", palette)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            YouTubeMode.entries.forEach { mode ->
+                val isSelected = settings.youtubeMode == mode
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 13.dp) {
+                            onUpdateSettings(settings.copy(youtubeModeId = mode.id))
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = mode.label,
+                            color = if (isSelected) palette.accent else palette.textPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (mode == YouTubeMode.SMARTTUBE_HYBRID) "0 MB RAM" else "~15 MB ACTIVE",
+                            color = Color.Black,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (isSelected) palette.accent else Color(0x88FFFFFF))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = mode.subtitle,
+                        color = palette.textMuted,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (settings.youtubeMode == YouTubeMode.SMARTTUBE_HYBRID) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("SmartTube Release Channel:", color = palette.textSecondary, fontSize = 12.sp)
+                    SmartTubeChannel.entries.forEach { ch ->
+                        GlassOptionPill(ch.label, settings.smartTubeChannel == ch, palette) {
+                            onUpdateSettings(settings.copy(smartTubeChannelId = ch.id))
+                        }
+                    }
+                }
+                Text(
+                    text = if (smartTubeInfo.installed) {
+                        "Detected v${smartTubeInfo.versionName.ifBlank { "?" }}"
+                    } else {
+                        "Not installed (install from YouTube tab)"
+                    },
+                    color = if (smartTubeInfo.installed) palette.accent else palette.textMuted,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x28000000))
+                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Dynamic YouTube .dex Extractor Plugin", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(ytPluginStatus.statusMessage, color = palette.textSecondary, fontSize = 10.sp)
+                }
+                GlassOptionPill(
+                    label = when {
+                        ytPluginStatus.isSyncing -> "Syncing..."
+                        ytPluginStatus.isInstalled -> "Update .dex"
+                        else -> "Download .dex"
+                    },
+                    isSelected = !ytPluginStatus.isInstalled,
+                    palette = palette
+                ) {
+                    if (!ytPluginStatus.isSyncing) {
+                        scope.launch {
+                            val res = YouTubePluginLoader.ensurePluginSynced(
+                                context = context,
+                                store = store,
+                                repoSlugRaw = settings.githubReleaseRepo,
+                                force = true
+                            )
+                            Toast.makeText(
+                                context,
+                                if (res.isSuccess) "YouTube .dex plugin ready!" else (res.exceptionOrNull()?.message ?: "Plugin sync failed"),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. ShreeSurf Browser, Tab Cap, Auto-Cache Hygiene & ShreeShield
+        SettingsGroupHeader("5. ShreeSurf Browser, Cache Hygiene & ShreeShield", palette)
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -762,8 +893,8 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Experiments (Beta Labs) — Strictly OFF by default with zero effect on existing playback
-        SettingsGroupHeader("5. Experiments (Beta Labs)", palette)
+        // 6. Experiments (Beta Labs) — Strictly OFF by default with zero effect on existing playback
+        SettingsGroupHeader("6. Experiments (Beta Labs)", palette)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -905,8 +1036,8 @@ fun SettingsScreen(
             }
         }
 
-        // 6. App Updates (GitHub Releases) & Background Auto-Sync (AdBlock + IPTV/EPG)
-        SettingsGroupHeader("6. App Updates & Auto-Sync", palette)
+        // 7. App Updates (GitHub Releases) & Background Auto-Sync (AdBlock + IPTV/EPG)
+        SettingsGroupHeader("7. App Updates & Auto-Sync", palette)
 
         // Card A: In-App APK Auto-Updater backed directly by GitHub Releases (zero tokens required)
         Column(
@@ -1172,8 +1303,8 @@ fun SettingsScreen(
             }
         }
 
-        // 7. Offline Diagnostics & Local Crash Logs (zero external tools, works on TV & Mobile)
-        SettingsGroupHeader("7. Offline Diagnostics & Crash Logs", palette)
+        // 8. Offline Diagnostics & Local Crash Logs (zero external tools, works on TV & Mobile)
+        SettingsGroupHeader("8. Offline Diagnostics & Crash Logs", palette)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

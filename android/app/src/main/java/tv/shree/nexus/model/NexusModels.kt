@@ -14,6 +14,7 @@ object NexusUserAgents {
 enum class NavDestination(val title: String, val iconType: String) {
     LIVE_TV("Live TV", "LIVE_TV"),
     VIDEO("Video Player", "VIDEO"),
+    YOUTUBE("YouTube", "YOUTUBE"),
     FILES("File Manager", "FILES"),
     BROWSER("ShreeSurf", "BROWSER"),
     SETTINGS("Settings", "SETTINGS")
@@ -629,7 +630,10 @@ data class NexusSettingsState(
     val skippedUpdateTag: String = "",
     val autoSyncContentLists: Boolean = true,
     val contentSyncIntervalHours: Int = 24,
-    val contentSyncWifiOnly: Boolean = true
+    val contentSyncWifiOnly: Boolean = true,
+    // YouTube Workspace Mode: defaults to 0 MB RAM SmartTube Hybrid Hub, switchable to Dynamic .dex In-App Engine
+    val youtubeModeId: String = YouTubeMode.SMARTTUBE_HYBRID.id,
+    val smartTubeChannelId: String = SmartTubeChannel.STABLE.id
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
@@ -647,6 +651,65 @@ data class NexusSettingsState(
     val tvUiMode: TvUiMode get() = TvUiMode.fromId(tvUiModeId)
     val uiIconStyle: UiIconStyle get() = UiIconStyle.fromId(uiIconStyleId)
     val liveTvUiMode: LiveTvUiMode get() = LiveTvUiMode.fromId(liveTvUiModeId)
+    val youtubeMode: YouTubeMode get() = YouTubeMode.fromId(youtubeModeId)
+    val smartTubeChannel: SmartTubeChannel get() = SmartTubeChannel.fromId(smartTubeChannelId)
+}
+
+// YouTube Hub execution architecture selectable live in Settings -> YouTube Mode
+enum class YouTubeMode(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    SMARTTUBE_HYBRID(
+        id = "smarttube_hybrid",
+        label = "SmartTube Hub (0 MB RAM)",
+        subtitle = "Zero extra RAM — browse channels & search here, launch 4K ad-free SmartTube + auto-updates"
+    ),
+    IN_APP_DEX(
+        id = "in_app_dex",
+        label = "In-App Engine (~15 MB RAM)",
+        subtitle = "Auto-synced NewPipeExtractor .dex plugin — plays inside ShreeNexus Cinema Player + AI Enhance"
+    );
+
+    companion object {
+        fun fromId(id: String?): YouTubeMode = entries.firstOrNull { it.id == id } ?: SMARTTUBE_HYBRID
+    }
+}
+
+// Official SmartTube GitHub Release channel for companion install/auto-update checks
+enum class SmartTubeChannel(
+    val id: String,
+    val label: String,
+    val primaryPackageName: String
+) {
+    STABLE("stable", "Stable", "org.smarttube.stable"),
+    BETA("beta", "Beta", "com.liskovsoft.smarttubetv.beta");
+
+    companion object {
+        fun fromId(id: String?): SmartTubeChannel = entries.firstOrNull { it.id == id } ?: STABLE
+    }
+}
+
+// User-pinned YouTube channel stored cleanly for zero-RAM official RSS feeds
+data class YouTubeChannelPin(
+    val channelId: String,
+    val title: String,
+    val handle: String = "",
+    val addedAtMs: Long = System.currentTimeMillis()
+)
+
+// Lightweight YouTube video card item returned by RSS feeds, public search, or dynamic .dex extractor
+data class YouTubeVideoItem(
+    val videoId: String,
+    val title: String,
+    val channelName: String,
+    val channelId: String = "",
+    val publishedLabel: String = "",
+    val durationLabel: String = "",
+    val thumbnailUrl: String = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+) {
+    val watchUrl: String get() = "https://www.youtube.com/watch?v=$videoId"
 }
 
 // Creative Live TV Workspace UI Layouts selectable live in Main Settings & Live TV Settings
@@ -811,7 +874,8 @@ data class ActiveMediaSession(
     val resumePositionMs: Long = 0L,
     val sourceStreamUrl: String? = null,
     val originPageUrl: String = "",
-    val telegramSourceUrl: String = ""
+    val telegramSourceUrl: String = "",
+    val audioUri: String = ""
 )
 
 // 1DM-style stream refresh / auto re-capture request passed from Video Player -> ShreeSurf Browser

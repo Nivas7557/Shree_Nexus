@@ -102,6 +102,7 @@ import tv.shree.nexus.ui.components.DialogueBoostEffect
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
 import tv.shree.nexus.ui.components.LiveTvAmbientCurtainLayout
 import tv.shree.nexus.ui.components.LiveTvCinemaStageLayout
+import tv.shree.nexus.ui.components.LiveTvFullscreenControlsOverlay
 import tv.shree.nexus.ui.components.LiveTvZenTwoPaneLayout
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.Media3PlaybackControlView
@@ -650,14 +651,9 @@ fun LiveTvScreen(
         runCatching { livePlayer?.volume = if (isMuted) 0f else 1f }
     }
 
-    // Track buffering, live timeshift position/offset, audio session, and live tech badge (resolution/fps/codec)
+    // Event-driven playback state (0ms polling in LiveTvScreen root so LiveVideoSurface never recomposes!)
     var isBuffering by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
-    var livePositionMs by remember { mutableLongStateOf(0L) }
-    var liveDurationMs by remember { mutableLongStateOf(0L) }
-    var liveBufferedMs by remember { mutableLongStateOf(0L) }
-    var liveBehindMs by remember { mutableLongStateOf(0L) }
-    var canSeekLive by remember { mutableStateOf(false) }
     var liveAudioSessionId by remember { mutableIntStateOf(0) }
     var streamTechBadge by remember { mutableStateOf("") }
     var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
@@ -667,52 +663,17 @@ fun LiveTvScreen(
     KeepScreenOnEffect(keepOn = isScreenActive && isPlaying)
     DialogueBoostEffect(audioSessionId = liveAudioSessionId, enabled = settings.dialogueBoostEnabled)
 
-    // Poll ExoPlayer playback metrics only while actively playing (500ms fullscreen, 1000ms preview, 0ms when hidden)
-    LaunchedEffect(livePlayer, shouldPlayLive, isFullscreen) {
+    // Sync initial state cleanly when player changes or playback is paused
+    LaunchedEffect(livePlayer, shouldPlayLive) {
         if (livePlayer == null || !shouldPlayLive) {
             isBuffering = false
             isPlaying = false
             return@LaunchedEffect
         }
-        val pollIntervalMs = if (isFullscreen) 500L else 1000L
-        while (true) {
-            val ok = runCatching {
-                isBuffering = livePlayer.playbackState == Player.STATE_BUFFERING
-                isPlaying = livePlayer.isPlaying
-                val dur = livePlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
-                val pos = livePlayer.currentPosition.coerceAtLeast(0L)
-                val buf = livePlayer.bufferedPosition.coerceAtLeast(pos)
-                liveDurationMs = dur
-                livePositionMs = pos
-                liveBufferedMs = buf
-                canSeekLive = livePlayer.isCurrentMediaItemSeekable || dur > 5_000L || settings.liveTvTimeshiftMinutes > 0
-                val offsetFromLive = if (livePlayer.isCurrentMediaItemLive && livePlayer.currentLiveOffset != C.TIME_UNSET) {
-                    livePlayer.currentLiveOffset.coerceAtLeast(0L)
-                } else if (dur > 0L) {
-                    (dur - pos).coerceAtLeast(0L)
-                } else {
-                    0L
-                }
-                liveBehindMs = offsetFromLive
-                liveAudioSessionId = livePlayer.audioSessionId
-
-                val vf = livePlayer.videoFormat
-                streamTechBadge = if (vf != null && vf.height > 0) {
-                    val res = if (vf.height >= 2100) "4K" else "${vf.height}p"
-                    val fps = if (vf.frameRate > 1f) " • ${vf.frameRate.toInt()}fps" else ""
-                    val codec = when {
-                        vf.sampleMimeType?.contains("hevc", ignoreCase = true) == true -> " • HEVC"
-                        vf.sampleMimeType?.contains("av01", ignoreCase = true) == true -> " • AV1"
-                        vf.sampleMimeType?.contains("avc", ignoreCase = true) == true -> " • H.264"
-                        else -> ""
-                    }
-                    "$res$fps$codec"
-                } else {
-                    ""
-                }
-            }.isSuccess
-            if (!ok) break
-            delay(pollIntervalMs)
+        runCatching {
+            isPlaying = livePlayer.isPlaying
+            isBuffering = livePlayer.playbackState == Player.STATE_BUFFERING
+            liveAudioSessionId = livePlayer.audioSessionId
         }
     }
 
@@ -746,6 +707,23 @@ fun LiveTvScreen(
         }
     }
 
+    fun refreshLiveTechBadge(player: ExoPlayer) {
+        val vf = runCatching { player.videoFormat }.getOrNull()
+        streamTechBadge = if (vf != null && vf.height > 0) {
+            val res = if (vf.height >= 2100) "4K" else "${vf.height}p"
+            val fps = if (vf.frameRate > 1f) " • ${vf.frameRate.toInt()}fps" else ""
+            val codec = when {
+                vf.sampleMimeType?.contains("hevc", ignoreCase = true) == true -> " • HEVC"
+                vf.sampleMimeType?.contains("av01", ignoreCase = true) == true -> " • AV1"
+                vf.sampleMimeType?.contains("avc", ignoreCase = true) == true -> " • H.264"
+                else -> ""
+            }
+            "$res$fps$codec"
+        } else {
+            ""
+        }
+    }
+
     DisposableEffect(livePlayer, aspectFrameRef, aiSurfaceRef, settings.liveTvAutoReconnect) {
         val player = livePlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
@@ -754,12 +732,23 @@ fun LiveTvScreen(
                     val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
                     aspectFrameRef?.setAspectRatio(ratio)
                     aiSurfaceRef?.updateVideoDimensions(videoSize.width, videoSize.height)
+                    refreshLiveTechBadge(player)
+                }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                if (playing) {
+                    liveAudioSessionId = runCatching { player.audioSessionId }.getOrDefault(liveAudioSessionId)
                 }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     channelFailCount = 0
+                    liveAudioSessionId = runCatching { player.audioSessionId }.getOrDefault(liveAudioSessionId)
+                    refreshLiveTechBadge(player)
                     val liveUrl = activeChannel?.streamUrl
                     if (liveUrl != null && liveUrl in deadChannelUrls) {
                         deadChannelUrls = deadChannelUrls - liveUrl
@@ -1071,377 +1060,71 @@ fun LiveTvScreen(
                 }
             }
 
-            // Fullscreen Live TV Controls Overlay (Custom Media3 Playback Controls + Timeshift + Drop-Up AI+ Menu)
-            AnimatedVisibility(
+            // Isolated Fullscreen Live TV Controls Overlay (own polling scope, zero offscreen alpha layer, trapped focus)
+            LiveTvFullscreenControlsOverlay(
                 visible = fullscreenOsdVisible,
-                enter = fadeIn(tween(170)),
-                exit = fadeOut(tween(200)),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // Top Bar: Back + Channel Name + Live Stream Tech Badge + Quick CH-/CH+ & Last CH Recall
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
-                            .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                            .padding(horizontal = 24.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .cinemaCircleFocusable(palette.accent) { onToggleFullscreen(false) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            VectorIcon("BACK", Color.White, Modifier.size(18.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = if (settings.liveTvShowChannelNumbers) {
-                                    "${ch.channelNumber.toString().padStart(3, '0')}  ${ch.name}"
-                                } else {
-                                    ch.name
-                                },
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (streamTechBadge.isNotBlank() || ch.groupTitle.isNotBlank()) {
-                                Text(
-                                    text = listOfNotNull(
-                                        ch.groupTitle.takeIf { it.isNotBlank() },
-                                        streamTechBadge.takeIf { it.isNotBlank() }
-                                    ).joinToString("  •  "),
-                                    color = palette.textSecondary,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        // 1-Click Sleep Timer pill (Off -> 15m -> 30m -> 60m -> 90m)
-                        Row(
-                            modifier = Modifier
-                                .height(34.dp)
-                                .cinemaCircleFocusable(palette.accent, isActive = sleepRemainingMin > 0) {
-                                    lastOsdTouchMs = System.currentTimeMillis()
-                                    cycleSleepTimer()
-                                }
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            VectorIcon("CLOCK", if (sleepRemainingMin > 0) palette.accent else Color.White, Modifier.size(13.dp))
-                            Text(
-                                text = if (sleepRemainingMin > 0) "${sleepRemainingMin}m" else "Sleep",
-                                color = if (sleepRemainingMin > 0) palette.accent else Color.White,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        // 1-Click Last Channel Recall button
-                        if (previousChannel != null) {
-                            Row(
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .cinemaCircleFocusable(palette.accent) {
-                                        lastOsdTouchMs = System.currentTimeMillis()
-                                        swapLastChannel()
-                                    }
-                                    .padding(horizontal = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                VectorIcon("REFRESH", palette.accent, Modifier.size(13.dp))
-                                Text("Last CH", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        // Quick Prev / Next Channel zap pills
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .cinemaCircleFocusable(palette.accent) {
-                                    lastOsdTouchMs = System.currentTimeMillis()
-                                    zapChannel(-1)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            VectorIcon("PREV", Color.White, Modifier.size(15.dp))
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .cinemaCircleFocusable(palette.accent) {
-                                    lastOsdTouchMs = System.currentTimeMillis()
-                                    zapChannel(+1)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            VectorIcon("NEXT", Color.White, Modifier.size(15.dp))
-                        }
+                player = livePlayer,
+                channel = ch,
+                nowProg = nowProg,
+                nextProg = nextProg,
+                isPlaying = isPlaying,
+                isFav = isFav,
+                isMuted = isMuted,
+                resizeMode = resizeMode,
+                sleepRemainingMin = sleepRemainingMin,
+                hasPreviousChannel = previousChannel != null,
+                showFullscreenDrawer = showFullscreenDrawer,
+                showAudioSubSheet = showAudioSubSheet,
+                showAiMenu = showAiMenu,
+                showQualitySheet = showQualitySheet,
+                showLiveSettingsSheet = showLiveSettingsSheet,
+                splitCompareEnabled = splitCompareEnabled,
+                settings = settings,
+                palette = palette,
+                playPauseFocusRequester = fullscreenPlayRequester,
+                onTouchOsd = { lastOsdTouchMs = System.currentTimeMillis() },
+                onHideOsd = { fullscreenOsdVisible = false },
+                onExitFullscreen = { onToggleFullscreen(false) },
+                onCycleSleepTimer = { cycleSleepTimer() },
+                onSwapLastChannel = { swapLastChannel() },
+                onZapChannel = { delta -> zapChannel(delta) },
+                onSeekTo = { target -> livePlayer?.seekTo(target) },
+                onSeekRelative = { delta -> seekLiveRelative(delta) },
+                onGoLive = { goLiveNow() },
+                onToggleDrawer = { showFullscreenDrawer = !showFullscreenDrawer },
+                onToggleFavorite = { toggleFavorite(ch) },
+                onToggleMute = { isMuted = !isMuted },
+                onToggleAudioSub = { showAudioSubSheet = !showAudioSubSheet },
+                onToggleAiMenu = { showAiMenu = !showAiMenu },
+                onToggleQualitySheet = { showQualitySheet = !showQualitySheet },
+                onCycleAspect = {
+                    resizeMode = when (resizeMode) {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
-
-                    // Bottom Live Deck: EPG Now/Next + Custom Media3 Timeshift Control View + Action Pills
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.BottomCenter)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000), Color(0xF0000000))))
-                            .padding(horizontal = 24.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (nowProg != null) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "NOW: ${nowProg.title}",
-                                        color = Color.White,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (nextProg != null) {
-                                        Text(
-                                            text = "NEXT: ${nextProg.title}",
-                                            color = palette.textSecondary,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                LinearProgressIndicator(
-                                    progress = { nowProg.progressFraction() },
-                                    color = palette.accent,
-                                    trackColor = Color(0x33FFFFFF),
-                                    modifier = Modifier.fillMaxWidth().height(2.5.dp).clip(RoundedCornerShape(2.dp))
-                                )
-                            }
-                        }
-
-                        // Custom Media3 ExoPlayer Playback Control View (Live Timeshift Rewind/Play-Pause/Forward/Seekbar/GO LIVE)
-                        Media3PlaybackControlView(
-                            isPlaying = isPlaying,
-                            positionMs = livePositionMs,
-                            durationMs = liveDurationMs,
-                            bufferedMs = liveBufferedMs,
-                            palette = palette,
-                            seekStepSec = 10,
-                            isLiveTimeshift = true,
-                            liveBehindMs = liveBehindMs,
-                            canSeekLive = canSeekLive,
-                            playPauseFocusRequester = fullscreenPlayRequester,
-                            onTogglePlayPause = {
-                                livePlayer?.let { if (it.isPlaying) it.pause() else it.play() }
-                            },
-                            onSeekTo = { target ->
-                                livePlayer?.seekTo(target)
-                            },
-                            onSeekRelative = { delta ->
-                                seekLiveRelative(delta)
-                            },
-                            onGoLive = { goLiveNow() },
-                            onUserInteraction = { lastOsdTouchMs = System.currentTimeMillis() },
-                            trailingControls = {
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                // Channels Drawer
-                                Row(
-                                    modifier = Modifier
-                                        .height(35.dp)
-                                        .cinemaCircleFocusable(palette.accent, isActive = showFullscreenDrawer) {
-                                            lastOsdTouchMs = System.currentTimeMillis()
-                                            showFullscreenDrawer = !showFullscreenDrawer
-                                        }
-                                        .padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    VectorIcon("LIST", palette.accent, Modifier.size(13.dp))
-                                    Text("Channels", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                // Favorite Star
-                                Box(
-                                    modifier = Modifier
-                                        .size(35.dp)
-                                        .cinemaCircleFocusable(palette.accent, isActive = isFav) {
-                                            lastOsdTouchMs = System.currentTimeMillis()
-                                            toggleFavorite(ch)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    VectorIcon(if (isFav) "STAR_FILLED" else "STAR", if (isFav) Color(0xFFF5D687) else Color.White, Modifier.size(15.dp))
-                                }
-
-                                // Mute Toggle
-                                Box(
-                                    modifier = Modifier
-                                        .size(35.dp)
-                                        .cinemaCircleFocusable(palette.accent, isActive = isMuted) {
-                                            lastOsdTouchMs = System.currentTimeMillis()
-                                            isMuted = !isMuted
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(15.dp))
-                                }
-
-                                // Audio / Subtitle Language Picker
-                                Box(
-                                    modifier = Modifier
-                                        .height(35.dp)
-                                        .cinemaCircleFocusable(palette.accent, isActive = showAudioSubSheet) {
-                                            lastOsdTouchMs = System.currentTimeMillis()
-                                            showAudioSubSheet = !showAudioSubSheet
-                                        }
-                                        .padding(horizontal = 9.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("Audio/CC", color = if (showAudioSubSheet) palette.accent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                // Instant Drop-Up AI+ Super-Res Studio Trigger
-                                val aiMode = settings.effectiveAiEnhanceMode
-                                val isAiOn = aiMode != AiEnhanceMode.OFF
-                                Row(
-                                    modifier = Modifier
-                                        .height(35.dp)
-                                        .cinemaCircleFocusable(palette.accent, isActive = isAiOn || showAiMenu) {
-                                            lastOsdTouchMs = System.currentTimeMillis()
-                                            showAiMenu = !showAiMenu
-                                        }
-                                        .padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    VectorIcon("SPARKLE", if (isAiOn) palette.accent else Color.White, Modifier.size(13.dp))
-                                    Text(aiMode.shortLabel, color = if (isAiOn) palette.accent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                // Adaptive Streaming Quality Pill
-                                val qBadge = StreamQualityController.activeResolutionBadge(livePlayer, settings.streamQualityCap)
-                                Box(
-                                    modifier = Modifier
-                                        .height(35.dp)
-                                        .cinemaCircleFocusable(palette.accent, isActive = showQualitySheet) {
-                                            lastOsdTouchMs = System.currentTimeMillis()
-                                            showQualitySheet = !showQualitySheet
-                                        }
-                                        .padding(horizontal = 9.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = qBadge,
-                                        color = if (settings.streamQualityCap != StreamQualityCap.AUTO) palette.accent else Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-
-                                // Aspect Ratio Pill
-                                Box(
-                                    modifier = Modifier
-                                        .height(35.dp)
-                                        .cinemaCircleFocusable(palette.accent) {
-                                            lastOsdTouchMs = System.currentTimeMillis()
-                                            resizeMode = when (resizeMode) {
-                                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                            }
-                                        }
-                                        .padding(horizontal = 9.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = when (resizeMode) {
-                                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
-                                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
-                                            else -> "Fit"
-                                        },
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-
-                                // Live TV Settings Gear
-                                Box(
-                                    modifier = Modifier
-                                        .size(35.dp)
-                                        .cinemaCircleFocusable(palette.accent, isActive = showLiveSettingsSheet) {
-                                            lastOsdTouchMs = System.currentTimeMillis()
-                                            showLiveSettingsSheet = !showLiveSettingsSheet
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    VectorIcon("GEAR", if (showLiveSettingsSheet) palette.accent else Color.White, Modifier.size(15.dp))
-                                }
-
-                                // Exit Fullscreen
-                                Box(
-                                    modifier = Modifier
-                                        .size(35.dp)
-                                        .cinemaCircleFocusable(palette.accent) { onToggleFullscreen(false) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    VectorIcon("EXIT_FULLSCREEN", Color.White, Modifier.size(15.dp))
-                                }
-                                }
-                            }
+                },
+                onToggleLiveSettings = { showLiveSettingsSheet = !showLiveSettingsSheet },
+                onSelectAiMode = { mode ->
+                    onUpdateSettings(
+                        settings.copy(
+                            aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
+                            aiEnhanceModeId = mode.id
                         )
-                    }
-
-                    // Instant Drop-Up AI+ Super-Res Menu anchored neatly above bottom right HUD
-                    AiEnhanceDropUpMenu(
-                        visible = showAiMenu,
-                        activeMode = settings.effectiveAiEnhanceMode,
-                        strength = settings.aiEnhanceStrength,
-                        splitCompareEnabled = splitCompareEnabled,
-                        dialogueBoostEnabled = settings.dialogueBoostEnabled,
-                        palette = palette,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 24.dp, bottom = 106.dp)
-                            .zIndex(25f),
-                        onSelectMode = { mode ->
-                            onUpdateSettings(
-                                settings.copy(
-                                    aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
-                                    aiEnhanceModeId = mode.id
-                                )
-                            )
-                            zapBannerText = "AI+: ${mode.label}"
-                        },
-                        onSelectStrength = { lvl ->
-                            onUpdateSettings(settings.copy(aiEnhanceStrength = lvl))
-                        },
-                        onToggleSplitCompare = { splitCompareEnabled = !splitCompareEnabled },
-                        onToggleDialogueBoost = {
-                            val next = !settings.dialogueBoostEnabled
-                            onUpdateSettings(settings.copy(dialogueBoostEnabled = next))
-                            zapBannerText = if (next) "Voice Clarity Boost ON" else "Voice Clarity Boost OFF"
-                        },
-                        onDismiss = { showAiMenu = false }
                     )
-                }
-            }
+                    zapBannerText = "AI+: ${mode.label}"
+                },
+                onSelectAiStrength = { lvl ->
+                    onUpdateSettings(settings.copy(aiEnhanceStrength = lvl))
+                },
+                onToggleSplitCompare = { splitCompareEnabled = !splitCompareEnabled },
+                onToggleDialogueBoost = {
+                    val next = !settings.dialogueBoostEnabled
+                    onUpdateSettings(settings.copy(dialogueBoostEnabled = next))
+                    zapBannerText = if (next) "Voice Clarity Boost ON" else "Voice Clarity Boost OFF"
+                },
+                onDismissAiMenu = { showAiMenu = false }
+            )
 
             // Floating Quick Channel Switcher Drawer over Live Fullscreen (Dialog-trapped for leak-proof TV D-Pad focus)
             if (showFullscreenDrawer) {

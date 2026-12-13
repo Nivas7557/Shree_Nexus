@@ -114,6 +114,7 @@ fun NexusSidebar(
                     listOf(
                         NavDestination.LIVE_TV,
                         NavDestination.VIDEO,
+                        NavDestination.YOUTUBE,
                         NavDestination.FILES,
                         NavDestination.BROWSER
                     ).forEach { dest ->

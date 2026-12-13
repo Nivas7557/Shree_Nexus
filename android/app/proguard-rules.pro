@@ -22,4 +22,8 @@
 # Preserve source file names and line numbers so offline crash logs show exact stack locations in release APKs
 -keepattributes SourceFile,LineNumberTable
 
+# Keep dynamic YouTube extractor plugin contract intact for runtime DexClassLoader casting
+-keep interface tv.shree.nexus.plugin.** { *; }
+-keep class tv.shree.nexus.plugin.** { *; }
+
 

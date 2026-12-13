@@ -25,7 +25,7 @@ val LocalUiIconStyle = compositionLocalOf { UiIconStyle.COLORFUL_GRADIENTS }
 
 // Primary navigation & hero semantic icons that stay colourful even in Smart Focus Glow mode
 private val PRIMARY_HERO_ICONS = setOf(
-    "LIVE_TV", "VIDEO", "FILES", "FOLDER", "BROWSER", "SETTINGS",
+    "LIVE_TV", "VIDEO", "YOUTUBE", "FILES", "FOLDER", "BROWSER", "SETTINGS",
     "STAR_FILLED", "SHIELD", "VPN", "SPARKLE", "STREAM", "APK"
 )
 
@@ -33,6 +33,7 @@ private val PRIMARY_HERO_ICONS = setOf(
 private fun iconPaletteFor(type: String): List<Color> = when (type) {
     "LIVE_TV" -> listOf(Color(0xFF00F5D4), Color(0xFF00BBF9), Color(0xFF7B61FF))
     "VIDEO" -> listOf(Color(0xFFFF5E7E), Color(0xFFF15BB5), Color(0xFFFFD166))
+    "YOUTUBE" -> listOf(Color(0xFFFF3B5C), Color(0xFFFF6B6B), Color(0xFFFFB703))
     "FILES", "FOLDER" -> listOf(Color(0xFFFFD166), Color(0xFFFF9F1C), Color(0xFFFF6B6B))
     "BROWSER" -> listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFF6366F1))
     "SETTINGS", "GEAR" -> listOf(Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFF00F5D4))
@@ -146,6 +147,18 @@ fun VectorIcon(
                     close()
                 }
                 drawPath(playTri, primaryBrush)
+            }
+            "YOUTUBE" -> {
+                // Sleek glass cinema display with centered play triangle
+                drawRoundRect(softFillBrush, Offset(w * 0.09f, h * 0.21f), Size(w * 0.82f, h * 0.58f), CornerRadius(w * 0.18f))
+                drawRoundRect(primaryBrush, Offset(w * 0.09f, h * 0.21f), Size(w * 0.82f, h * 0.58f), CornerRadius(w * 0.18f), style = stroke)
+                val ytTri = Path().apply {
+                    moveTo(w * 0.41f, h * 0.35f)
+                    lineTo(w * 0.67f, h * 0.50f)
+                    lineTo(w * 0.41f, h * 0.65f)
+                    close()
+                }
+                drawPath(ytTri, accentDot)
             }
             "FILES", "FOLDER" -> {
                 // Dual-layer golden glass folder with sleek inner crest line

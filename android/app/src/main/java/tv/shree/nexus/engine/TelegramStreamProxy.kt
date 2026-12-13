@@ -331,8 +331,14 @@ object TelegramStreamProxy {
         val existingEntry = entries[id]
         if (existingEntry == null || existingEntry.webViewRef.get() == null) {
             val cacheFile = if (isProgressive) {
+                // Keep at most ONE active progressive temp file on disk to prevent Android TV storage waste
+                entries.values.filter { it.isProgressiveDownload && it.id != id }.forEach { oldProg ->
+                    oldProg.releaseResources(deleteTempFile = true)
+                    entries.remove(oldProg.id)
+                    urlToId.remove(oldProg.sourceUrl)
+                }
                 val dir = File(context.applicationContext.cacheDir, "tg_live_cache").apply { mkdirs() }
-                // Auto-purge stale temp cache files older than current session so cache never bloats storage
+                // Auto-purge stale temp cache files so progressive cache never bloats storage
                 dir.listFiles()?.forEach { old ->
                     if (entries.values.none { it.cacheFile?.absolutePath == old.absolutePath }) {
                         runCatching { old.delete() }
@@ -421,6 +427,16 @@ object TelegramStreamProxy {
         val bytes = runCatching { Base64.decode(base64Chunk, Base64.DEFAULT) }.getOrNull() ?: return
         if (bytes.isEmpty()) return
         synchronized(entry.writeLock) {
+            // Guard low-storage Android TVs: never consume the last 256 MB of internal storage for temp cache
+            val usableSpace = runCatching { entry.cacheFile?.parentFile?.usableSpace ?: Long.MAX_VALUE }
+                .getOrDefault(Long.MAX_VALUE)
+            if (usableSpace < 256L * 1024L * 1024L) {
+                entry.isFailed = true
+                entry.isFinished = true
+                runCatching { entry.cacheOutput?.close() }
+                entry.cacheOutput = null
+                return
+            }
             runCatching {
                 entry.cacheOutput?.write(bytes)
                 entry.cacheOutput?.flush()
@@ -445,6 +461,9 @@ object TelegramStreamProxy {
             }
             entry.isFailed = failed && entry.bytesWritten <= 0L
             entry.isFinished = true
+            if (entry.isFailed) {
+                runCatching { entry.cacheFile?.delete() }
+            }
         }
     }
 
