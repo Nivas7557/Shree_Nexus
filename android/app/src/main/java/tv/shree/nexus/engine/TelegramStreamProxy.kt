@@ -28,12 +28,19 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
-// Zero-dependency local 127.0.0.1 HTTP streaming bridge for Telegram Web K (web.telegram.org/k/):
-// - Mode A (Progressive Cache): Handles one-shot /k/d/<id> ServiceWorker download streams by pumping
-//   decrypted chunks into a growing cache file so ExoPlayer plays within ~2s with Range seeking AND
-//   StreamDownloadManager can download full 700MB+ MKV files cleanly (zero HTTP 502!).
-// - Mode B (On-Demand Range): Handles /k/stream/{json} & blob: URLs via CSP-safe ShreeBridge chunks
-//   for BOTH ExoPlayer Range seeking AND full-file StreamDownloadManager downloads.
+/**
+ * Rebuilt Local 127.0.0.1 HTTP/1.1 Byte-Exact Streaming Engine for Telegram Web K.
+ *
+ * Key reliability guarantees:
+ * 1. Strict Byte-Range Integrity: Every fetched chunk is verified against its requested byte offset
+ *    (`rangeStart == reqStart`) before serving or caching so misaligned/HTTP-200 byte-0 payloads
+ *    can NEVER poison MKV/MP4 clusters or cause video-frame looping.
+ * 2. Complete Block Assembly: Short sub-chunks returned by Telegram ServiceWorker are stitched
+ *    cleanly up to the full 512KB aligned block (or verified EOF) before caching.
+ * 3. Single-Block Asynchronous Read-Ahead: Prefetches block N+1 while block N streams to ExoPlayer
+ *    so 720p/1080p MKV playback stays smooth within an 8 MB RAM footprint.
+ * 4. Clean Progressive Fallback (`/tg/p/`) for one-shot `/k/d/` streams with safe disk guards.
+ */
 object TelegramStreamProxy {
 
     data class StreamEntry(
@@ -53,7 +60,7 @@ object TelegramStreamProxy {
         @Volatile var lastAccessMs: Long = System.currentTimeMillis()
     ) {
         val writeLock = Any()
-        // 16 x 512KB (8 MB max) LRU RAM cache for instant MKV header/Cues probes & -10s/+10s seeking
+        // 16 x 512 KB (8 MB max) verified-complete block cache
         val blockCacheLock = Any()
         val blockCache = object : LinkedHashMap<Long, ByteArray>(20, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean {
@@ -62,11 +69,12 @@ object TelegramStreamProxy {
         }
         internal val inFlightBlocks = ConcurrentHashMap<Long, CompletableDeferred<RangeChunkResult?>>()
 
-        // Release RAM block cache and close any open temp file stream cleanly
         fun releaseResources(deleteTempFile: Boolean) {
             synchronized(blockCacheLock) {
                 blockCache.clear()
             }
+            inFlightBlocks.values.forEach { it.complete(null) }
+            inFlightBlocks.clear()
             synchronized(writeLock) {
                 runCatching { cacheOutput?.flush() }
                 runCatching { cacheOutput?.close() }
@@ -87,17 +95,19 @@ object TelegramStreamProxy {
         val contentType: String
     )
 
-    private const val RANGE_CHUNK_BYTES = 524_288L // 512 KB matches Telegram MTProto native block size (2x faster streaming!)
-    private const val REQUEST_TIMEOUT_MS = 30_000L
+    private const val RANGE_CHUNK_BYTES = 524_288L // 512 KB aligned to Telegram MTProto block size
+    private const val REQUEST_TIMEOUT_MS = 28_000L
     private const val PROGRESSIVE_WAIT_TIMEOUT_MS = 45_000L
     private const val PROGRESSIVE_IDLE_TIMEOUT_MS = 90_000L
-
-    private const val MAX_CACHED_ENTRIES = 2 // Cap RAM block caches to at most 2 active Telegram videos (~16 MB max)
+    private const val MAX_CACHED_ENTRIES = 2
+    private const val MAX_SUBCHUNK_FILL_PASSES = 6
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    // Bounded daemon thread pool prevents idle thread explosion while avoiding seek starvation on 6-thread saturation
     private val clientPool = Executors.newFixedThreadPool(12) { r ->
-        Thread(r, "ShreeTgProxyWorker").apply { isDaemon = true }
+        Thread(r, "ShreeTgStreamWorker").apply { isDaemon = true }
+    }
+    private val prefetchPool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ShreeTgPrefetch").apply { isDaemon = true }
     }
 
     private val entries = ConcurrentHashMap<String, StreamEntry>()
@@ -121,7 +131,6 @@ object TelegramStreamProxy {
             Thread({
                 while (!ss.isClosed) {
                     val sock = runCatching { ss.accept() }.getOrNull() ?: break
-                    // Guard worker submission so executor rejection never crashes the accept thread
                     runCatching {
                         clientPool.execute { handleClient(sock) }
                     }.onFailure {
@@ -133,7 +142,6 @@ object TelegramStreamProxy {
         }.getOrDefault(0)
     }
 
-    // Keep the Telegram WebView visible & unpaused while a Telegram stream is active or downloading
     fun isKeepAliveWebView(webView: WebView?): Boolean {
         if (webView == null || entries.isEmpty()) return false
         val id = System.identityHashCode(webView)
@@ -148,7 +156,6 @@ object TelegramStreamProxy {
             url.contains("/tg/", ignoreCase = true)
     }
 
-    // Extract the internal stream ID from a local proxy URL (/tg/r/{id}/... or /tg/p/{id}/...)
     private fun extractStreamIdFromProxyUrl(proxyUrl: String): String? {
         if (!isLocalTelegramProxyUrl(proxyUrl)) return null
         val segs = proxyUrl.substringBefore("?").split("/").filter { it.isNotBlank() }
@@ -161,13 +168,11 @@ object TelegramStreamProxy {
         }
     }
 
-    // Returns the original Telegram ServiceWorker URL (/k/stream/{json}) for a registered local proxy URL
     fun getOriginalSourceUrl(proxyUrl: String): String? {
         val id = extractStreamIdFromProxyUrl(proxyUrl) ?: return null
         return entries[id]?.sourceUrl
     }
 
-    // Check whether a saved local 127.0.0.1 proxy URL belongs to a closed/expired session (stale port or missing WebView)
     fun isDeadLocalProxyUrl(url: String): Boolean {
         if (!isLocalTelegramProxyUrl(url)) return false
         val activePort = port
@@ -181,7 +186,6 @@ object TelegramStreamProxy {
         return entry.webViewRef.get() == null
     }
 
-    // Find any currently open, live Telegram WebView in ShreeSurf for instant 0ms stream rehydration
     fun findLiveTelegramWebView(): WebView? {
         activeWebViews.entries.removeIf { it.value.get() == null }
         for (ref in activeWebViews.values) {
@@ -195,12 +199,10 @@ object TelegramStreamProxy {
         return null
     }
 
-    // Register a live Telegram WebView reference early (as soon as web.telegram.org loads) so saved bookmarks can auto-rehydrate immediately
     fun trackLiveTelegramWebView(webView: WebView) {
         activeWebViews[System.identityHashCode(webView)] = WeakReference(webView)
     }
 
-    // Instantly rehydrate a saved Telegram /k/stream/{json} URL on the current local proxy port if a Telegram WebView is open!
     fun rehydrateTelegramUrl(
         context: Context,
         telegramSourceUrl: String,
@@ -223,15 +225,11 @@ object TelegramStreamProxy {
         )
     }
 
-    // Immediately stop any background Telegram <video> buffering, spinning bubble downloads, and idle progressive pulls
-    // (preserves any stream actively being saved offline by StreamDownloadManager!)
     fun stopBackgroundBrowserDownloads(
         activeOfflineDownloadUrls: Set<String> = emptySet(),
         cancelBubbleDownloads: Boolean = true
     ) {
-        val activeIds = activeOfflineDownloadUrls.mapNotNull { u ->
-            extractStreamIdFromProxyUrl(u)
-        }.toSet()
+        val activeIds = activeOfflineDownloadUrls.mapNotNull { extractStreamIdFromProxyUrl(it) }.toSet()
 
         entries.values.forEach { entry ->
             if (entry.isProgressiveDownload && entry.isPullStarted && !entry.isFinished && entry.id !in activeIds) {
@@ -252,7 +250,6 @@ object TelegramStreamProxy {
         }
     }
 
-    // Evict excess Telegram stream entries (LRU) so RAM blockCache and disk tg_live_cache files never accumulate
     private fun evictExcessEntries(protectedId: String? = null) {
         if (entries.size <= MAX_CACHED_ENTRIES) return
         val removable = entries.values
@@ -268,7 +265,6 @@ object TelegramStreamProxy {
         }
     }
 
-    // Return absolute paths of progressive cache files currently required by active streams or offline downloads
     fun getProtectedCacheFilePaths(activeUrls: Set<String> = emptySet()): Set<String> {
         val activeIds = activeUrls.mapNotNull { extractStreamIdFromProxyUrl(it) }.toSet()
         return entries.values
@@ -277,7 +273,6 @@ object TelegramStreamProxy {
             .toSet()
     }
 
-    // Release RAM block caches and delete idle tg_live_cache .bin files once playback stops or app exits
     fun cleanupIdleCache(context: Context, activeUrls: Set<String> = emptySet()) {
         val activeIds = activeUrls.mapNotNull { extractStreamIdFromProxyUrl(it) }.toSet()
         val iterator = entries.entries.iterator()
@@ -300,7 +295,6 @@ object TelegramStreamProxy {
         }
     }
 
-    // Register a Telegram Web K /d/, /stream/, or blob: video URL and return an ExoPlayer-ready local DetectedMedia
     fun registerTelegramMedia(
         context: Context,
         webView: WebView,
@@ -331,14 +325,12 @@ object TelegramStreamProxy {
         val existingEntry = entries[id]
         if (existingEntry == null || existingEntry.webViewRef.get() == null) {
             val cacheFile = if (isProgressive) {
-                // Keep at most ONE active progressive temp file on disk to prevent Android TV storage waste
                 entries.values.filter { it.isProgressiveDownload && it.id != id }.forEach { oldProg ->
                     oldProg.releaseResources(deleteTempFile = true)
                     entries.remove(oldProg.id)
                     urlToId.remove(oldProg.sourceUrl)
                 }
                 val dir = File(context.applicationContext.cacheDir, "tg_live_cache").apply { mkdirs() }
-                // Auto-purge stale temp cache files so progressive cache never bloats storage
                 dir.listFiles()?.forEach { old ->
                     if (entries.values.none { it.cacheFile?.absolutePath == old.absolutePath }) {
                         runCatching { old.delete() }
@@ -364,7 +356,6 @@ object TelegramStreamProxy {
         }
         activeWebViews[System.identityHashCode(webView)] = WeakReference(webView)
 
-        // Safe lookup avoids NPE if another thread concurrently evicted or cleared the entry
         val entry = entries[id] ?: return null
         entry.lastAccessMs = System.currentTimeMillis()
         if (isProgressive && startProgressiveNow && !entry.isPullStarted) {
@@ -373,15 +364,13 @@ object TelegramStreamProxy {
 
         val encodedFile = runCatching { URLEncoder.encode(cleanName, "UTF-8").replace("+", "%20") }
             .getOrDefault("video.mkv")
-        // /tg/r/ = True Range-Seekable (/k/stream/ or blob:) | /tg/p/ = Progressive-Only fallback (/k/d/)
         val modeSeg = if (isProgressive) "p" else "r"
         val proxyUrl = "http://127.0.0.1:$localPort/tg/$modeSeg/$id/$encodedFile"
 
-        val extFormat = inferFormatFromName(cleanName, resolvedMime)
         return DetectedMedia(
             url = proxyUrl,
             title = cleanName.take(56),
-            format = extFormat,
+            format = inferFormatFromName(cleanName, resolvedMime),
             headers = emptyMap(),
             host = "Telegram Live Stream",
             sizeLabel = MediaSnifferEngine.formatBytes(resolvedSize),
@@ -390,7 +379,6 @@ object TelegramStreamProxy {
         )
     }
 
-    // Return the registered stream id for a sourceUrl so JS can start pumping immediately
     fun getStreamIdForSource(sourceUrl: String): String? = urlToId[sourceUrl]
 
     private fun triggerProgressivePull(entry: StreamEntry) {
@@ -413,7 +401,7 @@ object TelegramStreamProxy {
         }
     }
 
-    // --- Progressive Cache Callbacks from JS ShreeBridge ---
+    // --- Progressive Cache Callbacks ---
     fun onProgressiveMeta(streamId: String, totalBytes: Long, contentType: String) {
         val entry = entries[streamId] ?: return
         synchronized(entry.writeLock) {
@@ -427,7 +415,6 @@ object TelegramStreamProxy {
         val bytes = runCatching { Base64.decode(base64Chunk, Base64.DEFAULT) }.getOrNull() ?: return
         if (bytes.isEmpty()) return
         synchronized(entry.writeLock) {
-            // Guard low-storage Android TVs: never consume the last 256 MB of internal storage for temp cache
             val usableSpace = runCatching { entry.cacheFile?.parentFile?.usableSpace ?: Long.MAX_VALUE }
                 .getOrDefault(Long.MAX_VALUE)
             if (usableSpace < 256L * 1024L * 1024L) {
@@ -467,7 +454,7 @@ object TelegramStreamProxy {
         }
     }
 
-    // --- On-Demand Range Callbacks from JS ShreeBridge ---
+    // --- Byte-Exact Range Callbacks ---
     fun onBridgeRangeChunk(
         reqId: String,
         statusCode: Int,
@@ -499,10 +486,10 @@ object TelegramStreamProxy {
         pendingRanges.remove(reqId)?.complete(null)
     }
 
-    // Handle one local ExoPlayer/DownloadManager HTTP connection with full crash isolation on worker threads
     private fun handleClient(socket: Socket) {
         runCatching {
             socket.use { sock ->
+                sock.tcpNoDelay = true
                 sock.soTimeout = 75_000
                 val input = BufferedInputStream(sock.getInputStream())
                 val output = sock.getOutputStream()
@@ -540,7 +527,6 @@ object TelegramStreamProxy {
         output: OutputStream
     ) {
         val segs = fullPath.substringBefore("?").split("/").filter { it.isNotBlank() }
-        // Support /tg/r/<id>/file, /tg/p/<id>/file, and legacy /tg/<id>/file
         val id = when {
             segs.size >= 3 && (segs[1] == "r" || segs[1] == "p") -> segs[2]
             segs.size >= 2 -> segs[1]
@@ -553,20 +539,16 @@ object TelegramStreamProxy {
             writeSimpleResponse(output, 404, "Stream expired")
             return
         }
+        entry.lastAccessMs = System.currentTimeMillis()
 
         val isPlayerClient = headers["x-shree-player"] == "1"
         if (entry.isProgressiveDownload) {
             serveProgressiveStream(entry, method, headers["range"], isPlayerClient, output)
         } else {
-            serveOnDemandRangeStream(entry, method, headers["range"], isPlayerClient, output)
+            serveOnDemandRangeStream(entry, method, headers["range"], output)
         }
     }
 
-    // Serve a growing progressive cache file (/k/d/<id>):
-    // - For ExoPlayer (isPlayerClient == true) while still buffering: serve zero-seek live HTTP 200 OK (no Content-Length / Accept-Ranges: none)
-    //   so MatroskaExtractor NEVER jumps to byte 700MB for MKV Cues and begins live playback from frame 1 in ~1-2s!
-    // - Once finished caching: serve full 206 Partial Content with instant seeking across the entire movie!
-    // - For StreamDownloadManager (!isPlayerClient): serve full HTTP 200 OK + Content-Length so offline download progress & completion stay 100% accurate!
     private fun serveProgressiveStream(
         entry: StreamEntry,
         method: String,
@@ -577,13 +559,11 @@ object TelegramStreamProxy {
         if (!entry.isPullStarted) {
             triggerProgressivePull(entry)
         }
-
         val file = entry.cacheFile ?: run {
             writeSimpleResponse(output, 502, "Cache file unavailable")
             return
         }
 
-        // Wait until first bytes arrive
         val waitStart = System.currentTimeMillis()
         while (entry.bytesWritten <= 0L && !entry.isFinished && (System.currentTimeMillis() - waitStart) < PROGRESSIVE_WAIT_TIMEOUT_MS) {
             Thread.sleep(40)
@@ -597,14 +577,11 @@ object TelegramStreamProxy {
         val hasRange = !rangeHeader.isNullOrBlank()
         val (reqStart, reqEndRaw) = parseRangeHeader(rangeHeader, totalSize)
 
-        // LIVE SEQUENTIAL MODE for ExoPlayer while progressive download is still streaming chunks:
-        // Never block waiting for EOF Cues at byte 700MB — stream continuously from byte 0 immediately!
         if (isPlayerClient && !entry.isFinished) {
             if (reqStart > entry.bytesWritten + 2L * 1024L * 1024L) {
                 writeSimpleResponse(output, 416, "Range Not Yet Buffered")
                 return
             }
-
             val usePartial = hasRange && reqStart > 0L && totalSize > 0L
             val targetEnd = if (usePartial) {
                 if (reqEndRaw >= reqStart) reqEndRaw.coerceAtMost(totalSize - 1L) else totalSize - 1L
@@ -621,7 +598,6 @@ object TelegramStreamProxy {
                     append("Content-Length: ").append(partialLen).append("\r\n")
                     append("Content-Range: bytes ").append(reqStart).append("-").append(targetEnd).append("/").append(totalSize).append("\r\n")
                 } else {
-                    // Omitting Content-Length + Accept-Ranges: none forces ExoPlayer into immediate linear live playback!
                     append("HTTP/1.1 200 OK\r\n")
                     append("Content-Type: ").append(entry.mimeType).append("\r\n")
                     append("Accept-Ranges: none\r\n")
@@ -636,14 +612,12 @@ object TelegramStreamProxy {
             return
         }
 
-        // FULL DOWNLOAD MODE (StreamDownloadManager) OR FINISHED CACHE MODE (Full Seeking in ExoPlayer)
         val targetEnd = when {
             reqEndRaw >= reqStart && totalSize > 0L -> reqEndRaw.coerceAtMost(totalSize - 1L)
             reqEndRaw >= reqStart -> reqEndRaw
             totalSize > 0L -> totalSize - 1L
             else -> -1L
         }
-
         val contentLen = if (targetEnd >= reqStart) (targetEnd - reqStart + 1L) else -1L
         val statusLine = if (hasRange && totalSize > 0L && contentLen > 0L) {
             "HTTP/1.1 206 Partial Content"
@@ -655,9 +629,7 @@ object TelegramStreamProxy {
             append(statusLine).append("\r\n")
             append("Content-Type: ").append(entry.mimeType).append("\r\n")
             append("Accept-Ranges: bytes\r\n")
-            if (contentLen > 0L) {
-                append("Content-Length: ").append(contentLen).append("\r\n")
-            }
+            if (contentLen > 0L) append("Content-Length: ").append(contentLen).append("\r\n")
             if (statusLine.contains("206") && totalSize > 0L && targetEnd >= reqStart) {
                 append("Content-Range: bytes ").append(reqStart).append("-").append(targetEnd).append("/").append(totalSize).append("\r\n")
             }
@@ -677,17 +649,14 @@ object TelegramStreamProxy {
         targetEnd: Long,
         output: OutputStream
     ) {
-        // Guard against concurrent cache file cleanup before opening RandomAccessFile
         if (!file.exists()) return
         runCatching {
             RandomAccessFile(file, "r").use { raf ->
                 var cursor = startOffset
                 val buf = ByteArray(64 * 1024)
                 var idleSince = System.currentTimeMillis()
-
                 while (!Thread.currentThread().isInterrupted) {
                     if (targetEnd >= 0L && cursor > targetEnd) break
-
                     val available = entry.bytesWritten
                     if (cursor < available) {
                         idleSince = System.currentTimeMillis()
@@ -718,13 +687,14 @@ object TelegramStreamProxy {
         }
     }
 
-    // Serve an on-demand Range-capable URL (/k/stream/{json} or blob:) with 512KB-aligned LRU block caching
-    // so MKV Cues probes, Block-0 startup, and jumping to 20:00 / 45:00 / anywhere work smoothly!
+    /**
+     * Byte-exact HTTP/1.1 Range streamer for `/k/stream/{json}` and `blob:` sources.
+     * Guarantees every single byte written matches its exact file offset with zero corruption.
+     */
     private fun serveOnDemandRangeStream(
         entry: StreamEntry,
         method: String,
         rangeHeader: String?,
-        isPlayerClient: Boolean,
         output: OutputStream
     ) {
         val wv = entry.webViewRef.get() ?: run {
@@ -735,9 +705,9 @@ object TelegramStreamProxy {
         if (method == "HEAD" && entry.knownSize > 0L) {
             val headResp = buildString {
                 append("HTTP/1.1 200 OK\r\n")
-                append("Content-Type: ${entry.mimeType}\r\n")
+                append("Content-Type: ").append(entry.mimeType).append("\r\n")
                 append("Accept-Ranges: bytes\r\n")
-                append("Content-Length: ${entry.knownSize}\r\n")
+                append("Content-Length: ").append(entry.knownSize).append("\r\n")
                 append("Connection: close\r\n\r\n")
             }
             output.write(headResp.toByteArray(Charsets.US_ASCII))
@@ -752,9 +722,8 @@ object TelegramStreamProxy {
             return
         }
 
-        // Fetch the 512KB-aligned block covering reqStart (hits RAM cache in <1ms on header/Cues/rewind seeks!)
         val firstBlockIdx = reqStart / RANGE_CHUNK_BYTES
-        val firstBlockResult = fetchAlignedBlock(entry, wv, firstBlockIdx)
+        val firstBlockResult = fetchVerifiedAlignedBlock(entry, wv, firstBlockIdx)
         if (firstBlockResult == null || firstBlockResult.bytes.isEmpty()) {
             writeSimpleResponse(output, 502, "Telegram chunk unavailable")
             return
@@ -772,13 +741,13 @@ object TelegramStreamProxy {
             writeSimpleResponse(output, 416, "Range offset mismatch")
             return
         }
-        val firstValidBytesLen = firstBlockResult.bytes.size - firstOffsetInBuf
+        val firstValidLen = firstBlockResult.bytes.size - firstOffsetInBuf
 
         val finalEnd = when {
             reqEndRaw >= reqStart && totalSize > 0L -> reqEndRaw.coerceAtMost(totalSize - 1L)
             reqEndRaw >= reqStart -> reqEndRaw
             totalSize > 0L -> totalSize - 1L
-            else -> reqStart + firstValidBytesLen - 1L
+            else -> reqStart + firstValidLen - 1L
         }
         val totalResponseLen = (finalEnd - reqStart + 1L).coerceAtLeast(1L)
 
@@ -787,9 +756,7 @@ object TelegramStreamProxy {
             append(statusLine).append("\r\n")
             append("Content-Type: ").append(contentType).append("\r\n")
             append("Accept-Ranges: bytes\r\n")
-            if (!isPlayerClient || totalResponseLen > 0L) {
-                append("Content-Length: ").append(totalResponseLen).append("\r\n")
-            }
+            append("Content-Length: ").append(totalResponseLen).append("\r\n")
             if (statusLine.contains("206") && totalSize > 0L) {
                 append("Content-Range: bytes ").append(reqStart).append("-").append(finalEnd).append("/").append(totalSize).append("\r\n")
             }
@@ -801,36 +768,61 @@ object TelegramStreamProxy {
         }.onFailure { return }
         if (method == "HEAD") return
 
-        // Write first aligned slice immediately so ExoPlayer starts decoding frame 1 without delay
-        val firstSliceLen = minOf(firstValidBytesLen.toLong(), totalResponseLen).toInt()
+        // Write first verified slice immediately
+        val firstSliceLen = minOf(firstValidLen.toLong(), totalResponseLen).toInt()
         runCatching {
             output.write(firstBlockResult.bytes, firstOffsetInBuf, firstSliceLen)
             output.flush()
         }.onFailure { return }
-        var cursor = reqStart + firstSliceLen.toLong()
 
-        // Stream remaining 512KB blocks until finalEnd (exits cleanly the instant ExoPlayer closes socket on seek!)
+        var cursor = reqStart + firstSliceLen.toLong()
+        scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
+
+        // Stream subsequent verified blocks cleanly until EOF or client closes socket on seek
         while (cursor <= finalEnd) {
             val blockIdx = cursor / RANGE_CHUNK_BYTES
             val blockStart = blockIdx * RANGE_CHUNK_BYTES
-            val blockRes = fetchAlignedBlock(entry, wv, blockIdx) ?: break
+            val blockRes = fetchVerifiedAlignedBlock(entry, wv, blockIdx) ?: break
             if (blockRes.bytes.isEmpty()) break
+
             val off = (cursor - blockStart).toInt()
             if (off < 0 || off >= blockRes.bytes.size) break
             val availLen = blockRes.bytes.size - off
             val writeLen = minOf(availLen.toLong(), finalEnd - cursor + 1L).toInt()
             if (writeLen <= 0) break
+
             runCatching {
                 output.write(blockRes.bytes, off, writeLen)
                 output.flush()
             }.onFailure { return }
+
             cursor += writeLen.toLong()
+            if (cursor <= finalEnd) {
+                scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
+            }
         }
         runCatching { output.flush() }
     }
 
-    // Fetch a 512KB-aligned block with 8MB LRU RAM caching + in-flight deduplication
-    private fun fetchAlignedBlock(
+    private fun scheduleReadAhead(entry: StreamEntry, wv: WebView, nextBlockIdx: Long) {
+        val nextStart = nextBlockIdx * RANGE_CHUNK_BYTES
+        if (entry.knownSize > 0L && nextStart >= entry.knownSize) return
+        val alreadyCached = synchronized(entry.blockCacheLock) { entry.blockCache.containsKey(nextBlockIdx) }
+        if (alreadyCached || entry.inFlightBlocks.containsKey(nextBlockIdx)) return
+        runCatching {
+            prefetchPool.execute {
+                if (entries[entry.id] === entry && entry.webViewRef.get() === wv) {
+                    fetchVerifiedAlignedBlock(entry, wv, nextBlockIdx)
+                }
+            }
+        }
+    }
+
+    /**
+     * Fetches a complete, byte-offset-verified 512 KB aligned block (or exact final block up to EOF).
+     * Never caches misaligned or truncated sub-blocks.
+     */
+    private fun fetchVerifiedAlignedBlock(
         entry: StreamEntry,
         wv: WebView,
         blockIdx: Long
@@ -864,24 +856,85 @@ object TelegramStreamProxy {
         }
 
         try {
-            val blockEnd = if (entry.knownSize > 0L) {
+            val expectedEnd = if (entry.knownSize > 0L) {
                 (blockStart + RANGE_CHUNK_BYTES - 1L).coerceAtMost(entry.knownSize - 1L)
             } else {
                 blockStart + RANGE_CHUNK_BYTES - 1L
             }
-            val res = fetchSingleRangeFromWebView(wv, entry.sourceUrl, blockStart, blockEnd)
-            if (res != null && (res.statusCode in 200..299 || res.statusCode == 206) && res.bytes.isNotEmpty()) {
-                if (res.totalSize > 0L && entry.knownSize <= 0L) {
-                    entry.knownSize = res.totalSize
-                }
-                synchronized(entry.blockCacheLock) {
-                    entry.blockCache[blockIdx] = res.bytes
-                }
-                myDeferred.complete(res)
-                return res
+            if (expectedEnd < blockStart) {
+                myDeferred.complete(null)
+                return null
             }
-            myDeferred.complete(null)
-            return null
+
+            val assembled = ByteArrayOutputStream(RANGE_CHUNK_BYTES.toInt())
+            var nextReqStart = blockStart
+            var discoveredTotal = entry.knownSize
+            var discoveredType = entry.mimeType
+            var lastStatus = 206
+            var passes = 0
+
+            while (nextReqStart <= expectedEnd && passes < MAX_SUBCHUNK_FILL_PASSES) {
+                passes++
+                val currentEnd = if (discoveredTotal > 0L) {
+                    expectedEnd.coerceAtMost(discoveredTotal - 1L)
+                } else {
+                    expectedEnd
+                }
+                if (currentEnd < nextReqStart) break
+
+                val part = fetchSingleRangeFromWebView(wv, entry.sourceUrl, nextReqStart, currentEnd)
+                if (part == null || part.bytes.isEmpty()) break
+                if (part.statusCode !in 200..299 && part.statusCode != 206) break
+                // Reject any misaligned payload so byte-0 or wrong-offset chunks NEVER enter the stream!
+                if (part.rangeStart != nextReqStart) break
+
+                if (part.totalSize > 0L) {
+                    discoveredTotal = part.totalSize
+                    if (entry.knownSize <= 0L) entry.knownSize = part.totalSize
+                }
+                if (part.contentType.isNotBlank()) discoveredType = part.contentType
+                lastStatus = part.statusCode
+
+                val maxUseful = (currentEnd - nextReqStart + 1L).toInt().coerceAtMost(part.bytes.size)
+                if (maxUseful <= 0) break
+                assembled.write(part.bytes, 0, maxUseful)
+                nextReqStart += maxUseful.toLong()
+
+                if (discoveredTotal > 0L && nextReqStart >= discoveredTotal) break
+            }
+
+            val fullBytes = assembled.toByteArray()
+            if (fullBytes.isEmpty()) {
+                myDeferred.complete(null)
+                return null
+            }
+
+            val finalTargetEnd = if (discoveredTotal > 0L) {
+                (blockStart + RANGE_CHUNK_BYTES - 1L).coerceAtMost(discoveredTotal - 1L)
+            } else {
+                blockStart + RANGE_CHUNK_BYTES - 1L
+            }
+            val expectedLen = (finalTargetEnd - blockStart + 1L).toInt()
+            val isCompleteBlock = fullBytes.size >= expectedLen ||
+                (discoveredTotal > 0L && blockStart + fullBytes.size >= discoveredTotal)
+
+            // Only store verified-complete blocks in the LRU cache
+            if (isCompleteBlock) {
+                synchronized(entry.blockCacheLock) {
+                    entry.blockCache[blockIdx] = fullBytes
+                }
+            }
+
+            val verified = RangeChunkResult(
+                statusCode = lastStatus,
+                bytes = fullBytes,
+                totalSize = discoveredTotal,
+                rangeStart = blockStart,
+                rangeEnd = blockStart + fullBytes.size - 1L,
+                contentType = discoveredType
+            )
+            myDeferred.complete(verified)
+            return verified
         } catch (_: Throwable) {
             myDeferred.complete(null)
             return null

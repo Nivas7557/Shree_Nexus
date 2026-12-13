@@ -104,7 +104,9 @@ import tv.shree.nexus.model.VpnServerNode
 import tv.shree.nexus.ui.components.BrowserHistoryDialog
 import tv.shree.nexus.ui.components.BrowserVpnPanel
 import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.RightPanelTab
 import tv.shree.nexus.ui.components.ShreeShieldSettingsDialog
 import tv.shree.nexus.ui.components.ShreeSurfDrawerDialog
@@ -2815,6 +2817,9 @@ fun BrowserScreen(
                 onDismissRequest = { contextMenuTarget = null },
                 properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
+                NexusResponsiveDialogHost {
+                val ctxMetrics = LocalNexusMetrics.current
+                val ctxTokens = LocalNexusTokens.current
                 BackHandler { contextMenuTarget = null }
                 TvModalFocusAnchor(focusRequester = ctxFocus, enabled = true, keys = arrayOf(primaryUrl))
                 Box(
@@ -2826,10 +2831,11 @@ fun BrowserScreen(
                 ) {
                     Column(
                         modifier = Modifier
-                            .widthIn(min = 320.dp, max = 440.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .width(ctxMetrics.dialogWidthCompact)
+                            .heightIn(max = ctxMetrics.dialogMaxHeight)
+                            .clip(RoundedCornerShape(ctxTokens.radiusLg))
                             .background(Color(0xF60A1520))
-                            .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                            .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(ctxTokens.radiusLg))
                             .tvModalSurface(onDismiss = { contextMenuTarget = null })
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2892,6 +2898,7 @@ fun BrowserScreen(
                             contextMenuTarget = null
                         }
                     }
+                }
                 }
             }
         }

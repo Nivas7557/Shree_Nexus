@@ -287,11 +287,29 @@ fun ShreeNexusApp() {
     val sidebarFocusRequester = remember { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
 
-    // Helper to switch destination cleanly
+    var videoReturnDestination by remember { mutableStateOf(NavDestination.VIDEO) }
+
+    fun closeActiveVideoSession(returnToOrigin: Boolean = false) {
+        val targetReturn = videoReturnDestination
+        isVideoFullscreen = false
+        activeSession = null
+        videoReturnDestination = NavDestination.VIDEO
+        TelegramStreamProxy.stopBackgroundBrowserDownloads(
+            activeOfflineDownloadUrls = downloadManager.activeTasks.value.keys,
+            cancelBubbleDownloads = true
+        )
+        if (returnToOrigin && targetReturn == NavDestination.YOUTUBE) {
+            currentDestination = NavDestination.YOUTUBE
+        }
+    }
+
+    // Helper to switch destination cleanly — always clears any stale active playback session so clicking Video Player opens the Library!
     fun selectDestination(dest: NavDestination) {
         if (dest != NavDestination.LIVE_TV) isLiveTvFullscreen = false
-        if (dest != NavDestination.VIDEO) isVideoFullscreen = false
         if (dest != NavDestination.BROWSER) isBrowserFullWidth = false
+        if (activeSession != null) {
+            closeActiveVideoSession(returnToOrigin = false)
+        }
         if (dest == NavDestination.BROWSER) hasMountedBrowser = true
         currentDestination = dest
     }
@@ -309,12 +327,12 @@ fun ShreeNexusApp() {
         }
     }
 
-    // TV remote Back key for Video Player: exit fullscreen first, then exit active video playback session
+    // TV remote Back key for Video Player: exit fullscreen first, then exit active video playback session cleanly
     BackHandler(enabled = currentDestination == NavDestination.VIDEO && activeSession != null) {
         if (isVideoFullscreen) {
             isVideoFullscreen = false
         } else {
-            activeSession = null
+            closeActiveVideoSession(returnToOrigin = true)
         }
     }
 
@@ -386,8 +404,11 @@ fun ShreeNexusApp() {
         }
     }
 
-    // Launch any local file, saved stream, or captured URL into the single unified ExoPlayer
-    fun launchInUnifiedPlayer(session: ActiveMediaSession) {
+    // Launch any local file, saved stream, YouTube stream, or captured URL into the single unified ExoPlayer
+    fun launchInUnifiedPlayer(
+        session: ActiveMediaSession,
+        returnDestination: NavDestination = NavDestination.VIDEO
+    ) {
         val savedMatch = savedStreams.find { it.url == session.uri || it.url == session.sourceStreamUrl }
         val historyMatch = watchHistory.find { it.uri == session.uri || it.uri == session.sourceStreamUrl }
         val resolvedOrigin = session.originPageUrl
@@ -431,6 +452,7 @@ fun ShreeNexusApp() {
         } else {
             watchHistory.find { it.uri == resolvedSession.uri }?.positionMs ?: 0L
         }
+        videoReturnDestination = returnDestination
         activeSession = resolvedSession.copy(resumePositionMs = resumeMs)
         isLiveTvFullscreen = false
         isVideoFullscreen = false
@@ -559,12 +581,7 @@ fun ShreeNexusApp() {
                                 onUpdateSettings = { updated -> updateSettings(updated) },
                                 onPlaySession = { session -> launchInUnifiedPlayer(session) },
                                 onExitPlayback = {
-                                    isVideoFullscreen = false
-                                    activeSession = null
-                                    TelegramStreamProxy.stopBackgroundBrowserDownloads(
-                                        activeOfflineDownloadUrls = downloadManager.activeTasks.value.keys,
-                                        cancelBubbleDownloads = true
-                                    )
+                                    closeActiveVideoSession(returnToOrigin = true)
                                 },
                                 onToggleFullscreen = {
                                     isVideoFullscreen = !isVideoFullscreen
@@ -617,7 +634,7 @@ fun ShreeNexusApp() {
                                 palette = palette,
                                 store = store,
                                 onUpdateSettings = { updated -> updateSettings(updated) },
-                                onPlaySession = { session -> launchInUnifiedPlayer(session) },
+                                onPlaySession = { session -> launchInUnifiedPlayer(session, returnDestination = NavDestination.YOUTUBE) },
                                 onOpenSettings = { selectDestination(NavDestination.SETTINGS) }
                             )
                         }

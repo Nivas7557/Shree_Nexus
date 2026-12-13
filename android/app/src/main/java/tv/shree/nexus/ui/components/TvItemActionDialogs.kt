@@ -41,6 +41,7 @@ fun TvItemActionMenuDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
+    val metrics = LocalNexusMetrics.current
     val firstActionFocus = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = firstActionFocus, enabled = true, keys = arrayOf(title, actions.size))
 
@@ -48,6 +49,7 @@ fun TvItemActionMenuDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -57,7 +59,8 @@ fun TvItemActionMenuDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(min = 320.dp, max = 440.dp)
+                    .width(metrics.dialogWidthCompact)
+                    .heightIn(max = metrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.1.dp, palette.accent.copy(alpha = 0.50f), RoundedCornerShape(tokens.radiusXl))
@@ -140,6 +143,7 @@ fun TvItemActionMenuDialog(
                 }
             }
         }
+        }
     }
 }
 
@@ -155,6 +159,7 @@ fun TvRenameItemDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
+    val metrics = LocalNexusMetrics.current
     var nameDraft by remember(initialName) { mutableStateOf(initialName) }
     val inputFocus = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = inputFocus, enabled = true, keys = arrayOf(initialName))
@@ -163,6 +168,7 @@ fun TvRenameItemDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -172,7 +178,8 @@ fun TvRenameItemDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(min = 380.dp, max = 520.dp)
+                    .width(metrics.dialogWidthMedium)
+                    .heightIn(max = metrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
@@ -224,6 +231,7 @@ fun TvRenameItemDialog(
                 }
             }
         }
+        }
     }
 }
 
@@ -238,6 +246,7 @@ fun TvItemInfoDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
+    val metrics = LocalNexusMetrics.current
     val closeFocus = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf(title))
 
@@ -245,6 +254,7 @@ fun TvItemInfoDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -254,7 +264,8 @@ fun TvItemInfoDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(min = 380.dp, max = 560.dp)
+                    .width(metrics.dialogWidthMedium)
+                    .heightIn(max = metrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.1.dp, palette.accent.copy(alpha = 0.50f), RoundedCornerShape(tokens.radiusXl))
@@ -313,6 +324,7 @@ fun TvItemInfoDialog(
                 }
             }
         }
+        }
     }
 }
 
@@ -329,6 +341,7 @@ fun TvConfirmDeleteDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
+    val metrics = LocalNexusMetrics.current
     val cancelFocus = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = cancelFocus, enabled = true, keys = arrayOf(title, message))
 
@@ -336,6 +349,7 @@ fun TvConfirmDeleteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -345,7 +359,8 @@ fun TvConfirmDeleteDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(min = 360.dp, max = 480.dp)
+                    .width(metrics.dialogWidthCompact)
+                    .heightIn(max = metrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.1.dp, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
@@ -378,6 +393,7 @@ fun TvConfirmDeleteDialog(
                     }
                 }
             }
+        }
         }
     }
 }

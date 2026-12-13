@@ -105,8 +105,10 @@ import tv.shree.nexus.ui.components.LiveTvCinemaStageLayout
 import tv.shree.nexus.ui.components.LiveTvFullscreenControlsOverlay
 import tv.shree.nexus.ui.components.LiveTvZenTwoPaneLayout
 import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.Media3PlaybackControlView
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.StreamQualitySheet
 import tv.shree.nexus.ui.components.TvGlassTextField
@@ -1133,6 +1135,7 @@ fun LiveTvScreen(
                     onDismissRequest = { showFullscreenDrawer = false },
                     properties = DialogProperties(usePlatformDefaultWidth = false)
                 ) {
+                    NexusResponsiveDialogHost {
                     val channelDrawerRequester = remember { FocusRequester() }
                     TvModalFocusAnchor(focusRequester = channelDrawerRequester, enabled = true, keys = arrayOf("liveDrawer"))
                     Box(
@@ -1269,6 +1272,7 @@ fun LiveTvScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -2292,12 +2296,11 @@ private fun LiveVideoSurface(
                     )
                     this.resizeMode = resizeMode
                 }
-                val glVideo = AiEnhanceVideoView(ctx).apply {
+                val glVideo = AiEnhanceVideoView(ctx, initialMode = aiEnhanceMode).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT
                     )
-                    setEnhanceMode(aiEnhanceMode)
                     setEnhanceStrength(aiEnhanceStrength)
                     setSplitCompare(splitCompare)
                     attachPlayer(player)
@@ -2373,6 +2376,7 @@ private fun LiveAudioSubtitleSheet(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+    NexusResponsiveDialogHost {
     TvModalFocusAnchor(focusRequester = sheetFocus, enabled = true, keys = arrayOf("liveAudioSub"))
     Box(
         modifier = Modifier
@@ -2483,6 +2487,7 @@ private fun LiveAudioSubtitleSheet(
                 }
             }
         }
+    }
     }
     }
 }
@@ -2609,6 +2614,7 @@ private fun IptvSourcesManagerSheet(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+    NexusResponsiveDialogHost {
     // Anchor focus INSIDE the real Dialog window once on open (never yanks focus back when user switches tabs!)
     TvModalFocusAnchor(focusRequester = initialTabRequester, enabled = true, keys = arrayOf("iptvSetupHub"))
     Box(
@@ -2619,13 +2625,14 @@ private fun IptvSourcesManagerSheet(
         contentAlignment = Alignment.Center
     ) {
         val modalMetrics = LocalNexusMetrics.current
+        val modalTokens = LocalNexusTokens.current
         Column(
             modifier = Modifier
-                .widthIn(min = 640.dp, max = 840.dp)
-                .heightIn(max = modalMetrics.pctH(0.90f))
-                .clip(RoundedCornerShape(20.dp))
+                .width(modalMetrics.dialogWidthWide)
+                .heightIn(max = modalMetrics.dialogMaxHeight)
+                .clip(RoundedCornerShape(modalTokens.radiusXl))
                 .background(Color(0xF5081614))
-                .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(modalTokens.radiusXl))
                 .tvModalSurface(onDismiss = onClose)
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -2753,13 +2760,13 @@ private fun IptvSourcesManagerSheet(
                             if (activeUrl != null) {
                                 TvQrCodeCard(
                                     data = activeUrl,
-                                    size = 210.dp,
-                                    quietZonePadding = 14.dp
+                                    size = modalMetrics.qrBoxSize,
+                                    quietZonePadding = modalTokens.qrQuietZonePadding
                                 )
                             } else if (lanStarting) {
                                 Box(
                                     modifier = Modifier
-                                        .size(210.dp)
+                                        .size(modalMetrics.qrBoxSize)
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(Color(0x30FFFFFF)),
                                     contentAlignment = Alignment.Center
@@ -2769,7 +2776,7 @@ private fun IptvSourcesManagerSheet(
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .size(210.dp)
+                                        .size(modalMetrics.qrBoxSize)
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(Color(0x28FFFFFF))
                                         .border(1.dp, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
@@ -3129,6 +3136,7 @@ private fun IptvSourcesManagerSheet(
         }
     }
     }
+    }
 }
 
 @Composable
@@ -3176,6 +3184,7 @@ private fun LiveTvSettingsDrawer(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+    NexusResponsiveDialogHost {
     TvModalFocusAnchor(focusRequester = settingsDrawerRequester, enabled = true, keys = arrayOf("liveTvSettingsDrawer"))
     Box(
         modifier = Modifier
@@ -3592,6 +3601,7 @@ private fun LiveTvSettingsDrawer(
                 }
             }
         }
+    }
     }
     }
 }

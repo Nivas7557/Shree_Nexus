@@ -85,6 +85,7 @@ import kotlinx.coroutines.withContext
 import tv.shree.nexus.engine.ExoPlayerPool
 import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.engine.VideoPlayerEngine
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.DecoderPriority
@@ -103,6 +104,8 @@ import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.ui.components.DialogueBoostEffect
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
+import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.StreamDownloadValiditySheet
 import tv.shree.nexus.ui.components.StreamQualityController
@@ -396,148 +399,23 @@ fun VideoPlayerScreen(
             )
         }
 
-        // Build ExoPlayer + MediaSourceFactory using user's persisted Player Settings (buffer duration, buffer MB size, decoder priority)
-        val (exoPlayer, sessionMediaSourceFactory) = remember(playerConfigKey) {
-            // Immediately free any parked Live TV ExoPlayer so Android TV hardware MediaCodec slots never contend
-            ExoPlayerPool.evictIdle()
-            val httpFactory = DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(if (useCloudTranscoder || isTelegramLiveProxy) 20_000 else 12_000)
-                .setReadTimeoutMs(
-                    when {
-                        isTelegramLiveProxy -> 60_000
-                        useCloudTranscoder -> 30_000
-                        else -> 18_000
-                    }
-                )
-
-            val headers = activeSession.headers.toMutableMap()
-            if (isTelegramLiveProxy) {
-                headers["X-Shree-Player"] = "1"
-            }
-            if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                headers["User-Agent"] = tv.shree.nexus.engine.ShreeSurfCoreEngine.cachedHttpUserAgent()
-            }
-            // Forward original headers + optional Bearer token only when Experiments Cloud Transcoder Relay is active
-            if (useCloudTranscoder) {
-                headers.entries.find { it.key.equals("Referer", ignoreCase = true) }?.value?.let {
-                    headers["X-Original-Referer"] = it
-                }
-                headers.entries.find { it.key.equals("Cookie", ignoreCase = true) }?.value?.let {
-                    headers["X-Original-Cookie"] = it
-                }
-                headers.entries.find { it.key.equals("User-Agent", ignoreCase = true) }?.value?.let {
-                    headers["X-Original-UA"] = it
-                }
-                if (settings.transcoderAccessToken.isNotBlank()) {
-                    headers["Authorization"] = "Bearer ${settings.transcoderAccessToken.trim()}"
-                }
-            }
-            httpFactory.setDefaultRequestProperties(headers)
-
-            // Use applicationContext so ExoPlayer, RenderersFactory, and DataSource never leak the Activity
-            val appCtx = context.applicationContext
-            val dataSourceFactory = DefaultDataSource.Factory(appCtx, httpFactory)
-            val extractorsFactory = DefaultExtractorsFactory().apply {
-                if (isTelegramProgressiveOnly) {
-                    // Progressive-only /k/d/ fallback: start Cluster 0 immediately instead of waiting for EOF Cues
-                    setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
-                    setConstantBitrateSeekingEnabled(true)
-                } else if (isTelegramLiveProxy) {
-                    // True Range-seekable /k/stream/ proxy: keep full Matroska Cues seeking enabled for instant 20m/45m+ jumps!
-                    setConstantBitrateSeekingEnabled(true)
-                }
-            }
-            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
-
-            val isLocalPlayback = !isNetworkStream && !isTelegramLiveProxy
-            val renderersFactory = DefaultRenderersFactory(appCtx).apply {
-                setEnableDecoderFallback(true)
-                val extMode = when (settings.decoderPriority) {
-                    DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
-                    DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                    DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                }
-                setExtensionRendererMode(extMode)
-            }
-
-            val loadControlBuilder = DefaultLoadControl.Builder()
-                .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
-            if (isLocalPlayback) {
-                // High-bitrate local videos (MKV/MP4 1080p/4K): generous durations and zero byte-capping so playback is butter smooth
-                loadControlBuilder.setBufferDurationsMs(
-                    DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                    DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                    500,
-                    1000
-                )
-                loadControlBuilder.setPrioritizeTimeOverSizeThresholds(true)
-            } else {
-                // Convert BOTH minBufferSec and maxBufferSec from seconds to milliseconds so user Max Buffer setting takes effect
-                val minBufMs = (settings.minBufferSec.coerceIn(5, 120)) * 1000
-                val maxBufMs = (settings.maxBufferSec.coerceIn(15, 300) * 1000).coerceAtLeast(minBufMs + 5000)
-                val startBufMs = if (isTelegramLiveProxy) {
-                    settings.startBufferMs.coerceIn(500, 1500)
-                } else {
-                    settings.startBufferMs.coerceIn(500, minBufMs)
-                }
-                val rebufMs = if (isTelegramLiveProxy) {
-                    settings.rebufferMs.coerceIn(startBufMs, 2500)
-                } else {
-                    settings.rebufferMs.coerceIn(startBufMs, minBufMs)
-                }
-                loadControlBuilder.setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)
-                loadControlBuilder.setPrioritizeTimeOverSizeThresholds(settings.bufferSizeMb <= 0 || isTelegramLiveProxy)
-                if (settings.bufferSizeMb > 0 && !isTelegramLiveProxy) {
-                    loadControlBuilder.setTargetBufferBytes(settings.bufferSizeMb * 1024 * 1024)
-                }
-            }
-
-            val audioAttrs = AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build()
-
-            ExoPlayer.Builder(appCtx, renderersFactory)
-                .setMediaSourceFactory(mediaSourceFactory)
-                .setLoadControl(loadControlBuilder.build())
-                .setAudioAttributes(audioAttrs, true)
-                .setHandleAudioBecomingNoisy(true)
-                .build()
-                .apply {
-                    videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                    videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
-                    if (isNetworkStream && !useCloudTranscoder && !isTelegramLiveProxy) {
-                        StreamQualityController.applyQualityCap(this, settings.streamQualityCap)
-                    }
-                    val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(effectiveStreamUri))
-                    val fmtUpper = activeSession.format.uppercase()
-                    if (!useCloudTranscoder) {
-                        when {
-                            fmtUpper.startsWith("HLS") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
-                            fmtUpper.startsWith("DASH") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
-                        }
-                    }
-                    if (!isDeadLocalProxy) {
-                        val primaryItem = mediaItemBuilder.build()
-                        if (!useCloudTranscoder && activeSession.audioUri.isNotBlank()) {
-                            val videoSrc = mediaSourceFactory.createMediaSource(primaryItem)
-                            val audioSrc = mediaSourceFactory.createMediaSource(
-                                MediaItem.fromUri(Uri.parse(activeSession.audioUri))
-                            )
-                            setMediaSource(MergingMediaSource(videoSrc, audioSrc))
-                        } else {
-                            setMediaItem(primaryItem)
-                        }
-                        prepare()
-                        val resumeAt = livePositionRef.longValue
-                        if (resumeAt > 3000L && !useCloudTranscoder && !isTelegramProgressiveOnly) {
-                            seekTo(resumeAt)
-                        }
-                        playWhenReady = true
-                    }
-                } to mediaSourceFactory
+        // Build clean playback session via dedicated VideoPlayerEngine (deterministic decoders, RAM-safe buffers, zero frame-rate reset glitches)
+        val builtSession = remember(playerConfigKey) {
+            VideoPlayerEngine.createPlaybackSession(
+                context = context,
+                session = activeSession,
+                effectiveStreamUri = effectiveStreamUri,
+                settings = settings,
+                isNetworkStream = isNetworkStream,
+                isTelegramLiveProxy = isTelegramLiveProxy,
+                isTelegramProgressiveOnly = isTelegramProgressiveOnly,
+                isDeadLocalProxy = isDeadLocalProxy,
+                useCloudTranscoder = useCloudTranscoder,
+                initialResumeMs = livePositionRef.longValue
+            )
         }
+        val exoPlayer = builtSession.player
+        val sessionMediaSourceFactory = builtSession.mediaSourceFactory
 
         // Track currently active resolution variant for multi-resolution streams (e.g. YouTube 4K/2K/1080p/720p/480p/360p/240p/144p)
         var activeQualityVariant by remember(activeSession.uri) {
@@ -549,24 +427,12 @@ fun VideoPlayerScreen(
 
         fun switchQualityVariant(variant: VideoQualityVariant) {
             if (variant.videoUrl.isBlank()) return
-            val resumePos = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
-            val shouldPlay = runCatching { exoPlayer.playWhenReady }.getOrDefault(true)
             activeQualityVariant = variant
-            livePositionRef.longValue = resumePos
-            runCatching {
-                val videoItem = MediaItem.Builder().setUri(Uri.parse(variant.videoUrl)).build()
-                if (variant.audioUrl.isNotBlank()) {
-                    val videoSrc = sessionMediaSourceFactory.createMediaSource(videoItem)
-                    val audioSrc = sessionMediaSourceFactory.createMediaSource(
-                        MediaItem.fromUri(Uri.parse(variant.audioUrl))
-                    )
-                    exoPlayer.setMediaSource(MergingMediaSource(videoSrc, audioSrc), resumePos)
-                } else {
-                    exoPlayer.setMediaItem(videoItem, resumePos)
-                }
-                exoPlayer.prepare()
-                exoPlayer.playWhenReady = shouldPlay
-            }
+            livePositionRef.longValue = VideoPlayerEngine.switchQualityVariant(
+                player = exoPlayer,
+                mediaSourceFactory = sessionMediaSourceFactory,
+                variant = variant
+            )
         }
 
         // Periodically checkpoint playback position every 5s and track full-watch completion (>= 90%) for retention cleanup
@@ -614,13 +480,7 @@ fun VideoPlayerScreen(
                         )
                     }
                 }
-                runCatching {
-                    exoPlayer.playWhenReady = false
-                    exoPlayer.clearVideoSurface()
-                    exoPlayer.stop()
-                    exoPlayer.clearMediaItems()
-                    exoPlayer.release()
-                }
+                VideoPlayerEngine.releaseSafely(exoPlayer)
             }
         }
 
@@ -913,12 +773,15 @@ fun VideoPlayerScreen(
                         .tvScrimDismiss { },
                     contentAlignment = Alignment.Center
                 ) {
+                    val errorMetrics = LocalNexusMetrics.current
+                    val errorTokens = LocalNexusTokens.current
                     Column(
                         modifier = Modifier
-                            .widthIn(min = 320.dp, max = 500.dp)
-                            .clip(RoundedCornerShape(20.dp))
+                            .width(errorMetrics.dialogWidthMedium)
+                            .heightIn(max = errorMetrics.dialogMaxHeight)
+                            .clip(RoundedCornerShape(errorTokens.radiusXl))
                             .background(palette.glossyCardBrush(true, false))
-                            .border(1.dp, palette.glossyBorderBrush(true, false), RoundedCornerShape(20.dp))
+                            .border(1.dp, palette.glossyBorderBrush(true, false), RoundedCornerShape(errorTokens.radiusXl))
                             .tvModalSurface(
                                 onDismiss = {
                                     exoPlayer.stop()
@@ -1138,94 +1001,102 @@ fun VideoPlayerScreen(
                             onAction = if (!hasStoragePermission) onRequestStoragePermission else null
                         )
                     } else if (selectedFolder == null) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 210.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .tvLazyFocusMemory()
-                        ) {
-                            items(folderVideos.keys.toList()) { folder ->
-                                val list = folderVideos[folder].orEmpty()
-                                val firstVideo = list.firstOrNull()
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .tvGlassFocusable(palette = palette, cornerRadius = 14.dp) {
-                                            selectedFolder = folder
-                                        }
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val gridMetrics = LocalNexusMetrics.current
+                            val folderCols = gridMetrics.gridColumnsFor(maxWidth, targetCardWidth = 200.dp, minCols = 2, maxCols = 4)
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(folderCols),
+                                horizontalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
+                                verticalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .tvLazyFocusMemory()
+                            ) {
+                                items(folderVideos.keys.toList()) { folder ->
+                                    val list = folderVideos[folder].orEmpty()
+                                    val firstVideo = list.firstOrNull()
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .tvGlassFocusable(palette = palette, cornerRadius = 14.dp) {
+                                                selectedFolder = folder
+                                            }
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(palette.accent.copy(alpha = 0.16f)),
-                                            contentAlignment = Alignment.Center
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            VectorIcon("FOLDER", palette.accent, Modifier.size(20.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(palette.accent.copy(alpha = 0.16f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                VectorIcon("FOLDER", palette.accent, Modifier.size(20.dp))
+                                            }
+                                            Text(
+                                                text = "${list.size} items",
+                                                color = palette.accent,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
                                         }
                                         Text(
-                                            text = "${list.size} items",
-                                            color = palette.accent,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    Text(
-                                        text = folder,
-                                        color = palette.textPrimary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (firstVideo != null) {
-                                        Text(
-                                            text = firstVideo.title,
-                                            color = palette.textMuted,
-                                            fontSize = 11.sp,
+                                            text = folder,
+                                            color = palette.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (firstVideo != null) {
+                                            Text(
+                                                text = firstVideo.title,
+                                                color = palette.textMuted,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     } else {
                         val list = folderVideos[selectedFolder].orEmpty()
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 215.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .tvLazyFocusMemory()
-                        ) {
-                            itemsIndexed(list, key = { _, video -> "local_${video.id}" }) { _, video ->
-                                val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
-                                VideoThumbnailCard(
-                                    video = video,
-                                    palette = palette,
-                                    onLongClick = { menuLocalVideo = video },
-                                    onClick = {
-                                        onPlaySession(
-                                            ActiveMediaSession(
-                                                uri = video.uri,
-                                                title = video.title,
-                                                format = video.formatTag,
-                                                resumePositionMs = savedResume
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val gridMetrics = LocalNexusMetrics.current
+                            val videoCols = gridMetrics.gridColumnsFor(maxWidth, targetCardWidth = 205.dp, minCols = 2, maxCols = 4)
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(videoCols),
+                                horizontalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
+                                verticalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .tvLazyFocusMemory()
+                            ) {
+                                itemsIndexed(list, key = { _, video -> "local_${video.id}" }) { _, video ->
+                                    val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
+                                    VideoThumbnailCard(
+                                        video = video,
+                                        palette = palette,
+                                        onLongClick = { menuLocalVideo = video },
+                                        onClick = {
+                                            onPlaySession(
+                                                ActiveMediaSession(
+                                                    uri = video.uri,
+                                                    title = video.title,
+                                                    format = video.formatTag,
+                                                    resumePositionMs = savedResume
+                                                )
                                             )
-                                        )
-                                    }
-                                )
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -2373,13 +2244,14 @@ private fun LeanbackVideoLibraryHub(
     }
     var userFocusedSpotlight by remember { mutableStateOf<LeanbackSpotlightItem?>(null) }
     val spotlight = userFocusedSpotlight ?: defaultSpotlight
+    val hubMetrics = LocalNexusMetrics.current
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .tvLazyFocusMemory(),
-        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 44.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = hubMetrics.padH, end = hubMetrics.padH, top = hubMetrics.padV, bottom = 44.dp),
+        verticalArrangement = Arrangement.spacedBy(hubMetrics.gapLg)
     ) {
         // 1. Dynamic Leanback Hero Spotlight Banner
         item(key = "leanback_hero") {
@@ -2484,7 +2356,7 @@ private fun LeanbackVideoLibraryHub(
                             } else 0f
                             Column(
                                 modifier = Modifier
-                                    .width(235.dp)
+                                    .width(hubMetrics.shelfCardWidth)
                                     .tvGlassFocusable(
                                         palette = palette,
                                         cornerRadius = 14.dp,
@@ -2580,7 +2452,7 @@ private fun LeanbackVideoLibraryHub(
                             val dlTask = activeDownloads[stream.url]
                             Column(
                                 modifier = Modifier
-                                    .width(245.dp)
+                                    .width(hubMetrics.shelfCardWidth)
                                     .tvGlassFocusable(
                                         palette = palette,
                                         isSelected = offlineRec != null,
@@ -2707,7 +2579,7 @@ private fun LeanbackVideoLibraryHub(
                                 VideoThumbnailCard(
                                     video = video,
                                     palette = palette,
-                                    modifier = Modifier.width(228.dp),
+                                    modifier = Modifier.width(hubMetrics.shelfCardWidth),
                                     onFocused = {
                                         userFocusedSpotlight = LeanbackSpotlightItem(
                                             title = video.title,
@@ -2884,12 +2756,11 @@ private fun IsolatedVideoPlaybackSurface(
                     this.resizeMode = resizeMode
                 }
 
-                val glVideo = AiEnhanceVideoView(ctx).apply {
+                val glVideo = AiEnhanceVideoView(ctx, initialMode = aiEnhanceMode).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT
                     )
-                    setEnhanceMode(aiEnhanceMode)
                     setEnhanceStrength(aiEnhanceStrength)
                     setSplitCompare(splitCompare)
                     attachPlayer(player)

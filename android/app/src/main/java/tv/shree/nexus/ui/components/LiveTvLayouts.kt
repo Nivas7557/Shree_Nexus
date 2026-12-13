@@ -610,11 +610,12 @@ fun LiveTvCinemaStageLayout(
                     )
                 }
             } else {
+                val ribbonMetrics = LocalNexusMetrics.current
                 LazyRow(
                     modifier = Modifier
                         .fillMaxSize()
                         .tvLazyFocusMemory(),
-                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(ribbonMetrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     itemsIndexed(displayChannels, key = { _, item -> "ribbon_${item.id}" }) { _, item ->
@@ -625,7 +626,7 @@ fun LiveTvCinemaStageLayout(
 
                         Column(
                             modifier = Modifier
-                                .width(204.dp)
+                                .width(ribbonMetrics.liveChannelCardWidth)
                                 .fillMaxHeight()
                                 .tvGlassFocusable(
                                     palette = palette,
@@ -882,7 +883,8 @@ fun LiveTvAmbientCurtainLayout(
             }
         }
 
-        // 2. FLOATING FROSTED GLASS LEFT CURTAIN (340dp)
+        // 2. FLOATING FROSTED GLASS LEFT CURTAIN (dynamic viewport-scaled width)
+        val curtainMetrics = LocalNexusMetrics.current
         AnimatedVisibility(
             visible = curtainVisible,
             enter = slideInHorizontally(tween(220)) { -it } + fadeIn(tween(180)),
@@ -890,7 +892,7 @@ fun LiveTvAmbientCurtainLayout(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxHeight()
-                .width(340.dp)
+                .width(curtainMetrics.liveSidePanelWidth)
         ) {
             Column(
                 modifier = Modifier
@@ -1168,7 +1170,7 @@ fun LiveTvAmbientCurtainLayout(
             if (ch != null) {
                 Column(
                     modifier = Modifier
-                        .widthIn(min = 240.dp, max = 380.dp)
+                        .width(curtainMetrics.drawerWidthMedium)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xD0061015))
                         .border(0.85.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))

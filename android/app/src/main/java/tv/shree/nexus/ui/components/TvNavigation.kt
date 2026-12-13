@@ -29,7 +29,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -78,13 +77,11 @@ fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean {
 }
 
 /**
- * Focus group with last-focused child restoration for static navigation containers
- * (sidebar rail, workspace shell, non-recycled control panels).
+ * Safe focus grouping for navigation containers (sidebar rail, workspace shell, control panels).
+ * Intentionally omits Compose 1.7 experimental focusRestorer() which triggers a known
+ * LazyLayoutPinnableItem double-release IllegalStateException during Back-press unmounts on TV.
  */
-@OptIn(ExperimentalComposeUiApi::class)
-fun Modifier.tvFocusMemory(): Modifier = this
-    .focusRestorer()
-    .focusGroup()
+fun Modifier.tvFocusMemory(): Modifier = this.focusGroup()
 
 /**
  * Safe focus grouping for recycled LazyRow / LazyColumn / LazyVerticalGrid lists.

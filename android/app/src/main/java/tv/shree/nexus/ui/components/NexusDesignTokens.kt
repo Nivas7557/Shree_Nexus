@@ -9,31 +9,31 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Pure Reference-Based Single Source of Truth for ShreeNexus UI & Focus Tokens.
- * Updating any radius, spacing, focus scale, glow stroke, sidebar width, or motion timing here
- * propagates automatically across every screen (Live TV, Video Player, File Manager, Browser, Settings).
+ * Unified Design & Focus Tokens synchronized directly with [LocalNexusMetrics].
+ * Guarantees every screen, sidebar, focus halo, modal radius, and QR box obeys the same
+ * viewport-calibrated responsive scale across TVs, tablets, and mobile devices.
  */
 @Immutable
 data class NexusDesignTokens(
     // Unified corner radius scale
     val radiusSm: Dp = 8.dp,
-    val radiusMd: Dp = 12.dp,
-    val radiusLg: Dp = 15.dp,
+    val radiusMd: Dp = 11.dp,
+    val radiusLg: Dp = 14.dp,
     val radiusXl: Dp = 18.dp,
 
     // Unified layout spacing rhythm
     val spaceXs: Dp = 4.dp,
     val spaceSm: Dp = 8.dp,
     val spaceMd: Dp = 12.dp,
-    val spaceLg: Dp = 18.dp,
+    val spaceLg: Dp = 16.dp,
 
-    // TV Overscan safe padding
-    val overscanHorizontal: Dp = 24.dp,
-    val overscanVertical: Dp = 14.dp,
+    // TV Overscan safe padding (viewport-proportional)
+    val overscanHorizontal: Dp = 20.dp,
+    val overscanVertical: Dp = 12.dp,
 
-    // Sidebar rail reference dimensions (never unmounts/rebuilds items on collapse/expand)
-    val sidebarCollapsedWidth: Dp = 68.dp,
-    val sidebarItemHeight: Dp = 44.dp,
+    // Sidebar rail reference dimensions
+    val sidebarCollapsedWidth: Dp = 66.dp,
+    val sidebarItemHeight: Dp = 42.dp,
 
     // Pixel-sharp 1.0f idle scale with subtle GPU pop on focus (zero downscale blur!)
     val idleScaleCard: Float = 1.0f,
@@ -50,9 +50,9 @@ data class NexusDesignTokens(
     val animStandardMs: Int = 170,
     val animFadeMs: Int = 150,
 
-    // Large 5-foot scannable QR card dimensions for TV remote phone-input dialogs
-    val qrDisplaySize: Dp = 276.dp,
-    val qrQuietZonePadding: Dp = 18.dp
+    // Dynamic scannable QR card dimensions for TV remote phone-input dialogs
+    val qrDisplaySize: Dp = 224.dp,
+    val qrQuietZonePadding: Dp = 16.dp
 )
 
 val LocalNexusTokens = compositionLocalOf { NexusDesignTokens() }
@@ -62,21 +62,30 @@ fun ProvideNexusDesignTokens(
     isLeanbackMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val tokens = remember(isLeanbackMode) {
-        if (isLeanbackMode) {
-            NexusDesignTokens(
-                idleScaleCard = 1.0f,
-                focusScaleCard = 1.025f,
-                idleScaleCircle = 1.0f,
-                focusScaleCircle = 1.08f,
-                focusBorderWidth = 2.0.dp,
-                focusHaloWidth = 3.0.dp,
-                qrDisplaySize = 296.dp,
-                qrQuietZonePadding = 20.dp
-            )
-        } else {
-            NexusDesignTokens()
-        }
+    val metrics = LocalNexusMetrics.current
+    val tokens = remember(isLeanbackMode, metrics.viewportWidth, metrics.viewportHeight) {
+        NexusDesignTokens(
+            radiusSm = metrics.radiusSm,
+            radiusMd = metrics.radiusMd,
+            radiusLg = metrics.radiusLg,
+            radiusXl = metrics.radiusXl,
+            spaceXs = metrics.gapXs,
+            spaceSm = metrics.gapSm,
+            spaceMd = metrics.gapMd,
+            spaceLg = metrics.gapLg,
+            overscanHorizontal = if (isLeanbackMode) metrics.pctW(0.020f, 16.dp, 24.dp) else 0.dp,
+            overscanVertical = if (isLeanbackMode) metrics.pctH(0.020f, 10.dp, 14.dp) else 0.dp,
+            sidebarCollapsedWidth = metrics.pctW(0.064f, 60.dp, 72.dp),
+            sidebarItemHeight = metrics.pctH(0.074f, 38.dp, 46.dp),
+            idleScaleCard = 1.0f,
+            focusScaleCard = if (isLeanbackMode) 1.022f else 1.015f,
+            idleScaleCircle = 1.0f,
+            focusScaleCircle = if (isLeanbackMode) 1.07f else 1.05f,
+            focusBorderWidth = if (isLeanbackMode) 1.9.dp else 1.6.dp,
+            focusHaloWidth = if (isLeanbackMode) 2.8.dp else 2.4.dp,
+            qrDisplaySize = metrics.qrBoxSize,
+            qrQuietZonePadding = metrics.pctH(0.028f, 14.dp, 20.dp)
+        )
     }
     CompositionLocalProvider(LocalNexusTokens provides tokens, content = content)
 }

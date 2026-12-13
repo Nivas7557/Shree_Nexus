@@ -47,6 +47,7 @@ fun ShreeSurfStartDashboard(
     onRemoveBookmark: (String) -> Unit,
     onOpenQrDialog: (QrRemoteInputMode) -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     var query by remember { mutableStateOf("") }
     var showAddPin by remember { mutableStateOf(false) }
     var newPinTitle by remember { mutableStateOf("") }
@@ -62,8 +63,8 @@ fun ShreeSurfStartDashboard(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.rootGradient)
-            .padding(horizontal = 24.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = metrics.padH, vertical = metrics.padV),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         // 1. Privacy & Media Stats Header
         Row(
@@ -283,14 +284,20 @@ fun ShreeSurfStartDashboard(
                 )
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 195.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .tvLazyFocusMemory()
+                    .fillMaxWidth()
             ) {
+                val dialCols = metrics.gridColumnsFor(maxWidth, targetCardWidth = 190.dp, minCols = 2, maxCols = 4)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(dialCols),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvLazyFocusMemory()
+                ) {
                 gridItems(bookmarks, key = { bm -> bm.id }) { bm ->
                     Row(
                         modifier = Modifier
@@ -376,6 +383,7 @@ fun ShreeSurfStartDashboard(
                     }
                 }
             }
+            }
         }
 
         // 5. Recent History Ribbon (quick 1-click reopen + Manage/Clear All shortcut)
@@ -427,7 +435,7 @@ fun ShreeSurfStartDashboard(
                         val initial = host.firstOrNull()?.uppercaseChar()?.toString() ?: "W"
                         Row(
                             modifier = Modifier
-                                .widthIn(min = 140.dp, max = 210.dp)
+                                .width(metrics.pctW(0.20f, min = 136.dp, max = 210.dp))
                                 .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
                                     onSearchOrNavigate(item.url)
                                 }

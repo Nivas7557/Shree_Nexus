@@ -57,7 +57,9 @@ import tv.shree.nexus.model.YouTubeChannelPin
 import tv.shree.nexus.model.YouTubeMode
 import tv.shree.nexus.model.YouTubeVideoItem
 import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
@@ -704,18 +706,22 @@ fun YouTubeScreen(
                     }
                 }
                 else -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 235.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize().tvLazyFocusMemory()
-                    ) {
-                        gridItems(videos, key = { it.videoId }) { video ->
-                            YouTubeVideoCard(
-                                video = video,
-                                palette = palette,
-                                onClick = { playVideoItem(video) }
-                            )
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val ytMetrics = LocalNexusMetrics.current
+                        val gridCols = ytMetrics.gridColumnsFor(maxWidth, targetCardWidth = 195.dp, minCols = 2, maxCols = 3)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(gridCols),
+                            horizontalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
+                            verticalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
+                            modifier = Modifier.fillMaxSize().tvLazyFocusMemory()
+                        ) {
+                            gridItems(videos, key = { it.videoId }) { video ->
+                                YouTubeVideoCard(
+                                    video = video,
+                                    palette = palette,
+                                    onClick = { playVideoItem(video) }
+                                )
+                            }
                         }
                     }
                 }
@@ -768,6 +774,9 @@ fun YouTubeScreen(
             onDismissRequest = { selectedChannelForMenu = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            NexusResponsiveDialogHost {
+            val menuMetrics = LocalNexusMetrics.current
+            val menuTokens = LocalNexusTokens.current
             BackHandler { selectedChannelForMenu = null }
             TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf(channelMenuTarget.channelId))
             Box(
@@ -779,10 +788,11 @@ fun YouTubeScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .widthIn(min = 340.dp, max = 440.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .width(menuMetrics.dialogWidthCompact)
+                        .heightIn(max = menuMetrics.dialogMaxHeight)
+                        .clip(RoundedCornerShape(menuTokens.radiusXl))
                         .background(Color(0xF5091514))
-                        .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                        .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(menuTokens.radiusXl))
                         .tvModalSurface(onDismiss = { selectedChannelForMenu = null })
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -832,6 +842,7 @@ fun YouTubeScreen(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -850,15 +861,15 @@ private fun YouTubeVideoCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .tvGlassFocusable(palette = palette, cornerRadius = 13.dp, onClick = onClick)
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+            .tvGlassFocusable(palette = palette, cornerRadius = 11.dp, onClick = onClick)
+            .padding(6.5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.5.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(9.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(Color(0x45000000)),
             contentAlignment = Alignment.Center
         ) {
@@ -871,21 +882,21 @@ private fun YouTubeVideoCard(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                VectorIcon("YOUTUBE", palette.accent.copy(alpha = 0.65f), Modifier.size(30.dp))
+                VectorIcon("YOUTUBE", palette.accent.copy(alpha = 0.65f), Modifier.size(26.dp))
             }
 
             if (video.durationLabel.isNotBlank()) {
                 Text(
                     text = video.durationLabel,
                     color = Color.White,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(5.dp))
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(4.dp))
                         .background(Color(0xCC000000))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                        .padding(horizontal = 4.5.dp, vertical = 1.5.dp)
                 )
             }
         }
@@ -893,11 +904,11 @@ private fun YouTubeVideoCard(
         Text(
             text = video.title,
             color = palette.textPrimary,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 16.sp
+            lineHeight = 14.5.sp
         )
 
         Row(
@@ -908,7 +919,7 @@ private fun YouTubeVideoCard(
             Text(
                 text = video.channelName,
                 color = palette.accent,
-                fontSize = 10.5.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -918,7 +929,7 @@ private fun YouTubeVideoCard(
                 Text(
                     text = video.publishedLabel,
                     color = palette.textMuted,
-                    fontSize = 9.5.sp,
+                    fontSize = 9.sp,
                     maxLines = 1
                 )
             }

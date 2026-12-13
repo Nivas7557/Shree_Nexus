@@ -56,6 +56,8 @@ fun ShreeShieldSettingsDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val scope = rememberCoroutineScope()
     val shieldState by EasyListEngine.state.collectAsState()
     val closeFocus = remember { FocusRequester() }
@@ -78,6 +80,7 @@ fun ShreeShieldSettingsDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         BackHandler { onDismiss() }
         TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, activeTab)
 
@@ -89,11 +92,11 @@ fun ShreeShieldSettingsDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.90f)
-                    .fillMaxHeight(0.86f)
-                    .clip(RoundedCornerShape(20.dp))
+                    .width(metrics.pctW(0.88f, 360.dp, 860.dp))
+                    .height(metrics.dialogMaxHeight)
+                    .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -488,6 +491,7 @@ fun ShreeShieldSettingsDialog(
                     }
                 }
             }
+        }
         }
     }
 }

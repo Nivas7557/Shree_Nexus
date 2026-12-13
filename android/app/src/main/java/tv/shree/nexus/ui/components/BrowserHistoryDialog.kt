@@ -41,6 +41,7 @@ fun BrowserHistoryDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
+    val metrics = LocalNexusMetrics.current
     var searchQuery by remember { mutableStateOf("") }
     var confirmClearAll by remember { mutableStateOf(false) }
     val closeFocusRequester = remember { FocusRequester() }
@@ -67,6 +68,7 @@ fun BrowserHistoryDialog(
         onDismissRequest = { if (confirmClearAll) confirmClearAll = false else onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         TvModalFocusAnchor(
             focusRequester = closeFocusRequester,
             enabled = true,
@@ -82,8 +84,8 @@ fun BrowserHistoryDialog(
         ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 560.dp, max = 820.dp)
-                .heightIn(min = 380.dp, max = 560.dp)
+                .width(metrics.dialogWidthWide)
+                .heightIn(min = metrics.pctH(0.55f, 280.dp, 400.dp), max = metrics.dialogMaxHeight)
                 .clip(RoundedCornerShape(tokens.radiusXl))
                 .background(Color(0xF608141F))
                 .border(1.2.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(tokens.radiusXl))
@@ -284,6 +286,7 @@ fun BrowserHistoryDialog(
                     }
                 }
             }
+        }
         }
         }
     }

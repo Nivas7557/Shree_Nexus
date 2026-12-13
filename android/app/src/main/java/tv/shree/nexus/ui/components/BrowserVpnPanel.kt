@@ -74,6 +74,7 @@ fun BrowserVpnPanel(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         BackHandler { onClose() }
         TvModalFocusAnchor(
             focusRequester = closeFocusRequester,
@@ -580,6 +581,7 @@ fun BrowserVpnPanel(
             }
         }
             }
+        }
         }
     }
 }

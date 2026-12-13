@@ -180,6 +180,7 @@ fun ShreeSurfDrawerDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         BackHandler { onClose() }
         TvModalFocusAnchor(
             focusRequester = initialTargetFocus,
@@ -197,11 +198,11 @@ fun ShreeSurfDrawerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(metrics.drawerWidthWide.coerceAtLeast(370.dp))
+                    .width(metrics.drawerWidthWide)
                     .padding(metrics.gapSm)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(metrics.radiusXl))
                     .background(Color(0xF5081415))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(metrics.radiusXl))
                     .tvModalSurface(onDismiss = onClose)
                     .padding(metrics.gapMd),
                 verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -575,6 +576,7 @@ fun ShreeSurfDrawerDialog(
                     }
                 }
             }
+        }
         }
     }
 }

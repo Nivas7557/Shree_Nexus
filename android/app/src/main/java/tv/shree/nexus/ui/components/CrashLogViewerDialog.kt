@@ -49,6 +49,8 @@ fun CrashLogViewerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val scope = rememberCoroutineScope()
     val closeFocus = remember { FocusRequester() }
 
@@ -78,6 +80,7 @@ fun CrashLogViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         BackHandler {
             if (showQrTransfer) showQrTransfer = false else onDismiss()
         }
@@ -93,11 +96,11 @@ fun CrashLogViewerDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .fillMaxHeight(0.86f)
-                    .clip(RoundedCornerShape(18.dp))
+                    .width(metrics.pctW(0.90f, 360.dp, 880.dp))
+                    .height(metrics.dialogMaxHeight)
+                    .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
                     .tvModalSurface(onDismiss = {
                         if (showQrTransfer) showQrTransfer = false else onDismiss()
                     })
@@ -312,6 +315,7 @@ fun CrashLogViewerDialog(
                 }
             }
         }
+        }
     }
 }
 
@@ -323,6 +327,7 @@ private fun CrashLogQrTransferPane(
     palette: NexusPalette,
     modifier: Modifier = Modifier
 ) {
+    val metrics = LocalNexusMetrics.current
     val server = remember(entry.file.absolutePath, content.length) {
         CrashLogLanServer(fileName = entry.name, logContent = content)
     }
@@ -353,7 +358,7 @@ private fun CrashLogQrTransferPane(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TvQrCodeCard(data = lanUrl!!, size = 230.dp)
+                TvQrCodeCard(data = lanUrl!!, size = metrics.qrBoxSize)
                 Column(
                     modifier = Modifier.widthIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)

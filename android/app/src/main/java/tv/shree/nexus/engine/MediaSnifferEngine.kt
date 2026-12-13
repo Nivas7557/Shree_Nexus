@@ -1024,8 +1024,8 @@ object MediaSnifferEngine {
                     });
                 };
 
-                // 1B. On-Demand Range Fetcher for /k/stream/{json} & blob: URLs
-                // Handles Telegram SW 512KB/1MB Range down-alignment accurately so seeking to 20:00/45:00/1:30:00 NEVER hits HTTP 416!
+                // 1B. Byte-Exact On-Demand Range Fetcher for /k/stream/{json} & blob: URLs
+                // Strictly verifies Content-Range vs HTTP 200 offsets and aborts hung fetches cleanly so byte-0 data NEVER corrupts mid-file MKV clusters!
                 window.__shreeFetchTgRange = function(reqId, sourceUrl, start, end) {
                     function sendBridgeBytes(status, total, rStart, rEnd, ct, uint8) {
                         try {
@@ -1036,48 +1036,72 @@ object MediaSnifferEngine {
                             if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
                         }
                     }
+                    function failReq() {
+                        if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
+                    }
 
                     try {
                         if (sourceUrl.indexOf('blob:') === 0) {
                             var blobPromise = tgBlobCache[sourceUrl] ? Promise.resolve(tgBlobCache[sourceUrl]) : fetch(sourceUrl).then(function(r) { return r.blob(); }).then(function(b) { tgBlobCache[sourceUrl] = b; return b; });
                             blobPromise.then(function(blob) {
                                 var total = blob.size || 0;
+                                if (start >= total) { failReq(); return; }
                                 var clampedEnd = Math.min(end, Math.max(0, total - 1));
                                 var slice = blob.slice(start, clampedEnd + 1);
                                 return slice.arrayBuffer().then(function(ab) {
                                     sendBridgeBytes(206, total, start, clampedEnd, blob.type || 'video/mp4', new Uint8Array(ab));
                                 });
-                            }).catch(function() {
-                                if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
-                            });
+                            }).catch(failReq);
                             return;
                         }
 
                         var targetLen = Math.max(1, (end - start + 1));
-                        fetch(sourceUrl, { headers: { 'Range': 'bytes=' + start + '-' + end } }).then(function(resp) {
+                        var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                        var timer = ctrl ? setTimeout(function() { try { ctrl.abort(); } catch (ae) {} }, 25000) : null;
+                        var fetchOpts = { headers: { 'Range': 'bytes=' + start + '-' + end }, cache: 'no-store' };
+                        if (ctrl) fetchOpts.signal = ctrl.signal;
+
+                        fetch(sourceUrl, fetchOpts).then(function(resp) {
                             if (!resp || (!resp.ok && resp.status !== 206)) {
-                                if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
+                                if (timer) clearTimeout(timer);
+                                failReq();
                                 return;
                             }
                             var ct = (resp.headers && resp.headers.get('content-type')) || 'video/mp4';
                             var cr = (resp.headers && resp.headers.get('content-range')) || '';
                             var total = -1;
-                            var rStart = start;
+                            var rStart = 0;
                             var m = /bytes\s+(\d+)-(\d+)\/(\d+|\*)/i.exec(cr);
                             if (m) {
                                 rStart = parseInt(m[1], 10);
                                 if (m[3] !== '*') total = parseInt(m[3], 10);
+                                // Reject responses that start AFTER the requested byte offset!
+                                if (isNaN(rStart) || rStart > start) {
+                                    if (timer) clearTimeout(timer);
+                                    if (ctrl) try { ctrl.abort(); } catch (ae) {}
+                                    failReq();
+                                    return;
+                                }
                             } else {
+                                // HTTP 200 without Content-Range ALWAYS starts at byte 0 — never pretend it starts at `start`!
+                                rStart = 0;
                                 var cl = parseInt((resp.headers && resp.headers.get('content-length')) || '-1', 10);
                                 if (!isNaN(cl) && cl > 0) total = cl;
+                                if (start > 4 * 1024 * 1024) {
+                                    if (timer) clearTimeout(timer);
+                                    if (ctrl) try { ctrl.abort(); } catch (ae) {}
+                                    failReq();
+                                    return;
+                                }
                             }
-                            // Account for Telegram SW aligning rStart DOWN to a 512KB/1MB boundary!
-                            var skipBytes = Math.max(0, start - rStart);
+
+                            var skipBytes = start - rStart;
                             var needTotal = skipBytes + targetLen;
 
                             function emitWindow(parts, got) {
+                                if (timer) clearTimeout(timer);
                                 if (got <= skipBytes) {
-                                    if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
+                                    failReq();
                                     return;
                                 }
                                 var outLen = Math.min(got - skipBytes, targetLen);
@@ -1095,7 +1119,7 @@ object MediaSnifferEngine {
                                     }
                                     streamPos = pEnd;
                                 }
-                                sendBridgeBytes(resp.status || 206, total, start, start + out.length - 1, ct, out);
+                                sendBridgeBytes(206, total, start, start + out.length - 1, ct, out);
                             }
 
                             if (resp.body && resp.body.getReader) {
@@ -1123,10 +1147,11 @@ object MediaSnifferEngine {
                                 emitWindow([full], full.length);
                             });
                         }).catch(function() {
-                            if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
+                            if (timer) clearTimeout(timer);
+                            failReq();
                         });
                     } catch (e) {
-                        if (window.ShreeBridge && window.ShreeBridge.onTgRangeError) window.ShreeBridge.onTgRangeError(reqId);
+                        failReq();
                     }
                 };
 

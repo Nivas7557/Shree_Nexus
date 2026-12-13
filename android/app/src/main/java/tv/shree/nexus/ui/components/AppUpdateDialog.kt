@@ -46,6 +46,8 @@ fun AppUpdateDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val primaryFocus = remember { FocusRequester() }
 
     val activeRelease: ReleaseUpdateInfo? = when (updateState) {
@@ -60,6 +62,7 @@ fun AppUpdateDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         BackHandler {
             if (updateState is AppUpdateUiState.Downloading) {
                 onCancelDownload()
@@ -82,11 +85,11 @@ fun AppUpdateDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.74f)
-                    .widthIn(min = 420.dp, max = 680.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .width(metrics.dialogWidthWide.coerceAtMost(metrics.pctW(0.74f, 340.dp, 640.dp)))
+                    .heightIn(max = metrics.dialogMaxHeight)
+                    .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
                     .tvModalSurface(onDismiss = {
                         if (updateState !is AppUpdateUiState.Downloading) onDismiss()
                     })
@@ -404,6 +407,7 @@ fun AppUpdateDialog(
                     }
                 }
             }
+        }
         }
     }
 }

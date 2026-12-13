@@ -27,7 +27,10 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tv.shree.nexus.model.BrowserBookmark
+import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
@@ -508,11 +511,14 @@ fun TvQrRemoteInputDialog(
 
     val closeFocus = remember { FocusRequester() }
     val refreshFocus = remember { FocusRequester() }
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        NexusResponsiveDialogHost {
         BackHandler { onDismiss() }
         TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf("phoneQrDialog", mode))
 
@@ -525,10 +531,11 @@ fun TvQrRemoteInputDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(min = 500.dp, max = 660.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .width(metrics.dialogWidthMedium)
+                    .heightIn(max = metrics.dialogMaxHeight)
+                    .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF5091614))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -569,8 +576,8 @@ fun TvQrRemoteInputDialog(
                     lanUrl != null -> {
                         TvQrCodeCard(
                             data = lanUrl!!,
-                            size = 248.dp,
-                            quietZonePadding = 18.dp
+                            size = metrics.qrBoxSize,
+                            quietZonePadding = tokens.qrQuietZonePadding
                         )
                         Text(
                             text = lanUrl!!,
@@ -588,7 +595,7 @@ fun TvQrRemoteInputDialog(
                     serverFailed -> {
                         Box(
                             modifier = Modifier
-                                .size(220.dp)
+                                .size(metrics.qrBoxSize)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0x28FFFFFF))
                                 .border(1.dp, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
@@ -604,7 +611,7 @@ fun TvQrRemoteInputDialog(
                         }
                     }
                     else -> {
-                        Box(modifier = Modifier.size(220.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.size(metrics.qrBoxSize), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = palette.accent)
                         }
                     }
@@ -649,6 +656,7 @@ fun TvQrRemoteInputDialog(
                     }
                 }
             }
+        }
         }
     }
 }
