@@ -1,4 +1,4 @@
-# Manual GitHub Release Workflow for ShreeNexus with Auto-Incrementing Stable & Beta Versioning
+# Manual GitHub Release Workflow for ShreeNexus with Auto-Incrementing Stable.Beta.MainBuild Versioning
 
 name: Publish Verified GitHub Release
 
@@ -21,7 +21,7 @@ on:
 
 jobs:
   publish:
-    name: Determine Version, Fetch APK & Publish Release
+    name: Fetch APK, Compute Version & Publish Release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -29,54 +29,10 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      # Calculate next semantic version tag based on existing GitHub releases (Stable vs Beta)
-      - name: Auto-Compute Version Tag
-        id: versioning
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TYPE: ${{ inputs.release_type }}
-        run: |
-          set -euo pipefail
-
-          # Fetch latest tags from GitHub repository
-          git fetch --tags || true
-          LATEST_TAG="$(git tag -l 'v*' | sort -V | tail -n 1 || true)"
-          
-          if [ -z "$LATEST_TAG" ]; then
-            MAJOR=0
-            MINOR=1
-          else
-            # Strip 'v' and split major.minor
-            CLEAN_LATEST="${LATEST_TAG#v}"
-            MAJOR="$(echo "$CLEAN_LATEST" | cut -d'.' -f1)"
-            MINOR="$(echo "$CLEAN_LATEST" | cut -d'.' -f2)"
-            [ -z "$MAJOR" ] && MAJOR=0
-            [ -z "$MINOR" ] && MINOR=0
-          fi
-
-          if [ "$RELEASE_TYPE" = "stable" ]; then
-            # Stable increment: bump major version (e.g. v0.x -> v1.0, v1.x -> v2.0) or increment minor if preferred
-            MAJOR=$((MAJOR + 1))
-            MINOR=0
-          else
-            # Beta increment: bump minor version (e.g. v0.1 -> v0.2 -> v0.3)
-            MINOR=$((MINOR + 1))
-          fi
-
-          NEW_TAG="v${MAJOR}.${MINOR}"
-          IS_PRERELEASE="false"
-          if [ "$RELEASE_TYPE" = "beta" ]; then
-            IS_PRERELEASE="true"
-          fi
-
-          TITLE="ShreeNexus ${NEW_TAG} (${RELEASE_TYPE^^})"
-          echo "tag_name=${NEW_TAG}" >> "$GITHUB_OUTPUT"
-          echo "release_title=${TITLE}" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
-          echo "::notice::Calculated next ${RELEASE_TYPE} version tag: ${NEW_TAG}"
-
-      # Clone private storage repo Nivas7557/My_Generated_Apks to grab the latest verified APK
+      # Clone private storage repo Nivas7557/My_Generated_Apks to grab the latest verified APK and read its main build number
       - name: Fetch Latest Verified APK from Private Storage
         id: fetch_apk
         env:
@@ -118,14 +74,96 @@ jobs:
             exit 1
           fi
 
-          NEW_TAG="${{ steps.versioning.outputs.tag_name }}"
-          CLEAN_TAG="${NEW_TAG#v}"
-          FINAL_APK_NAME="ShreeNexus-v${CLEAN_TAG}-universal.apk"
-          cp "$APK_FILE" "./${FINAL_APK_NAME}"
+          # Extract exact main workflow build number (versionCode) directly from the verified APK via aapt2
+          MAIN_BUILD=""
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          AAPT2="$(find "${SDK_ROOT}/build-tools" -name "aapt2" 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$AAPT2" ]; then
+            MAIN_BUILD="$("$AAPT2" dump badging "$APK_FILE" 2>/dev/null | sed -n "s/.*versionCode='\([0-9]\+\)'.*/\1/p" | head -n 1 || true)"
+          fi
 
+          # Fallback: decode main build number from ShreeNexus_new_v{M}.{m}.{p}_...apk (M*100 + m*10 + p)
+          if [ -z "$MAIN_BUILD" ]; then
+            APK_BASE="$(basename "$APK_FILE")"
+            VER_TRIPLET="$(printf '%s' "$APK_BASE" | sed -n 's/^ShreeNexus_new_v\([0-9]\+\.[0-9]\+\.[0-9]\+\)_.*\.apk$/\1/p')"
+            if [ -n "$VER_TRIPLET" ]; then
+              V_M="$(printf '%s' "$VER_TRIPLET" | cut -d'.' -f1)"
+              V_N="$(printf '%s' "$VER_TRIPLET" | cut -d'.' -f2)"
+              V_P="$(printf '%s' "$VER_TRIPLET" | cut -d'.' -f3)"
+              MAIN_BUILD="$((10#$V_M * 100 + 10#$V_N * 10 + 10#$V_P))"
+            fi
+          fi
+
+          if [ -z "$MAIN_BUILD" ] || ! printf '%s' "$MAIN_BUILD" | grep -qE '^[0-9]+$'; then
+            echo "::error::Could not determine main workflow build number from ${APK_FILE}!"
+            exit 1
+          fi
+
+          cp "$APK_FILE" ./latest_verified_raw.apk
+          echo "raw_apk_path=./latest_verified_raw.apk" >> "$GITHUB_OUTPUT"
+          echo "source_apk_name=$(basename "$APK_FILE")" >> "$GITHUB_OUTPUT"
+          echo "main_build=${MAIN_BUILD}" >> "$GITHUB_OUTPUT"
+          echo "::notice::Fetched ${APK_FILE} (Main workflow build #${MAIN_BUILD})"
+
+      # Calculate v{STABLE}.{BETA}.{MAIN_BUILD} tag based on existing releases and prepare release APK filename
+      - name: Auto-Compute Release Version & Prepare APK
+        id: versioning
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          MAIN_BUILD: ${{ steps.fetch_apk.outputs.main_build }}
+          RAW_APK_PATH: ${{ steps.fetch_apk.outputs.raw_apk_path }}
+        run: |
+          set -euo pipefail
+
+          # Fetch all tags from remote so version sequence stays strictly monotonic
+          git fetch --tags --force || true
+          LATEST_TAG="$(git tag -l 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -V | tail -n 1 || true)"
+
+          if [ -z "$LATEST_TAG" ]; then
+            BASE_MAJOR=0
+            BASE_MINOR=0
+          else
+            CLEAN_LATEST="${LATEST_TAG#v}"
+            BASE_MAJOR="$(printf '%s' "$CLEAN_LATEST" | cut -d'.' -f1 | tr -cd '0-9')"
+            BASE_MINOR="$(printf '%s' "$CLEAN_LATEST" | cut -d'.' -f2 | tr -cd '0-9')"
+            [ -z "$BASE_MAJOR" ] && BASE_MAJOR=0
+            [ -z "$BASE_MINOR" ] && BASE_MINOR=0
+          fi
+
+          if [ "$RELEASE_TYPE" = "stable" ]; then
+            # Stable release bumps major stable counter and resets beta counter to 0 (e.g. v1.0.15)
+            NEW_MAJOR="$((10#$BASE_MAJOR + 1))"
+            NEW_MINOR=0
+            IS_PRERELEASE="false"
+          else
+            # Beta release keeps last stable major and increments beta counter (e.g. v1.1.15, v1.2.18)
+            NEW_MAJOR="$((10#$BASE_MAJOR))"
+            NEW_MINOR="$((10#$BASE_MINOR + 1))"
+            IS_PRERELEASE="true"
+          fi
+
+          BUILD_NUM="$((10#$MAIN_BUILD))"
+          NEW_TAG="v${NEW_MAJOR}.${NEW_MINOR}.${BUILD_NUM}"
+          TITLE="ShreeNexus ${NEW_TAG} (${RELEASE_TYPE^^})"
+          FINAL_APK_NAME="ShreeNexus-${NEW_TAG}-universal.apk"
+          cp "$RAW_APK_PATH" "./${FINAL_APK_NAME}"
+
+          echo "tag_name=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_title=${TITLE}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
           echo "apk_path=./${FINAL_APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${FINAL_APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "::notice::Successfully prepared APK for release: ${FINAL_APK_NAME}"
+          echo "::notice::Computed ${RELEASE_TYPE} release version: ${NEW_TAG} (from previous=${LATEST_TAG:-none}, main build=#${BUILD_NUM})"
+
+          {
+            echo "### 🚀 ShreeNexus Release Prepared"
+            echo "- **Channel:** \`${RELEASE_TYPE^^}\`"
+            echo "- **Previous Tag:** \`${LATEST_TAG:-none}\`"
+            echo "- **Main Build #:** \`${BUILD_NUM}\`"
+            echo "- **New Release Tag:** \`${NEW_TAG}\`"
+            echo "- **APK Asset:** \`${FINAL_APK_NAME}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create GitHub Release & Upload APK
         uses: softprops/action-gh-release@v2
@@ -135,6 +173,6 @@ jobs:
           body: ${{ inputs.release_notes }}
           draft: false
           prerelease: ${{ steps.versioning.outputs.is_prerelease }}
-          files: ${{ steps.fetch_apk.outputs.apk_path }}
+          files: ${{ steps.versioning.outputs.apk_path }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

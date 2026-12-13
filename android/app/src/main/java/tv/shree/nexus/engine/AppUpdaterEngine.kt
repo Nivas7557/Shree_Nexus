@@ -484,15 +484,30 @@ object AppUpdaterEngine {
         return match?.groupValues?.getOrNull(1).orEmpty()
     }
 
-    // Compare semantic versions (e.g. "0.2.4" vs "0.1.0"); also supports "+123" / "b123" build suffix if SemVer equals
+    // Compare release versions: prioritizes explicit +build suffix and v{STABLE}.{BETA}.{MAIN_BUILD} build numbers against localVersionCode
     internal fun isRemoteVersionNewer(
         remoteVersion: String,
         remoteTag: String,
         localVersion: String,
         localVersionCode: Int
     ): Boolean {
+        // 1. Explicit "+123" / "build123" suffix takes precedence when present
+        val buildMatch = Regex("""(?:\+|build[._-]?)(\d+)""", RegexOption.IGNORE_CASE).find(remoteTag)
+        val explicitRemoteBuild = buildMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (explicitRemoteBuild != null && localVersionCode > 0) {
+            return explicitRemoteBuild > localVersionCode
+        }
+
         val remoteParts = parseSemVerParts(remoteVersion)
         val localParts = parseSemVerParts(localVersion)
+
+        // 2. For release tags formatted as v{STABLE}.{BETA}.{MAIN_BUILD} (e.g. v1.0.15), compare MAIN_BUILD against localVersionCode
+        //    so a TV already running CI build #15 (0.1.5) or #16 never loops on v1.0.15 or attempts an invalid downgrade.
+        if (remoteParts.size == 3 && remoteParts[2] > 0 && localVersionCode > 0) {
+            return remoteParts[2] > localVersionCode
+        }
+
+        // 3. Fallback standard SemVer comparison for manual 2-part or 0-patch tags (e.g. v2.0, v2.0.0)
         if (remoteParts.isNotEmpty() && localParts.isNotEmpty()) {
             val len = maxOf(remoteParts.size, localParts.size)
             for (i in 0 until len) {
@@ -501,12 +516,6 @@ object AppUpdaterEngine {
                 if (r > l) return true
                 if (r < l) return false
             }
-        }
-        // Fallback build-number check only when SemVer numbers match (e.g., v0.1.0+42 vs 0.1.0 build 15)
-        val buildMatch = Regex("""(?:\+|build[._-]?)(\d+)""", RegexOption.IGNORE_CASE).find(remoteTag)
-        val remoteBuild = buildMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
-        if (remoteBuild != null) {
-            return remoteBuild > localVersionCode
         }
         return false
     }
