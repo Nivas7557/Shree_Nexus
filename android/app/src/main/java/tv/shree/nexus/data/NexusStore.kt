@@ -400,7 +400,17 @@ class NexusStore(context: Context) {
         prefs.edit().putString("saved_streams_json", arr.toString()).apply()
     }
 
-    // Load recent playback history for the Continue Watching resume section
+    // Identify YourTube streams so they stay strictly inside YourTube Home and never pollute Video Player Continue Watching
+    fun isYourTubeMedia(uri: String, format: String, originPageUrl: String): Boolean {
+        val f = format.trim()
+        if (f.startsWith("YT", ignoreCase = true)) return true
+        val lowOrigin = originPageUrl.lowercase()
+        if (lowOrigin.contains("youtube.com") || lowOrigin.contains("youtu.be")) return true
+        val lowUri = uri.lowercase()
+        return lowUri.contains("googlevideo.com") || lowUri.contains("youtube.com") || lowUri.contains("youtu.be")
+    }
+
+    // Load recent playback history for the Continue Watching resume section (strictly excluding YourTube streams)
     fun loadWatchHistory(): List<WatchHistoryItem> {
         val raw = prefs.getString("watch_history_json", null) ?: return emptyList()
         return runCatching {
@@ -408,42 +418,50 @@ class NexusStore(context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
-                    add(
-                        WatchHistoryItem(
-                            uri = obj.optString("uri"),
-                            title = obj.optString("title", "Video"),
-                            format = obj.optString("format", "VIDEO"),
-                            headers = jsonToMap(obj.optJSONObject("headers")),
-                            positionMs = obj.optLong("positionMs", 0L),
-                            durationMs = obj.optLong("durationMs", 0L),
-                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
-                            originPageUrl = obj.optString("originPageUrl", ""),
-                            telegramSourceUrl = obj.optString("telegramSourceUrl", "")
+                    val uri = obj.optString("uri")
+                    val format = obj.optString("format", "VIDEO")
+                    val originPageUrl = obj.optString("originPageUrl", "")
+                    if (uri.isNotBlank() && !isYourTubeMedia(uri, format, originPageUrl)) {
+                        add(
+                            WatchHistoryItem(
+                                uri = uri,
+                                title = obj.optString("title", "Video"),
+                                format = format,
+                                headers = jsonToMap(obj.optJSONObject("headers")),
+                                positionMs = obj.optLong("positionMs", 0L),
+                                durationMs = obj.optLong("durationMs", 0L),
+                                updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                                originPageUrl = originPageUrl,
+                                telegramSourceUrl = obj.optString("telegramSourceUrl", "")
+                            )
                         )
-                    )
+                    }
                 }
-            }.filter { it.uri.isNotBlank() }
+            }
         }.getOrDefault(emptyList())
     }
 
-    // Save up to 40 recently played media items with playback timestamps & origin refresh metadata
+    // Save up to 40 recently played media items with playback timestamps & origin refresh metadata (excluding YourTube)
     fun saveWatchHistory(items: List<WatchHistoryItem>) {
         val arr = JSONArray()
-        items.take(40).forEach { item ->
-            arr.put(
-                JSONObject().apply {
-                    put("uri", item.uri)
-                    put("title", item.title)
-                    put("format", item.format)
-                    put("headers", mapToJson(item.headers))
-                    put("positionMs", item.positionMs)
-                    put("durationMs", item.durationMs)
-                    put("updatedAt", item.updatedAt)
-                    if (item.originPageUrl.isNotBlank()) put("originPageUrl", item.originPageUrl)
-                    if (item.telegramSourceUrl.isNotBlank()) put("telegramSourceUrl", item.telegramSourceUrl)
-                }
-            )
-        }
+        items
+            .filterNot { isYourTubeMedia(it.uri, it.format, it.originPageUrl) }
+            .take(40)
+            .forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("uri", item.uri)
+                        put("title", item.title)
+                        put("format", item.format)
+                        put("headers", mapToJson(item.headers))
+                        put("positionMs", item.positionMs)
+                        put("durationMs", item.durationMs)
+                        put("updatedAt", item.updatedAt)
+                        if (item.originPageUrl.isNotBlank()) put("originPageUrl", item.originPageUrl)
+                        if (item.telegramSourceUrl.isNotBlank()) put("telegramSourceUrl", item.telegramSourceUrl)
+                    }
+                )
+            }
         prefs.edit().putString("watch_history_json", arr.toString()).apply()
     }
 
@@ -965,7 +983,7 @@ class NexusStore(context: Context) {
         prefs.edit().putString("yourtube_recent_searches_json", arr.toString()).apply()
     }
 
-    // Lean YourTube watch history (strictly capped at 5 entries, zero bloat)
+    // Lean YourTube watch history for Home Continue Watching (strictly capped at 6 items = 2 rows x 3 thumbnails)
     fun loadYourTubeWatchHistory(): List<tv.shree.nexus.model.YouTubeVideoItem> {
         val raw = prefs.getString("yourtube_recent_watches_json", null) ?: return emptyList()
         return runCatching {
@@ -985,18 +1003,20 @@ class NexusStore(context: Context) {
                                 publishedLabel = obj.optString("publishedLabel").trim(),
                                 durationLabel = obj.optString("durationLabel").trim(),
                                 thumbnailUrl = obj.optString("thumbnailUrl").trim()
-                                    .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+                                    .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+                                lastPositionMs = obj.optLong("lastPositionMs", 0L).coerceAtLeast(0L),
+                                durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L)
                             )
                         )
                     }
                 }
-            }.distinctBy { it.videoId }.take(5)
+            }.distinctBy { it.videoId }.take(6)
         }.getOrDefault(emptyList())
     }
 
     fun saveYourTubeWatchHistory(items: List<tv.shree.nexus.model.YouTubeVideoItem>) {
         val arr = JSONArray()
-        items.distinctBy { it.videoId }.take(5).forEach { v ->
+        items.distinctBy { it.videoId }.take(6).forEach { v ->
             arr.put(
                 JSONObject().apply {
                     put("videoId", v.videoId)
@@ -1006,9 +1026,25 @@ class NexusStore(context: Context) {
                     put("publishedLabel", v.publishedLabel)
                     put("durationLabel", v.durationLabel)
                     put("thumbnailUrl", v.thumbnailUrl)
+                    if (v.lastPositionMs > 0L) put("lastPositionMs", v.lastPositionMs)
+                    if (v.durationMs > 0L) put("durationMs", v.durationMs)
                 }
             )
         }
         prefs.edit().putString("yourtube_recent_watches_json", arr.toString()).apply()
+    }
+
+    // Update resume timestamp for a watched YourTube video without polluting Video Player's Continue Watching
+    fun updateYourTubeWatchProgress(videoId: String, positionMs: Long, durationMs: Long) {
+        val cleanId = videoId.trim()
+        if (cleanId.isBlank()) return
+        val current = loadYourTubeWatchHistory()
+        val match = current.find { it.videoId == cleanId } ?: return
+        val updatedItem = match.copy(
+            lastPositionMs = positionMs.coerceAtLeast(0L),
+            durationMs = durationMs.coerceAtLeast(match.durationMs)
+        )
+        val updated = (listOf(updatedItem) + current.filterNot { it.videoId == cleanId }).take(6)
+        saveYourTubeWatchHistory(updated)
     }
 }

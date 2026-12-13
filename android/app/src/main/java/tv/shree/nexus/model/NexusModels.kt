@@ -699,7 +699,7 @@ data class YouTubeChannelPin(
     val addedAtMs: Long = System.currentTimeMillis()
 )
 
-// Lightweight YouTube video card item returned by RSS feeds, public search, or dynamic .dex extractor
+// Lightweight YourTube video card item returned by RSS feeds, public search, or dynamic .dex extractor
 data class YouTubeVideoItem(
     val videoId: String,
     val title: String,
@@ -707,7 +707,9 @@ data class YouTubeVideoItem(
     val channelId: String = "",
     val publishedLabel: String = "",
     val durationLabel: String = "",
-    val thumbnailUrl: String = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+    val thumbnailUrl: String = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+    val lastPositionMs: Long = 0L,
+    val durationMs: Long = 0L
 ) {
     val watchUrl: String get() = "https://www.youtube.com/watch?v=$videoId"
 }

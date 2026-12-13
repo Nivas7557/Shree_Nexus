@@ -609,21 +609,31 @@ fun ShreeNexusApp() {
                                     selectDestination(NavDestination.BROWSER)
                                 },
                                 onProgressUpdate = { uri, title, format, headers, posMs, durMs, originPageUrl, telegramSourceUrl ->
-                                    val existing = watchHistory.find { it.uri == uri }
-                                    val entry = WatchHistoryItem(
-                                        uri = uri,
-                                        title = title,
-                                        format = format,
-                                        headers = headers,
-                                        positionMs = posMs,
-                                        durationMs = durMs,
-                                        updatedAt = System.currentTimeMillis(),
-                                        originPageUrl = originPageUrl.ifBlank { existing?.originPageUrl.orEmpty() },
-                                        telegramSourceUrl = telegramSourceUrl.ifBlank { existing?.telegramSourceUrl.orEmpty() }
-                                    )
-                                    val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
-                                    watchHistory = updated
-                                    store.saveWatchHistory(updated)
+                                    val isYourTube = videoReturnDestination == NavDestination.YOUTUBE ||
+                                        store.isYourTubeMedia(uri, format, originPageUrl)
+                                    if (isYourTube) {
+                                        val ytId = tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(originPageUrl)
+                                            ?: tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(uri)
+                                        if (!ytId.isNullOrBlank()) {
+                                            store.updateYourTubeWatchProgress(ytId, posMs, durMs)
+                                        }
+                                    } else {
+                                        val existing = watchHistory.find { it.uri == uri }
+                                        val entry = WatchHistoryItem(
+                                            uri = uri,
+                                            title = title,
+                                            format = format,
+                                            headers = headers,
+                                            positionMs = posMs,
+                                            durationMs = durMs,
+                                            updatedAt = System.currentTimeMillis(),
+                                            originPageUrl = originPageUrl.ifBlank { existing?.originPageUrl.orEmpty() },
+                                            telegramSourceUrl = telegramSourceUrl.ifBlank { existing?.telegramSourceUrl.orEmpty() }
+                                        )
+                                        val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
+                                        watchHistory = updated
+                                        store.saveWatchHistory(updated)
+                                    }
                                 }
                             )
                         }

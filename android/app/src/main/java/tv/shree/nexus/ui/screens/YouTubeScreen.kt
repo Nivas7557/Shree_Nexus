@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -64,6 +65,7 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
+import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvLazyFocusMemory
@@ -162,7 +164,12 @@ fun YouTubeScreen(
 
     fun recordRecentWatch(item: YouTubeVideoItem) {
         if (item.videoId.isBlank()) return
-        val updated = (listOf(item) + recentWatches.filterNot { it.videoId == item.videoId }).take(5)
+        val existing = recentWatches.find { it.videoId == item.videoId }
+        val merged = item.copy(
+            lastPositionMs = if (item.lastPositionMs > 0L) item.lastPositionMs else (existing?.lastPositionMs ?: 0L),
+            durationMs = if (item.durationMs > 0L) item.durationMs else (existing?.durationMs ?: 0L)
+        )
+        val updated = (listOf(merged) + recentWatches.filterNot { it.videoId == item.videoId }).take(6)
         recentWatches = updated
         store.saveYourTubeWatchHistory(updated)
     }
@@ -190,9 +197,10 @@ fun YouTubeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Strict RAM discipline: unload dynamic .dex extractor only when SmartTube 0 MB mode is active
+    // Refresh watch progress + plugin status whenever YourTube becomes active (e.g. returning from player)
     LaunchedEffect(isScreenActive, settings.youtubeMode, settings.smartTubeChannel) {
         if (!isScreenActive) return@LaunchedEffect
+        recentWatches = store.loadYourTubeWatchHistory()
         installInfo = SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)
         if (isSmartTubeMode) {
             YouTubePluginLoader.unload()
@@ -269,7 +277,10 @@ fun YouTubeScreen(
                         qualityCap = settings.streamQualityCap
                     )
                     isResolvingStream = false
-                    res.onSuccess(onPlaySession).onFailure {
+                    res.onSuccess { session ->
+                        recordRecentWatch(item.copy(title = session.title.ifBlank { item.title }))
+                        onPlaySession(session)
+                    }.onFailure {
                         errorBanner = it.message ?: "Unable to extract stream"
                     }
                 }
@@ -324,6 +335,12 @@ fun YouTubeScreen(
     }
 
     fun playVideoItem(item: YouTubeVideoItem) {
+        val savedProgress = recentWatches.find { it.videoId == item.videoId }
+        val resumeMs = savedProgress?.let { prev ->
+            if (prev.lastPositionMs > 5_000L && (prev.durationMs <= 0L || prev.lastPositionMs < prev.durationMs - 10_000L)) {
+                prev.lastPositionMs
+            } else 0L
+        } ?: 0L
         recordRecentWatch(item)
         if (isSmartTubeMode) {
             if (installInfo.installed) {
@@ -339,6 +356,7 @@ fun YouTubeScreen(
             scope.launch {
                 isResolvingStream = true
                 errorBanner = null
+                // Always extract fresh video + audio streams via .dex plugin so Continue Watching plays with full synced audio
                 val res = YouTubePluginLoader.extractPlayableSession(
                     context = context,
                     store = store,
@@ -348,7 +366,9 @@ fun YouTubeScreen(
                 )
                 isResolvingStream = false
                 res.onSuccess { session ->
-                    onPlaySession(session)
+                    onPlaySession(
+                        if (resumeMs > 0L) session.copy(resumePositionMs = resumeMs) else session
+                    )
                 }.onFailure { err ->
                     errorBanner = err.message ?: "Failed to extract video stream"
                 }
@@ -820,8 +840,9 @@ fun YouTubeScreen(
             }
         }
 
-        // 5. Main Content Area: Search/Feed Results OR Bottom Recents (Recently Watched, max 5) OR Setup Guide
+        // 5. Main Content Area: Home Starting Page (Continue Watching 3x2 Thumbnail Grid, max 6) / Search / Pinned Feeds
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val isHomeStartPage = activeSearchLabel.isBlank() && selectedChannelId == null
             when {
                 isLoadingFeed -> {
                     Column(
@@ -834,8 +855,8 @@ fun YouTubeScreen(
                         Text("Loading YourTube feed...", color = palette.textSecondary, fontSize = 12.sp)
                     }
                 }
-                videos.isEmpty() && recentWatches.isNotEmpty() && activeSearchLabel.isBlank() -> {
-                    // Bottom Recents: Recently Watched Grid (max 5) with 1-click replay, individual remove & Clear All
+                videos.isEmpty() && recentWatches.isNotEmpty() && isHomeStartPage -> {
+                    // Home Starting Page: Continue Watching (max 6 = 2 rows x 3 thumbnails) with fresh audio+video resume
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -851,7 +872,7 @@ fun YouTubeScreen(
                             ) {
                                 VectorIcon("PLAY", palette.accent, Modifier.size(13.dp))
                                 Text(
-                                    text = "Recently Watched (${recentWatches.size}/5)",
+                                    text = "Continue Watching (${recentWatches.size}/6)",
                                     color = palette.textPrimary,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold
@@ -883,23 +904,20 @@ fun YouTubeScreen(
                             }
                         }
 
-                        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            val ytMetrics = LocalNexusMetrics.current
-                            val gridCols = ytMetrics.gridColumnsFor(maxWidth, targetCardWidth = 195.dp, minCols = 2, maxCols = 3)
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(gridCols),
-                                horizontalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
-                                verticalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
-                                modifier = Modifier.fillMaxSize().tvLazyFocusMemory()
-                            ) {
-                                gridItems(recentWatches, key = { "rw_${it.videoId}" }) { video ->
-                                    YouTubeVideoCard(
-                                        video = video,
-                                        palette = palette,
-                                        onClick = { playVideoItem(video) },
-                                        onRemove = { removeRecentWatch(video.videoId) }
-                                    )
-                                }
+                        val ytMetrics = LocalNexusMetrics.current
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            horizontalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
+                            verticalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
+                            modifier = Modifier.weight(1f).fillMaxWidth().tvLazyFocusMemory()
+                        ) {
+                            gridItems(recentWatches.take(6), key = { "rw_${it.videoId}" }) { video ->
+                                YouTubeVideoCard(
+                                    video = video,
+                                    palette = palette,
+                                    onClick = { playVideoItem(video) },
+                                    onRemove = { removeRecentWatch(video.videoId) }
+                                )
                             }
                         }
                     }
@@ -950,23 +968,74 @@ fun YouTubeScreen(
                     }
                 }
                 else -> {
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val ytMetrics = LocalNexusMetrics.current
-                        val gridCols = ytMetrics.gridColumnsFor(maxWidth, targetCardWidth = 195.dp, minCols = 2, maxCols = 3)
-                        LazyVerticalGrid(
-                            state = resultsGridState,
-                            columns = GridCells.Fixed(gridCols),
-                            horizontalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
-                            verticalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
-                            modifier = Modifier.fillMaxSize().tvLazyFocusMemory()
-                        ) {
-                            gridItems(videos, key = { it.videoId }) { video ->
+                    val ytMetrics = LocalNexusMetrics.current
+                    LazyVerticalGrid(
+                        state = resultsGridState,
+                        columns = GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
+                        verticalArrangement = Arrangement.spacedBy(ytMetrics.gapSm),
+                        modifier = Modifier.fillMaxSize().tvLazyFocusMemory()
+                    ) {
+                        // On Home starting page with pinned channels, keep Continue Watching (max 6, 3/row) right at the top
+                        if (isHomeStartPage && recentWatches.isNotEmpty()) {
+                            item(key = "home_cw_header", span = { GridItemSpan(3) }) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        VectorIcon("PLAY", palette.accent, Modifier.size(13.dp))
+                                        Text(
+                                            text = "Continue Watching (${recentWatches.size}/6)",
+                                            color = palette.textPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                                clearAllRecentWatches()
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = "Clear All",
+                                            color = palette.danger,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                            gridItems(recentWatches.take(6), key = { "home_rw_${it.videoId}" }) { video ->
                                 YouTubeVideoCard(
                                     video = video,
                                     palette = palette,
-                                    onClick = { playVideoItem(video) }
+                                    onClick = { playVideoItem(video) },
+                                    onRemove = { removeRecentWatch(video.videoId) }
                                 )
                             }
+                            item(key = "home_subs_header", span = { GridItemSpan(3) }) {
+                                Text(
+                                    text = "Latest From Pinned Channels",
+                                    color = palette.textSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                )
+                            }
+                        }
+                        gridItems(videos, key = { it.videoId }) { video ->
+                            YouTubeVideoCard(
+                                video = video,
+                                palette = palette,
+                                onClick = { playVideoItem(video) }
+                            )
                         }
                     }
                 }
@@ -1148,6 +1217,36 @@ private fun YouTubeVideoCard(
                     VectorIcon("YOUTUBE", palette.accent.copy(alpha = 0.65f), Modifier.size(26.dp))
                 }
 
+                if (video.lastPositionMs > 5_000L && video.durationMs > 0L) {
+                    val progressFrac = (video.lastPositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.03f, 1f)
+                    Text(
+                        text = "Resume ${formatTime(video.lastPositionMs)}",
+                        color = palette.accent,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 5.dp, bottom = 7.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xD9030A09))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color(0x66FFFFFF))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progressFrac)
+                                .background(palette.accent)
+                        )
+                    }
+                }
+
                 if (video.durationLabel.isNotBlank()) {
                     Text(
                         text = video.durationLabel,
@@ -1156,7 +1255,7 @@ private fun YouTubeVideoCard(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(5.dp)
+                            .padding(end = 5.dp, bottom = if (video.lastPositionMs > 5_000L && video.durationMs > 0L) 7.dp else 5.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(Color(0xCC000000))
                             .padding(horizontal = 4.5.dp, vertical = 1.5.dp)
