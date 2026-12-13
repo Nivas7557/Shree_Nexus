@@ -1,8 +1,10 @@
 package tv.shree.nexus.ui.components
 
 import android.os.SystemClock
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -19,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -246,24 +249,51 @@ fun Modifier.tvGlassFocusable(
 
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val targetFocusedScale = if (scaleOnFocus > 1.0f) {
-        scaleOnFocus.coerceIn(1.0f, 1.04f)
+        scaleOnFocus.coerceIn(1.0f, 1.07f)
     } else {
         tokens.focusScaleCard
     }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) targetFocusedScale else tokens.idleScaleCard,
-        animationSpec = tween(durationMillis = 105),
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
         label = "tvCardScale"
+    )
+    val liftY by animateFloatAsState(
+        targetValue = if (isFocused) -3f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "tvCardLift"
+    )
+    val glowElevation by animateDpAsState(
+        targetValue = when {
+            isFocused -> 12.dp
+            isSelected -> 4.dp
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+        label = "tvCardElevation"
     )
 
     val showSurface = isFocused || isSelected || !borderlessWhenIdle
 
     val baseModifier = this
-        .zIndex(if (isFocused) 4f else 0f)
+        .zIndex(if (isFocused) 6f else if (isSelected) 1f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            translationY = liftY
         }
+        .then(
+            if (glowElevation > 0.dp) {
+                Modifier.shadow(
+                    elevation = glowElevation,
+                    shape = shape,
+                    ambientColor = palette.accent,
+                    spotColor = palette.accent
+                )
+            } else {
+                Modifier
+            }
+        )
         .clip(shape)
 
     val surfaceModifier = if (showSurface) {
@@ -319,31 +349,49 @@ fun Modifier.cinemaCircleFocusable(
     var isFocused by remember { mutableStateOf(false) }
 
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) tokens.focusScaleCircle else tokens.idleScaleCircle,
-        animationSpec = tween(durationMillis = 95),
+        targetValue = if (isFocused) tokens.focusScaleCircle else if (isActive) 1.02f else tokens.idleScaleCircle,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
         label = "cinemaControlScale"
+    )
+    val liftY by animateFloatAsState(
+        targetValue = if (isFocused) -3.5f else 0f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
+        label = "cinemaControlLift"
     )
 
     val bgColor = when {
-        isFocused -> accentColor.copy(alpha = 0.34f)
-        isActive -> accentColor.copy(alpha = 0.20f)
-        else -> Color(0x700A1414)
+        isFocused -> accentColor.copy(alpha = 0.36f)
+        isActive -> accentColor.copy(alpha = 0.22f)
+        else -> Color(0x660A1414)
     }
 
     val borderColor = when {
         isFocused -> Color.White
-        isActive -> accentColor.copy(alpha = 0.78f)
+        isActive -> accentColor.copy(alpha = 0.85f)
         else -> Color(0x42FFFFFF)
     }
 
-    val borderWidth = if (isFocused) tokens.focusBorderWidth else 0.9.dp
+    val borderWidth = if (isFocused) tokens.focusBorderWidth else if (isActive) 1.25.dp else 0.9.dp
 
     this
-        .zIndex(if (isFocused) 6f else 0f)
+        .zIndex(if (isFocused) 8f else if (isActive) 2f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            translationY = liftY
         }
+        .then(
+            if (isFocused) {
+                Modifier.shadow(
+                    elevation = 10.dp,
+                    shape = CircleShape,
+                    ambientColor = accentColor,
+                    spotColor = accentColor
+                )
+            } else {
+                Modifier
+            }
+        )
         .clip(CircleShape)
         .background(bgColor, CircleShape)
         .border(borderWidth, borderColor, CircleShape)

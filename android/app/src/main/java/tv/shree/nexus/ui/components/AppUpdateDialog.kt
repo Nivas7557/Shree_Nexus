@@ -131,14 +131,15 @@ fun AppUpdateDialog(
                     }
 
                     if (activeRelease != null) {
+                        val channelSuffix = if (activeRelease.isPrerelease) " BETA" else ""
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME}  →  v${activeRelease.versionName}",
+                            text = "v${BuildConfig.VERSION_NAME}  →  v${activeRelease.versionName}$channelSuffix",
                             color = Color.Black,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(palette.accent)
+                                .background(if (activeRelease.isPrerelease) Color(0xFFFBBF24) else palette.accent)
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }

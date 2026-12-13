@@ -626,14 +626,16 @@ data class NexusSettingsState(
     val sidebarAnimateLogo: Boolean = false,
     // In-app GitHub Releases APK updater & background AdBlock/IPTV auto-sync preferences
     val githubReleaseRepo: String = tv.shree.nexus.BuildConfig.DEFAULT_GITHUB_REPO,
+    val joinBetaUpdates: Boolean = false,
     val autoCheckAppUpdates: Boolean = true,
     val skippedUpdateTag: String = "",
     val autoSyncContentLists: Boolean = true,
     val contentSyncIntervalHours: Int = 24,
     val contentSyncWifiOnly: Boolean = true,
-    // YouTube Workspace Mode: defaults to 0 MB RAM SmartTube Hybrid Hub, switchable to Dynamic .dex In-App Engine
+    // YourTube Workspace Mode + decoupled companion extension repo (Option B: kept strictly separate from main releases)
     val youtubeModeId: String = YouTubeMode.SMARTTUBE_HYBRID.id,
-    val smartTubeChannelId: String = SmartTubeChannel.STABLE.id
+    val smartTubeChannelId: String = SmartTubeChannel.STABLE.id,
+    val mediaPluginRepo: String = "Nivas7557/Shree_Media_Plugins"
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)

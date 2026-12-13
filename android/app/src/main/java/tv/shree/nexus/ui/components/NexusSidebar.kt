@@ -1,5 +1,8 @@
 package tv.shree.nexus.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -16,6 +19,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -225,18 +229,41 @@ private fun SidebarNavItem(
     val focusManager = LocalFocusManager.current
     var isFocused by remember { mutableStateOf(false) }
 
+    val slideX by animateDpAsState(
+        targetValue = when {
+            compactRail -> 0.dp
+            isFocused -> 6.dp
+            isSelected -> 3.dp
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "sidebarItemSlide"
+    )
+    val indicatorHeight by animateDpAsState(
+        targetValue = when {
+            isFocused -> iconSize + 4.dp
+            isSelected -> iconSize
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "sidebarBarHeight"
+    )
+
     fun enterActiveContent(): Boolean = focusManager.moveFocus(FocusDirection.Right)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(itemHeight)
+            .graphicsLayer {
+                translationX = slideX.toPx()
+            }
             .focusRequester(focusRequester)
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = isSelected,
-                cornerRadius = tokens.radiusMd,
-                borderlessWhenIdle = compactRail && !isSelected,
+                cornerRadius = tokens.radiusLg,
+                borderlessWhenIdle = !isSelected,
                 onFocusStateChanged = { isFocused = it },
                 onClick = {
                     if (isSelected) {
@@ -253,9 +280,9 @@ private fun SidebarNavItem(
         if (!compactRail && (isSelected || isFocused)) {
             Box(
                 modifier = Modifier
-                    .width(2.5.dp)
-                    .height(iconSize)
-                    .clip(RoundedCornerShape(4.dp))
+                    .width(3.dp)
+                    .height(indicatorHeight)
+                    .clip(RoundedCornerShape(99.dp))
                     .background(
                         Brush.verticalGradient(listOf(Color.White, palette.accent, palette.secondary))
                     )

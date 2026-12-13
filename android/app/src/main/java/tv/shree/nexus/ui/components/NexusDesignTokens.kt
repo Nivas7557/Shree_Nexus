@@ -78,11 +78,11 @@ fun ProvideNexusDesignTokens(
             sidebarCollapsedWidth = metrics.pctW(0.064f, 60.dp, 72.dp),
             sidebarItemHeight = metrics.pctH(0.074f, 38.dp, 46.dp),
             idleScaleCard = 1.0f,
-            focusScaleCard = if (isLeanbackMode) 1.022f else 1.015f,
+            focusScaleCard = if (isLeanbackMode) 1.042f else 1.028f,
             idleScaleCircle = 1.0f,
-            focusScaleCircle = if (isLeanbackMode) 1.07f else 1.05f,
-            focusBorderWidth = if (isLeanbackMode) 1.9.dp else 1.6.dp,
-            focusHaloWidth = if (isLeanbackMode) 2.8.dp else 2.4.dp,
+            focusScaleCircle = if (isLeanbackMode) 1.11f else 1.08f,
+            focusBorderWidth = if (isLeanbackMode) 2.0.dp else 1.7.dp,
+            focusHaloWidth = if (isLeanbackMode) 3.0.dp else 2.5.dp,
             qrDisplaySize = metrics.qrBoxSize,
             qrQuietZonePadding = metrics.pctH(0.028f, 14.dp, 20.dp)
         )

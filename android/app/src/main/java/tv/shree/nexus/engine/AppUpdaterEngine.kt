@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.data.NexusStore
@@ -40,7 +41,8 @@ data class ReleaseUpdateInfo(
     val apkUrl: String,
     val apkFileName: String,
     val apkSizeBytes: Long,
-    val publishedAt: String
+    val publishedAt: String,
+    val isPrerelease: Boolean = false
 )
 
 // Sealed UI state machine driving Settings cards and the Update Available TV/Mobile glass modal
@@ -102,14 +104,15 @@ object AppUpdaterEngine {
         }
     }
 
-    // Check GitHub Releases for a newer APK; silent mode respects startup cooldown, toggle & skipped version
+    // Check GitHub Releases for a newer APK; silent mode respects startup cooldown, toggle, channel preference & skipped version
     suspend fun checkForUpdates(
         context: Context,
         store: NexusStore,
-        manual: Boolean
+        manual: Boolean,
+        overrideSettings: NexusSettingsState? = null
     ): AppUpdateUiState = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
-        val settings = store.loadSettings()
+        val settings = overrideSettings ?: store.loadSettings()
 
         if (!manual) {
             if (!settings.autoCheckAppUpdates) return@withContext _state.value
@@ -136,7 +139,10 @@ object AppUpdaterEngine {
                 _state.value = AppUpdateUiState.Checking
             }
 
-            val result = fetchLatestReleaseFromGitHub(repoSlug)
+            val result = fetchLatestReleaseFromGitHub(
+                repoSlug = repoSlug,
+                includeBeta = settings.joinBetaUpdates
+            )
             val now = System.currentTimeMillis()
 
             result.fold(
@@ -334,9 +340,18 @@ object AppUpdaterEngine {
     }
 
     // Fetch latest release metadata from GitHub Releases REST API (zero auth required for public repos)
-    private fun fetchLatestReleaseFromGitHub(repoSlug: String): Result<ReleaseUpdateInfo> {
+    // - includeBeta == false: fetches /releases/latest (Stable releases only)
+    // - includeBeta == true: fetches /releases?per_page=20 and picks newest non-draft Stable or Beta APK release
+    private fun fetchLatestReleaseFromGitHub(
+        repoSlug: String,
+        includeBeta: Boolean
+    ): Result<ReleaseUpdateInfo> {
         return runCatching {
-            val apiUrl = "https://api.github.com/repos/$repoSlug/releases/latest"
+            val apiUrl = if (includeBeta) {
+                "https://api.github.com/repos/$repoSlug/releases?per_page=20"
+            } else {
+                "https://api.github.com/repos/$repoSlug/releases/latest"
+            }
             val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
                 connectTimeout = 10_000
@@ -357,71 +372,76 @@ object AppUpdaterEngine {
                     error("GitHub Releases returned HTTP $code")
                 }
                 val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val json = JSONObject(raw)
-                if (json.optBoolean("draft", false)) {
-                    error("Latest release is marked as draft")
-                }
-
-                val tagName = json.optString("tag_name").trim()
-                val title = json.optString("name").trim().ifBlank { tagName }
-                val body = json.optString("body").trim().ifBlank { "Performance, stability, and security improvements." }
-                val publishedAt = json.optString("published_at").trim()
-
-                val assets = json.optJSONArray("assets")
-                var chosenUrl = ""
-                var chosenName = ""
-                var chosenSize = 0L
-
-                if (assets != null) {
-                    val apkCandidates = mutableListOf<Triple<String, String, Long>>()
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name").trim()
-                        val dlUrl = asset.optString("browser_download_url").trim()
-                        val size = asset.optLong("size", 0L)
-                        if (name.lowercase(Locale.US).endsWith(".apk") && dlUrl.startsWith("http")) {
-                            apkCandidates.add(Triple(name, dlUrl, size))
-                        }
+                if (includeBeta) {
+                    val arr = JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val entry = arr.optJSONObject(i) ?: continue
+                        val parsed = parseReleaseJson(entry)
+                        if (parsed != null) return@runCatching parsed
                     }
-                    // Prefer universal / release APKs over split ABI APKs when multiple artifacts exist
-                    val best = apkCandidates.firstOrNull { (name, _, _) ->
-                        val lower = name.lowercase(Locale.US)
-                        lower.contains("universal") || (lower.contains("release") && !lower.contains("debug"))
-                    } ?: apkCandidates.firstOrNull { (name, _, _) ->
-                        !name.lowercase(Locale.US).contains("debug")
-                    } ?: apkCandidates.firstOrNull()
-
-                    if (best != null) {
-                        chosenName = best.first
-                        chosenUrl = best.second
-                        chosenSize = best.third
+                    error("No Stable or Beta APK releases found for $repoSlug")
+                } else {
+                    val json = JSONObject(raw)
+                    if (json.optBoolean("draft", false)) {
+                        error("Latest release is marked as draft")
                     }
+                    parseReleaseJson(json)
+                        ?: error("Latest stable release has no downloadable .apk asset")
                 }
-
-                if (chosenUrl.isBlank()) {
-                    error("Latest release ($tagName) has no downloadable .apk asset")
-                }
-
-                val normalizedVer = extractVersionString(tagName).ifBlank {
-                    extractVersionString(chosenName)
-                }.ifBlank {
-                    tagName.removePrefix("v").removePrefix("V")
-                }
-
-                ReleaseUpdateInfo(
-                    tagName = tagName,
-                    versionName = normalizedVer,
-                    title = title,
-                    changelog = body,
-                    apkUrl = chosenUrl,
-                    apkFileName = chosenName,
-                    apkSizeBytes = chosenSize,
-                    publishedAt = publishedAt
-                )
             } finally {
                 conn.disconnect()
             }
         }
+    }
+
+    private fun parseReleaseJson(json: JSONObject): ReleaseUpdateInfo? {
+        if (json.optBoolean("draft", false)) return null
+        val tagName = json.optString("tag_name").trim()
+        val title = json.optString("name").trim().ifBlank { tagName }
+        val body = json.optString("body").trim().ifBlank { "Performance, stability, and security improvements." }
+        val publishedAt = json.optString("published_at").trim()
+        val isPrerelease = json.optBoolean("prerelease", false)
+
+        val assets = json.optJSONArray("assets") ?: return null
+        val apkCandidates = mutableListOf<Triple<String, String, Long>>()
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val name = asset.optString("name").trim()
+            val dlUrl = asset.optString("browser_download_url").trim()
+            val size = asset.optLong("size", 0L)
+            if (name.lowercase(Locale.US).endsWith(".apk") && dlUrl.startsWith("http")) {
+                apkCandidates.add(Triple(name, dlUrl, size))
+            }
+        }
+        val best = apkCandidates.firstOrNull { (name, _, _) ->
+            val lower = name.lowercase(Locale.US)
+            lower.contains("universal") || (lower.contains("release") && !lower.contains("debug"))
+        } ?: apkCandidates.firstOrNull { (name, _, _) ->
+            !name.lowercase(Locale.US).contains("debug")
+        } ?: apkCandidates.firstOrNull() ?: return null
+
+        val chosenName = best.first
+        val chosenUrl = best.second
+        val chosenSize = best.third
+        if (chosenUrl.isBlank()) return null
+
+        val normalizedVer = extractVersionString(tagName).ifBlank {
+            extractVersionString(chosenName)
+        }.ifBlank {
+            tagName.removePrefix("v").removePrefix("V")
+        }
+
+        return ReleaseUpdateInfo(
+            tagName = tagName,
+            versionName = normalizedVer,
+            title = title,
+            changelog = body,
+            apkUrl = chosenUrl,
+            apkFileName = chosenName,
+            apkSizeBytes = chosenSize,
+            publishedAt = publishedAt,
+            isPrerelease = isPrerelease
+        )
     }
 
     // Open HTTP connection following cross-host GitHub -> CDN redirects safely (required for release-assets CDN)

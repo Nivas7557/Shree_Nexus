@@ -148,6 +148,7 @@ class NexusStore(context: Context) {
                         !it.equals("Nivas7557/Shree_Nexus_New", ignoreCase = true)
                 }
                 ?: tv.shree.nexus.BuildConfig.DEFAULT_GITHUB_REPO,
+            joinBetaUpdates = prefs.getBoolean("updater_join_beta", false),
             autoCheckAppUpdates = prefs.getBoolean("updater_auto_check_apk", true),
             skippedUpdateTag = prefs.getString("updater_skipped_tag", "") ?: "",
             autoSyncContentLists = prefs.getBoolean("updater_auto_sync_content", true),
@@ -156,7 +157,11 @@ class NexusStore(context: Context) {
             youtubeModeId = prefs.getString("youtube_mode_id", tv.shree.nexus.model.YouTubeMode.SMARTTUBE_HYBRID.id)
                 ?: tv.shree.nexus.model.YouTubeMode.SMARTTUBE_HYBRID.id,
             smartTubeChannelId = prefs.getString("smarttube_channel_id", tv.shree.nexus.model.SmartTubeChannel.STABLE.id)
-                ?: tv.shree.nexus.model.SmartTubeChannel.STABLE.id
+                ?: tv.shree.nexus.model.SmartTubeChannel.STABLE.id,
+            mediaPluginRepo = prefs.getString("media_plugin_repo", "Nivas7557/Shree_Media_Plugins")
+                ?.trim()
+                ?.ifBlank { "Nivas7557/Shree_Media_Plugins" }
+                ?: "Nivas7557/Shree_Media_Plugins"
         )
     }
 
@@ -228,6 +233,7 @@ class NexusStore(context: Context) {
             .putBoolean("browser_pause_inactive_tabs", state.browserPauseInactiveTabs)
             .putBoolean("sidebar_animate_logo", state.sidebarAnimateLogo)
             .putString("updater_github_repo", state.githubReleaseRepo.trim())
+            .putBoolean("updater_join_beta", state.joinBetaUpdates)
             .putBoolean("updater_auto_check_apk", state.autoCheckAppUpdates)
             .putString("updater_skipped_tag", state.skippedUpdateTag.trim())
             .putBoolean("updater_auto_sync_content", state.autoSyncContentLists)
@@ -235,6 +241,7 @@ class NexusStore(context: Context) {
             .putBoolean("updater_sync_wifi_only", state.contentSyncWifiOnly)
             .putString("youtube_mode_id", state.youtubeModeId)
             .putString("smarttube_channel_id", state.smartTubeChannelId)
+            .putString("media_plugin_repo", state.mediaPluginRepo.trim())
             .apply()
     }
 

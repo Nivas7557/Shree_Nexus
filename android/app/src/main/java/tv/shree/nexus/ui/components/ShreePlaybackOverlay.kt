@@ -2266,7 +2266,6 @@ private fun HeroPlayPauseButton(
     Box(
         modifier = modifier
             .size(sizeDp.dp)
-            .clip(CircleShape)
             .cinemaCircleFocusable(accentColor, isActive = true, onClick = onClick)
             .border(1.8.dp, Color.White.copy(alpha = 0.92f), CircleShape),
         contentAlignment = Alignment.Center

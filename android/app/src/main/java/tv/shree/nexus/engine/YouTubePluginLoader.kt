@@ -35,17 +35,21 @@ data class YouTubePluginStatus(
 )
 
 /**
- * CloudStream-style Dynamic .dex Hot-Swap Loader for YouTube In-App Mode (~15 MB active RAM, 0 MB idle):
- * - Downloads automated NewPipeExtractor .dex builds from the `yt-plugin-latest` release tag in GitHub.
- * - Verifies DEX magic header + SHA-256 checksum and enforces read-only file permissions (required on Android 14+).
- * - Releases plugin instances cleanly whenever user switches back to 0 MB SmartTube Hybrid mode.
+ * CloudStream-style Dynamic .dex Hot-Swap Loader (~15 MB active RAM, 0 MB idle):
+ * - Fetches optional user-configured media extension .dex/.jar builds strictly from the companion repo.
+ * - Verifies DEX/JAR magic header + SHA-256 checksum and enforces read-only permissions (Android 14+).
+ * - Releases extension instances cleanly whenever user switches back to 0 MB SmartTube Hybrid mode.
  */
 object YouTubePluginLoader {
 
-    private const val PLUGIN_RELEASE_TAG = "yt-plugin-latest"
+    private val PLUGIN_RELEASE_TAGS = listOf("media-plugin-latest", "yt-plugin-latest")
+    private val MANIFEST_FILE_NAMES = listOf("media-plugin-manifest.json", "plugin-manifest.json")
+    private const val DEFAULT_MEDIA_PLUGIN_REPO = "Nivas7557/Shree_Media_Plugins"
     private const val PLUGIN_DIR = "yt_plugins"
-    private const val PLUGIN_JAR_NAME = "shree-youtube-plugin.jar"
-    private const val PLUGIN_DEX_NAME = "shree-youtube-plugin.dex"
+    private const val PLUGIN_JAR_NAME = "shree-media-plugin.jar"
+    private const val LEGACY_PLUGIN_JAR_NAME = "shree-youtube-plugin.jar"
+    private const val PLUGIN_DEX_NAME = "shree-media-plugin.dex"
+    private const val LEGACY_PLUGIN_DEX_NAME = "shree-youtube-plugin.dex"
     private const val DEFAULT_ENTRY_CLASS = "tv.shree.nexus.plugin.NewPipeBridgePlugin"
     private const val AUTO_CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L
 
@@ -103,8 +107,8 @@ object YouTubePluginLoader {
             val shouldCheckRemote = force || !localExists || cooldownElapsed
 
             if (shouldCheckRemote) {
-                _status.value = _status.value.copy(isSyncing = true, statusMessage = "Checking GitHub plugin updates...")
-                val repoSlug = AppUpdaterEngine.normalizeRepoSlug(repoSlugRaw) ?: BuildConfig.DEFAULT_GITHUB_REPO
+                _status.value = _status.value.copy(isSyncing = true, statusMessage = "Checking companion extension updates...")
+                val repoSlug = AppUpdaterEngine.normalizeRepoSlug(repoSlugRaw) ?: DEFAULT_MEDIA_PLUGIN_REPO
                 val syncOutcome = runCatching {
                     syncRemotePluginIfNewer(appCtx, store, repoSlug, localVer, force || !localExists)
                 }
@@ -113,7 +117,7 @@ object YouTubePluginLoader {
                         _status.value = _status.value.copy(
                             isSyncing = false,
                             isInstalled = false,
-                            statusMessage = err.message ?: "Failed to download YourTube .dex plugin"
+                            statusMessage = err.message ?: "Failed to sync companion .dex extension"
                         )
                         return@withLock Result.failure(err)
                     }
@@ -328,77 +332,99 @@ object YouTubePluginLoader {
         var pluginUrl = ""
         var pluginAssetName = PLUGIN_JAR_NAME
 
-        // 1. Primary path: direct GitHub Release asset download (zero GitHub REST API rate limits on mobile/CGNAT IPs)
-        val directBase = "https://github.com/$repoSlug/releases/download/$PLUGIN_RELEASE_TAG"
-        val directManifestRes = runCatching {
-            val conn = openRedirectSafeConnection("$directBase/plugin-manifest.json")
-            try {
-                if (conn.responseCode in 200..299) {
-                    JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                } else {
-                    null
+        // 1. Primary path: direct GitHub Release asset download on companion repo (neutral tags first, legacy fallback second)
+        var resolvedManifest: JSONObject? = null
+        var resolvedBaseUrl = ""
+        outerLoop@ for (tag in PLUGIN_RELEASE_TAGS) {
+            val base = "https://github.com/$repoSlug/releases/download/$tag"
+            for (manifestName in MANIFEST_FILE_NAMES) {
+                val obj = runCatching {
+                    val conn = openRedirectSafeConnection("$base/$manifestName")
+                    try {
+                        if (conn.responseCode in 200..299) {
+                            JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                        } else {
+                            null
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrNull()
+                if (obj != null) {
+                    resolvedManifest = obj
+                    resolvedBaseUrl = base
+                    break@outerLoop
                 }
-            } finally {
-                conn.disconnect()
             }
-        }.getOrNull()
+        }
 
-        if (directManifestRes != null) {
-            remoteVersion = directManifestRes.optString("version").trim()
-            expectedSha256 = directManifestRes.optString("sha256").trim().lowercase(Locale.US)
-            entryClass = directManifestRes.optString("entryClass").trim().ifBlank { DEFAULT_ENTRY_CLASS }
-            val manifestFileName = directManifestRes.optString("fileName").trim()
+        if (resolvedManifest != null) {
+            remoteVersion = resolvedManifest.optString("version").trim()
+            expectedSha256 = resolvedManifest.optString("sha256").trim().lowercase(Locale.US)
+            entryClass = resolvedManifest.optString("entryClass").trim().ifBlank { DEFAULT_ENTRY_CLASS }
+            val manifestFileName = resolvedManifest.optString("fileName").trim()
             pluginAssetName = when {
                 manifestFileName.endsWith(".jar", ignoreCase = true) -> manifestFileName
                 manifestFileName.endsWith(".dex", ignoreCase = true) -> manifestFileName
                 else -> PLUGIN_JAR_NAME
             }
-            pluginUrl = "$directBase/$pluginAssetName"
+            pluginUrl = "$resolvedBaseUrl/$pluginAssetName"
         } else {
-            // 2. Fallback path: GitHub Releases REST API
-            val apiUrl = "https://api.github.com/repos/$repoSlug/releases/tags/$PLUGIN_RELEASE_TAG"
-            val releaseConn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 10_000
-                readTimeout = 12_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
+            // 2. Fallback path: GitHub Releases REST API across companion tags
+            var foundTagApi = false
+            var manifestUrl = ""
+            for (tag in PLUGIN_RELEASE_TAGS) {
+                val apiUrl = "https://api.github.com/repos/$repoSlug/releases/tags/$tag"
+                val releaseConn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 10_000
+                    readTimeout = 12_000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                    setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
+                }
+                try {
+                    val code = releaseConn.responseCode
+                    if (code == 404) continue
+                    if (code !in 200..299) error("GitHub returned HTTP $code for $repoSlug")
+                    val json = JSONObject(releaseConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                    val assets = json.optJSONArray("assets") ?: continue
+                    var foundManifest = ""
+                    var foundJar = ""
+                    var foundDex = ""
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name").trim()
+                        val dl = asset.optString("browser_download_url").trim()
+                        if (name in MANIFEST_FILE_NAMES) foundManifest = dl
+                        if (name == PLUGIN_JAR_NAME || name == LEGACY_PLUGIN_JAR_NAME) {
+                            foundJar = dl
+                            if (pluginAssetName == PLUGIN_JAR_NAME && name == LEGACY_PLUGIN_JAR_NAME && foundJar.isNotBlank()) {
+                                pluginAssetName = name
+                            } else {
+                                pluginAssetName = name
+                            }
+                        }
+                        if (name == PLUGIN_DEX_NAME || name == LEGACY_PLUGIN_DEX_NAME) {
+                            foundDex = dl
+                            if (foundJar.isBlank()) pluginAssetName = name
+                        }
+                    }
+                    when {
+                        foundJar.isNotBlank() -> pluginUrl = foundJar
+                        foundDex.isNotBlank() -> pluginUrl = foundDex
+                    }
+                    if (pluginUrl.isNotBlank()) {
+                        manifestUrl = foundManifest
+                        foundTagApi = true
+                        break
+                    }
+                } finally {
+                    releaseConn.disconnect()
+                }
             }
-            val manifestUrl: String
-            try {
-                val code = releaseConn.responseCode
-                if (code == 404) {
-                    error("Plugin release '$PLUGIN_RELEASE_TAG' not reachable in $repoSlug (ensure repo is Public & workflow ran)")
-                }
-                if (code !in 200..299) error("GitHub returned HTTP $code for $repoSlug")
-                val json = JSONObject(releaseConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                val assets = json.optJSONArray("assets") ?: error("Plugin release has no assets")
-                var foundManifest = ""
-                var foundJar = ""
-                var foundDex = ""
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name").trim()
-                    val dl = asset.optString("browser_download_url").trim()
-                    if (name == "plugin-manifest.json") foundManifest = dl
-                    if (name == PLUGIN_JAR_NAME) foundJar = dl
-                    if (name == PLUGIN_DEX_NAME) foundDex = dl
-                }
-                when {
-                    foundJar.isNotBlank() -> {
-                        pluginUrl = foundJar
-                        pluginAssetName = PLUGIN_JAR_NAME
-                    }
-                    foundDex.isNotBlank() -> {
-                        pluginUrl = foundDex
-                        pluginAssetName = PLUGIN_DEX_NAME
-                    }
-                    else -> error("Missing $PLUGIN_JAR_NAME asset in $repoSlug release")
-                }
-                manifestUrl = foundManifest
-            } finally {
-                releaseConn.disconnect()
+            if (!foundTagApi) {
+                error("Extension release not found in $repoSlug — publish via companion repo or update repo in Settings -> YourTube")
             }
 
             if (manifestUrl.isNotBlank()) {
@@ -423,19 +449,25 @@ object YouTubePluginLoader {
                 isInstalled = true,
                 installedVersion = localVer,
                 latestRemoteVersion = remoteVersion,
-                statusMessage = "Plugin up to date ($localVer)"
+                statusMessage = "Extension up to date ($localVer)"
             )
             return
         }
 
         val dir = pluginDir(appCtx).apply { if (!exists()) mkdirs() }
-        val partFile = File(dir, "$pluginAssetName.part")
-        val targetFile = File(dir, pluginAssetName)
-        val staleOtherFile = File(dir, if (pluginAssetName == PLUGIN_JAR_NAME) PLUGIN_DEX_NAME else PLUGIN_JAR_NAME)
+        val localTargetName = if (pluginAssetName.endsWith(".jar", ignoreCase = true)) PLUGIN_JAR_NAME else PLUGIN_DEX_NAME
+        val partFile = File(dir, "$localTargetName.part")
+        val targetFile = File(dir, localTargetName)
+        val cleanupFiles = listOf(
+            File(dir, PLUGIN_JAR_NAME),
+            File(dir, LEGACY_PLUGIN_JAR_NAME),
+            File(dir, PLUGIN_DEX_NAME),
+            File(dir, LEGACY_PLUGIN_DEX_NAME)
+        ).filter { it.name != localTargetName }
 
         val pluginConn = openRedirectSafeConnection(pluginUrl)
         try {
-            if (pluginConn.responseCode !in 200..299) error("Plugin download failed (HTTP ${pluginConn.responseCode})")
+            if (pluginConn.responseCode !in 200..299) error("Extension download failed (HTTP ${pluginConn.responseCode})")
             BufferedInputStream(pluginConn.inputStream, 32 * 1024).use { input ->
                 FileOutputStream(partFile).use { out ->
                     val buf = ByteArray(16 * 1024)
@@ -451,23 +483,25 @@ object YouTubePluginLoader {
             pluginConn.disconnect()
         }
 
-        val expectedJar = pluginAssetName.endsWith(".jar", ignoreCase = true)
+        val expectedJar = localTargetName.endsWith(".jar", ignoreCase = true)
         val validMagic = if (expectedJar) isValidZipMagic(partFile) else isValidDexMagic(partFile)
         if (!partFile.exists() || !validMagic) {
             runCatching { partFile.delete() }
-            error("Downloaded plugin is not a valid Android DEX/JAR archive")
+            error("Downloaded extension is not a valid Android DEX/JAR archive")
         }
         if (expectedSha256.isNotBlank()) {
             val actualSha = computeSha256(partFile)
             if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
                 runCatching { partFile.delete() }
-                error("Plugin SHA-256 verification failed")
+                error("Extension SHA-256 verification failed")
             }
         }
 
-        if (staleOtherFile.exists()) {
-            staleOtherFile.setWritable(true)
-            staleOtherFile.delete()
+        cleanupFiles.forEach { old ->
+            if (old.exists()) {
+                old.setWritable(true)
+                old.delete()
+            }
         }
         if (targetFile.exists()) {
             targetFile.setWritable(true)
@@ -583,10 +617,15 @@ object YouTubePluginLoader {
     private fun entryClassFile(context: Context): File = File(pluginDir(context), "entry_class.txt")
 
     private fun resolveInstalledPluginFile(context: Context): File? {
-        val jar = jarFile(context)
-        if (jar.exists() && jar.length() > 8_192L && isValidZipMagic(jar)) return jar
-        val dex = dexFile(context)
-        if (dex.exists() && dex.length() > 8_192L && isValidDexMagic(dex)) return dex
+        val dir = pluginDir(context)
+        listOf(PLUGIN_JAR_NAME, LEGACY_PLUGIN_JAR_NAME).forEach { name ->
+            val jar = File(dir, name)
+            if (jar.exists() && jar.length() > 8_192L && isValidZipMagic(jar)) return jar
+        }
+        listOf(PLUGIN_DEX_NAME, LEGACY_PLUGIN_DEX_NAME).forEach { name ->
+            val dex = File(dir, name)
+            if (dex.exists() && dex.length() > 8_192L && isValidDexMagic(dex)) return dex
+        }
         return null
     }
 

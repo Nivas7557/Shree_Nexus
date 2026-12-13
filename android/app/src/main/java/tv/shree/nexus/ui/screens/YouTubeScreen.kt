@@ -272,7 +272,7 @@ fun YouTubeScreen(
                     val res = YouTubePluginLoader.extractPlayableSession(
                         context = context,
                         store = store,
-                        repoSlugRaw = settings.githubReleaseRepo,
+                        repoSlugRaw = settings.mediaPluginRepo,
                         video = item,
                         qualityCap = settings.streamQualityCap
                     )
@@ -318,7 +318,7 @@ fun YouTubeScreen(
             WorkspaceSessionCache.yourTubeScrollIndex = 0
             WorkspaceSessionCache.yourTubeScrollOffset = 0
             val result = if (!isSmartTubeMode) {
-                YouTubePluginLoader.searchVideos(context, store, settings.githubReleaseRepo, q)
+                YouTubePluginLoader.searchVideos(context, store, settings.mediaPluginRepo, q)
                     .recoverCatching { YouTubeHubEngine.searchLight(q).getOrThrow() }
             } else {
                 YouTubeHubEngine.searchLight(q)
@@ -360,7 +360,7 @@ fun YouTubeScreen(
                 val res = YouTubePluginLoader.extractPlayableSession(
                     context = context,
                     store = store,
-                    repoSlugRaw = settings.githubReleaseRepo,
+                    repoSlugRaw = settings.mediaPluginRepo,
                     video = item,
                     qualityCap = settings.streamQualityCap
                 )
@@ -534,7 +534,7 @@ fun YouTubeScreen(
                                 val res = YouTubePluginLoader.ensurePluginSynced(
                                     context = context,
                                     store = store,
-                                    repoSlugRaw = settings.githubReleaseRepo,
+                                    repoSlugRaw = settings.mediaPluginRepo,
                                     force = true
                                 )
                                 res.onSuccess {

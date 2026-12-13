@@ -1,25 +1,30 @@
-# Automated Dynamic YouTube Extractor (.dex) Plugin Builder
-# Watches TeamNewPipe/NewPipeExtractor weekly and builds a lightweight hot-swappable .dex plugin
-# without requiring a full ShreeNexus APK rebuild or reinstall.
+# Manual Dynamic Media Extractor (.dex) Companion Builder
+# Builds an optional clean-room NewPipeExtractor .dex extension archive on manual dispatch only.
+# Under Option B separation, binaries are NEVER published to Shree_Nexus GitHub Releases —
+# they are saved as private workflow artifacts and optionally pushed to a separate companion repository.
 
-name: Build YouTube Plugin DEX
+name: Build Media Extension DEX
 
 on:
-  schedule:
-    - cron: '0 4 * * 1'
   workflow_dispatch:
-  push:
-    branches: [ main, master ]
-    paths:
-      - '.github/workflows/build-youtube-plugin.yml'
-      - 'android/app/src/main/java/tv/shree/nexus/plugin/YouTubeExtractorPlugin.kt'
+    inputs:
+      target_plugin_repo:
+        description: 'Companion GitHub repository (owner/repo) when publishing externally'
+        required: false
+        default: 'Nivas7557/Shree_Media_Plugins'
+        type: string
+      publish_to_external:
+        description: 'Publish to companion repository (requires PLUGIN_REPO_TOKEN secret)'
+        required: false
+        default: true
+        type: boolean
 
 jobs:
   build_plugin:
-    name: Build & Publish Dynamic YouTube .dex Plugin
+    name: Build Companion Media .dex Extension
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
 
     steps:
       - name: Check out ShreeNexus source
@@ -404,18 +409,18 @@ jobs:
           # Package all classes*.dex (including L8 core-library desugaring j$.* dex) into a lightweight
           # multi-dex .jar archive that Android DexClassLoader loads natively on API 26-35 without
           # triggering D8's forbidden 'j$.' single-dex merge restriction.
-          rm -f "$WORK/out/shree-youtube-plugin.jar"
-          (cd "$WORK/out" && zip -q -X shree-youtube-plugin.jar classes*.dex)
+          rm -f "$WORK/out/shree-media-plugin.jar"
+          (cd "$WORK/out" && zip -q -X shree-media-plugin.jar classes*.dex)
 
-          SHA256="$(sha256sum "$WORK/out/shree-youtube-plugin.jar" | awk '{print $1}')"
-          SIZE_BYTES="$(stat -c%s "$WORK/out/shree-youtube-plugin.jar")"
-          echo "Packaged shree-youtube-plugin.jar (${SIZE_BYTES} bytes, SHA256=${SHA256})"
+          SHA256="$(sha256sum "$WORK/out/shree-media-plugin.jar" | awk '{print $1}')"
+          SIZE_BYTES="$(stat -c%s "$WORK/out/shree-media-plugin.jar")"
+          echo "Packaged shree-media-plugin.jar (${SIZE_BYTES} bytes, SHA256=${SHA256})"
 
-          cat > "$WORK/out/plugin-manifest.json" << EOF
+          cat > "$WORK/out/media-plugin-manifest.json" << EOF
           {
             "version": "${EXTRACTOR_TAG}",
             "extractorTag": "${EXTRACTOR_TAG}",
-            "fileName": "shree-youtube-plugin.jar",
+            "fileName": "shree-media-plugin.jar",
             "dexCount": ${DEX_COUNT},
             "sha256": "${SHA256}",
             "entryClass": "tv.shree.nexus.plugin.NewPipeBridgePlugin",
@@ -423,20 +428,41 @@ jobs:
           }
           EOF
 
-          cp "$WORK/out/shree-youtube-plugin.jar" ./shree-youtube-plugin.jar
-          cp "$WORK/out/plugin-manifest.json" ./plugin-manifest.json
+          cp "$WORK/out/shree-media-plugin.jar" ./shree-media-plugin.jar
+          cp "$WORK/out/media-plugin-manifest.json" ./media-plugin-manifest.json
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
 
-      - name: Publish dynamic plugin to yt-plugin-latest prerelease
-        uses: softprops/action-gh-release@v2
+      - name: Upload companion extension workflow artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: yt-plugin-latest
-          name: "YouTube Extractor Plugin (${{ steps.upstream.outputs.tag }})"
-          body: "Auto-compiled NewPipeExtractor ${{ steps.upstream.outputs.tag }} dynamic multi-dex plugin for ShreeNexus In-App YouTube mode."
-          prerelease: true
-          make_latest: false
-          files: |
-            ./shree-youtube-plugin.jar
-            ./plugin-manifest.json
+          name: shree-media-plugin-${{ steps.upstream.outputs.tag }}
+          path: |
+            ./shree-media-plugin.jar
+            ./media-plugin-manifest.json
+          retention-days: 30
+
+      - name: Publish to separate companion repository (Option B)
+        if: ${{ inputs.publish_to_external }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.PLUGIN_REPO_TOKEN }}
+          TARGET_REPO: ${{ inputs.target_plugin_repo }}
+          EXTRACTOR_TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "PLUGIN_REPO_TOKEN not set — skipping external repo upload. Download from workflow artifacts above."
+            exit 0
+          fi
+          if gh release view media-plugin-latest --repo "${TARGET_REPO}" >/dev/null 2>&1; then
+            gh release upload media-plugin-latest ./shree-media-plugin.jar ./media-plugin-manifest.json \
+              --repo "${TARGET_REPO}" --clobber
+            gh release edit media-plugin-latest --repo "${TARGET_REPO}" \
+              --title "Media Extractor Extension (${EXTRACTOR_TAG})" \
+              --notes "Standalone NewPipeExtractor ${EXTRACTOR_TAG} (GPL-3.0) clean-room extension bundle."
+          else
+            gh release create media-plugin-latest ./shree-media-plugin.jar ./media-plugin-manifest.json \
+              --repo "${TARGET_REPO}" \
+              --title "Media Extractor Extension (${EXTRACTOR_TAG})" \
+              --notes "Standalone NewPipeExtractor ${EXTRACTOR_TAG} (GPL-3.0) clean-room extension bundle." \
+              --prerelease
+          fi

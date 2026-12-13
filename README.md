@@ -50,19 +50,19 @@ Most Android TV & Google TV boxes struggle with low RAM (1.5–2 GB) and clutter
 - **Touch + Remote Friendly:** Left-edge swipe for brightness (up to 100% MAX), right-edge swipe for volume, double-tap seek, and full Android TV D-Pad media key support.
 
 ### 3. YourTube Dual-Mode Hub
-- **Zero-RAM Hybrid Mode:** Lightweight public RSS feeds + fast search that hands off 4K playback to SmartTube with built-in updater support.
-- **In-App `.dex` Engine (~15 MB Active RAM):** CloudStream-style dynamically synced `.dex` extractor plugin (`yt-plugin-latest`) that plays full HD/4K video + synced audio directly inside the ShreeNexus Video Player.
-- **Clean Home Workspace:** Dedicated **Continue Watching** (up to 6 thumbnails, 3 per row with synced audio resume), **Recent Searches** (up to 6), pinned channel RSS feeds, and natural Back-navigation state memory.
+- **Zero-RAM Hybrid Mode:** Lightweight public RSS feeds + fast search that hands off 4K playback to external SmartTube with built-in updater support.
+- **Modular Companion `.dex` Engine (~15 MB Active RAM):** CloudStream-style clean-room extension architecture (`mediaPluginRepo`, default `Nivas7557/Shree_Media_Plugins`) that loads verified `.dex` modules only when active — keeping core `Shree_Nexus` releases 100% clean of third-party extractor binaries.
+- **Clean Home Workspace:** Dedicated **Continue Watching** (up to 6 thumbnails, 3 per row with synced audio resume), **Recent Searches** (up to 6), pinned channel feeds, and natural Back-navigation state memory.
 
 ### 4. ShreeSurf TV Browser + ShreeShield Ad-Blocker
 - **Desktop-Grade Multi-Tab TV Browsing:** Built specifically for TV remotes with smooth virtual mouse cursor acceleration and pointer-state feedback over links.
 - **ShreeShield Protection:** Built-in EasyList ad/tracker filtering, popup suppression, and interactive element blocking.
 - **Stream Sniffer & VPN/DNS Tools:** Detect playable video streams directly from web pages and send them to the Cinema Video Player in one click.
 
-### 5. Smart File Manager, Phone QR Bridge & Auto-Updater
-- **Local & USB Playback:** Scan and play local videos (`MKV`, `MP4`, `WEBM`, `HLS`, `DASH`) with external/embedded subtitle and multi-audio track selection.
+### 5. Smart File Manager, Phone QR Bridge & Stable/Beta Auto-Updater
+- **Local & USB Playback:** Scan and play local videos (`MKV`, `MP4`, `WEBM`, `HLS`, `DASH`) with external/embedded subtitle and multi-audio track selection and Android All-Files storage support.
 - **Phone-to-TV QR Bridge:** Hate typing on a TV remote? Scan the local Wi-Fi QR code from your phone to send searches, playlist URLs, or stream links straight to your TV.
-- **Seamless In-App Updates:** Permanently signed universal ARM APK (`armeabi-v7a` + `arm64-v8a`) with built-in GitHub Releases update checking and one-click upgrade.
+- **Stable & Join Beta Channels:** Universally signed APK (`armeabi-v7a` + `arm64-v8a`) with built-in GitHub Releases updater. Receive **Stable** builds by default, or flip **Join Beta Program** right above **Check Update** in Settings to test early Beta builds.
 
 ---
 
@@ -121,23 +121,36 @@ Yes. ShreeNexus targets Android 8.0+ (`minSdk 26`) with universal `armeabi-v7a` 
 **Can I use ShreeNexus with a standard TV remote (no mouse or keyboard)?**
 Yes. Every screen, collapsible drawer, browser cursor, seekbar, and popup modal is built for full Android TV D-Pad navigation, plus a Phone QR Bridge for effortless text entry.
 
-**Why does ShreeNexus use a separate `.dex` plugin for in-app YourTube playback?**
-Keeping the extractor in an auto-updating `.dex` plugin keeps the core APK tiny, uses **0 MB RAM** when idle, and lets stream extraction updates ship automatically without needing a full app reinstall.
+**Why does ShreeNexus separate media extractor extensions into a companion repository?**
+Keeping optional `.dex` extensions independent of the main `Shree_Nexus` repository uses **0 MB RAM** when idle, allows lightweight extension updates without a full APK reinstall, and keeps the core player clean-room, modular, and strictly MIT-licensed.
+
+**How do Beta updates work?**
+In **Settings → Updates & Sync**, toggle **Join Beta Program** ON right before **Check Update** to opt into Beta pre-releases alongside Stable builds. Leave it OFF for verified Stable releases only.
 
 ---
 
-## Contributing & Community
+## Credits & Open-Source Attributions
 
-Contributions, bug reports, translations, and feature ideas are always welcome!
-- Star the repo if ShreeNexus improved your Android TV setup.
-- Open an issue in [GitHub Issues](https://github.com/Nivas7557/Shree_Nexus/issues) with device model and crash logs (built-in **Settings → Crash Logs** viewer makes sharing logs easy).
+**ShreeNexus** is designed, engineered, and maintained by **Srinivas ([Nivas7557](https://github.com/Nivas7557))** — including the custom 10-foot Leanback focus & spring animation engine, Live TV multi-layout stage, Media3 cinema overlay + GLSL AI+ Enhance pipeline, ShreeSurf TV cursor/ad-shield engine, local Phone-to-TV QR bridge, and in-app updater.
+
+Grateful attribution to the open-source projects and communities that power parts of the ecosystem:
+
+| Project / Community | Role in Ecosystem | License |
+| :--- | :--- | :--- |
+| **[AndroidX Media3 / ExoPlayer](https://github.com/androidx/media)** | Core hardware/software audio-video playback & adaptive DASH/HLS engine | Apache-2.0 |
+| **[Jetpack Compose & AndroidX WebKit](https://developer.android.com/jetpack/compose)** | Declarative TV UI toolkit & embedded Chromium TV web integration | Apache-2.0 |
+| **[TeamNewPipe / NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)** | Optional standalone `.dex` companion extension build dependency (decoupled from core APK) | GPL-3.0 |
+| **[SmartTube (`yuliskov/SmartTube`)](https://github.com/yuliskov/SmartTube)** | Optional external Android TV app handoff when Hybrid mode is chosen | GPL-3.0 |
+| **[EasyList](https://easylist.to/), [uBlock Filters](https://github.com/uBlockOrigin/uAssets), [StevenBlack Hosts](https://github.com/StevenBlack/hosts) & [Peter Lowe](https://pgl.yoyo.org/adservers/)** | Community-maintained ad & tracker domain blocklists synced into ShreeShield | CC / MIT / GPL |
 
 ---
 
-## Disclaimer
+## Architecture & Legal Safeguards
 
-ShreeNexus is an open-source media player, browser, and TV workspace utility. It does **not** host, provide, or bundle any copyrighted media content, IPTV playlists, or streams. Users are solely responsible for the playlists, URLs, and content they access.
+- **Zero Content Hosting:** ShreeNexus is strictly a general-purpose local/network media player, web browser, and Android TV workspace utility. It contains **no** copyrighted streams, **no** IPTV channels or playlists, and **no** bundled third-party extraction binaries in core `Shree_Nexus` releases.
+- **Modular Clean-Room Extensions:** Dynamic `.dex` extensions execute only if explicitly configured and synced by the user from a separate companion repository (`Settings → YourTube → Companion Extension Repository`).
+- **Trademark Respect:** ShreeNexus is not affiliated with, endorsed by, or sponsored by YouTube, Google LLC, or Telegram. All product names and trademarks belong to their respective owners. Users are solely responsible for complying with local copyright laws and platform terms for any external sources or streams they load.
 
 ## License
 
-Released under the **MIT License**.
+Core ShreeNexus application source code is released under the **MIT License**. External companion modules or optional third-party integrations remain governed by their respective upstream open-source licenses (such as GPL-3.0 and Apache-2.0).

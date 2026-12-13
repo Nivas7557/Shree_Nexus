@@ -3,13 +3,14 @@ package tv.shree.nexus.ui.screens
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -205,85 +207,94 @@ fun SettingsScreen(
             )
         }
 
-        // Floating Interactive Category Ribbon (Zero vertical divider lines, zero double-sidebar clutter)
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // 2-Column Open Layout: Left Rounded Floating Category Pills + Right Fluid Interactive Canvas (zero divider lines)
+        val railWidth = metrics.pctW(0.24f, 174.dp, 238.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            items(SettingsCategory.entries, key = { it.name }) { category ->
-                val isSelected = selectedCategory == category
-                val badgeText = when (category) {
-                    SettingsCategory.APPEARANCE -> settings.theme.label.substringBefore(" ")
-                    SettingsCategory.TV_CONTROLS -> settings.tvUiMode.label.substringBefore(" ")
-                    SettingsCategory.VIDEO_AI -> settings.effectiveAiEnhanceMode.shortLabel
-                    SettingsCategory.YOURTUBE -> if (settings.youtubeMode == YouTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
-                    SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
-                    SettingsCategory.BETA_LABS -> if (settings.transcoderEnabled) "Active" else "Off"
-                    SettingsCategory.UPDATES_SYNC -> if (settings.autoSyncContentLists) "Auto" else "Manual"
-                    SettingsCategory.DIAGNOSTICS -> if (crashLogCount > 0) "$crashLogCount" else "Clean"
-                }
+            Column(
+                modifier = Modifier
+                    .width(railWidth)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                SettingsCategory.entries.forEach { category ->
+                    val isSelected = selectedCategory == category
+                    val badgeText = when (category) {
+                        SettingsCategory.APPEARANCE -> settings.theme.label.substringBefore(" ")
+                        SettingsCategory.TV_CONTROLS -> settings.tvUiMode.label.substringBefore(" ")
+                        SettingsCategory.VIDEO_AI -> settings.effectiveAiEnhanceMode.shortLabel
+                        SettingsCategory.YOURTUBE -> if (settings.youtubeMode == YouTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
+                        SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
+                        SettingsCategory.BETA_LABS -> if (settings.transcoderEnabled) "Active" else "Off"
+                        SettingsCategory.UPDATES_SYNC -> if (settings.joinBetaUpdates) "Beta" else "Stable"
+                        SettingsCategory.DIAGNOSTICS -> if (crashLogCount > 0) "$crashLogCount" else "Clean"
+                    }
 
-                Column(
-                    modifier = Modifier
-                        .settingsInteractiveSurface(
-                            palette = palette,
-                            isSelected = isSelected,
-                            cornerRadius = 14.dp,
-                            idleFill = Color(0x14FFFFFF)
-                        ) {
-                            selectedCategory = category
-                        }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .settingsInteractiveSurface(
+                                palette = palette,
+                                isSelected = isSelected,
+                                cornerRadius = 16.dp,
+                                idleFill = Color(0x14FFFFFF),
+                                slideOnFocusDp = 6.dp
+                            ) {
+                                selectedCategory = category
+                            }
+                            .padding(horizontal = 13.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
+                        // Sleek glowing pill indicator for active category
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(if (isSelected) 20.dp else 10.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (isSelected) palette.accent else Color(0x28FFFFFF))
+                        )
                         VectorIcon(
                             type = category.iconKey,
                             tint = if (isSelected) palette.accent else palette.textSecondary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Text(
-                            text = category.title,
-                            color = if (isSelected) palette.accent else palette.textPrimary,
-                            fontSize = metrics.labelSp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = badgeText,
-                            color = if (isSelected) palette.accent.copy(alpha = 0.92f) else palette.textMuted,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(if (isSelected) palette.accent.copy(alpha = 0.16f) else Color(0x18FFFFFF))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = category.title,
+                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = badgeText,
+                                color = if (isSelected) palette.accent.copy(alpha = 0.88f) else palette.textMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    // Subtle luminous active underline pill
-                    Box(
-                        modifier = Modifier
-                            .width(if (isSelected) 28.dp else 0.dp)
-                            .height(2.5.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (isSelected) palette.accent else Color.Transparent)
-                    )
                 }
             }
-        }
 
-        // Full-Width Fluid Interactive Canvas (zero boxed containers or harsh lines)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            ) {
             Crossfade(
                 targetState = selectedCategory,
                 animationSpec = tween(durationMillis = 175),
@@ -838,55 +849,81 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.Medium
                                     )
                                 } else {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(Color(0x16FFFFFF))
                                             .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f).padding(end = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = "Dynamic YourTube .dex Extractor Plugin",
-                                                color = palette.accent,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = ytPluginStatus.statusMessage,
-                                                color = palette.textSecondary,
-                                                fontSize = 10.5.sp
-                                            )
-                                        }
-                                        GlassOptionPill(
-                                            label = when {
-                                                ytPluginStatus.isSyncing -> "Syncing..."
-                                                ytPluginStatus.isInstalled -> "Update .dex"
-                                                else -> "Download .dex"
-                                            },
-                                            isSelected = !ytPluginStatus.isInstalled,
-                                            palette = palette
-                                        ) {
-                                            if (!ytPluginStatus.isSyncing) {
-                                                scope.launch {
-                                                    val res = YouTubePluginLoader.ensurePluginSynced(
-                                                        context = context,
-                                                        store = store,
-                                                        repoSlugRaw = settings.githubReleaseRepo,
-                                                        force = true
-                                                    )
-                                                    Toast.makeText(
-                                                        context,
-                                                        if (res.isSuccess) "YourTube .dex plugin ready!" else (res.exceptionOrNull()?.message ?: "Plugin sync failed"),
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
+                                            Column(
+                                                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "External Media Extractor Extension (.dex)",
+                                                    color = palette.accent,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = ytPluginStatus.statusMessage,
+                                                    color = palette.textSecondary,
+                                                    fontSize = 10.5.sp
+                                                )
+                                            }
+                                            GlassOptionPill(
+                                                label = when {
+                                                    ytPluginStatus.isSyncing -> "Syncing..."
+                                                    ytPluginStatus.isInstalled -> "Update .dex"
+                                                    else -> "Download .dex"
+                                                },
+                                                isSelected = !ytPluginStatus.isInstalled,
+                                                palette = palette
+                                            ) {
+                                                if (!ytPluginStatus.isSyncing) {
+                                                    scope.launch {
+                                                        val res = YouTubePluginLoader.ensurePluginSynced(
+                                                            context = context,
+                                                            store = store,
+                                                            repoSlugRaw = settings.mediaPluginRepo,
+                                                            force = true
+                                                        )
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (res.isSuccess) "Media extension .dex ready!" else (res.exceptionOrNull()?.message ?: "Extension sync failed"),
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
                                                 }
                                             }
+                                        }
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "Companion Extension Repository (owner/repo • Separate from Core ShreeNexus)",
+                                                color = palette.textSecondary,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            TvGlassTextField(
+                                                value = settings.mediaPluginRepo,
+                                                onValueChange = { raw ->
+                                                    onUpdateSettings(settings.copy(mediaPluginRepo = raw.trim()))
+                                                },
+                                                placeholder = "Nivas7557/Shree_Media_Plugins",
+                                                palette = palette,
+                                                fontSize = 12.sp,
+                                                cornerRadius = 10.dp,
+                                                backgroundColor = Color(0x55000000),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
                                         }
                                     }
                                 }
@@ -1241,6 +1278,20 @@ fun SettingsScreen(
                             }
 
                             SettingsCategory.UPDATES_SYNC -> {
+                                // Join Beta Toggle right before Check Update (Stable only when OFF, Stable + Beta when ON)
+                                GlassToggleRow(
+                                    label = "Join Beta Program",
+                                    subtitle = if (settings.joinBetaUpdates) {
+                                        "Beta channel ON — Check Update fetches both Beta pre-releases and Stable APK builds"
+                                    } else {
+                                        "Stable only — Check Update ignores Beta builds until enabled"
+                                    },
+                                    checked = settings.joinBetaUpdates,
+                                    palette = palette
+                                ) { enabled ->
+                                    onUpdateSettings(settings.copy(joinBetaUpdates = enabled))
+                                }
+
                                 // Card A: In-App GitHub Releases Updater
                                 Column(
                                     modifier = Modifier
@@ -1252,7 +1303,7 @@ fun SettingsScreen(
                                 ) {
                                     val badgeText = when (val st = appUpdateState) {
                                         is AppUpdateUiState.Checking -> "CHECKING..."
-                                        is AppUpdateUiState.UpdateAvailable -> "v${st.release.versionName} READY"
+                                        is AppUpdateUiState.UpdateAvailable -> if (st.release.isPrerelease) "v${st.release.versionName} BETA" else "v${st.release.versionName} READY"
                                         is AppUpdateUiState.Downloading -> "${(st.progress * 100).toInt()}% DOWNLOADING"
                                         is AppUpdateUiState.PermissionRequired -> "PERMISSION NEEDED"
                                         is AppUpdateUiState.ReadyToInstall -> "READY TO INSTALL"
@@ -1285,6 +1336,16 @@ fun SettingsScreen(
                                                     letterSpacing = 0.7.sp
                                                 )
                                                 Text(
+                                                    text = if (settings.joinBetaUpdates) "BETA" else "STABLE",
+                                                    color = palette.textPrimary,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(if (settings.joinBetaUpdates) Color(0x38FBBF24) else Color(0x28FFFFFF))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                                Text(
                                                     text = badgeText,
                                                     color = Color.Black,
                                                     fontSize = 9.sp,
@@ -1310,7 +1371,12 @@ fun SettingsScreen(
                                             ) {
                                                 if (appUpdateState !is AppUpdateUiState.Checking) {
                                                     scope.launch {
-                                                        val res = AppUpdaterEngine.checkForUpdates(context, store, manual = true)
+                                                        val res = AppUpdaterEngine.checkForUpdates(
+                                                            context = context,
+                                                            store = store,
+                                                            manual = true,
+                                                            overrideSettings = settings
+                                                        )
                                                         lastApkCheckMs = store.getLastApkCheckAtMs()
                                                         when (res) {
                                                             is AppUpdateUiState.UpToDate -> {
@@ -1585,6 +1651,7 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -1604,32 +1671,57 @@ fun SettingsScreen(
 // Fluid borderless interactive surface for Settings tiles, pills, and rows:
 // - Soft translucent ambient glass at rest (no wireframe box outlines)
 // - Gentle luminous accent wash when selected
-// - Crisp GPU pop + focus ring only on D-Pad focus/hover
+// - Spring float + zoom forward + accent shadow aura on D-Pad focus/hover
 private fun Modifier.settingsInteractiveSurface(
     palette: NexusPalette,
     isSelected: Boolean = false,
     cornerRadius: Dp = 16.dp,
     idleFill: Color = Color(0x14FFFFFF),
+    slideOnFocusDp: Dp = 0.dp,
     onClick: () -> Unit
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.022f else 1.0f,
-        animationSpec = tween(durationMillis = 115),
+        targetValue = if (isFocused) 1.032f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
         label = "settingsTileScale"
+    )
+    val liftY by animateFloatAsState(
+        targetValue = if (isFocused) -2.5f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "settingsTileLift"
+    )
+    val slideX by animateDpAsState(
+        targetValue = when {
+            slideOnFocusDp <= 0.dp -> 0.dp
+            isFocused -> slideOnFocusDp
+            isSelected -> slideOnFocusDp * 0.45f
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "settingsTileSlideX"
+    )
+    val shadowElev by animateDpAsState(
+        targetValue = when {
+            isFocused -> 10.dp
+            isSelected -> 3.dp
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+        label = "settingsTileElevation"
     )
     val bgBrush = when {
         isFocused -> Brush.horizontalGradient(
             listOf(
-                palette.accent.copy(alpha = 0.28f),
-                palette.secondary.copy(alpha = 0.16f)
+                palette.accent.copy(alpha = 0.30f),
+                palette.secondary.copy(alpha = 0.18f)
             )
         )
         isSelected -> Brush.horizontalGradient(
             listOf(
-                palette.accent.copy(alpha = 0.18f),
-                palette.secondary.copy(alpha = 0.08f)
+                palette.accent.copy(alpha = 0.19f),
+                palette.secondary.copy(alpha = 0.09f)
             )
         )
         else -> Brush.verticalGradient(
@@ -1641,22 +1733,40 @@ private fun Modifier.settingsInteractiveSurface(
     }
 
     val base = this
-        .zIndex(if (isFocused) 4f else 0f)
+        .zIndex(if (isFocused) 5f else if (isSelected) 1f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            translationX = slideX.toPx()
+            translationY = liftY
         }
+        .then(
+            if (shadowElev > 0.dp) {
+                Modifier.shadow(
+                    elevation = shadowElev,
+                    shape = shape,
+                    ambientColor = palette.accent,
+                    spotColor = palette.accent
+                )
+            } else {
+                Modifier
+            }
+        )
         .clip(shape)
         .background(bgBrush, shape)
 
-    val styled = if (isFocused) {
-        base.border(
-            width = 1.6.dp,
+    val styled = when {
+        isFocused -> base.border(
+            width = 1.75.dp,
             brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
             shape = shape
         )
-    } else {
-        base
+        isSelected -> base.border(
+            width = 1.05.dp,
+            brush = palette.glossyBorderBrush(focused = false, selected = true),
+            shape = shape
+        )
+        else -> base
     }
 
     styled.tvInteractive(
