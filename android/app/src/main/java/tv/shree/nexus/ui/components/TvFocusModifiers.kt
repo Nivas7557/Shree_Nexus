@@ -36,7 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // ============================================================================
-// SHREENEXUS TV INTERACTION & FOCUS VISUAL ENGINE (CLEAN REBUILD)
+// SHREENEXUS TV INTERACTION & FOCUS VISUAL ENGINE
 // ============================================================================
 // Design rules:
 // 1. Strict SINGLE focus node per interactive control (never combine clickable + focusable).
@@ -45,7 +45,8 @@ import kotlinx.coroutines.launch
 //    and losing focus immediately cancels any armed press or long-press timer.
 // 3. Global TvOkKeyGuard prevents Hold-OK -> context menu open from leaking the trailing
 //    KeyUp event into the newly focused menu item or ShreeSurf pointer overlay.
-// 4. Zero-clip GPU scaling with snappy 110ms timing and crisp high-contrast TV focus ring.
+// 4. Pixel-sharp 1.0f idle scale, true transparent idle support for borderlessWhenIdle,
+//    and a single clean specular focus ring without double-border artifacts.
 // ============================================================================
 
 private const val TV_LONG_PRESS_MS = 480L
@@ -77,8 +78,11 @@ object TvOkKeyGuard {
                 suppressClickUntilMs = SystemClock.uptimeMillis() + 300L
                 return true
             }
-            // Fresh press (repeat == 0) starts a new interaction cycle
+            // Fresh press (repeat == 0) means the previous key was already released
             awaitingReleaseAfterLongPress = false
+            suppressClickUntilMs = 0L
+        } else if (repeat == 0) {
+            suppressClickUntilMs = 0L
         }
         return false
     }
@@ -90,7 +94,7 @@ object TvOkKeyGuard {
     fun onOkKeyUp(): Boolean {
         if (awaitingReleaseAfterLongPress) {
             awaitingReleaseAfterLongPress = false
-            suppressClickUntilMs = SystemClock.uptimeMillis() + 240L
+            suppressClickUntilMs = SystemClock.uptimeMillis() + 200L
             return true
         }
         return false
@@ -223,7 +227,9 @@ fun Modifier.tvInteractive(
 
 /**
  * Primary Glassmorphic Android TV + Touch card/button focus modifier.
- * Renders a crisp high-visibility focus border + subtle GPU pop without clipping edges.
+ * - Truly transparent when `borderlessWhenIdle == true` and neither focused nor selected.
+ * - Pixel-sharp `1.0f` idle scale with smooth subtle GPU pop on focus.
+ * - Single clean specular focus border without double-border overlap.
  */
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
@@ -239,34 +245,53 @@ fun Modifier.tvGlassFocusable(
     var isFocused by remember { mutableStateOf(false) }
 
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val targetFocusedScale = if (scaleOnFocus > 1.0f) scaleOnFocus.coerceAtMost(1.04f) else tokens.focusScaleCard
+    val targetFocusedScale = if (scaleOnFocus > 1.0f) {
+        scaleOnFocus.coerceIn(1.0f, 1.04f)
+    } else {
+        tokens.focusScaleCard
+    }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) targetFocusedScale else tokens.idleScaleCard,
-        animationSpec = tween(durationMillis = 110),
+        animationSpec = tween(durationMillis = 105),
         label = "tvCardScale"
     )
 
-    val cardModifier = this
+    val showSurface = isFocused || isSelected || !borderlessWhenIdle
+
+    val baseModifier = this
         .zIndex(if (isFocused) 4f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
         }
         .clip(shape)
-        .background(
+
+    val surfaceModifier = if (showSurface) {
+        baseModifier.background(
             brush = palette.glossyCardBrush(focused = isFocused, selected = isSelected),
             shape = shape
         )
+    } else {
+        baseModifier
+    }
 
     val bordered = when {
-        isFocused -> cardModifier
-            .border(tokens.focusBorderWidth, palette.accent, shape)
-            .border(0.9.dp, Color.White.copy(alpha = 0.85f), shape)
-        isSelected -> cardModifier
-            .border(tokens.selectedBorderWidth, palette.glossyBorderBrush(false, true), shape)
-        !borderlessWhenIdle -> cardModifier
-            .border(tokens.idleBorderWidth, palette.glossyBorderBrush(false, false), shape)
-        else -> cardModifier
+        isFocused -> surfaceModifier.border(
+            width = tokens.focusBorderWidth,
+            brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
+            shape = shape
+        )
+        isSelected -> surfaceModifier.border(
+            width = tokens.selectedBorderWidth,
+            brush = palette.glossyBorderBrush(focused = false, selected = true),
+            shape = shape
+        )
+        !borderlessWhenIdle -> surfaceModifier.border(
+            width = tokens.idleBorderWidth,
+            brush = palette.glossyBorderBrush(focused = false, selected = false),
+            shape = shape
+        )
+        else -> surfaceModifier
     }
 
     bordered.tvInteractive(

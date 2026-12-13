@@ -33,14 +33,13 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,15 +47,17 @@ import kotlinx.coroutines.delay
 import tv.shree.nexus.model.TvUiMode
 
 // ============================================================================
-// SHREENEXUS TV FOCUS, D-PAD NAVIGATION & FOCUS-TRAP ENGINE (CLEAN REBUILD)
+// SHREENEXUS TV FOCUS, D-PAD NAVIGATION & FOCUS-TRAP ENGINE
 // ============================================================================
 // Architecture guarantees:
 // 1. Every modal, drawer, dialog, and fullscreen OSD traps D-Pad focus by default
 //    (exit = FocusRequester.Cancel) so focus can NEVER escape to background UI.
-// 2. Backdrop scrims are strictly non-focusable (canFocus = false) and never steal D-Pad.
-// 3. TvModalFocusAnchor acquires focus deterministically on first frame attachment and
+// 2. Back / Escape uses bottom-up onKeyEvent so child text inputs handle Back first
+//    to close the keyboard before a subsequent Back dismisses the modal.
+// 3. Backdrop scrims are strictly non-focusable (canFocus = false) and never steal D-Pad.
+// 4. TvModalFocusAnchor acquires focus deterministically on first frame attachment and
 //    immediately stops retrying once acquired — never yanking focus away from the user.
-// 4. Hidden kept-alive hosts (WarmBrowserHost) hard-block both focus entry and key leaks.
+// 5. Hidden kept-alive hosts (WarmBrowserHost) hard-block both focus entry and key leaks.
 // ============================================================================
 
 /**
@@ -102,7 +103,8 @@ fun Modifier.tvSkipFocus(): Modifier = this.focusProperties { canFocus = false }
  *
  * - Locks D-Pad exit (`exit = { FocusRequester.Cancel }`) while [enabled] is true so
  *   pressing Up/Down/Left/Right at any edge stays cleanly inside the container.
- * - Handles Back / Escape cleanly once per key press without leaking KeyUp to parent screens.
+ * - Handles Back / Escape via bottom-up `onKeyEvent` so child `TvGlassTextField` editors
+ *   always intercept Back first to close the keyboard instead of dismissing the dialog.
  * - Absorbs pointer taps inside the surface without creating a focusable background node.
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -125,15 +127,14 @@ fun Modifier.tvFocusTrap(
                 backArmed = false
             }
         }
-        .onPreviewKeyEvent { event ->
-            val dismiss = latestDismiss ?: return@onPreviewKeyEvent false
+        .onKeyEvent { event ->
+            val dismiss = latestDismiss ?: return@onKeyEvent false
             if (event.key != Key.Back && event.key != Key.Escape) {
-                return@onPreviewKeyEvent false
+                return@onKeyEvent false
             }
             when (event.type) {
                 KeyEventType.KeyDown -> {
-                    val isInitial = event.nativeKeyEvent.repeatCount == 0
-                    if (isInitial) {
+                    if (event.nativeKeyEvent.repeatCount == 0) {
                         backArmed = true
                     }
                     true
@@ -196,10 +197,8 @@ fun TvModalFocusAnchor(
     enabled: Boolean = true,
     vararg keys: Any?
 ) {
-    val inputModeManager = LocalInputModeManager.current
     LaunchedEffect(enabled, *keys) {
         if (!enabled) return@LaunchedEffect
-        runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
         val retryDelaysMs = longArrayOf(0L, 28L, 64L, 120L)
         for (waitMs in retryDelaysMs) {
             if (waitMs == 0L) {
@@ -232,8 +231,6 @@ fun WarmBrowserHost(
         modifier = modifier
             .graphicsLayer {
                 alpha = if (isVisible) 1f else 0f
-                // Keep offscreen layer off when visible; translate away when hidden so Android
-                // View-interop WebView hit-testing and focus search cannot collide with active UI
                 translationX = if (isVisible) 0f else -20_000f
             }
             .focusProperties {

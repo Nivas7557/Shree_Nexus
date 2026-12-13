@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
@@ -803,13 +804,17 @@ fun LiveTvAmbientCurtainLayout(
                         curtainVisible = true
                         return@onPreviewKeyEvent true
                     }
-                    if (curtainVisible && (ev.key == Key.Back || ev.key == Key.Escape)) {
-                        hadHiddenCurtain = true
-                        curtainVisible = false
-                        return@onPreviewKeyEvent true
-                    }
                 }
                 false
+            }
+            .onKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && curtainVisible && (ev.key == Key.Back || ev.key == Key.Escape)) {
+                    hadHiddenCurtain = true
+                    curtainVisible = false
+                    true
+                } else {
+                    false
+                }
             }
     ) {
         // 1. FULL-BLEED 100% EDGE-TO-EDGE LIVE TELEVISION BACKDROP

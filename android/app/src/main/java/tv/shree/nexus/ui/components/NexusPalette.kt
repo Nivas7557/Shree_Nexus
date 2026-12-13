@@ -22,30 +22,31 @@ data class NexusPalette(
     val secondary: Color,
     val danger: Color = Color(0xFFFF5E7E),
     val textPrimary: Color = Color(0xFFF3F8F6),
-    val textSecondary: Color = Color(0xB8DDEAE5),
-    val textMuted: Color = Color(0x80B7CCC4),
-    val glassHairline: Color = Color(0x2EFFFFFF),
+    val textSecondary: Color = Color(0xC2DDEAE5),
+    val textMuted: Color = Color(0x88B7CCC4),
+    val glassHairline: Color = Color(0x28FFFFFF),
     val isMultiGradient: Boolean = true,
     val rootGradient: Brush
 ) {
     /**
-     * Glossy frosted glass card background brush tuned for TV 10-foot legibility.
+     * Crisp frosted liquid-glass card background brush tuned for 10-foot TV clarity
+     * without washed-out whitish fog corners.
      */
     fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush {
         return when {
             focused -> {
                 if (isMultiGradient) {
-                    Brush.linearGradient(
+                    Brush.verticalGradient(
                         colors = listOf(
                             accent.copy(alpha = 0.28f),
-                            secondary.copy(alpha = 0.16f),
-                            bgMid.copy(alpha = 0.88f)
+                            secondary.copy(alpha = 0.14f),
+                            bgTop.copy(alpha = 0.86f)
                         )
                     )
                 } else {
                     Brush.verticalGradient(
                         colors = listOf(
-                            accent.copy(alpha = 0.22f),
+                            accent.copy(alpha = 0.24f),
                             solidBg.copy(alpha = 0.94f)
                         )
                     )
@@ -53,17 +54,17 @@ data class NexusPalette(
             }
             selected -> {
                 if (isMultiGradient) {
-                    Brush.linearGradient(
+                    Brush.verticalGradient(
                         colors = listOf(
-                            accent.copy(alpha = 0.18f),
-                            bgTop.copy(alpha = 0.78f),
+                            accent.copy(alpha = 0.20f),
+                            bgTop.copy(alpha = 0.74f),
                             bgMid.copy(alpha = 0.82f)
                         )
                     )
                 } else {
                     Brush.verticalGradient(
                         colors = listOf(
-                            accent.copy(alpha = 0.15f),
+                            accent.copy(alpha = 0.16f),
                             solidBg.copy(alpha = 0.92f)
                         )
                     )
@@ -71,18 +72,18 @@ data class NexusPalette(
             }
             else -> {
                 if (isMultiGradient) {
-                    Brush.linearGradient(
+                    Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.08f),
-                            bgTop.copy(alpha = 0.56f),
-                            bgBottom.copy(alpha = 0.72f)
+                            bgTop.copy(alpha = 0.62f),
+                            bgMid.copy(alpha = 0.56f),
+                            bgBottom.copy(alpha = 0.76f)
                         )
                     )
                 } else {
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.055f),
-                            solidBg.copy(alpha = 0.88f)
+                            solidBg.copy(alpha = 0.86f),
+                            solidBg.copy(alpha = 0.94f)
                         )
                     )
                 }
@@ -97,20 +98,20 @@ data class NexusPalette(
         return when {
             focused -> Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.92f),
                     accent,
-                    secondary.copy(alpha = 0.88f)
+                    Color.White.copy(alpha = 0.92f),
+                    secondary.copy(alpha = 0.90f)
                 )
             )
             selected -> Brush.linearGradient(
                 colors = listOf(
-                    accent.copy(alpha = 0.80f),
-                    secondary.copy(alpha = 0.45f)
+                    accent.copy(alpha = 0.82f),
+                    secondary.copy(alpha = 0.48f)
                 )
             )
-            else -> Brush.linearGradient(
+            else -> Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.20f),
+                    Color.White.copy(alpha = 0.16f),
                     glassHairline,
                     Color.White.copy(alpha = 0.06f)
                 )

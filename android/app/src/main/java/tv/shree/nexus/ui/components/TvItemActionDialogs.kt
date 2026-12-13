@@ -193,13 +193,12 @@ fun TvRenameItemDialog(
                     palette = palette,
                     fontSize = 13.5.sp,
                     imeAction = ImeAction.Done,
+                    focusRequester = inputFocus,
                     onSubmitText = { submitted ->
                         val clean = submitted.trim()
                         if (clean.isNotEmpty()) onConfirmRename(clean)
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(inputFocus)
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),

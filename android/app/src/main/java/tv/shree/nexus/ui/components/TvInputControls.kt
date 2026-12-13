@@ -1,5 +1,6 @@
 package tv.shree.nexus.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,9 +40,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -50,14 +55,16 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 /**
- * TV Remote-First Glass Text Input Control (Clean Rebuild).
+ * TV Remote-First & Touch-Ready Glass Text Input Control.
  *
- * Guarantees zero focus drops or accidental IME traps:
- * - Rests as a clean single-node D-Pad focusable field (`displayFocusRequester`).
- * - Pressing OK / Center / Enter (or tapping) activates `BasicTextField` + soft keyboard.
- * - Pressing Back, Escape, Done, or D-Pad Up/Down while editing exits IME cleanly and
- *   deterministically restores focus onto the exact same field (or moves cleanly Up/Down)
- *   so focus NEVER drops to null or escapes to the sidebar!
+ * Guarantees reliable text entry across Android TV D-Pad, hardware keyboards, Phone QR Bridge,
+ * and mobile touch screens:
+ * - Rests as a single D-Pad focusable control (`displayRequester`) without capturing IME early.
+ * - Pressing OK / Center / Enter or tapping mounts `BasicTextField`, latches focus cleanly
+ *   (ignoring Compose's initial Inactive focus callback before `requestFocus()` completes),
+ *   places the cursor at the end, and opens the soft keyboard.
+ * - Pressing Back / Escape / Done exits editing cleanly, suppresses trailing Back KeyUp so
+ *   parent dialogs never dismiss accidentally, and deterministically restores D-Pad focus.
  */
 @Composable
 fun TvGlassTextField(
@@ -88,16 +95,38 @@ fun TvGlassTextField(
     val latestOnSubmitText by rememberUpdatedState(onSubmitText)
 
     var isEditing by remember { mutableStateOf(false) }
+    var editorHasGainedFocus by remember { mutableStateOf(false) }
     var isDisplayFocused by remember { mutableStateOf(false) }
     var restoreNonce by remember { mutableIntStateOf(0) }
     var pendingMoveDirection by remember { mutableStateOf<FocusDirection?>(null) }
+    var suppressBackUpUntilMs by remember { mutableLongStateOf(0L) }
+
+    var textFieldValueState by remember {
+        mutableStateOf(TextFieldValue(text = value, selection = TextRange(value.length)))
+    }
+    val syncedTextFieldValue = if (textFieldValueState.text == value) {
+        textFieldValueState
+    } else {
+        textFieldValueState.copy(text = value, selection = TextRange(value.length))
+    }
 
     val internalDisplayRequester = remember { FocusRequester() }
     val displayRequester = focusRequester ?: internalDisplayRequester
     val editorFocusRequester = remember { FocusRequester() }
 
+    fun startEditing() {
+        textFieldValueState = TextFieldValue(
+            text = latestValue,
+            selection = TextRange(latestValue.length)
+        )
+        editorHasGainedFocus = false
+        isEditing = true
+    }
+
     fun finishEditing(moveAfter: FocusDirection? = null, submit: Boolean = false) {
+        if (!isEditing) return
         isEditing = false
+        editorHasGainedFocus = false
         keyboardController?.hide()
         pendingMoveDirection = moveAfter
         restoreNonce++
@@ -107,23 +136,26 @@ fun TvGlassTextField(
         }
     }
 
-    // Acquire editor focus cleanly when entering edit mode
+    // Acquire editor focus cleanly when entering edit mode and open the soft keyboard
     LaunchedEffect(isEditing) {
         if (isEditing) {
-            withFrameNanos { }
-            val focused = runCatching {
-                editorFocusRequester.requestFocus()
-                true
-            }.getOrDefault(false)
-            if (!focused) {
-                delay(32L)
+            val retryDelaysMs = longArrayOf(0L, 32L, 72L, 140L)
+            for (waitMs in retryDelaysMs) {
+                if (waitMs == 0L) {
+                    withFrameNanos { }
+                } else {
+                    delay(waitMs)
+                }
+                if (!isEditing || editorHasGainedFocus) break
                 runCatching { editorFocusRequester.requestFocus() }
             }
-            keyboardController?.show()
+            if (isEditing) {
+                keyboardController?.show()
+            }
         }
     }
 
-    // Deterministically restore focus back to the display shell when leaving edit mode
+    // Deterministically restore D-Pad focus back to the display shell on explicit exit
     LaunchedEffect(restoreNonce) {
         if (restoreNonce <= 0 || isEditing) return@LaunchedEffect
         withFrameNanos { }
@@ -143,16 +175,23 @@ fun TvGlassTextField(
         }
     }
 
+    val isEmbeddedTransparent = backgroundColor == Color.Transparent
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val activeBorder = when {
         isEditing -> palette.accent
-        isDisplayFocused -> Color.White.copy(alpha = 0.92f)
-        else -> Color.White.copy(alpha = 0.16f)
+        isDisplayFocused -> palette.accent.copy(alpha = 0.92f)
+        isEmbeddedTransparent -> Color.Transparent
+        else -> palette.glassHairline
     }
-    val activeBorderWidth = if (isEditing || isDisplayFocused) 1.7.dp else 0.85.dp
+    val activeBorderWidth = when {
+        isEditing -> 1.8.dp
+        isDisplayFocused -> 1.6.dp
+        isEmbeddedTransparent -> 0.dp
+        else -> 0.85.dp
+    }
     val effectiveBg = when {
-        isEditing -> if (backgroundColor == Color.Transparent) Color(0x400A191A) else Color(0xE80A191A)
-        isDisplayFocused -> if (backgroundColor == Color.Transparent) palette.accent.copy(alpha = 0.14f) else backgroundColor
+        isEditing -> if (isEmbeddedTransparent) Color(0x55081617) else Color(0xEA081617)
+        isDisplayFocused -> if (isEmbeddedTransparent) palette.accent.copy(alpha = 0.14f) else backgroundColor
         else -> backgroundColor
     }
 
@@ -160,15 +199,34 @@ fun TvGlassTextField(
         if (value.isEmpty()) {
             ""
         } else {
-            visualTransformation.filter(androidx.compose.ui.text.AnnotatedString(value)).text.text
+            visualTransformation.filter(AnnotatedString(value)).text.text
         }
     }
 
-    Row(
-        modifier = modifier
+    val borderedContainer = if (activeBorderWidth > 0.dp) {
+        modifier
             .clip(shape)
             .background(effectiveBg, shape)
             .border(activeBorderWidth, activeBorder, shape)
+    } else {
+        modifier
+            .clip(shape)
+            .background(effectiveBg, shape)
+    }
+
+    Row(
+        modifier = borderedContainer
+            .onPreviewKeyEvent { event ->
+                // Swallow trailing Back/Escape KeyUp right after exiting edit mode so parent modals stay open
+                if ((event.key == Key.Back || event.key == Key.Escape) &&
+                    event.type == KeyEventType.KeyUp &&
+                    SystemClock.uptimeMillis() < suppressBackUpUntilMs
+                ) {
+                    true
+                } else {
+                    false
+                }
+            }
             .then(
                 if (!isEditing) {
                     Modifier
@@ -176,7 +234,7 @@ fun TvGlassTextField(
                         .then(focusModifier)
                         .tvInteractive(
                             onFocusStateChanged = { isDisplayFocused = it },
-                            onClick = { isEditing = true }
+                            onClick = { startEditing() }
                         )
                 } else {
                     Modifier
@@ -210,8 +268,13 @@ fun TvGlassTextField(
                 )
             } else {
                 BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
+                    value = syncedTextFieldValue,
+                    onValueChange = { next ->
+                        textFieldValueState = next
+                        if (next.text != value) {
+                            onValueChange(next.text)
+                        }
+                    },
                     singleLine = singleLine,
                     visualTransformation = visualTransformation,
                     textStyle = TextStyle(
@@ -231,34 +294,50 @@ fun TvGlassTextField(
                         .fillMaxWidth()
                         .focusRequester(editorFocusRequester)
                         .onFocusChanged { state ->
-                            if (!state.isFocused && isEditing) {
+                            if (state.isFocused) {
+                                editorHasGainedFocus = true
+                                keyboardController?.show()
+                            } else if (editorHasGainedFocus && isEditing) {
+                                // Passive focus loss (e.g., user tapped another field/control): exit edit mode cleanly
                                 isEditing = false
-                                keyboardController?.hide()
+                                editorHasGainedFocus = false
                             }
                         }
                         .onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) {
-                                return@onPreviewKeyEvent event.key == Key.Back || event.key == Key.Escape
-                            }
                             when (event.key) {
                                 Key.Back, Key.Escape -> {
-                                    finishEditing(submit = false)
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        suppressBackUpUntilMs = SystemClock.uptimeMillis() + 450L
+                                        finishEditing(submit = false)
+                                    }
                                     true
                                 }
                                 Key.Enter, Key.NumPadEnter -> {
                                     if (singleLine) {
-                                        finishEditing(submit = true)
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            finishEditing(submit = true)
+                                        }
                                         true
                                     } else {
                                         false
                                     }
                                 }
+                                Key.DirectionCenter -> {
+                                    if (event.type == KeyEventType.KeyUp) {
+                                        keyboardController?.show()
+                                    }
+                                    false
+                                }
                                 Key.DirectionUp -> {
-                                    finishEditing(moveAfter = FocusDirection.Up)
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        finishEditing(moveAfter = FocusDirection.Up)
+                                    }
                                     true
                                 }
                                 Key.DirectionDown -> {
-                                    finishEditing(moveAfter = FocusDirection.Down)
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        finishEditing(moveAfter = FocusDirection.Down)
+                                    }
                                     true
                                 }
                                 else -> false

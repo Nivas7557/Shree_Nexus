@@ -35,20 +35,20 @@ data class NexusDesignTokens(
     val sidebarCollapsedWidth: Dp = 68.dp,
     val sidebarItemHeight: Dp = 44.dp,
 
-    // Zero-crop GPU focus zoom tokens: idle tiles rest subtly inset (0.93f) and expand smoothly to 1.0f on focus (+7.5% pop, 0px clipping!)
-    val idleScaleCard: Float = 0.93f,
-    val focusScaleCard: Float = 1.0f,
-    val idleScaleCircle: Float = 0.90f,
-    val focusScaleCircle: Float = 1.0f,
-    val focusBorderWidth: Dp = 2.dp,
-    val focusHaloWidth: Dp = 3.dp,
+    // Pixel-sharp 1.0f idle scale with subtle GPU pop on focus (zero downscale blur!)
+    val idleScaleCard: Float = 1.0f,
+    val focusScaleCard: Float = 1.02f,
+    val idleScaleCircle: Float = 1.0f,
+    val focusScaleCircle: Float = 1.06f,
+    val focusBorderWidth: Dp = 1.8.dp,
+    val focusHaloWidth: Dp = 2.6.dp,
     val selectedBorderWidth: Dp = 1.15.dp,
-    val idleBorderWidth: Dp = 0.8.dp,
+    val idleBorderWidth: Dp = 0.75.dp,
 
     // Crisp, uniform motion timings (ms)
-    val animFastMs: Int = 140,
-    val animStandardMs: Int = 180,
-    val animFadeMs: Int = 160,
+    val animFastMs: Int = 130,
+    val animStandardMs: Int = 170,
+    val animFadeMs: Int = 150,
 
     // Large 5-foot scannable QR card dimensions for TV remote phone-input dialogs
     val qrDisplaySize: Dp = 276.dp,
@@ -65,12 +65,12 @@ fun ProvideNexusDesignTokens(
     val tokens = remember(isLeanbackMode) {
         if (isLeanbackMode) {
             NexusDesignTokens(
-                idleScaleCard = 0.92f,
-                focusScaleCard = 1.0f,
-                idleScaleCircle = 0.89f,
-                focusScaleCircle = 1.0f,
-                focusBorderWidth = 2.2.dp,
-                focusHaloWidth = 3.2.dp,
+                idleScaleCard = 1.0f,
+                focusScaleCard = 1.025f,
+                idleScaleCircle = 1.0f,
+                focusScaleCircle = 1.08f,
+                focusBorderWidth = 2.0.dp,
+                focusHaloWidth = 3.0.dp,
                 qrDisplaySize = 296.dp,
                 qrQuietZonePadding = 20.dp
             )
