@@ -162,7 +162,7 @@ jobs:
                       if (!initialized) {
                           synchronized(this) {
                               if (!initialized) {
-                                  NewPipe.init(BridgeDownloader(), Localization(Locale.US))
+                                  NewPipe.init(BridgeDownloader(), Localization("en", "US"))
                                   initialized = true
                               }
                           }
@@ -381,6 +381,7 @@ jobs:
           echo "Extracted DEX count: ${DEX_COUNT}"
 
           if [ "$DEX_COUNT" -gt 1 ]; then
+            mkdir -p "$WORK/out_merged"
             SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
             D8_BIN="$(find "$SDK_ROOT/build-tools" -name "d8" | sort -V | tail -n 1)"
             "$D8_BIN" --min-api 26 --output "$WORK/out_merged" "$WORK/out"/classes*.dex
