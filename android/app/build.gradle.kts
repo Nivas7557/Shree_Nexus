@@ -77,6 +77,11 @@ android {
         targetSdk = 35
         versionCode = nexusBuildNumber
         versionName = nexusVersionName
+        val nexusGithubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "Nivas7557/Shree_Nexus_New")
+            .trim()
+            .replace("\"", "")
+            .ifBlank { "Nivas7557/Shree_Nexus_New" }
+        buildConfigField("String", "DEFAULT_GITHUB_REPO", "\"$nexusGithubRepo\"")
         resourceConfigurations += listOf("en")
 
         // Keep only ARM ABIs (phones + Android TVs) inside one clean universal APK (no ABI split conflicts)

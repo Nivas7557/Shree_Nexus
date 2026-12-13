@@ -139,8 +139,15 @@ class NexusStore(context: Context) {
             browserAutoCleanCache = prefs.getBoolean("browser_auto_clean_cache", true),
             browserPauseInactiveTabs = prefs.getBoolean("browser_pause_inactive_tabs", true),
             sidebarAnimateLogo = prefs.getBoolean("sidebar_animate_logo", false),
-            githubReleaseRepo = prefs.getString("updater_github_repo", "Nivas7557/ShreeNexus")
-                ?: "Nivas7557/ShreeNexus",
+            githubReleaseRepo = prefs.getString("updater_github_repo", null)
+                ?.trim()
+                ?.takeIf {
+                    it.isNotBlank() &&
+                        !it.equals("Nivas7557/ShreeNexus", ignoreCase = true) &&
+                        !it.equals("Nivas7557/Shree_Nexus", ignoreCase = true) &&
+                        !it.equals("Nivas7557/Shree_Nexus_New", ignoreCase = true)
+                }
+                ?: tv.shree.nexus.BuildConfig.DEFAULT_GITHUB_REPO,
             autoCheckAppUpdates = prefs.getBoolean("updater_auto_check_apk", true),
             skippedUpdateTag = prefs.getString("updater_skipped_tag", "") ?: "",
             autoSyncContentLists = prefs.getBoolean("updater_auto_sync_content", true),

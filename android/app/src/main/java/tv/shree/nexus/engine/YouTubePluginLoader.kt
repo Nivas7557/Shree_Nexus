@@ -102,8 +102,8 @@ object YouTubePluginLoader {
             val shouldCheckRemote = force || !localExists || cooldownElapsed
 
             if (shouldCheckRemote) {
-                _status.value = _status.value.copy(isSyncing = true, statusMessage = "Checking GitHub .dex plugin updates...")
-                val repoSlug = AppUpdaterEngine.normalizeRepoSlug(repoSlugRaw) ?: "Nivas7557/ShreeNexus"
+                _status.value = _status.value.copy(isSyncing = true, statusMessage = "Checking GitHub plugin updates...")
+                val repoSlug = AppUpdaterEngine.normalizeRepoSlug(repoSlugRaw) ?: BuildConfig.DEFAULT_GITHUB_REPO
                 val syncOutcome = runCatching {
                     syncRemotePluginIfNewer(appCtx, store, repoSlug, localVer, force || !localExists)
                 }
@@ -265,65 +265,97 @@ object YouTubePluginLoader {
         localVer: String,
         forceDownload: Boolean
     ) {
-        val apiUrl = "https://api.github.com/repos/$repoSlug/releases/tags/$PLUGIN_RELEASE_TAG"
-        val releaseConn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
-        }
-        val manifestUrl: String
-        val pluginUrl: String
-        val pluginAssetName: String
-        try {
-            val code = releaseConn.responseCode
-            if (code == 404) error("Run 'Build YouTube Plugin DEX' workflow in GitHub Actions first")
-            if (code !in 200..299) error("GitHub returned HTTP $code")
-            val json = JSONObject(releaseConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-            val assets = json.optJSONArray("assets") ?: error("Plugin release has no assets")
-            var foundManifest = ""
-            var foundJar = ""
-            var foundDex = ""
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val name = asset.optString("name").trim()
-                val dl = asset.optString("browser_download_url").trim()
-                if (name == "plugin-manifest.json") foundManifest = dl
-                if (name == PLUGIN_JAR_NAME) foundJar = dl
-                if (name == PLUGIN_DEX_NAME) foundDex = dl
-            }
-            when {
-                foundJar.isNotBlank() -> {
-                    pluginUrl = foundJar
-                    pluginAssetName = PLUGIN_JAR_NAME
-                }
-                foundDex.isNotBlank() -> {
-                    pluginUrl = foundDex
-                    pluginAssetName = PLUGIN_DEX_NAME
-                }
-                else -> error("Missing $PLUGIN_JAR_NAME asset in release")
-            }
-            manifestUrl = foundManifest
-        } finally {
-            releaseConn.disconnect()
-        }
-
         var remoteVersion = ""
         var expectedSha256 = ""
         var entryClass = DEFAULT_ENTRY_CLASS
-        if (manifestUrl.isNotBlank()) {
-            val manifestConn = openRedirectSafeConnection(manifestUrl)
+        var pluginUrl = ""
+        var pluginAssetName = PLUGIN_JAR_NAME
+
+        // 1. Primary path: direct GitHub Release asset download (zero GitHub REST API rate limits on mobile/CGNAT IPs)
+        val directBase = "https://github.com/$repoSlug/releases/download/$PLUGIN_RELEASE_TAG"
+        val directManifestRes = runCatching {
+            val conn = openRedirectSafeConnection("$directBase/plugin-manifest.json")
             try {
-                if (manifestConn.responseCode in 200..299) {
-                    val mJson = JSONObject(manifestConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                    remoteVersion = mJson.optString("version").trim()
-                    expectedSha256 = mJson.optString("sha256").trim().lowercase(Locale.US)
-                    entryClass = mJson.optString("entryClass").trim().ifBlank { DEFAULT_ENTRY_CLASS }
+                if (conn.responseCode in 200..299) {
+                    JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                } else {
+                    null
                 }
             } finally {
-                manifestConn.disconnect()
+                conn.disconnect()
+            }
+        }.getOrNull()
+
+        if (directManifestRes != null) {
+            remoteVersion = directManifestRes.optString("version").trim()
+            expectedSha256 = directManifestRes.optString("sha256").trim().lowercase(Locale.US)
+            entryClass = directManifestRes.optString("entryClass").trim().ifBlank { DEFAULT_ENTRY_CLASS }
+            val manifestFileName = directManifestRes.optString("fileName").trim()
+            pluginAssetName = when {
+                manifestFileName.endsWith(".jar", ignoreCase = true) -> manifestFileName
+                manifestFileName.endsWith(".dex", ignoreCase = true) -> manifestFileName
+                else -> PLUGIN_JAR_NAME
+            }
+            pluginUrl = "$directBase/$pluginAssetName"
+        } else {
+            // 2. Fallback path: GitHub Releases REST API
+            val apiUrl = "https://api.github.com/repos/$repoSlug/releases/tags/$PLUGIN_RELEASE_TAG"
+            val releaseConn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
+            }
+            val manifestUrl: String
+            try {
+                val code = releaseConn.responseCode
+                if (code == 404) {
+                    error("Plugin release '$PLUGIN_RELEASE_TAG' not reachable in $repoSlug (ensure repo is Public & workflow ran)")
+                }
+                if (code !in 200..299) error("GitHub returned HTTP $code for $repoSlug")
+                val json = JSONObject(releaseConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                val assets = json.optJSONArray("assets") ?: error("Plugin release has no assets")
+                var foundManifest = ""
+                var foundJar = ""
+                var foundDex = ""
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name").trim()
+                    val dl = asset.optString("browser_download_url").trim()
+                    if (name == "plugin-manifest.json") foundManifest = dl
+                    if (name == PLUGIN_JAR_NAME) foundJar = dl
+                    if (name == PLUGIN_DEX_NAME) foundDex = dl
+                }
+                when {
+                    foundJar.isNotBlank() -> {
+                        pluginUrl = foundJar
+                        pluginAssetName = PLUGIN_JAR_NAME
+                    }
+                    foundDex.isNotBlank() -> {
+                        pluginUrl = foundDex
+                        pluginAssetName = PLUGIN_DEX_NAME
+                    }
+                    else -> error("Missing $PLUGIN_JAR_NAME asset in $repoSlug release")
+                }
+                manifestUrl = foundManifest
+            } finally {
+                releaseConn.disconnect()
+            }
+
+            if (manifestUrl.isNotBlank()) {
+                val manifestConn = openRedirectSafeConnection(manifestUrl)
+                try {
+                    if (manifestConn.responseCode in 200..299) {
+                        val mJson = JSONObject(manifestConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                        remoteVersion = mJson.optString("version").trim()
+                        expectedSha256 = mJson.optString("sha256").trim().lowercase(Locale.US)
+                        entryClass = mJson.optString("entryClass").trim().ifBlank { DEFAULT_ENTRY_CLASS }
+                    }
+                } finally {
+                    manifestConn.disconnect()
+                }
             }
         }
 

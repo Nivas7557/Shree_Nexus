@@ -625,7 +625,7 @@ data class NexusSettingsState(
     val browserPauseInactiveTabs: Boolean = true,
     val sidebarAnimateLogo: Boolean = false,
     // In-app GitHub Releases APK updater & background AdBlock/IPTV auto-sync preferences
-    val githubReleaseRepo: String = "Nivas7557/ShreeNexus",
+    val githubReleaseRepo: String = tv.shree.nexus.BuildConfig.DEFAULT_GITHUB_REPO,
     val autoCheckAppUpdates: Boolean = true,
     val skippedUpdateTag: String = "",
     val autoSyncContentLists: Boolean = true,
