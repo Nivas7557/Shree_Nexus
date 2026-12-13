@@ -65,8 +65,8 @@ import tv.shree.nexus.model.TvUiMode
  */
 fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean {
     return when (mode) {
-        TvUiMode.LEANBACK_TV -> true
-        TvUiMode.CLASSIC_GLASS -> false
+        TvUiMode.LEANBACK -> true
+        TvUiMode.STANDARD -> false
         TvUiMode.AUTO -> {
             val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
             val isTvUi = uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION

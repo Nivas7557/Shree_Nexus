@@ -39,10 +39,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.delay
-import tv.shree.nexus.engine.StreamQualityController
 import tv.shree.nexus.model.AiEnhanceMode
-import tv.shree.nexus.model.EpgProgramme
-import tv.shree.nexus.model.LiveChannel
+import tv.shree.nexus.model.EpgProgram
+import tv.shree.nexus.model.LiveTvChannel
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.StreamQualityCap
 
@@ -62,9 +61,9 @@ import tv.shree.nexus.model.StreamQualityCap
 fun LiveTvFullscreenControlsOverlay(
     visible: Boolean,
     player: ExoPlayer?,
-    channel: LiveChannel,
-    nowProg: EpgProgramme?,
-    nextProg: EpgProgramme?,
+    channel: LiveTvChannel,
+    nowProg: EpgProgram?,
+    nextProg: EpgProgram?,
     isPlaying: Boolean,
     isFav: Boolean,
     isMuted: Boolean,

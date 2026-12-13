@@ -1,17 +1,14 @@
 package tv.shree.nexus.ui.components
 
-import android.app.Activity
-import android.media.audiofx.LoudnessEnhancer
-import android.view.WindowManager
-import androidx.compose.animation.core.tween
+import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +28,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -47,10 +43,63 @@ import kotlinx.coroutines.launch
 // 2. Phantom-click-proof OK/Enter state machine: KeyDown arms press, long-press fires at
 //    480ms and disarms short click, KeyUp triggers onClick ONLY if armed on this same node,
 //    and losing focus immediately cancels any armed press or long-press timer.
-// 3. Zero-clip GPU scaling with snappy 110ms timing and crisp high-contrast TV focus ring.
+// 3. Global TvOkKeyGuard prevents Hold-OK -> context menu open from leaking the trailing
+//    KeyUp event into the newly focused menu item or ShreeSurf pointer overlay.
+// 4. Zero-clip GPU scaling with snappy 110ms timing and crisp high-contrast TV focus ring.
 // ============================================================================
 
 private const val TV_LONG_PRESS_MS = 480L
+
+/**
+ * Process-wide OK/Enter release guard shared by TV cards, modals, and the ShreeSurf
+ * virtual pointer overlay. Ensures a Hold-OK long press never leaks its trailing
+ * repeat KeyDown or release KeyUp as an accidental click on a newly opened dialog.
+ */
+object TvOkKeyGuard {
+    @Volatile
+    private var awaitingReleaseAfterLongPress: Boolean = false
+
+    @Volatile
+    private var suppressClickUntilMs: Long = 0L
+
+    fun markLongPressTriggered() {
+        awaitingReleaseAfterLongPress = true
+        suppressClickUntilMs = SystemClock.uptimeMillis() + 550L
+    }
+
+    /**
+     * Returns true if this OK KeyDown repeat belongs to an already-consumed long press
+     * and must be swallowed.
+     */
+    fun onOkKeyDown(repeat: Int): Boolean {
+        if (awaitingReleaseAfterLongPress) {
+            if (repeat > 0) {
+                suppressClickUntilMs = SystemClock.uptimeMillis() + 300L
+                return true
+            }
+            // Fresh press (repeat == 0) starts a new interaction cycle
+            awaitingReleaseAfterLongPress = false
+        }
+        return false
+    }
+
+    /**
+     * Returns true if this OK KeyUp belongs to a recently fired long press and must be
+     * swallowed without dispatching a click.
+     */
+    fun onOkKeyUp(): Boolean {
+        if (awaitingReleaseAfterLongPress) {
+            awaitingReleaseAfterLongPress = false
+            suppressClickUntilMs = SystemClock.uptimeMillis() + 240L
+            return true
+        }
+        return false
+    }
+
+    fun isClickSuppressed(): Boolean {
+        return awaitingReleaseAfterLongPress || SystemClock.uptimeMillis() < suppressClickUntilMs
+    }
+}
 
 private fun isTvConfirmKey(key: Key): Boolean =
     key == Key.DirectionCenter ||
@@ -116,8 +165,12 @@ fun Modifier.tvInteractive(
 
             when (event.type) {
                 KeyEventType.KeyDown -> {
-                    val isInitial = event.nativeKeyEvent.repeatCount == 0
-                    if (isInitial) {
+                    val repeat = event.nativeKeyEvent.repeatCount
+                    if (TvOkKeyGuard.onOkKeyDown(repeat)) {
+                        resetKeyPressState()
+                        return@onPreviewKeyEvent true
+                    }
+                    if (repeat == 0) {
                         resetKeyPressState()
                         armedByKeyDown = true
                         if (latestOnLongClick != null) {
@@ -126,6 +179,7 @@ fun Modifier.tvInteractive(
                                 if (armedByKeyDown) {
                                     armedByKeyDown = false
                                     longPressConsumed = true
+                                    TvOkKeyGuard.markLongPressTriggered()
                                     latestOnLongClick?.invoke()
                                 }
                             }
@@ -141,7 +195,10 @@ fun Modifier.tvInteractive(
                     val wasHandled = armedByKeyDown || longPressConsumed
                     armedByKeyDown = false
                     longPressConsumed = false
-                    if (shouldClick) {
+                    if (TvOkKeyGuard.onOkKeyUp()) {
+                        return@onPreviewKeyEvent true
+                    }
+                    if (shouldClick && !TvOkKeyGuard.isClickSuppressed()) {
                         latestOnClick()
                     }
                     wasHandled
@@ -197,7 +254,7 @@ fun Modifier.tvGlassFocusable(
         }
         .clip(shape)
         .background(
-            brush = palette.glossyCardBrush(isFocused = isFocused, isSelected = isSelected),
+            brush = palette.glossyCardBrush(focused = isFocused, selected = isSelected),
             shape = shape
         )
 
@@ -273,54 +330,4 @@ fun Modifier.cinemaCircleFocusable(
             onLongClick = onLongClick,
             onClick = onClick
         )
-}
-
-/**
- * Keeps the Android TV / phone screen awake while video or Live TV is actively playing.
- */
-@Composable
-fun KeepScreenOnEffect(keepOn: Boolean) {
-    val context = LocalContext.current
-    val activity = remember(context) {
-        var ctx = context
-        while (ctx is android.content.ContextWrapper) {
-            if (ctx is Activity) break
-            ctx = ctx.baseContext
-        }
-        ctx as? Activity
-    }
-    DisposableEffect(activity, keepOn) {
-        if (keepOn) {
-            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
-}
-
-/**
- * Hardware-assisted Voice / Dialogue Clarity Boost via Android AudioEffect LoudnessEnhancer.
- */
-@Composable
-fun DialogueBoostEffect(audioSessionId: Int, enabled: Boolean) {
-    DisposableEffect(audioSessionId, enabled) {
-        var enhancer: LoudnessEnhancer? = null
-        if (enabled && audioSessionId > 0) {
-            runCatching {
-                enhancer = LoudnessEnhancer(audioSessionId).apply {
-                    setTargetGain(650) // +6.5 dB clean speech/dialogue boost without harsh clipping
-                    this.enabled = true
-                }
-            }
-        }
-        onDispose {
-            runCatching {
-                enhancer?.enabled = false
-                enhancer?.release()
-            }
-        }
-    }
 }
