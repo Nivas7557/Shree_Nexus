@@ -63,7 +63,7 @@ object YouTubeHubEngine {
     suspend fun resolveChannelPin(rawInput: String): Result<YouTubeChannelPin> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = rawInput.trim()
-            if (clean.isBlank()) error("Enter a YouTube @handle, channel URL, or UC... ID")
+            if (clean.isBlank()) error("Enter a YourTube @handle, channel URL, or UC... ID")
 
             val directUc = Regex("""(UC[A-Za-z0-9_-]{22})""").find(clean)?.groupValues?.getOrNull(1)
             if (directUc != null) {
@@ -85,7 +85,7 @@ object YouTubeHubEngine {
                     .find(html)?.groupValues?.getOrNull(1)
                 ?: Regex(""""browseId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"""")
                     .find(html)?.groupValues?.getOrNull(1)
-                ?: error("Could not resolve YouTube channel ID from '$clean'")
+                ?: error("Could not resolve channel ID from '$clean'")
 
             val title = Regex("""<meta\s+property="og:title"\s+content="([^"]+)"""")
                 .find(html)?.groupValues?.getOrNull(1)?.trim()
@@ -105,7 +105,7 @@ object YouTubeHubEngine {
     suspend fun fetchChannelFeed(channelId: String): Result<List<YouTubeVideoItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanId = channelId.trim()
-            if (!cleanId.startsWith("UC")) error("Invalid YouTube channel ID")
+            if (!cleanId.startsWith("UC")) error("Invalid channel ID")
             val xml = fetchText("https://www.youtube.com/feeds/videos.xml?channel_id=$cleanId")
             parseYouTubeAtomFeed(xml, cleanId)
         }
@@ -184,7 +184,7 @@ object YouTubeHubEngine {
                                 YouTubeVideoItem(
                                     videoId = videoId,
                                     title = title,
-                                    channelName = author.ifBlank { "YouTube" },
+                                    channelName = author.ifBlank { "YourTube" },
                                     channelId = fallbackChannelId,
                                     publishedLabel = published
                                 )
@@ -210,7 +210,7 @@ object YouTubeHubEngine {
                     if (vid.isNotBlank() && title.isNotBlank()) {
                         val channel = readTextRuns(renderer.optJSONObject("ownerText"))
                             .ifBlank { readTextRuns(renderer.optJSONObject("longBylineText")) }
-                            .ifBlank { "YouTube" }
+                            .ifBlank { "YourTube" }
                         val duration = readTextRuns(renderer.optJSONObject("lengthText"))
                         val published = readTextRuns(renderer.optJSONObject("publishedTimeText"))
                         out.add(
@@ -260,7 +260,7 @@ object YouTubeHubEngine {
         }
         return try {
             val code = conn.responseCode
-            if (code !in 200..299) error("YouTube returned HTTP $code")
+            if (code !in 200..299) error("Video feed returned HTTP $code")
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()

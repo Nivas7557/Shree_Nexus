@@ -113,7 +113,7 @@ object YouTubePluginLoader {
                         _status.value = _status.value.copy(
                             isSyncing = false,
                             isInstalled = false,
-                            statusMessage = err.message ?: "Failed to download YouTube .dex plugin"
+                            statusMessage = err.message ?: "Failed to download YourTube .dex plugin"
                         )
                         return@withLock Result.failure(err)
                     }
@@ -149,7 +149,7 @@ object YouTubePluginLoader {
                             YouTubeVideoItem(
                                 videoId = videoId,
                                 title = title,
-                                channelName = item.optString("channelName").trim().ifBlank { "YouTube" },
+                                channelName = item.optString("channelName").trim().ifBlank { "YourTube" },
                                 channelId = item.optString("channelId").trim(),
                                 publishedLabel = item.optString("published").trim(),
                                 durationLabel = item.optString("duration").trim(),
@@ -268,7 +268,7 @@ object YouTubePluginLoader {
                 )
             }
 
-            error("No playable YouTube stream found for ${video.videoId}")
+            error("No playable video stream found for ${video.videoId}")
         }
     }
 
@@ -498,7 +498,7 @@ object YouTubePluginLoader {
     private fun loadIntoMemoryLocked(appCtx: Context, store: NexusStore): Result<YouTubeExtractorPlugin> {
         activePlugin?.let { return Result.success(it) }
         val target = resolveInstalledPluginFile(appCtx)
-            ?: return Result.failure(IllegalStateException("YouTube plugin not installed"))
+            ?: return Result.failure(IllegalStateException("YourTube plugin not installed"))
         return runCatching {
             // Ensure read-only permission even for files upgraded from prior app sessions
             target.setWritable(false, false)

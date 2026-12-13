@@ -347,6 +347,7 @@ fun Media3SeekBar(
     isLiveTimeshift: Boolean = false,
     liveBehindMs: Long = 0L,
     seekBarFocusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
     onSeekTo: (Long) -> Unit,
     onSeekRelative: (Long) -> Unit,
     onTogglePlayPause: (() -> Unit)? = null,
@@ -461,6 +462,10 @@ fun Media3SeekBar(
                 .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
                 .then(
                     if (seekBarFocusRequester != null) Modifier.focusRequester(seekBarFocusRequester)
+                    else Modifier
+                )
+                .then(
+                    if (upFocusRequester != null) Modifier.focusProperties { up = upFocusRequester }
                     else Modifier
                 )
                 .onFocusChanged { state ->

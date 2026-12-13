@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -150,7 +150,7 @@ val NexusDialogProperties = DialogProperties(
 /**
  * Keeps side panels and modals strictly inside visible system bars & landscape camera cutouts.
  */
-fun Modifier.nexusDialogSafePadding(): Modifier = this.windowInsetsPadding(WindowInsets.safeDrawing)
+fun Modifier.nexusDialogSafePadding(): Modifier = this.safeDrawingPadding()
 
 /**
  * Re-applies calibrated [LocalDensity], forces edge-to-edge full-viewport Dialog bounds across
@@ -167,12 +167,26 @@ fun NexusResponsiveDialogHost(
     SideEffect {
         dialogWindow?.let { win ->
             WindowCompat.setDecorFitsSystemWindows(win, false)
+            val attrs = win.attributes
+            var attrsChanged = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val attrs = win.attributes
                 if (attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
                     attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    win.attributes = attrs
+                    attrsChanged = true
                 }
+            }
+            // Subtle native frosted blur behind active popups, modals, and side drawers on Android 12+ (API 31+)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    if (attrs.blurBehindRadius != 20) {
+                        attrs.blurBehindRadius = 20
+                        attrsChanged = true
+                    }
+                }
+            }
+            if (attrsChanged) {
+                win.attributes = attrs
             }
             win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             win.setDimAmount(0f)

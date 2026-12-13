@@ -175,6 +175,8 @@ fun ShreePlaybackOverlay(
     val bufferedPct = if (duration > 1L) ((bufferedPos.toFloat() / duration.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 0
     val seekBarRequester = remember { FocusRequester() }
     val playPauseRequester = remember { FocusRequester() }
+    val rewindRequester = remember { FocusRequester() }
+    val forwardRequester = remember { FocusRequester() }
     val overlayRootRequester = remember { FocusRequester() }
     val unlockRequester = remember { FocusRequester() }
     val overlayIdleFocus = isFullscreen && !osdVisible && panelMode == OverlayPanelMode.NONE
@@ -229,12 +231,12 @@ fun ShreePlaybackOverlay(
         touchOsd()
     }
 
-    // Return D-Pad focus smoothly back to Mini-Mode Play/Pause after closing an overlay drawer
+    // Return D-Pad focus smoothly back to Play/Pause after closing an overlay drawer
     var hadOpenPanel by remember { mutableStateOf(false) }
-    LaunchedEffect(panelMode, isFullscreen) {
+    LaunchedEffect(panelMode, isFullscreen, osdVisible, isLocked) {
         if (panelMode != OverlayPanelMode.NONE) {
             hadOpenPanel = true
-        } else if (hadOpenPanel && !isFullscreen) {
+        } else if (hadOpenPanel && (!isFullscreen || (osdVisible && !isLocked))) {
             hadOpenPanel = false
             delay(24)
             runCatching { playPauseRequester.requestFocus() }
@@ -583,13 +585,15 @@ fun ShreePlaybackOverlay(
             )
         }
 
-        // Sleek Center Floating HUD Toast (AI Enhance status / Seek / Buffering / Brightness)
+        // Sleek Center Floating HUD Toast (lifts cleanly above center transport stage while fullscreen OSD is open)
         if ((isBuffering || hudToast != null) && gestureBrightnessHud == null && gestureVolumeHud == null) {
+            val liftAboveCenterTransport = isFullscreen && osdVisible && !isLocked && panelMode == OverlayPanelMode.NONE
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .background(Color(0xA6000000), RoundedCornerShape(24.dp))
-                    .border(0.8.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                    .padding(bottom = if (liftAboveCenterTransport) 138.dp else 0.dp)
+                    .background(Color(0xB8030A09), RoundedCornerShape(24.dp))
+                    .border(0.8.dp, palette.accent.copy(alpha = 0.52f), RoundedCornerShape(24.dp))
                     .padding(horizontal = 20.dp, vertical = 9.dp)
             ) {
                 Text(
@@ -808,6 +812,7 @@ fun ShreePlaybackOverlay(
                             Box(
                                 modifier = Modifier
                                     .size(38.dp)
+                                    .focusProperties { down = playPauseRequester }
                                     .cinemaCircleFocusable(palette.accent) { onBackToLibrary() },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -849,18 +854,93 @@ fun ShreePlaybackOverlay(
                             }
                         }
 
-                        // BOTTOM CINEMA DECK: Ultra-Slim Seekbar + All Controls Below
+                        // CENTER CINEMA TRANSPORT STAGE: Floating Rewind / Play-Pause / Forward on OSD wake
+                        if (panelMode == OverlayPanelMode.NONE) {
+                            TvModalFocusAnchor(
+                                focusRequester = playPauseRequester,
+                                enabled = isFullscreen && osdVisible && !isLocked && panelMode == OverlayPanelMode.NONE,
+                                keys = arrayOf(isFullscreen, osdVisible, isLocked, panelMode)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .clip(RoundedCornerShape(48.dp))
+                                    .background(Color(0x5C030A09))
+                                    .border(0.75.dp, Color(0x28FFFFFF), RoundedCornerShape(48.dp))
+                                    .padding(
+                                        horizontal = if (isLeanbackMode) 22.dp else 18.dp,
+                                        vertical = if (isLeanbackMode) 12.dp else 10.dp
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(if (isLeanbackMode) 26.dp else 22.dp)
+                            ) {
+                                CircleIconControl(
+                                    icon = "REWIND_10",
+                                    accentColor = palette.accent,
+                                    isActive = false,
+                                    sizeDp = if (isLeanbackMode) 50 else 44,
+                                    modifier = Modifier
+                                        .focusRequester(rewindRequester)
+                                        .focusProperties {
+                                            down = seekBarRequester
+                                            right = playPauseRequester
+                                        }
+                                ) {
+                                    touchOsd()
+                                    val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
+                                    player.seekTo(target)
+                                    hudToast = "-${settings.seekStepSec}s  •  ${formatTime(target)}"
+                                }
+
+                                HeroPlayPauseButton(
+                                    isPlaying = isPlaying,
+                                    isBuffering = isBuffering,
+                                    accentColor = palette.accent,
+                                    sizeDp = if (isLeanbackMode) 68 else 60,
+                                    modifier = Modifier
+                                        .focusRequester(playPauseRequester)
+                                        .focusProperties {
+                                            down = seekBarRequester
+                                            left = rewindRequester
+                                            right = forwardRequester
+                                        }
+                                ) {
+                                    touchOsd()
+                                    if (player.isPlaying) player.pause() else player.play()
+                                }
+
+                                CircleIconControl(
+                                    icon = "FORWARD_10",
+                                    accentColor = palette.accent,
+                                    isActive = false,
+                                    sizeDp = if (isLeanbackMode) 50 else 44,
+                                    modifier = Modifier
+                                        .focusRequester(forwardRequester)
+                                        .focusProperties {
+                                            down = seekBarRequester
+                                            left = playPauseRequester
+                                        }
+                                ) {
+                                    touchOsd()
+                                    val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
+                                    player.seekTo(target)
+                                    hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
+                                }
+                            }
+                        }
+
+                        // BOTTOM CINEMA DECK: Ultra-Slim Seekbar + Priority-Ordered Controls Below
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.BottomCenter)
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, Color(0x99000000), Color(0xE0000000))
+                                        listOf(Color.Transparent, Color(0x9E000000), Color(0xE6000000))
                                     )
                                 )
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(horizontal = 22.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(11.dp)
                         ) {
                             // Row 1: Accelerated D-Pad & Touch Media3 Scrub Bar with Live Elapsed / Buffered / Remaining Readout
                             Column(
@@ -887,6 +967,7 @@ fun ShreePlaybackOverlay(
                                         palette = palette,
                                         stepSec = settings.seekStepSec,
                                         seekBarFocusRequester = seekBarRequester,
+                                        upFocusRequester = playPauseRequester,
                                         modifier = Modifier.weight(1f),
                                         onSeekTo = { target ->
                                             touchOsd()
@@ -952,7 +1033,7 @@ fun ShreePlaybackOverlay(
                                     )
                                     if (isLeanbackMode && settings.leanbackShowRemoteHints) {
                                         Text(
-                                            text = "▲ Scrub Bar  •  ◄► Seek ${settings.seekStepSec}s  •  OK Play/Pause  •  Back Exit",
+                                            text = "▲ Center Controls  •  ◄► Seek ${settings.seekStepSec}s  •  OK Play/Pause  •  Back Exit",
                                             color = palette.accent.copy(alpha = 0.88f),
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -963,38 +1044,57 @@ fun ShreePlaybackOverlay(
                                 }
                             }
 
-                            // Row 2: Complete Organized Bottom Control Bar
+                            // Row 2: Priority-Ordered Bottom Control Bar (Primary Media Left • Utilities & Exit Right)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                // Left Cluster: Lock, Brightness (manual up to 100% MAX), AI+ Enhance, Speed
+                                // Priority 1 (Left): Active Watching Controls — Quality, Audio, Subtitles, AI+
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    CircleIconControl("LOCK", palette.accent, false, sizeDp = 35) {
-                                        isLocked = true
-                                        panelMode = OverlayPanelMode.NONE
-                                        touchOsd()
+                                    // Streaming Video Quality Selector Pill
+                                    if (isNetworkStream) {
+                                        val qLabel = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                                        Box(
+                                            modifier = Modifier
+                                                .height(35.dp)
+                                                .cinemaCircleFocusable(palette.accent, isActive = panelMode == OverlayPanelMode.QUALITY) {
+                                                    touchOsd()
+                                                    panelMode = if (panelMode == OverlayPanelMode.QUALITY) OverlayPanelMode.NONE else OverlayPanelMode.QUALITY
+                                                }
+                                                .padding(horizontal = 11.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = qLabel,
+                                                color = if (settings.streamQualityCap != StreamQualityCap.AUTO) palette.accent else Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
-                                    // Manual Fullscreen Brightness Trigger
-                                    val isBrightActive = manualBrightness >= 0f || panelMode == OverlayPanelMode.BRIGHTNESS
                                     CircleIconControl(
-                                        icon = "BRIGHTNESS",
-                                        accentColor = if (manualBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
-                                        isActive = isBrightActive,
+                                        "AUDIO_TRACK",
+                                        palette.accent,
+                                        panelMode == OverlayPanelMode.AUDIO,
                                         sizeDp = 35
                                     ) {
                                         touchOsd()
-                                        panelMode = if (panelMode == OverlayPanelMode.BRIGHTNESS) {
-                                            OverlayPanelMode.NONE
-                                        } else {
-                                            OverlayPanelMode.BRIGHTNESS
-                                        }
+                                        panelMode = if (panelMode == OverlayPanelMode.AUDIO) OverlayPanelMode.NONE else OverlayPanelMode.AUDIO
                                     }
-                                    // Instant Drop-Up AI+ Super-Res Studio Trigger (1-click preset select, strength, split compare, voice boost)
+                                    CircleIconControl(
+                                        "SUBTITLES",
+                                        palette.accent,
+                                        panelMode == OverlayPanelMode.SUBTITLE,
+                                        sizeDp = 35
+                                    ) {
+                                        touchOsd()
+                                        panelMode = if (panelMode == OverlayPanelMode.SUBTITLE) OverlayPanelMode.NONE else OverlayPanelMode.SUBTITLE
+                                    }
+                                    // Instant Drop-Up AI+ Super-Res Studio Trigger
                                     val aiMode = settings.effectiveAiEnhanceMode
                                     val isAiOn = aiMode != AiEnhanceMode.OFF
                                     Row(
@@ -1023,11 +1123,17 @@ fun ShreePlaybackOverlay(
                                         Text(
                                             text = aiMode.shortLabel,
                                             color = if (isAiOn) palette.accent else Color.White,
-                                            fontSize = 10.sp,
+                                            fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    // Playback Speed Pill
+                                }
+
+                                // Priority 2 (Right): Playback Tuning, Tools & Exit — Speed, Aspect, Download, Brightness, Lock, Settings, Stop, Exit
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .height(35.dp)
@@ -1040,53 +1146,18 @@ fun ShreePlaybackOverlay(
                                     ) {
                                         Text(speedLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
-                                }
-
-                                // Center Cluster: -Step, Large Hollow-Ring Play/Pause, +Step, Stop
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    CircleIconControl("REWIND_10", palette.accent, false, sizeDp = 38) {
-                                        touchOsd()
-                                        val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
-                                        player.seekTo(target)
-                                        hudToast = "-${settings.seekStepSec}s"
-                                    }
-
-                                    TvModalFocusAnchor(
-                                        focusRequester = playPauseRequester,
-                                        enabled = isFullscreen && osdVisible && !isLocked && panelMode == OverlayPanelMode.NONE,
-                                        keys = arrayOf(isFullscreen, osdVisible, isLocked, panelMode)
-                                    )
-                                    HeroPlayPauseButton(
-                                        isPlaying = isPlaying,
-                                        isBuffering = isBuffering,
-                                        accentColor = palette.accent,
-                                        sizeDp = if (isLeanbackMode) 56 else 50,
-                                        modifier = Modifier.focusRequester(playPauseRequester)
+                                    Box(
+                                        modifier = Modifier
+                                            .height(35.dp)
+                                            .cinemaCircleFocusable(palette.accent) {
+                                                touchOsd()
+                                                onCycleAspect()
+                                            }
+                                            .padding(horizontal = 10.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        touchOsd()
-                                        if (player.isPlaying) player.pause() else player.play()
+                                        Text(aspectLabel, color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
-
-                                    CircleIconControl("FORWARD_10", palette.accent, false, sizeDp = 38) {
-                                        touchOsd()
-                                        val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
-                                        player.seekTo(target)
-                                        hudToast = "+${settings.seekStepSec}s"
-                                    }
-
-                                    CircleIconControl("STOP", palette.danger, false, sizeDp = 35) {
-                                        onStopAndExit()
-                                    }
-                                }
-
-                                // Right Cluster: Download (for streams), Audio, CC, Aspect, Player Settings, Exit
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
                                     if (isDownloadableStream || downloadedRecord != null) {
                                         val isDownloading = activeDownload != null && activeDownload.errorMessage == null
                                         if (isDownloading) {
@@ -1121,56 +1192,25 @@ fun ShreePlaybackOverlay(
                                             }
                                         }
                                     }
+                                    // Manual Fullscreen Brightness Trigger
+                                    val isBrightActive = manualBrightness >= 0f || panelMode == OverlayPanelMode.BRIGHTNESS
                                     CircleIconControl(
-                                        "AUDIO_TRACK",
-                                        palette.accent,
-                                        panelMode == OverlayPanelMode.AUDIO,
+                                        icon = "BRIGHTNESS",
+                                        accentColor = if (manualBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
+                                        isActive = isBrightActive,
                                         sizeDp = 35
                                     ) {
                                         touchOsd()
-                                        panelMode = if (panelMode == OverlayPanelMode.AUDIO) OverlayPanelMode.NONE else OverlayPanelMode.AUDIO
-                                    }
-                                    CircleIconControl(
-                                        "SUBTITLES",
-                                        palette.accent,
-                                        panelMode == OverlayPanelMode.SUBTITLE,
-                                        sizeDp = 35
-                                    ) {
-                                        touchOsd()
-                                        panelMode = if (panelMode == OverlayPanelMode.SUBTITLE) OverlayPanelMode.NONE else OverlayPanelMode.SUBTITLE
-                                    }
-                                    // Streaming-Only Video Quality Selector Pill (1080p / 720p / 540p / 480p / Auto)
-                                    if (isNetworkStream) {
-                                        val qLabel = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
-                                        Box(
-                                            modifier = Modifier
-                                                .height(35.dp)
-                                                .cinemaCircleFocusable(palette.accent, isActive = panelMode == OverlayPanelMode.QUALITY) {
-                                                    touchOsd()
-                                                    panelMode = if (panelMode == OverlayPanelMode.QUALITY) OverlayPanelMode.NONE else OverlayPanelMode.QUALITY
-                                                }
-                                                .padding(horizontal = 9.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = qLabel,
-                                                color = if (settings.streamQualityCap != StreamQualityCap.AUTO) palette.accent else Color.White,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                        panelMode = if (panelMode == OverlayPanelMode.BRIGHTNESS) {
+                                            OverlayPanelMode.NONE
+                                        } else {
+                                            OverlayPanelMode.BRIGHTNESS
                                         }
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .height(35.dp)
-                                            .cinemaCircleFocusable(palette.accent) {
-                                                touchOsd()
-                                                onCycleAspect()
-                                            }
-                                            .padding(horizontal = 9.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(aspectLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    CircleIconControl("LOCK", palette.accent, false, sizeDp = 35) {
+                                        isLocked = true
+                                        panelMode = OverlayPanelMode.NONE
+                                        touchOsd()
                                     }
                                     CircleIconControl(
                                         icon = "GEAR",
@@ -1185,6 +1225,9 @@ fun ShreePlaybackOverlay(
                                             OverlayPanelMode.PLAYER_SETTINGS
                                         }
                                     }
+                                    CircleIconControl("STOP", palette.danger, false, sizeDp = 35) {
+                                        onStopAndExit()
+                                    }
                                     CircleIconControl("EXIT_FULLSCREEN", palette.accent, false, sizeDp = 35) {
                                         panelMode = OverlayPanelMode.NONE
                                         onToggleFullscreen()
@@ -1192,148 +1235,163 @@ fun ShreePlaybackOverlay(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
 
-                        // INSTANT DROP-UP AI+ SUPER-RES STUDIO MENU (anchored right above the bottom left AI+ button)
-                        AiEnhanceDropUpMenu(
-                            visible = panelMode == OverlayPanelMode.AI_ENHANCE,
-                            activeMode = settings.effectiveAiEnhanceMode,
-                            strength = settings.aiEnhanceStrength,
-                            splitCompareEnabled = splitCompareEnabled,
-                            dialogueBoostEnabled = settings.dialogueBoostEnabled,
-                            palette = palette,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = 24.dp, bottom = 106.dp),
-                            onSelectMode = { mode ->
-                                touchOsd()
-                                onUpdateSettings(
-                                    settings.copy(
-                                        aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
-                                        aiEnhanceModeId = mode.id
-                                    )
-                                )
-                                hudToast = "AI+: ${mode.label}"
-                            },
-                            onSelectStrength = { lvl ->
-                                touchOsd()
-                                onUpdateSettings(settings.copy(aiEnhanceStrength = lvl))
-                            },
-                            onToggleSplitCompare = {
-                                touchOsd()
-                                onToggleSplitCompare()
-                            },
-                            onToggleDialogueBoost = {
-                                touchOsd()
-                                val next = !settings.dialogueBoostEnabled
-                                onUpdateSettings(settings.copy(dialogueBoostEnabled = next))
-                                hudToast = if (next) "Voice Clarity Boost ON" else "Voice Clarity Boost OFF"
-                            },
-                            onDismiss = {
-                                panelMode = OverlayPanelMode.NONE
-                                touchOsd()
-                            }
+        // FOCUSED SPOTLIGHT DIM SCRIM: softly darkens video & controls whenever any in-player floating sheet is open
+        if (panelMode != OverlayPanelMode.NONE) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xA8020706))
+                    .tvScrimDismiss {
+                        panelMode = OverlayPanelMode.NONE
+                        touchOsd()
+                    }
+            )
+        }
+
+        // INSTANT DROP-UP AI+ SUPER-RES STUDIO MENU (anchored right above the bottom left AI+ button)
+        if (isFullscreen && !isLocked) {
+            AiEnhanceDropUpMenu(
+                visible = panelMode == OverlayPanelMode.AI_ENHANCE,
+                activeMode = settings.effectiveAiEnhanceMode,
+                strength = settings.aiEnhanceStrength,
+                splitCompareEnabled = splitCompareEnabled,
+                dialogueBoostEnabled = settings.dialogueBoostEnabled,
+                palette = palette,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 24.dp, bottom = 106.dp),
+                onSelectMode = { mode ->
+                    touchOsd()
+                    onUpdateSettings(
+                        settings.copy(
+                            aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
+                            aiEnhanceModeId = mode.id
                         )
+                    )
+                    hudToast = "AI+: ${mode.label}"
+                },
+                onSelectStrength = { lvl ->
+                    touchOsd()
+                    onUpdateSettings(settings.copy(aiEnhanceStrength = lvl))
+                },
+                onToggleSplitCompare = {
+                    touchOsd()
+                    onToggleSplitCompare()
+                },
+                onToggleDialogueBoost = {
+                    touchOsd()
+                    val next = !settings.dialogueBoostEnabled
+                    onUpdateSettings(settings.copy(dialogueBoostEnabled = next))
+                    hudToast = if (next) "Voice Clarity Boost ON" else "Voice Clarity Boost OFF"
+                },
+                onDismiss = {
+                    panelMode = OverlayPanelMode.NONE
+                    touchOsd()
+                }
+            )
+        }
 
-                        // FLOATING BRIGHTNESS POPOVER (Touch + D-Pad + 1-Tap MAX 100%)
-                        if (panelMode == OverlayPanelMode.BRIGHTNESS) {
-                            BrightnessControlSheet(
-                                currentBrightness = manualBrightness,
-                                palette = palette,
-                                onSelectBrightness = { next ->
-                                    touchOsd()
-                                    applyManualBrightness(next)
-                                    hudToast = when {
-                                        next < 0f -> "Brightness: System Auto"
-                                        next >= 0.99f -> "Brightness: MAX 100%"
-                                        else -> "Brightness: ${(next * 100f).roundToInt()}%"
-                                    }
-                                },
-                                onClose = { panelMode = OverlayPanelMode.NONE }
-                            )
-                        }
+        // FLOATING BRIGHTNESS POPOVER (Touch + D-Pad + 1-Tap MAX 100%)
+        if (isFullscreen && !isLocked && panelMode == OverlayPanelMode.BRIGHTNESS) {
+            BrightnessControlSheet(
+                currentBrightness = manualBrightness,
+                palette = palette,
+                onSelectBrightness = { next ->
+                    touchOsd()
+                    applyManualBrightness(next)
+                    hudToast = when {
+                        next < 0f -> "Brightness: System Auto"
+                        next >= 0.99f -> "Brightness: MAX 100%"
+                        else -> "Brightness: ${(next * 100f).roundToInt()}%"
+                    }
+                },
+                onClose = { panelMode = OverlayPanelMode.NONE }
+            )
+        }
 
-                        // FLOATING AUDIO / SUBTITLE TRACK SELECTOR
-                        if (panelMode == OverlayPanelMode.AUDIO || panelMode == OverlayPanelMode.SUBTITLE) {
-                            val isAudio = panelMode == OverlayPanelMode.AUDIO
-                            val tracks = collectTracks(if (isAudio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
+        // FLOATING AUDIO / SUBTITLE TRACK SELECTOR
+        if (isFullscreen && !isLocked && (panelMode == OverlayPanelMode.AUDIO || panelMode == OverlayPanelMode.SUBTITLE)) {
+            val isAudio = panelMode == OverlayPanelMode.AUDIO
+            val tracks = collectTracks(if (isAudio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
 
-                            val trackMetrics = LocalNexusMetrics.current
-                            val trackFocusRequester = remember { FocusRequester() }
-                            TvModalFocusAnchor(focusRequester = trackFocusRequester, enabled = true, keys = arrayOf(panelMode))
-                            Column(
+            val trackMetrics = LocalNexusMetrics.current
+            val trackFocusRequester = remember { FocusRequester() }
+            TvModalFocusAnchor(focusRequester = trackFocusRequester, enabled = true, keys = arrayOf(panelMode))
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = trackMetrics.padH, bottom = trackMetrics.pctH(0.10f))
+                    .width(trackMetrics.drawerWidthNarrow)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xF2081312))
+                    .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .tvModalSurface(onDismiss = { panelMode = OverlayPanelMode.NONE }, lockFocusExit = true)
+                    .padding(trackMetrics.gapMd),
+                verticalArrangement = Arrangement.spacedBy(trackMetrics.gapSm)
+            ) {
+                SheetHeader(
+                    title = if (isAudio) "Audio Tracks" else "Subtitles (CC)",
+                    palette = palette,
+                    closeFocusRequester = trackFocusRequester,
+                    onClose = { panelMode = OverlayPanelMode.NONE }
+                )
+
+                if (!isAudio) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                disableSubtitles()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("Disable Subtitles", color = palette.textSecondary, fontSize = 12.sp)
+                    }
+                }
+
+                if (tracks.isEmpty()) {
+                    Text(
+                        text = if (isAudio) "Single default audio stream" else "No embedded subtitles found",
+                        color = palette.textMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 210.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(tracks) { tr ->
+                            Row(
                                 modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(end = trackMetrics.padH, bottom = trackMetrics.pctH(0.10f))
-                                    .width(trackMetrics.drawerWidthNarrow)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xEB081312))
-                                    .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
-                                    .tvModalSurface(onDismiss = { panelMode = OverlayPanelMode.NONE }, lockFocusExit = true)
-                                    .padding(trackMetrics.gapMd),
-                                verticalArrangement = Arrangement.spacedBy(trackMetrics.gapSm)
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(
+                                        palette = palette,
+                                        isSelected = tr.isSelected,
+                                        cornerRadius = 9.dp
+                                    ) {
+                                        selectTrack(
+                                            if (isAudio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT,
+                                            tr.groupIndex,
+                                            tr.trackIndex
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                SheetHeader(
-                                    title = if (isAudio) "Audio Tracks" else "Subtitles (CC)",
-                                    palette = palette,
-                                    closeFocusRequester = trackFocusRequester,
-                                    onClose = { panelMode = OverlayPanelMode.NONE }
+                                Text(
+                                    text = tr.label,
+                                    color = if (tr.isSelected) palette.accent else Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (tr.isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-
-                                if (!isAudio) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
-                                                disableSubtitles()
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                                    ) {
-                                        Text("Disable Subtitles", color = palette.textSecondary, fontSize = 12.sp)
-                                    }
-                                }
-
-                                if (tracks.isEmpty()) {
-                                    Text(
-                                        text = if (isAudio) "Single default audio stream" else "No embedded subtitles found",
-                                        color = palette.textMuted,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(vertical = 8.dp)
-                                    )
-                                } else {
-                                    LazyColumn(
-                                        modifier = Modifier.heightIn(max = 210.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        items(tracks) { tr ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .tvGlassFocusable(
-                                                        palette = palette,
-                                                        isSelected = tr.isSelected,
-                                                        cornerRadius = 9.dp
-                                                    ) {
-                                                        selectTrack(
-                                                            if (isAudio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT,
-                                                            tr.groupIndex,
-                                                            tr.trackIndex
-                                                        )
-                                                    }
-                                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = tr.label,
-                                                    color = if (tr.isSelected) palette.accent else Color.White,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (tr.isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -2200,10 +2258,11 @@ private fun CircleIconControl(
     accentColor: Color,
     isActive: Boolean,
     sizeDp: Int = 36,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(sizeDp.dp)
             .cinemaCircleFocusable(accentColor, isActive = isActive, onClick = onClick),
         contentAlignment = Alignment.Center

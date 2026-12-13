@@ -253,7 +253,7 @@ fun SettingsScreen(
                                 .background(if (isSelected) palette.accent else Color.Transparent)
                         )
                         VectorIcon(
-                            key = category.iconKey,
+                            type = category.iconKey,
                             tint = if (isSelected) palette.accent else palette.textSecondary,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1593,7 +1593,7 @@ private fun SettingsGroupHeader(title: String, palette: NexusPalette) {
     Text(
         text = title,
         color = palette.accent,
-        fontSize = metrics.subtitleSp,
+        fontSize = metrics.headingSp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.4.sp
     )
