@@ -18,7 +18,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 
 data class TvActionMenuItem(
     val icon: String,
@@ -47,20 +46,22 @@ fun TvItemActionMenuDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xB8000000))
-                .tvScrimDismiss(onDismiss),
+                .tvScrimDismiss(onDismiss)
+                .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
-                    .width(metrics.dialogWidthCompact)
-                    .heightIn(max = metrics.dialogMaxHeight)
+                    .width(safeMetrics.dialogWidthCompact)
+                    .heightIn(max = safeMetrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.1.dp, palette.accent.copy(alpha = 0.50f), RoundedCornerShape(tokens.radiusXl))
@@ -166,20 +167,22 @@ fun TvRenameItemDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xB8000000))
-                .tvScrimDismiss(onDismiss),
+                .tvScrimDismiss(onDismiss)
+                .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
-                    .width(metrics.dialogWidthMedium)
-                    .heightIn(max = metrics.dialogMaxHeight)
+                    .width(safeMetrics.dialogWidthMedium)
+                    .heightIn(max = safeMetrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
@@ -252,20 +255,22 @@ fun TvItemInfoDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xB8000000))
-                .tvScrimDismiss(onDismiss),
+                .tvScrimDismiss(onDismiss)
+                .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
-                    .width(metrics.dialogWidthMedium)
-                    .heightIn(max = metrics.dialogMaxHeight)
+                    .width(safeMetrics.dialogWidthMedium)
+                    .heightIn(max = safeMetrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.1.dp, palette.accent.copy(alpha = 0.50f), RoundedCornerShape(tokens.radiusXl))
@@ -347,20 +352,22 @@ fun TvConfirmDeleteDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xB8000000))
-                .tvScrimDismiss(onDismiss),
+                .tvScrimDismiss(onDismiss)
+                .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
-                    .width(metrics.dialogWidthCompact)
-                    .heightIn(max = metrics.dialogMaxHeight)
+                    .width(safeMetrics.dialogWidthCompact)
+                    .heightIn(max = safeMetrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.1.dp, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))

@@ -4,21 +4,33 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 
 /**
  * Clean viewport form-factor classification derived from real screen dimensions and TV capability.
@@ -70,20 +82,20 @@ data class NexusResponsiveMetrics(
     }
 
     // Dynamic dialog & modal bounds (guaranteed to fit cleanly inside any screen without clipping)
-    val dialogWidthCompact: Dp get() = pctW(0.42f, min = 290.dp, max = 430.dp)
-    val dialogWidthMedium: Dp get() = pctW(0.54f, min = 330.dp, max = 560.dp)
-    val dialogWidthWide: Dp get() = pctW(0.76f, min = 380.dp, max = 780.dp)
-    val dialogMaxHeight: Dp get() = pctH(0.86f, min = 300.dp, max = 600.dp)
-    val qrBoxSize: Dp get() = pctH(0.38f, min = 156.dp, max = 228.dp)
+    val dialogWidthCompact: Dp get() = pctW(0.42f, min = 280.dp, max = 420.dp).coerceAtMost((viewportWidth - 24.dp).coerceAtLeast(240.dp))
+    val dialogWidthMedium: Dp get() = pctW(0.54f, min = 320.dp, max = 560.dp).coerceAtMost((viewportWidth - 24.dp).coerceAtLeast(260.dp))
+    val dialogWidthWide: Dp get() = pctW(0.76f, min = 360.dp, max = 780.dp).coerceAtMost((viewportWidth - 24.dp).coerceAtLeast(280.dp))
+    val dialogMaxHeight: Dp get() = pctH(0.86f, min = 280.dp, max = 600.dp).coerceAtMost((viewportHeight - 20.dp).coerceAtLeast(220.dp))
+    val qrBoxSize: Dp get() = pctH(0.38f, min = 148.dp, max = 224.dp)
 
-    // Dynamic side drawers, overlays, and Live TV / Video shelves
-    val drawerWidthNarrow: Dp get() = pctW(0.30f, min = 230.dp, max = 330.dp)
-    val drawerWidthMedium: Dp get() = pctW(0.34f, min = 250.dp, max = 365.dp)
-    val drawerWidthWide: Dp get() = pctW(0.40f, min = 280.dp, max = 430.dp)
+    // Dynamic side drawers, overlays, and Live TV / Video shelves (strictly bounded inside safe viewport)
+    val drawerWidthNarrow: Dp get() = pctW(0.30f, min = 220.dp, max = 330.dp).coerceAtMost((viewportWidth - 24.dp).coerceAtLeast(200.dp))
+    val drawerWidthMedium: Dp get() = pctW(0.34f, min = 240.dp, max = 360.dp).coerceAtMost((viewportWidth - 24.dp).coerceAtLeast(220.dp))
+    val drawerWidthWide: Dp get() = pctW(0.39f, min = 268.dp, max = 420.dp).coerceAtMost((viewportWidth - 24.dp).coerceAtLeast(240.dp))
     val modalWidth: Dp get() = dialogWidthMedium
     val shelfCardWidth: Dp get() = pctW(0.215f, min = 176.dp, max = 234.dp)
     val liveChannelCardWidth: Dp get() = pctW(0.195f, min = 168.dp, max = 216.dp)
-    val liveSidePanelWidth: Dp get() = pctW(0.30f, min = 256.dp, max = 336.dp)
+    val liveSidePanelWidth: Dp get() = pctW(0.30f, min = 248.dp, max = 336.dp).coerceAtMost((viewportWidth - 24.dp).coerceAtLeast(220.dp))
 
     // Dynamic row heights, pills, buttons, and player controls
     val controlPillHeight: Dp get() = pctH(0.064f, min = 28.dp, max = 38.dp)
@@ -128,16 +140,63 @@ data class NexusResponsiveMetrics(
 val LocalNexusMetrics = compositionLocalOf { NexusResponsiveMetrics() }
 
 /**
- * Re-applies the calibrated app-wide [LocalDensity] inside Compose [Dialog] windows,
- * which otherwise reset to raw system density and cause visual scale mismatches.
+ * Shared edge-to-edge DialogProperties preventing Android's default cutout shift & right-edge clipping.
+ */
+val NexusDialogProperties = DialogProperties(
+    usePlatformDefaultWidth = false,
+    decorFitsSystemWindows = false
+)
+
+/**
+ * Keeps side panels and modals strictly inside visible system bars & landscape camera cutouts.
+ */
+fun Modifier.nexusDialogSafePadding(): Modifier = this.windowInsetsPadding(WindowInsets.safeDrawing)
+
+/**
+ * Re-applies calibrated [LocalDensity], forces edge-to-edge full-viewport Dialog bounds across
+ * punch-hole/landscape phones and Android TVs, and measures safe-area [LocalNexusMetrics] so
+ * no drawer or modal ever clips off the right or bottom screen edge.
  */
 @Composable
 fun NexusResponsiveDialogHost(
     content: @Composable () -> Unit
 ) {
-    val metrics = LocalNexusMetrics.current
-    CompositionLocalProvider(LocalDensity provides metrics.scaledDensity) {
-        content()
+    val parentMetrics = LocalNexusMetrics.current
+    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+
+    SideEffect {
+        dialogWindow?.let { win ->
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val attrs = win.attributes
+                if (attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
+                    attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    win.attributes = attrs
+                }
+            }
+            win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            win.setDimAmount(0f)
+        }
+    }
+
+    CompositionLocalProvider(LocalDensity provides parentMetrics.scaledDensity) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val layoutDir = LocalLayoutDirection.current
+            val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
+            val safeW = (maxWidth - safeInsets.calculateLeftPadding(layoutDir) - safeInsets.calculateRightPadding(layoutDir))
+                .coerceAtLeast(280.dp)
+            val safeH = (maxHeight - safeInsets.calculateTopPadding() - safeInsets.calculateBottomPadding())
+                .coerceAtLeast(220.dp)
+            val dialogMetrics = remember(parentMetrics, safeW, safeH) {
+                parentMetrics.copy(
+                    viewportWidth = safeW,
+                    viewportHeight = safeH
+                )
+            }
+            CompositionLocalProvider(LocalNexusMetrics provides dialogMetrics) {
+                content()
+            }
+        }
     }
 }
 

@@ -23,7 +23,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import tv.shree.nexus.model.BrowserHistoryItem
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -66,9 +65,10 @@ fun BrowserHistoryDialog(
 
     Dialog(
         onDismissRequest = { if (confirmClearAll) confirmClearAll = false else onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         TvModalFocusAnchor(
             focusRequester = closeFocusRequester,
             enabled = true,
@@ -79,13 +79,14 @@ fun BrowserHistoryDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xD9000000))
-                .tvScrimDismiss { onDismiss() },
+                .tvScrimDismiss { onDismiss() }
+                .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
         ) {
         Column(
             modifier = Modifier
-                .width(metrics.dialogWidthWide)
-                .heightIn(min = metrics.pctH(0.55f, 280.dp, 400.dp), max = metrics.dialogMaxHeight)
+                .width(safeMetrics.dialogWidthWide)
+                .heightIn(min = safeMetrics.pctH(0.55f, 260.dp, 400.dp), max = safeMetrics.dialogMaxHeight)
                 .clip(RoundedCornerShape(tokens.radiusXl))
                 .background(Color(0xF608141F))
                 .border(1.2.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(tokens.radiusXl))

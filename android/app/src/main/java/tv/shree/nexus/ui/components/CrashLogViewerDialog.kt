@@ -29,7 +29,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,9 +77,10 @@ fun CrashLogViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         BackHandler {
             if (showQrTransfer) showQrTransfer = false else onDismiss()
         }
@@ -89,15 +89,17 @@ fun CrashLogViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color(0xB8000000))
                 .tvScrimDismiss {
                     if (showQrTransfer) showQrTransfer = false else onDismiss()
-                },
+                }
+                .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
-                    .width(metrics.pctW(0.90f, 360.dp, 880.dp))
-                    .height(metrics.dialogMaxHeight)
+                    .width(safeMetrics.pctW(0.90f, 340.dp, 880.dp).coerceAtMost((safeMetrics.viewportWidth - 24.dp).coerceAtLeast(300.dp)))
+                    .height(safeMetrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))

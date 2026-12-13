@@ -178,9 +178,10 @@ fun ShreeSurfDrawerDialog(
 
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         BackHandler { onClose() }
         TvModalFocusAnchor(
             focusRequester = initialTargetFocus,
@@ -197,15 +198,16 @@ fun ShreeSurfDrawerDialog(
         ) {
             Column(
                 modifier = Modifier
+                    .nexusDialogSafePadding()
                     .fillMaxHeight()
-                    .width(metrics.drawerWidthWide)
-                    .padding(metrics.gapSm)
-                    .clip(RoundedCornerShape(metrics.radiusXl))
+                    .width(safeMetrics.drawerWidthWide)
+                    .padding(safeMetrics.gapSm)
+                    .clip(RoundedCornerShape(safeMetrics.radiusXl))
                     .background(Color(0xF5081415))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(metrics.radiusXl))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(safeMetrics.radiusXl))
                     .tvModalSurface(onDismiss = onClose)
-                    .padding(metrics.gapMd),
-                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                    .padding(safeMetrics.gapMd),
+                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
             ) {
                 val activeBodyTopTarget = when (activeTab) {
                     RightPanelTab.STREAM_RADAR -> rescanFocus

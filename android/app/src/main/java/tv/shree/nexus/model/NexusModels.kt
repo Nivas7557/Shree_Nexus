@@ -14,7 +14,7 @@ object NexusUserAgents {
 enum class NavDestination(val title: String, val iconType: String) {
     LIVE_TV("Live TV", "LIVE_TV"),
     VIDEO("Video Player", "VIDEO"),
-    YOUTUBE("YouTube", "YOUTUBE"),
+    YOUTUBE("YourTube", "YOUTUBE"),
     FILES("File Manager", "FILES"),
     BROWSER("ShreeSurf", "BROWSER"),
     SETTINGS("Settings", "SETTINGS")

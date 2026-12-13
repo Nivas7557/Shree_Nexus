@@ -27,7 +27,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import tv.shree.nexus.engine.EasyListEngine
 import tv.shree.nexus.engine.ShieldFilterListItem
@@ -78,22 +77,25 @@ fun ShreeShieldSettingsDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         BackHandler { onDismiss() }
         TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, activeTab)
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .tvScrimDismiss { onDismiss() },
+                .background(Color(0xB8000000))
+                .tvScrimDismiss { onDismiss() }
+                .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
-                    .width(metrics.pctW(0.88f, 360.dp, 860.dp))
-                    .height(metrics.dialogMaxHeight)
+                    .width(safeMetrics.pctW(0.88f, 340.dp, 860.dp).coerceAtMost((safeMetrics.viewportWidth - 24.dp).coerceAtLeast(300.dp)))
+                    .height(safeMetrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))

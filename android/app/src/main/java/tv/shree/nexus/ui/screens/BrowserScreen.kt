@@ -105,8 +105,10 @@ import tv.shree.nexus.ui.components.BrowserHistoryDialog
 import tv.shree.nexus.ui.components.BrowserVpnPanel
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
+import tv.shree.nexus.ui.components.NexusDialogProperties
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
+import tv.shree.nexus.ui.components.nexusDialogSafePadding
 import tv.shree.nexus.ui.components.RightPanelTab
 import tv.shree.nexus.ui.components.ShreeShieldSettingsDialog
 import tv.shree.nexus.ui.components.ShreeSurfDrawerDialog
@@ -2815,7 +2817,7 @@ fun BrowserScreen(
             val ctxFocus = remember { FocusRequester() }
             Dialog(
                 onDismissRequest = { contextMenuTarget = null },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
+                properties = NexusDialogProperties
             ) {
                 NexusResponsiveDialogHost {
                 val ctxMetrics = LocalNexusMetrics.current
@@ -2831,6 +2833,7 @@ fun BrowserScreen(
                 ) {
                     Column(
                         modifier = Modifier
+                            .nexusDialogSafePadding()
                             .width(ctxMetrics.dialogWidthCompact)
                             .heightIn(max = ctxMetrics.dialogMaxHeight)
                             .clip(RoundedCornerShape(ctxTokens.radiusLg))

@@ -107,8 +107,11 @@ import tv.shree.nexus.ui.components.LiveTvZenTwoPaneLayout
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.Media3PlaybackControlView
+import tv.shree.nexus.ui.components.NexusCollapsibleSection
+import tv.shree.nexus.ui.components.NexusDialogProperties
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
+import tv.shree.nexus.ui.components.nexusDialogSafePadding
 import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.StreamQualitySheet
 import tv.shree.nexus.ui.components.TvGlassTextField
@@ -1133,9 +1136,10 @@ fun LiveTvScreen(
                 val liveMetrics = LocalNexusMetrics.current
                 Dialog(
                     onDismissRequest = { showFullscreenDrawer = false },
-                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                    properties = NexusDialogProperties
                 ) {
                     NexusResponsiveDialogHost {
+                    val drawerSafeMetrics = LocalNexusMetrics.current
                     val channelDrawerRequester = remember { FocusRequester() }
                     TvModalFocusAnchor(focusRequester = channelDrawerRequester, enabled = true, keys = arrayOf("liveDrawer"))
                     Box(
@@ -1147,13 +1151,14 @@ fun LiveTvScreen(
                         Column(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
+                                .nexusDialogSafePadding()
                                 .fillMaxHeight()
-                                .width(liveMetrics.drawerWidthNarrow)
+                                .width(drawerSafeMetrics.drawerWidthNarrow)
                                 .background(Color(0xF2071312))
                                 .border(0.8.dp, palette.glassHairline)
                                 .tvModalSurface(onDismiss = { showFullscreenDrawer = false })
-                                .padding(liveMetrics.gapMd),
-                            verticalArrangement = Arrangement.spacedBy(liveMetrics.gapSm)
+                                .padding(drawerSafeMetrics.gapMd),
+                            verticalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2374,7 +2379,7 @@ private fun LiveAudioSubtitleSheet(
 
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
     NexusResponsiveDialogHost {
     TvModalFocusAnchor(focusRequester = sheetFocus, enabled = true, keys = arrayOf("liveAudioSub"))
@@ -2388,6 +2393,7 @@ private fun LiveAudioSubtitleSheet(
         val m = LocalNexusMetrics.current
         Column(
             modifier = Modifier
+                .nexusDialogSafePadding()
                 .fillMaxHeight()
                 .width(m.drawerWidthMedium)
                 .padding(m.gapMd)
@@ -2612,7 +2618,7 @@ private fun IptvSourcesManagerSheet(
 
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
     NexusResponsiveDialogHost {
     // Anchor focus INSIDE the real Dialog window once on open (never yanks focus back when user switches tabs!)
@@ -2628,6 +2634,7 @@ private fun IptvSourcesManagerSheet(
         val modalTokens = LocalNexusTokens.current
         Column(
             modifier = Modifier
+                .nexusDialogSafePadding()
                 .width(modalMetrics.dialogWidthWide)
                 .heightIn(max = modalMetrics.dialogMaxHeight)
                 .clip(RoundedCornerShape(modalTokens.radiusXl))
@@ -3179,10 +3186,11 @@ private fun LiveTvSettingsDrawer(
     onClose: () -> Unit
 ) {
     val settingsDrawerRequester = remember { FocusRequester() }
+    var expandedSection by remember { mutableStateOf<String?>(null) }
 
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
     NexusResponsiveDialogHost {
     TvModalFocusAnchor(focusRequester = settingsDrawerRequester, enabled = true, keys = arrayOf("liveTvSettingsDrawer"))
@@ -3196,23 +3204,25 @@ private fun LiveTvSettingsDrawer(
         val drawerMetrics = LocalNexusMetrics.current
         Column(
             modifier = Modifier
+                .nexusDialogSafePadding()
                 .fillMaxHeight()
                 .width(drawerMetrics.drawerWidthWide)
                 .padding(drawerMetrics.gapMd)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(drawerMetrics.radiusXl))
                 .background(Color(0xF2071413))
-                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(drawerMetrics.radiusXl))
                 .tvModalSurface(onDismiss = onClose)
                 .padding(drawerMetrics.padH),
             verticalArrangement = Arrangement.spacedBy(drawerMetrics.gapMd)
         ) {
-            // Drawer Header with crisp Vector Gear icon
+            // Drawer Header with crisp Vector Gear icon & protected Close button
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -3225,17 +3235,21 @@ private fun LiveTvSettingsDrawer(
                     ) {
                         VectorIcon("GEAR", palette.accent, Modifier.size(18.dp))
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Live TV Settings",
                             color = palette.textPrimary,
                             fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Zapping speed, decoder, stream headers & HUD",
+                            text = "Tap any section to expand options",
                             color = palette.textMuted,
-                            fontSize = 10.sp
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -3254,90 +3268,107 @@ private fun LiveTvSettingsDrawer(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 0. Live TV UI Layout Switcher (Instant switch without leaving Live TV)
-                LiveSettingsSection("0. Live TV UI Layout", palette) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LiveTvUiMode.entries.forEach { uiMode ->
-                            val active = settings.liveTvUiMode == uiMode
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
-                                        onUpdateSettings(settings.copy(liveTvUiModeId = uiMode.id))
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = uiMode.label,
-                                        color = if (active) palette.accent else palette.textPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = uiMode.subtitle,
-                                        color = palette.textMuted,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                // 1. Live TV UI Layout Switcher
+                NexusCollapsibleSection(
+                    title = "Live TV UI Layout",
+                    summary = settings.liveTvUiMode.label,
+                    expanded = expandedSection == "layout",
+                    palette = palette,
+                    onToggle = { expandedSection = if (expandedSection == "layout") null else "layout" }
+                ) {
+                    LiveTvUiMode.entries.forEach { uiMode ->
+                        val active = settings.liveTvUiMode == uiMode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
+                                    onUpdateSettings(settings.copy(liveTvUiModeId = uiMode.id))
                                 }
-                                if (active) {
-                                    Text(
-                                        text = "ACTIVE",
-                                        color = palette.accent,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = uiMode.label,
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = uiMode.subtitle,
+                                    color = palette.textMuted,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (active) {
+                                Text(
+                                    text = "ACTIVE",
+                                    color = palette.accent,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
                             }
                         }
                     }
                 }
 
-                // 1. Live Stream Buffer & Channel Zapping Speed
-                LiveSettingsSection("1. Live Buffer & Zapping Speed", palette) {
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        LiveTvBufferProfile.entries.forEach { prof ->
-                            val active = settings.liveTvBufferProfile == prof
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
-                                        onUpdateSettings(settings.copy(liveTvBufferProfileId = prof.id))
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = prof.label,
-                                        color = if (active) palette.accent else palette.textPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = prof.subtitle,
-                                        color = palette.textMuted,
-                                        fontSize = 10.sp
-                                    )
+                // 2. Live Buffer & Channel Zapping Speed
+                NexusCollapsibleSection(
+                    title = "Buffer & Zapping Speed",
+                    summary = settings.liveTvBufferProfile.label,
+                    expanded = expandedSection == "buffer",
+                    palette = palette,
+                    onToggle = { expandedSection = if (expandedSection == "buffer") null else "buffer" }
+                ) {
+                    LiveTvBufferProfile.entries.forEach { prof ->
+                        val active = settings.liveTvBufferProfile == prof
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
+                                    onUpdateSettings(settings.copy(liveTvBufferProfileId = prof.id))
                                 }
-                                if (active) {
-                                    VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
-                                }
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = prof.label,
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = prof.subtitle,
+                                    color = palette.textMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            if (active) {
+                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
                             }
                         }
                     }
                 }
 
-                // 2. Hardware / Software Video Decoder Priority
-                LiveSettingsSection("2. Live Video Decoder", palette) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                // 3. Video Decoder & Aspect Ratio
+                NexusCollapsibleSection(
+                    title = "Decoder & Aspect Ratio",
+                    summary = "${settings.liveTvDecoderPriority.label.substringBefore(" ")} • ${settings.liveTvAspectPreset.label}",
+                    expanded = expandedSection == "video",
+                    palette = palette,
+                    onToggle = { expandedSection = if (expandedSection == "video") null else "video" }
+                ) {
+                    Text("VIDEO DECODER", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         DecoderPriority.entries.forEach { dec ->
                             val active = settings.liveTvDecoderPriority == dec
                             Box(
@@ -3346,24 +3377,21 @@ private fun LiveTvSettingsDrawer(
                                     .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
                                         onUpdateSettings(settings.copy(liveTvDecoderPriorityId = dec.id))
                                     }
-                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                    .padding(vertical = 8.dp, horizontal = 5.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = dec.label.replace(" Fallback", "").replace(" Balanced", ""),
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1
                                 )
                             }
                         }
                     }
-                }
-
-                // 3. Default Live Aspect Ratio
-                LiveSettingsSection("3. Default Live Aspect Ratio", palette) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("DEFAULT ASPECT RATIO", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LiveTvAspectPreset.entries.forEach { asp ->
                             val active = settings.liveTvAspectPreset == asp
                             Box(
@@ -3378,7 +3406,7 @@ private fun LiveTvSettingsDrawer(
                                 Text(
                                     text = asp.label,
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 )
                             }
@@ -3386,60 +3414,15 @@ private fun LiveTvSettingsDrawer(
                     }
                 }
 
-                // 4. Stream Compatibility User-Agent
-                LiveSettingsSection("4. IPTV Stream User-Agent", palette) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        LiveTvUserAgentPreset.entries.forEach { ua ->
-                            val active = settings.liveTvUserAgent == ua
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
-                                        onUpdateSettings(settings.copy(liveTvUserAgentId = ua.id))
-                                    }
-                                    .padding(vertical = 8.dp, horizontal = 5.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = ua.label,
-                                    color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 5. Fullscreen Controls Auto-Hide Delay
-                LiveSettingsSection("5. Fullscreen Overlay Auto-Hide", palette) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        listOf(3, 5, 8, 12).forEach { sec ->
-                            val active = settings.liveTvOsdTimeoutSec == sec
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
-                                        onUpdateSettings(settings.copy(liveTvOsdTimeoutSec = sec))
-                                    }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "${sec}s",
-                                    color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 5.5 Stream Quality Cap (Data Saver for Multi-Quality Live HLS Streams)
-                LiveSettingsSection("5.5 Stream Quality Cap (Zero Data Waste)", palette) {
+                // 4. Stream Quality Cap & AI+ GPU Enhance
+                NexusCollapsibleSection(
+                    title = "Quality Cap & AI+ Picture",
+                    summary = "${settings.streamQualityCap.shortLabel} • ${settings.effectiveAiEnhanceMode.shortLabel.replace("AI+ ", "")}",
+                    expanded = expandedSection == "picture",
+                    palette = palette,
+                    onToggle = { expandedSection = if (expandedSection == "picture") null else "picture" }
+                ) {
+                    Text("STREAM QUALITY CAP", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         StreamQualityCap.entries.forEach { cap ->
                             val active = settings.streamQualityCap == cap
@@ -3462,82 +3445,135 @@ private fun LiveTvSettingsDrawer(
                             }
                         }
                     }
-                }
-
-                // 6. Real GPU GLSL AI+ Picture Mode & Smart Live TV Behavior Toggles
-                LiveSettingsSection("6. AI+ GPU Super-Resolution Preset", palette) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AiEnhanceMode.entries.chunked(3).forEach { rowModes ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                rowModes.forEach { mode ->
-                                    val active = settings.effectiveAiEnhanceMode == mode
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
-                                                onUpdateSettings(
-                                                    settings.copy(
-                                                        aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
-                                                        aiEnhanceModeId = mode.id
-                                                    )
+                    Text("AI+ GPU SUPER-RESOLUTION", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    AiEnhanceMode.entries.chunked(3).forEach { rowModes ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rowModes.forEach { mode ->
+                                val active = settings.effectiveAiEnhanceMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
+                                                    aiEnhanceModeId = mode.id
                                                 )
-                                            }
-                                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = mode.shortLabel.replace("AI+ ", ""),
-                                            color = if (active) palette.accent else palette.textPrimary,
-                                            fontSize = 10.sp,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 7. Live TV Launch / Startup Mode (fixes unwanted auto-play!)
-                LiveSettingsSection("7. Startup Behavior on Open", palette) {
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        LiveTvStartupMode.entries.forEach { mode ->
-                            val active = settings.liveTvStartupMode == mode
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
-                                        onUpdateSettings(
-                                            settings.copy(
-                                                liveTvStartupModeId = mode.id,
-                                                liveTvAutoPlayLast = mode != LiveTvStartupMode.MANUAL
                                             )
-                                        )
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                        }
+                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text(
-                                        text = mode.label,
+                                        text = mode.shortLabel.replace("AI+ ", ""),
                                         color = if (active) palette.accent else palette.textPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
                                     )
-                                    Text(text = mode.subtitle, color = palette.textMuted, fontSize = 10.sp)
-                                }
-                                if (active) {
-                                    VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
                                 }
                             }
                         }
                     }
                 }
 
-                // 8. Live Timeshift Buffer (Pause, Rewind & Fast-Forward Live TV!)
-                LiveSettingsSection("8. Live Timeshift Buffer (Pause & Rewind)", palette) {
+                // 5. Stream User-Agent & Overlay Auto-Hide
+                NexusCollapsibleSection(
+                    title = "User-Agent & Overlay Timer",
+                    summary = "${settings.liveTvUserAgent.label} • ${settings.liveTvOsdTimeoutSec}s",
+                    expanded = expandedSection == "network",
+                    palette = palette,
+                    onToggle = { expandedSection = if (expandedSection == "network") null else "network" }
+                ) {
+                    Text("IPTV STREAM USER-AGENT", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LiveTvUserAgentPreset.entries.forEach { ua ->
+                            val active = settings.liveTvUserAgent == ua
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                        onUpdateSettings(settings.copy(liveTvUserAgentId = ua.id))
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = ua.label,
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Text("FULLSCREEN OVERLAY AUTO-HIDE", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(3, 5, 8, 12).forEach { sec ->
+                            val active = settings.liveTvOsdTimeoutSec == sec
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                        onUpdateSettings(settings.copy(liveTvOsdTimeoutSec = sec))
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${sec}s",
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 6. Startup & Timeshift Buffer
+                NexusCollapsibleSection(
+                    title = "Startup & Timeshift Buffer",
+                    summary = "${settings.liveTvStartupMode.label.substringBefore(" ")} • ${if (settings.liveTvTimeshiftMinutes == 0) "Off" else "${settings.liveTvTimeshiftMinutes}m"}",
+                    expanded = expandedSection == "startup",
+                    palette = palette,
+                    onToggle = { expandedSection = if (expandedSection == "startup") null else "startup" }
+                ) {
+                    Text("STARTUP BEHAVIOR ON OPEN", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    LiveTvStartupMode.entries.forEach { mode ->
+                        val active = settings.liveTvStartupMode == mode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
+                                    onUpdateSettings(
+                                        settings.copy(
+                                            liveTvStartupModeId = mode.id,
+                                            liveTvAutoPlayLast = mode != LiveTvStartupMode.MANUAL
+                                        )
+                                    )
+                                }
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = mode.label,
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(text = mode.subtitle, color = palette.textMuted, fontSize = 10.sp)
+                            }
+                            if (active) {
+                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                    Text("LIVE TIMESHIFT BUFFER", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0, 3, 5, 10, 15).forEach { mins ->
                             val active = settings.liveTvTimeshiftMinutes == mins
@@ -3561,66 +3597,60 @@ private fun LiveTvSettingsDrawer(
                     }
                 }
 
-                LiveSettingsSection("9. Live TV Behavior", palette) {
-                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        LiveSettingToggleRow(
-                            title = "Direct Fullscreen on Channel Click",
-                            subtitle = "Jump straight into fullscreen when picking a channel from the list",
-                            checked = settings.liveTvDirectFullscreenOnSelect,
-                            palette = palette
-                        ) { onUpdateSettings(settings.copy(liveTvDirectFullscreenOnSelect = !settings.liveTvDirectFullscreenOnSelect)) }
+                // 7. Live TV Behavior Toggles
+                val activeTogglesCount = listOf(
+                    settings.liveTvDirectFullscreenOnSelect,
+                    settings.dialogueBoostEnabled,
+                    settings.liveTvAutoReconnect,
+                    settings.liveTvMiniPreviewEnabled,
+                    settings.liveTvShowChannelNumbers
+                ).count { it }
+                NexusCollapsibleSection(
+                    title = "Playback & HUD Toggles",
+                    summary = "$activeTogglesCount/5 ON",
+                    expanded = expandedSection == "behavior",
+                    palette = palette,
+                    onToggle = { expandedSection = if (expandedSection == "behavior") null else "behavior" }
+                ) {
+                    LiveSettingToggleRow(
+                        title = "Direct Fullscreen on Channel Click",
+                        subtitle = "Jump straight into fullscreen when picking a channel",
+                        checked = settings.liveTvDirectFullscreenOnSelect,
+                        palette = palette
+                    ) { onUpdateSettings(settings.copy(liveTvDirectFullscreenOnSelect = !settings.liveTvDirectFullscreenOnSelect)) }
 
-                        LiveSettingToggleRow(
-                            title = "Voice / Dialogue Clarity Boost",
-                            subtitle = "Lifts speech & commentary clarity on low-volume live broadcasts",
-                            checked = settings.dialogueBoostEnabled,
-                            palette = palette
-                        ) { onUpdateSettings(settings.copy(dialogueBoostEnabled = !settings.dialogueBoostEnabled)) }
+                    LiveSettingToggleRow(
+                        title = "Voice / Dialogue Clarity Boost",
+                        subtitle = "Lifts speech & commentary clarity on low-volume feeds",
+                        checked = settings.dialogueBoostEnabled,
+                        palette = palette
+                    ) { onUpdateSettings(settings.copy(dialogueBoostEnabled = !settings.dialogueBoostEnabled)) }
 
-                        LiveSettingToggleRow(
-                            title = "Auto-Reconnect Dropped Streams",
-                            subtitle = "Automatically retries stalled or broken live feeds",
-                            checked = settings.liveTvAutoReconnect,
-                            palette = palette
-                        ) { onUpdateSettings(settings.copy(liveTvAutoReconnect = !settings.liveTvAutoReconnect)) }
+                    LiveSettingToggleRow(
+                        title = "Auto-Reconnect Dropped Streams",
+                        subtitle = "Automatically retries stalled or broken live feeds",
+                        checked = settings.liveTvAutoReconnect,
+                        palette = palette
+                    ) { onUpdateSettings(settings.copy(liveTvAutoReconnect = !settings.liveTvAutoReconnect)) }
 
-                        LiveSettingToggleRow(
-                            title = "Live Mini-Preview While Browsing",
-                            subtitle = "Turn off to save Wi-Fi data until opening Fullscreen",
-                            checked = settings.liveTvMiniPreviewEnabled,
-                            palette = palette
-                        ) { onUpdateSettings(settings.copy(liveTvMiniPreviewEnabled = !settings.liveTvMiniPreviewEnabled)) }
+                    LiveSettingToggleRow(
+                        title = "Live Mini-Preview While Browsing",
+                        subtitle = "Turn off to save Wi-Fi data until opening Fullscreen",
+                        checked = settings.liveTvMiniPreviewEnabled,
+                        palette = palette
+                    ) { onUpdateSettings(settings.copy(liveTvMiniPreviewEnabled = !settings.liveTvMiniPreviewEnabled)) }
 
-                        LiveSettingToggleRow(
-                            title = "Show Channel Numbers (001, 002...)",
-                            subtitle = "Display channel index numbers in lists & fullscreen",
-                            checked = settings.liveTvShowChannelNumbers,
-                            palette = palette
-                        ) { onUpdateSettings(settings.copy(liveTvShowChannelNumbers = !settings.liveTvShowChannelNumbers)) }
-                    }
+                    LiveSettingToggleRow(
+                        title = "Show Channel Numbers (001, 002...)",
+                        subtitle = "Display channel index numbers in lists & fullscreen",
+                        checked = settings.liveTvShowChannelNumbers,
+                        palette = palette
+                    ) { onUpdateSettings(settings.copy(liveTvShowChannelNumbers = !settings.liveTvShowChannelNumbers)) }
                 }
             }
         }
     }
     }
-    }
-}
-
-@Composable
-private fun LiveSettingsSection(
-    title: String,
-    palette: NexusPalette,
-    content: @Composable () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(
-            text = title,
-            color = palette.accent,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.4.sp
-        )
-        content()
     }
 }
 

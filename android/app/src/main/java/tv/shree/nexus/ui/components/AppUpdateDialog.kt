@@ -24,7 +24,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.engine.AppUpdateUiState
 import tv.shree.nexus.engine.AppUpdaterEngine
@@ -60,9 +59,10 @@ fun AppUpdateDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         BackHandler {
             if (updateState is AppUpdateUiState.Downloading) {
                 onCancelDownload()
@@ -76,17 +76,19 @@ fun AppUpdateDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color(0xB8000000))
                 .tvScrimDismiss {
                     if (updateState !is AppUpdateUiState.Downloading) {
                         onDismiss()
                     }
-                },
+                }
+                .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
-                    .width(metrics.dialogWidthWide.coerceAtMost(metrics.pctW(0.74f, 340.dp, 640.dp)))
-                    .heightIn(max = metrics.dialogMaxHeight)
+                    .width(safeMetrics.dialogWidthWide.coerceAtMost(safeMetrics.pctW(0.74f, 340.dp, 640.dp)))
+                    .heightIn(max = safeMetrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(Color(0xF6071512))
                     .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))

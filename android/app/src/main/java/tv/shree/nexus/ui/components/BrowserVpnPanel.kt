@@ -67,14 +67,15 @@ fun BrowserVpnPanel(
     val bestByCountry = remember(vpnNodes) { BrowserVpnManager.bestNodePerCountry(vpnNodes) }
     val fastestOverall = remember(vpnNodes) { vpnNodes.filter { it.reachable }.minByOrNull { it.pingMs } }
 
-    val metrics = LocalNexusMetrics.current
     val closeFocusRequester = remember { FocusRequester() }
+    var expandedVpnSection by remember { mutableStateOf<String?>(null) }
 
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
+        val safeMetrics = LocalNexusMetrics.current
         BackHandler { onClose() }
         TvModalFocusAnchor(
             focusRequester = closeFocusRequester,
@@ -91,16 +92,17 @@ fun BrowserVpnPanel(
         ) {
             Column(
                 modifier = modifier
-                    .width(metrics.drawerWidthMedium)
+                    .nexusDialogSafePadding()
+                    .width(safeMetrics.drawerWidthMedium)
                     .fillMaxHeight()
-                    .padding(metrics.gapSm)
-                    .clip(RoundedCornerShape(18.dp))
+                    .padding(safeMetrics.gapSm)
+                    .clip(RoundedCornerShape(safeMetrics.radiusXl))
                     .background(Color(0xF50A121C))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(safeMetrics.radiusXl))
                     .tvModalSurface(onDismiss = onClose)
-                    .padding(metrics.gapMd)
+                    .padding(safeMetrics.gapMd)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
             ) {
         // Header with crisp Vector VPN icon & Close button
         Row(
@@ -279,16 +281,32 @@ fun BrowserVpnPanel(
             }
         }
 
-        // Mode 1: Auto (Fastest) + Live Multi-Country Server Selector with Real TCP Ping
-        if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        // Collapsible Section 1: Server Locations / Custom Proxy / System VPN
+        val routeSummary = when (settings.browserVpnMode) {
+            BrowserVpnMode.AUTO_COUNTRY -> settings.browserVpnCountryCode.uppercase()
+            BrowserVpnMode.CUSTOM_PROXY -> "${settings.browserVpnProxyHost}:${settings.browserVpnProxyPort}"
+            BrowserVpnMode.SYSTEM_VPN -> if (isSystemVpnActive) "Connected" else "System"
+        }
+        NexusCollapsibleSection(
+            title = when (settings.browserVpnMode) {
+                BrowserVpnMode.AUTO_COUNTRY -> "Server Locations (Live Ping)"
+                BrowserVpnMode.CUSTOM_PROXY -> "Custom Proxy / Orbot"
+                BrowserVpnMode.SYSTEM_VPN -> "Android System VPN"
+            },
+            summary = routeSummary,
+            expanded = expandedVpnSection == "servers",
+            palette = palette,
+            onToggle = { expandedVpnSection = if (expandedVpnSection == "servers") null else "servers" }
+        ) {
+            // Mode 1: Auto (Fastest) + Live Multi-Country Server Selector with Real TCP Ping
+            if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isPingingNodes) "PINGING LIVE SERVERS..." else "SERVER LOCATIONS (LIVE PING)",
+                        text = if (isPingingNodes) "PINGING LIVE SERVERS..." else "LIVE RELAYS",
                         color = palette.accent,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -328,7 +346,6 @@ fun BrowserVpnPanel(
                     onSelectCountry("AUTO")
                 }
 
-                // Individual Country Rows sorted with reachable fastest countries first
                 val orderedSpecs = remember(bestByCountry) {
                     BrowserVpnManager.supportedCountries.sortedBy { spec ->
                         bestByCountry[spec.code]?.pingMs ?: Int.MAX_VALUE
@@ -352,19 +369,9 @@ fun BrowserVpnPanel(
                     }
                 }
             }
-        }
 
-        // Mode 2: Custom Proxy / Orbot Gateway
-        if (settings.browserVpnMode == BrowserVpnMode.CUSTOM_PROXY) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(Color(0x38000000))
-                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(11.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            // Mode 2: Custom Proxy / Orbot Gateway
+            if (settings.browserVpnMode == BrowserVpnMode.CUSTOM_PROXY) {
                 Text(
                     text = if (proxySupported) "Custom HTTP / SOCKS5 Proxy or Orbot" else "Proxy override unsupported on this WebView",
                     color = palette.textSecondary,
@@ -434,11 +441,9 @@ fun BrowserVpnPanel(
                     }
                 }
             }
-        }
 
-        // Mode 3: Android System VPN (WireGuard / WARP / OpenVPN)
-        if (settings.browserVpnMode == BrowserVpnMode.SYSTEM_VPN) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Mode 3: Android System VPN (WireGuard / WARP / OpenVPN)
+            if (settings.browserVpnMode == BrowserVpnMode.SYSTEM_VPN) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -485,37 +490,45 @@ fun BrowserVpnPanel(
             }
         }
 
-        // Bookmark & WebRTC Leak Protection Switches
-        VpnMiniToggle(
-            label = "Auto-VPN for Bookmarked URLs",
-            subtitle = "Auto-enables ShreeVPN whenever opening bookmarked links",
-            checked = settings.browserVpnAutoBookmarks,
-            palette = palette
-        ) { onUpdateSettings(settings.copy(browserVpnAutoBookmarks = it)) }
+        // Collapsible Section 2: Privacy & Leak Protection
+        val leakCount = listOf(settings.browserVpnAutoBookmarks, settings.browserVpnBlockWebRtc).count { it }
+        NexusCollapsibleSection(
+            title = "Privacy & Leak Protection",
+            summary = "$leakCount/2 ON",
+            expanded = expandedVpnSection == "privacy",
+            palette = palette,
+            onToggle = { expandedVpnSection = if (expandedVpnSection == "privacy") null else "privacy" }
+        ) {
+            VpnMiniToggle(
+                label = "Auto-VPN for Bookmarked URLs",
+                subtitle = "Auto-enables ShreeVPN whenever opening bookmarked links",
+                checked = settings.browserVpnAutoBookmarks,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(browserVpnAutoBookmarks = it)) }
 
-        VpnMiniToggle(
-            label = "Block WebRTC IP Leaks & Trackers",
-            subtitle = "Blocks local IP leak at document-start + sends DNT/GPC",
-            checked = settings.browserVpnBlockWebRtc,
-            palette = palette
-        ) { onUpdateSettings(settings.copy(browserVpnBlockWebRtc = it)) }
+            VpnMiniToggle(
+                label = "Block WebRTC IP Leaks & Trackers",
+                subtitle = "Blocks local IP leak at document-start + sends DNT/GPC",
+                checked = settings.browserVpnBlockWebRtc,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(browserVpnBlockWebRtc = it)) }
+        }
 
-        // Per-Bookmark VPN Routing Rules
-        Text(
-            text = "BOOKMARKED URLS (${bookmarks.count { it.useVpn }}/${bookmarks.size} VPN)",
-            color = palette.accent,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.7.sp
-        )
-        if (bookmarks.isEmpty()) {
-            Text(
-                text = "Bookmark any website in ShreeSurf to configure per-site VPN rules here.",
-                color = palette.textMuted,
-                fontSize = 11.sp
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Collapsible Section 3: Per-Bookmark VPN Routing Rules
+        NexusCollapsibleSection(
+            title = "Per-Site Bookmark Rules",
+            summary = "${bookmarks.count { it.useVpn }}/${bookmarks.size} VPN",
+            expanded = expandedVpnSection == "bookmarks",
+            palette = palette,
+            onToggle = { expandedVpnSection = if (expandedVpnSection == "bookmarks") null else "bookmarks" }
+        ) {
+            if (bookmarks.isEmpty()) {
+                Text(
+                    text = "Bookmark any website in ShreeSurf to configure per-site VPN rules here.",
+                    color = palette.textMuted,
+                    fontSize = 11.sp
+                )
+            } else {
                 bookmarks.forEach { bm ->
                     Row(
                         modifier = Modifier

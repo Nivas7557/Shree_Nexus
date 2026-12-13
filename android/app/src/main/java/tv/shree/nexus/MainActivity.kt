@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
     }
 
     // Reclaim idle ExoPlayer pool slots, thumbnail bitmaps, and non-essential caches under TV memory pressure
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||

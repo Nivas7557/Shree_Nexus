@@ -2,6 +2,7 @@ package tv.shree.nexus.data
 
 import tv.shree.nexus.model.EpgProgram
 import tv.shree.nexus.model.LiveTvChannel
+import tv.shree.nexus.model.YouTubeVideoItem
 import tv.shree.nexus.ui.screens.FileEntryUi
 import tv.shree.nexus.ui.screens.FileSortMode
 import tv.shree.nexus.ui.screens.LocalVideoEntry
@@ -9,9 +10,10 @@ import java.io.File
 
 /**
  * Ultra-low-RAM in-memory session cache shared across top-level screens.
- * Preserves parsed playlists, scanned MediaStore libraries, and File Manager navigation state
- * across tab switches so screens restore in 0ms without re-scanning or flashing spinners,
- * while heavy native resources (ExoPlayer codecs & OpenGL surfaces) are cleanly released off-screen.
+ * Preserves parsed playlists, scanned MediaStore libraries, YourTube search/scroll state,
+ * and File Manager navigation state across tab/player switches so screens restore in 0ms
+ * without re-scanning or flashing spinners, while heavy native resources (ExoPlayer codecs
+ * & OpenGL surfaces) are cleanly released off-screen.
  */
 object WorkspaceSessionCache {
 
@@ -31,6 +33,14 @@ object WorkspaceSessionCache {
     @Volatile var videoFolderCache: Map<String, List<LocalVideoEntry>> = emptyMap()
     @Volatile var videoHasScannedOnce: Boolean = false
     @Volatile var videoSelectedFolder: String? = null
+
+    // YourTube natural back-navigation session state (restores exact search, results & scroll on Back)
+    @Volatile var yourTubeSearchQuery: String = ""
+    @Volatile var yourTubeActiveSearchLabel: String = ""
+    @Volatile var yourTubeVideos: List<YouTubeVideoItem> = emptyList()
+    @Volatile var yourTubeSelectedChannelId: String? = null
+    @Volatile var yourTubeScrollIndex: Int = 0
+    @Volatile var yourTubeScrollOffset: Int = 0
 
     // File Manager lightweight directory & navigation cache
     @Volatile var fmCurrentDirPath: String? = null
@@ -73,6 +83,9 @@ object WorkspaceSessionCache {
             liveEpgMap = emptyMap()
             liveActiveChannel = null
             livePreviousChannel = null
+            yourTubeVideos = emptyList()
+            yourTubeScrollIndex = 0
+            yourTubeScrollOffset = 0
         }
     }
 }

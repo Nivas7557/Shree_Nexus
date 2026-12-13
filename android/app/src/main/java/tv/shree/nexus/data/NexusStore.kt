@@ -936,4 +936,79 @@ class NexusStore(context: Context) {
     fun getLastYouTubePluginCheckAtMs(): Long = prefs.getLong("yt_dex_plugin_checked_ms", 0L)
     fun setLastYouTubePluginCheckAtMs(ts: Long) =
         prefs.edit().putLong("yt_dex_plugin_checked_ms", ts).apply()
+
+    // Lean YourTube search history (strictly capped at 6 entries, zero bloat)
+    fun loadYourTubeSearchHistory(): List<String> {
+        val raw = prefs.getString("yourtube_recent_searches_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val q = arr.optString(i).trim()
+                    if (q.isNotBlank()) add(q)
+                }
+            }.take(6)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveYourTubeSearchHistory(queries: List<String>) {
+        val deduped = mutableListOf<String>()
+        for (raw in queries) {
+            val q = raw.trim()
+            if (q.isNotBlank() && deduped.none { it.equals(q, ignoreCase = true) }) {
+                deduped.add(q)
+                if (deduped.size >= 6) break
+            }
+        }
+        val arr = JSONArray()
+        deduped.forEach { arr.put(it) }
+        prefs.edit().putString("yourtube_recent_searches_json", arr.toString()).apply()
+    }
+
+    // Lean YourTube watch history (strictly capped at 5 entries, zero bloat)
+    fun loadYourTubeWatchHistory(): List<tv.shree.nexus.model.YouTubeVideoItem> {
+        val raw = prefs.getString("yourtube_recent_watches_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val videoId = obj.optString("videoId").trim()
+                    val title = obj.optString("title").trim()
+                    if (videoId.isNotBlank() && title.isNotBlank()) {
+                        add(
+                            tv.shree.nexus.model.YouTubeVideoItem(
+                                videoId = videoId,
+                                title = title,
+                                channelName = obj.optString("channelName").trim().ifBlank { "YourTube" },
+                                channelId = obj.optString("channelId").trim(),
+                                publishedLabel = obj.optString("publishedLabel").trim(),
+                                durationLabel = obj.optString("durationLabel").trim(),
+                                thumbnailUrl = obj.optString("thumbnailUrl").trim()
+                                    .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+                            )
+                        )
+                    }
+                }
+            }.distinctBy { it.videoId }.take(5)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveYourTubeWatchHistory(items: List<tv.shree.nexus.model.YouTubeVideoItem>) {
+        val arr = JSONArray()
+        items.distinctBy { it.videoId }.take(5).forEach { v ->
+            arr.put(
+                JSONObject().apply {
+                    put("videoId", v.videoId)
+                    put("title", v.title)
+                    put("channelName", v.channelName)
+                    put("channelId", v.channelId)
+                    put("publishedLabel", v.publishedLabel)
+                    put("durationLabel", v.durationLabel)
+                    put("thumbnailUrl", v.thumbnailUrl)
+                }
+            )
+        }
+        prefs.edit().putString("yourtube_recent_watches_json", arr.toString()).apply()
+    }
 }
