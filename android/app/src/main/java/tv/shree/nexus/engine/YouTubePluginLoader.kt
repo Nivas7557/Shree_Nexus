@@ -493,7 +493,7 @@ object YouTubePluginLoader {
             if (isParentFirstClass(name)) {
                 return super.loadClass(name, resolve)
             }
-            synchronized(getClassLoadingLock(name)) {
+            synchronized(this) {
                 findLoadedClass(name)?.let { loaded ->
                     if (resolve) resolveClass(loaded)
                     return loaded
