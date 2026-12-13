@@ -307,15 +307,23 @@ fun Modifier.tvScrimDismiss(onDismiss: () -> Unit): Modifier = this
  */
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvModalSurface(
-    onDismiss: (() -> Unit)? = null
+    onDismiss: (() -> Unit)? = null,
+    lockFocusExit: Boolean = false
 ): Modifier = this
     .pointerInput(Unit) {
         detectTapGestures { /* absorb tap inside modal card */ }
     }
-    .focusGroup()
-    .focusProperties {
-        exit = { FocusRequester.Cancel }
-    }
+    .then(
+        if (lockFocusExit) {
+            Modifier
+                .focusGroup()
+                .focusProperties {
+                    exit = { FocusRequester.Cancel }
+                }
+        } else {
+            Modifier
+        }
+    )
     .then(
         if (onDismiss != null) {
             Modifier.onPreviewKeyEvent { event ->

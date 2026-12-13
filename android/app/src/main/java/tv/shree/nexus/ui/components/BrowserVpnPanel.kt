@@ -1,6 +1,6 @@
 package tv.shree.nexus.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -17,13 +17,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.model.BrowserBookmark
@@ -68,29 +69,38 @@ fun BrowserVpnPanel(
 
     val metrics = LocalNexusMetrics.current
     val closeFocusRequester = remember { FocusRequester() }
-    var vpnDrawerHasFocus by remember { mutableStateOf(false) }
-    TvModalFocusAnchor(
-        focusRequester = closeFocusRequester,
-        enabled = true,
-        keys = arrayOf("vpnPanel"),
-        extraSettleDelayMs = 220L,
-        skipRetryIfFocused = { vpnDrawerHasFocus }
-    )
 
-    Column(
-        modifier = modifier
-            .width(metrics.drawerWidthMedium)
-            .fillMaxHeight()
-            .padding(metrics.gapSm)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF40A121C))
-            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-            .onFocusChanged { vpnDrawerHasFocus = it.hasFocus }
-            .tvModalSurface(onDismiss = onClose)
-            .padding(metrics.gapMd)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        BackHandler { onClose() }
+        TvModalFocusAnchor(
+            focusRequester = closeFocusRequester,
+            enabled = true,
+            keys = arrayOf("vpnPanel")
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x94000000))
+                .tvScrimDismiss { onClose() },
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            Column(
+                modifier = modifier
+                    .width(metrics.drawerWidthMedium)
+                    .fillMaxHeight()
+                    .padding(metrics.gapSm)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xF50A121C))
+                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                    .tvModalSurface(onDismiss = onClose)
+                    .padding(metrics.gapMd)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+            ) {
         // Header with crisp Vector VPN icon & Close button
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -269,7 +279,7 @@ fun BrowserVpnPanel(
         }
 
         // Mode 1: Auto (Fastest) + Live Multi-Country Server Selector with Real TCP Ping
-        AnimatedVisibility(visible = settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+        if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -344,7 +354,7 @@ fun BrowserVpnPanel(
         }
 
         // Mode 2: Custom Proxy / Orbot Gateway
-        AnimatedVisibility(visible = settings.browserVpnMode == BrowserVpnMode.CUSTOM_PROXY) {
+        if (settings.browserVpnMode == BrowserVpnMode.CUSTOM_PROXY) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -426,7 +436,7 @@ fun BrowserVpnPanel(
         }
 
         // Mode 3: Android System VPN (WireGuard / WARP / OpenVPN)
-        AnimatedVisibility(visible = settings.browserVpnMode == BrowserVpnMode.SYSTEM_VPN) {
+        if (settings.browserVpnMode == BrowserVpnMode.SYSTEM_VPN) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier
@@ -567,6 +577,8 @@ fun BrowserVpnPanel(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }

@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +59,12 @@ fun ShreeShieldSettingsDialog(
     val scope = rememberCoroutineScope()
     val shieldState by EasyListEngine.state.collectAsState()
     val closeFocus = remember { FocusRequester() }
+    val filterFirstRowFocus = remember { FocusRequester() }
+    val customNameFocus = remember { FocusRequester() }
+    val manualRuleFocus = remember { FocusRequester() }
+    val tabFocusRequesters = remember {
+        ShieldModalTab.entries.associateWith { FocusRequester() }
+    }
 
     var activeTab by remember { mutableStateOf(ShieldModalTab.FILTER_LISTS) }
     var customListName by remember { mutableStateOf("") }
@@ -216,7 +223,17 @@ fun ShreeShieldSettingsDialog(
                                 label = label,
                                 selected = activeTab == tab,
                                 accent = if (activeTab == tab) palette.accent else palette.textSecondary,
-                                palette = palette
+                                palette = palette,
+                                modifier = Modifier
+                                    .focusRequester(tabFocusRequesters.getValue(tab))
+                                    .focusProperties {
+                                        up = closeFocus
+                                        down = when (activeTab) {
+                                            ShieldModalTab.FILTER_LISTS -> if (shieldState.lists.isNotEmpty()) filterFirstRowFocus else FocusRequester.Default
+                                            ShieldModalTab.ADD_CUSTOM -> customNameFocus
+                                            ShieldModalTab.MANUAL_RULES -> manualRuleFocus
+                                        }
+                                    }
                             ) { activeTab = tab }
                         }
                     }
@@ -235,12 +252,20 @@ fun ShreeShieldSettingsDialog(
                                 .padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(shieldState.lists, key = { it.id }) { item ->
+                            items(shieldState.lists.size, key = { idx -> shieldState.lists[idx].id }) { idx ->
+                                val item = shieldState.lists[idx]
                                 FilterListGlassRow(
                                     item = item,
                                     palette = palette,
                                     numberFmt = numberFmt,
                                     dateFmt = dateFmt,
+                                    modifier = if (idx == 0) {
+                                        Modifier
+                                            .focusRequester(filterFirstRowFocus)
+                                            .focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.FILTER_LISTS) }
+                                    } else {
+                                        Modifier
+                                    },
                                     onToggle = {
                                         if (!shieldState.isUpdating) {
                                             scope.launch {
@@ -291,6 +316,8 @@ fun ShreeShieldSettingsDialog(
                                 fontSize = 13.sp,
                                 cornerRadius = 10.dp,
                                 backgroundColor = Color(0x55000000),
+                                focusRequester = customNameFocus,
+                                focusModifier = Modifier.focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.ADD_CUSTOM) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                             TvGlassTextField(
@@ -366,6 +393,8 @@ fun ShreeShieldSettingsDialog(
                                     fontSize = 13.sp,
                                     cornerRadius = 10.dp,
                                     backgroundColor = Color(0x55000000),
+                                    focusRequester = manualRuleFocus,
+                                    focusModifier = Modifier.focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.MANUAL_RULES) },
                                     modifier = Modifier.weight(1f)
                                 )
                                 ShieldModalPill(
@@ -469,6 +498,7 @@ private fun FilterListGlassRow(
     palette: NexusPalette,
     numberFmt: NumberFormat,
     dateFmt: SimpleDateFormat,
+    modifier: Modifier = Modifier,
     onToggle: () -> Unit,
     onRemoveCustom: (() -> Unit)?
 ) {
@@ -480,7 +510,7 @@ private fun FilterListGlassRow(
     val updatedText = if (item.lastUpdatedMs > 0L) dateFmt.format(Date(item.lastUpdatedMs)) else "Pending sync"
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .tvGlassFocusable(
                 palette = palette,

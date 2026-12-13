@@ -128,7 +128,7 @@ class NexusStore(context: Context) {
             browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true),
             browserBlockThirdPartyRedirects = prefs.getBoolean("browser_block_3p_redirects", true),
             tvUiModeId = prefs.getString("tv_ui_mode", TvUiMode.AUTO.id) ?: TvUiMode.AUTO.id,
-            leanbackAutoCollapseRail = prefs.getBoolean("leanback_auto_collapse_rail", true),
+            leanbackAutoCollapseRail = prefs.getBoolean("leanback_auto_collapse_rail_v2", false),
             leanbackOverscanSafeArea = prefs.getBoolean("leanback_overscan_safe_area", false),
             leanbackShowRemoteHints = prefs.getBoolean("leanback_show_remote_hints", true),
             uiIconStyleId = prefs.getString("ui_icon_style", UiIconStyle.COLORFUL_GRADIENTS.id)
@@ -207,7 +207,7 @@ class NexusStore(context: Context) {
             .putBoolean("browser_vpn_block_webrtc", state.browserVpnBlockWebRtc)
             .putBoolean("browser_block_3p_redirects", state.browserBlockThirdPartyRedirects)
             .putString("tv_ui_mode", state.tvUiModeId)
-            .putBoolean("leanback_auto_collapse_rail", state.leanbackAutoCollapseRail)
+            .putBoolean("leanback_auto_collapse_rail_v2", state.leanbackAutoCollapseRail)
             .putBoolean("leanback_overscan_safe_area", state.leanbackOverscanSafeArea)
             .putBoolean("leanback_show_remote_hints", state.leanbackShowRemoteHints)
             .putString("ui_icon_style", state.uiIconStyleId)

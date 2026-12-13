@@ -70,12 +70,12 @@ import kotlinx.coroutines.withContext
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.data.WorkspaceSessionCache
 import tv.shree.nexus.engine.ExoPlayerPool
-import tv.shree.nexus.engine.LanRemoteInputServer
-import tv.shree.nexus.engine.LargeTvQrCodeCard
 import tv.shree.nexus.engine.LivePlayerPoolConfig
 import tv.shree.nexus.engine.LiveTvEngine
 import tv.shree.nexus.engine.PhoneQrPayload
 import tv.shree.nexus.engine.QrRemoteInputMode
+import tv.shree.nexus.engine.TvPhoneBridgeServer
+import tv.shree.nexus.engine.TvQrCodeCard
 import tv.shree.nexus.engine.TvQrRemoteInputDialog
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.DecoderPriority
@@ -1470,9 +1470,7 @@ fun LiveTvScreen(
                             verticalArrangement = Arrangement.spacedBy(liveMetrics.gapSm)
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tvFocusMemory(),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -2848,11 +2846,11 @@ private fun IptvSourcesManagerSheet(
     var lanRestartNonce by remember { mutableIntStateOf(0) }
     val qrServer = remember(activeTab, lanRestartNonce) {
         if (activeTab != LiveTvSetupHubTab.PHONE_QR) null
-        else LanRemoteInputServer(QrRemoteInputMode.LIVE_TV_PLAYLIST) { payload ->
+        else TvPhoneBridgeServer(QrRemoteInputMode.LIVE_TV_PLAYLIST) { payload ->
             val cleanUrl = payload.url.trim()
-            val cleanName = payload.playlistName.trim().ifBlank { "Live TV Playlist" }
+            val cleanName = payload.name.trim().ifBlank { "Live TV Playlist" }
             val cleanEpg = payload.epgUrl.trim()
-            if (payload.playlistType == "xtream") {
+            if (payload.sourceType == "xtream") {
                 if (cleanUrl.startsWith("http", ignoreCase = true) && payload.username.isNotBlank() && payload.password.isNotBlank()) {
                     successNote = "Received from Phone: $cleanName"
                     errorNote = null
@@ -2914,8 +2912,15 @@ private fun IptvSourcesManagerSheet(
         }
     }
 
-    val initialTabRequester = remember { FocusRequester() }
+    val closeFocus = remember { FocusRequester() }
+    val tabRequesters = remember { LiveTvSetupHubTab.entries.associateWith { FocusRequester() } }
+    val qrRefreshFocus = remember { FocusRequester() }
+    val m3uNameFocus = remember { FocusRequester() }
+    val xtreamNameFocus = remember { FocusRequester() }
+    val localNameFocus = remember { FocusRequester() }
+    val savedFirstFocus = remember { FocusRequester() }
     val initialTabAtOpen = remember { activeTab }
+    val initialTabRequester = tabRequesters.getValue(initialTabAtOpen)
 
     Dialog(
         onDismissRequest = onClose,
@@ -2978,6 +2983,8 @@ private fun IptvSourcesManagerSheet(
                 Box(
                     modifier = Modifier
                         .size(32.dp)
+                        .focusRequester(closeFocus)
+                        .focusProperties { down = tabRequesters.getValue(activeTab) }
                         .cinemaCircleFocusable(palette.accent) { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -2985,23 +2992,33 @@ private fun IptvSourcesManagerSheet(
                 }
             }
 
-            // Top Navigation Tabs
+            // Top Navigation Tabs (never wrap in focusGroup/focusRestorer so D-Pad Down moves freely into tab forms)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0x35000000))
-                    .tvFocusMemory()
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 LiveTvSetupHubTab.entries.forEach { tab ->
                     val isSelected = activeTab == tab
                     val tabBadge = if (tab == LiveTvSetupHubTab.SAVED) " (${sources.size})" else ""
+                    val activeFirstControl = when (activeTab) {
+                        LiveTvSetupHubTab.PHONE_QR -> qrRefreshFocus
+                        LiveTvSetupHubTab.M3U_URL -> m3uNameFocus
+                        LiveTvSetupHubTab.XTREAM -> xtreamNameFocus
+                        LiveTvSetupHubTab.LOCAL_FILE -> localNameFocus
+                        LiveTvSetupHubTab.SAVED -> if (sources.isNotEmpty()) savedFirstFocus else FocusRequester.Default
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .then(if (tab == initialTabAtOpen) Modifier.focusRequester(initialTabRequester) else Modifier)
+                            .focusRequester(tabRequesters.getValue(tab))
+                            .focusProperties {
+                                up = closeFocus
+                                down = activeFirstControl
+                            }
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = isSelected,
@@ -3051,10 +3068,10 @@ private fun IptvSourcesManagerSheet(
                         ) {
                             val activeUrl = lanUrl
                             if (activeUrl != null) {
-                                LargeTvQrCodeCard(
+                                TvQrCodeCard(
                                     data = activeUrl,
                                     size = 210.dp,
-                                    quietZonePadding = 12.dp
+                                    quietZonePadding = 14.dp
                                 )
                             } else if (lanStarting) {
                                 Box(
@@ -3129,6 +3146,8 @@ private fun IptvSourcesManagerSheet(
                                 )
                                 Row(
                                     modifier = Modifier
+                                        .focusRequester(qrRefreshFocus)
+                                        .focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.PHONE_QR) }
                                         .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                                             lanRestartNonce++
                                         }
@@ -3158,7 +3177,14 @@ private fun IptvSourcesManagerSheet(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            GlassInputField("Playlist Name (e.g. Telugu Live TV)", name, { name = it }, palette)
+                            GlassInputField(
+                                placeholder = "Playlist Name (e.g. Telugu Live TV)",
+                                value = name,
+                                onValueChange = { name = it },
+                                palette = palette,
+                                focusRequester = m3uNameFocus,
+                                focusModifier = Modifier.focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.M3U_URL) }
+                            )
                             GlassInputField("M3U / M3U8 URL (https://.../playlist.m3u)", url, { url = it }, palette)
                             GlassInputField("Optional XMLTV EPG URL (.xml / .xml.gz)", epgUrl, { epgUrl = it }, palette)
 
@@ -3203,7 +3229,14 @@ private fun IptvSourcesManagerSheet(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            GlassInputField("Playlist Name (e.g. Xtream IPTV)", name, { name = it }, palette)
+                            GlassInputField(
+                                placeholder = "Playlist Name (e.g. Xtream IPTV)",
+                                value = name,
+                                onValueChange = { name = it },
+                                palette = palette,
+                                focusRequester = xtreamNameFocus,
+                                focusModifier = Modifier.focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.XTREAM) }
+                            )
                             GlassInputField("Portal Server URL (http://host:port)", url, { url = it }, palette)
                             GlassInputField("Xtream Username", username, { username = it }, palette)
                             GlassInputField("Xtream Password", password, { password = it }, palette)
@@ -3252,7 +3285,14 @@ private fun IptvSourcesManagerSheet(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(11.dp)
                         ) {
-                            GlassInputField("Playlist Name", name, { name = it }, palette)
+                            GlassInputField(
+                                placeholder = "Playlist Name",
+                                value = name,
+                                onValueChange = { name = it },
+                                palette = palette,
+                                focusRequester = localNameFocus,
+                                focusModifier = Modifier.focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.LOCAL_FILE) }
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3333,7 +3373,7 @@ private fun IptvSourcesManagerSheet(
                                     .tvLazyFocusMemory(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                itemsIndexed(sources, key = { idx, src -> "saved_src_${src.id}_$idx" }) { _, src ->
+                                itemsIndexed(sources, key = { _, src -> src.id }) { idx, src ->
                                     val isCurrentSource = src.id == activeSourceId
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -3343,6 +3383,15 @@ private fun IptvSourcesManagerSheet(
                                         Row(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .then(
+                                                    if (idx == 0) {
+                                                        Modifier
+                                                            .focusRequester(savedFirstFocus)
+                                                            .focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.SAVED) }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
                                                 .tvGlassFocusable(
                                                     palette = palette,
                                                     isSelected = isCurrentSource,
@@ -3404,7 +3453,9 @@ private fun GlassInputField(
     placeholder: String,
     value: String,
     onValueChange: (String) -> Unit,
-    palette: NexusPalette
+    palette: NexusPalette,
+    focusRequester: FocusRequester? = null,
+    focusModifier: Modifier = Modifier
 ) {
     TvGlassTextField(
         value = value,
@@ -3416,6 +3467,8 @@ private fun GlassInputField(
         horizontalPadding = 12.dp,
         verticalPadding = 10.dp,
         backgroundColor = Color(0x45000000),
+        focusRequester = focusRequester,
+        focusModifier = focusModifier,
         modifier = Modifier.fillMaxWidth()
     )
 }

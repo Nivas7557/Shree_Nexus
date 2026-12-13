@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
 import tv.shree.nexus.engine.CrashLogEntry
 import tv.shree.nexus.engine.CrashLogLanServer
 import tv.shree.nexus.engine.CrashLogger
-import tv.shree.nexus.engine.LargeTvQrCodeCard
+import tv.shree.nexus.engine.TvQrCodeCard
 
 /**
  * TV & Mobile glass modal for inspecting local offline crash & native-exit reports,
@@ -353,7 +353,7 @@ private fun CrashLogQrTransferPane(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LargeTvQrCodeCard(data = lanUrl!!, size = 230.dp)
+                TvQrCodeCard(data = lanUrl!!, size = 230.dp)
                 Column(
                     modifier = Modifier.widthIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)

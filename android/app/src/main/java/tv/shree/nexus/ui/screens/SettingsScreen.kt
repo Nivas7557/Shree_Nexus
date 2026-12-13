@@ -436,7 +436,7 @@ fun SettingsScreen(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassToggleRow(
                 label = "Auto-Collapse Leanback Navigation Rail",
-                subtitle = "Shrinks left sidebar to a sleek icon rail while browsing content with D-Pad",
+                subtitle = "OFF by default (keeps sidebar expanded); turn ON to shrink sidebar into an icon rail during D-Pad browsing",
                 checked = settings.leanbackAutoCollapseRail,
                 palette = palette
             ) { onUpdateSettings(settings.copy(leanbackAutoCollapseRail = it)) }

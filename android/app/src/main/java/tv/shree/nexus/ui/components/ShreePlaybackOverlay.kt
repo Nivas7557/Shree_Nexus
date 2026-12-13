@@ -1219,7 +1219,7 @@ fun ShreePlaybackOverlay(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(Color(0xEB081312))
                                     .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
-                                    .tvModalSurface(onDismiss = { panelMode = OverlayPanelMode.NONE })
+                                    .tvModalSurface(onDismiss = { panelMode = OverlayPanelMode.NONE }, lockFocusExit = true)
                                     .padding(trackMetrics.gapMd),
                                 verticalArrangement = Arrangement.spacedBy(trackMetrics.gapSm)
                             ) {
@@ -1433,7 +1433,7 @@ private fun BoxScope.BrightnessControlSheet(
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xEE071412))
             .border(0.85.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-            .tvModalSurface(onDismiss = onClose)
+            .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
@@ -1534,7 +1534,7 @@ private fun BoxScope.PlayerSettingsDrawer(
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF0071312))
             .border(0.85.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
-            .tvModalSurface(onDismiss = onClose)
+            .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
@@ -1726,7 +1726,7 @@ fun BoxScope.StreamDownloadValiditySheet(
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xF5071412))
             .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
-            .tvModalSurface(onDismiss = onClose)
+            .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
@@ -2201,7 +2201,7 @@ fun BoxScope.StreamQualitySheet(
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF2071312))
             .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .tvModalSurface(onDismiss = onClose)
+            .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {

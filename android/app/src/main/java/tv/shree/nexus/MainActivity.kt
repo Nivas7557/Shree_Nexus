@@ -482,16 +482,16 @@ fun ShreeNexusApp() {
                 .then(overscanMod)
         ) {
             val expandedSidebarWidth = maxWidth * settings.sidebarRatio
+            val collapsedRailWidth = tokens.sidebarCollapsedWidth
             val useOverlayExpandRail = isLeanbackMode && settings.leanbackAutoCollapseRail
             val animatedSidebarWidth by animateDpAsState(
-                targetValue = if (shouldCollapseRail) tokens.sidebarCollapsedWidth else expandedSidebarWidth,
-                animationSpec = tween(durationMillis = tokens.animStandardMs, easing = FastOutSlowInEasing),
-                label = "leanbackRailWidth"
+                targetValue = if (shouldCollapseRail) collapsedRailWidth else expandedSidebarWidth,
+                animationSpec = tween(durationMillis = tokens.animFastMs, easing = FastOutSlowInEasing),
+                label = "sidebarWidth"
             )
-            // Keep workspace width 100% CONSTANT during Leanback rail expand/collapse so WebView & ExoPlayer NEVER re-measure 60fps!
             val workspaceStartPad = when {
                 !showSidebar -> 0.dp
-                useOverlayExpandRail -> tokens.sidebarCollapsedWidth
+                useOverlayExpandRail -> collapsedRailWidth
                 else -> expandedSidebarWidth
             }
             Box(modifier = Modifier.fillMaxSize()) {
@@ -640,11 +640,7 @@ fun ShreeNexusApp() {
                             isVisible = currentDestination == NavDestination.BROWSER,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .tvFocusMemory()
-                            ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
                                 BrowserScreen(
                                 isScreenActive = currentDestination == NavDestination.BROWSER,
                                 isBrowserFullWidth = isBrowserFullWidth,
@@ -740,21 +736,27 @@ fun ShreeNexusApp() {
                     }
                 }
 
-                // Left Navigation Rail: overlays smoothly on top of workspace gutter in Leanback auto-collapse mode
+                // Left Navigation Rail: stays expanded by default, or overlays smoothly on workspace gutter when Auto-Collapse is enabled
                 if (showSidebar) {
+                    val railBgMod = if (useOverlayExpandRail && !shouldCollapseRail) {
+                        Modifier.background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    palette.solidBg.copy(alpha = 0.96f),
+                                    palette.bgMid.copy(alpha = 0.88f)
+                                )
+                            )
+                        )
+                    } else {
+                        Modifier
+                    }
                     NexusSidebar(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .width(if (useOverlayExpandRail) animatedSidebarWidth else expandedSidebarWidth)
                             .fillMaxHeight()
                             .zIndex(30f)
-                            .then(
-                                if (useOverlayExpandRail && !shouldCollapseRail) {
-                                    Modifier.background(palette.bgTop.copy(alpha = 0.94f))
-                                } else {
-                                    Modifier
-                                }
-                            ),
+                            .then(railBgMod),
                         currentDestination = currentDestination,
                         palette = palette,
                         savedStreamsCount = savedStreams.size,

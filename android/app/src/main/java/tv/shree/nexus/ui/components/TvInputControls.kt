@@ -5,7 +5,6 @@ import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -63,6 +62,8 @@ fun TvGlassTextField(
     backgroundColor: Color = Color(0x52000000),
     imeAction: ImeAction = ImeAction.Done,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    focusRequester: FocusRequester? = null,
+    focusModifier: Modifier = Modifier,
     onSubmitText: ((String) -> Unit)? = null,
     onSubmit: (() -> Unit)? = null
 ) {
@@ -72,7 +73,8 @@ fun TvGlassTextField(
     var hadInputFocus by remember { mutableStateOf(false) }
     var restoreDisplayFocusNonce by remember { mutableIntStateOf(0) }
 
-    val displayFocusRequester = remember { FocusRequester() }
+    val internalDisplayFocusRequester = remember { FocusRequester() }
+    val displayFocusRequester = focusRequester ?: internalDisplayFocusRequester
     val inputFocusRequester = remember { FocusRequester() }
 
     val latestValue by rememberUpdatedState(value)
@@ -131,12 +133,13 @@ fun TvGlassTextField(
         if (value.isEmpty()) "" else visualTransformation.filter(AnnotatedString(value)).text.text
     }
 
-    Box(modifier = modifier.focusGroup()) {
+    Box(modifier = modifier) {
         if (!isEditing) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(displayFocusRequester)
+                    .then(focusModifier)
                     .tvInteractive(
                         onFocusChanged = { isFocused = it },
                         onClick = { isEditing = true }

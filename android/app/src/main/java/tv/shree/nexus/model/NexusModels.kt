@@ -611,7 +611,7 @@ data class NexusSettingsState(
     val browserBlockThirdPartyRedirects: Boolean = true,
     // Android TV Leanback UI & D-Pad Navigation preferences
     val tvUiModeId: String = TvUiMode.AUTO.id,
-    val leanbackAutoCollapseRail: Boolean = true,
+    val leanbackAutoCollapseRail: Boolean = false,
     val leanbackOverscanSafeArea: Boolean = false,
     val leanbackShowRemoteHints: Boolean = true,
     // Global UI Icon Rendering Style (Colourful Gradients, Smart Focus Glow, or Normal single-color tint)

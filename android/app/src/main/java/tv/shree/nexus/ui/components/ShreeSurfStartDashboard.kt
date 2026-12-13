@@ -291,7 +291,7 @@ fun ShreeSurfStartDashboard(
                     .weight(1f)
                     .tvLazyFocusMemory()
             ) {
-                itemsIndexed(bookmarks, key = { idx, bm -> "bm_${bm.id}_$idx" }) { _, bm ->
+                items(bookmarks, key = { bm -> bm.id }) { bm ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

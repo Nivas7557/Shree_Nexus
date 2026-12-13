@@ -36,47 +36,25 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.focusGroup
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -95,6 +73,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -119,18 +99,20 @@ import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.PendingRecaptureRequest
+import tv.shree.nexus.model.VpnServerNode
 import tv.shree.nexus.ui.components.BrowserHistoryDialog
 import tv.shree.nexus.ui.components.BrowserVpnPanel
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.RightPanelTab
-import tv.shree.nexus.ui.components.RollingSnifferContainer
 import tv.shree.nexus.ui.components.ShreeShieldSettingsDialog
+import tv.shree.nexus.ui.components.ShreeSurfDrawerDialog
+import tv.shree.nexus.ui.components.ShreeSurfPointerOverlay
 import tv.shree.nexus.ui.components.ShreeSurfStartDashboard
+import tv.shree.nexus.ui.components.StreamRadarDockHandle
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
-import tv.shree.nexus.ui.components.VirtualCursorOverlay
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
@@ -141,9 +123,8 @@ import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private data class SurfContextTarget(
     val linkUrl: String = "",
@@ -151,69 +132,12 @@ private data class SurfContextTarget(
     val label: String = ""
 )
 
-// Host FrameLayout enabling true optical WebView scaling below 100% (50%..99%).
-// Chromium's WebView.zoomBy() clamps at min_page_scale_factor = 1.0 on responsive viewport pages;
-// expanding child WebView bounds by (1 / opticalScale) and scaling down from (0, 0) renders crisp full-bleed sub-100% pages with zero JS injection.
-private class ZoomableWebHostLayout(context: Context) : FrameLayout(context) {
-    private var opticalScale: Float = 1f
-
-    fun setOpticalScale(scale: Float) {
-        val clamped = scale.coerceIn(0.5f, 1.0f)
-        if (abs(clamped - opticalScale) < 0.005f) return
-        opticalScale = clamped
-        for (i in 0 until childCount) {
-            applyChildScale(getChildAt(i))
-        }
-        requestLayout()
-    }
-
-    private fun applyChildScale(child: View) {
-        child.pivotX = 0f
-        child.pivotY = 0f
-        child.scaleX = opticalScale
-        child.scaleY = opticalScale
-    }
-
-    override fun addView(child: View?, index: Int, params: ViewGroup.LayoutParams?) {
-        super.addView(child, index, params)
-        if (child != null) applyChildScale(child)
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = MeasureSpec.getSize(widthMeasureSpec)
-        val h = MeasureSpec.getSize(heightMeasureSpec)
-        setMeasuredDimension(w, h)
-        if (childCount == 0 || w <= 0 || h <= 0) return
-        val childW = if (opticalScale < 0.995f) (w / opticalScale).roundToInt().coerceAtLeast(w) else w
-        val childH = if (opticalScale < 0.995f) (h / opticalScale).roundToInt().coerceAtLeast(h) else h
-        val cwSpec = MeasureSpec.makeMeasureSpec(childW, MeasureSpec.EXACTLY)
-        val chSpec = MeasureSpec.makeMeasureSpec(childH, MeasureSpec.EXACTLY)
-        for (i in 0 until childCount) {
-            val child = getChildAt(i)
-            if (child.visibility != View.GONE) {
-                child.measure(cwSpec, chSpec)
-            }
-        }
-    }
-
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        for (i in 0 until childCount) {
-            val child = getChildAt(i)
-            if (child.visibility != View.GONE) {
-                child.layout(0, 0, child.measuredWidth, child.measuredHeight)
-                applyChildScale(child)
-            }
-        }
-    }
-}
-
-// ShreeSurf v3 Clean Architecture:
-// - Dynamic Chromium User-Agent + Sec-CH-UA UserAgentMetadata sync (PC Mode & Mobile Mode both pass WAF/Turnstile)
-// - Native multi-window popup gate via WebChromeClient.onCreateWindow (kills ad popunders without breaking target=_blank links)
-// - Bot-challenge & OAuth frame immunity (never hooks fetch/XHR/DOM inside Cloudflare Turnstile, hCaptcha, or login frames)
-// - Full touch-keyboard + TV VirtualCursor dual-input support
-// - Built-in ShreeVPN Pro, ShreeShield (EasyList + Unbreak + Debounce + Element Picker), Browsing History,
-//   StreamRadar + Telegram Live Range Proxy, Speed Dial, and Mobile Phone QR Remote Input.
+/**
+ * Rebuilt ShreeSurf Browser:
+ * - Zero focus traps (StreamRadar, ShreeShield, ShreeVPN, History, Context Menu, and QR all live in isolated Dialog windows)
+ * - Deterministic D-Pad flow: Toolbar <-> Web Pointer / Start Dashboard <-> StreamRadar Dock Handle
+ * - Zero page zoom scaling or zoom bar clutter (pure native 1:1 viewport rendering)
+ */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun BrowserScreen(
@@ -253,23 +177,18 @@ fun BrowserScreen(
     val isStartPage = activeTab.url == BrowserTab.START_PAGE_URL
     val maxAllowedTabs = settings.browserMaxTabs.coerceIn(1, 3)
 
-    // Persistent per-tab WebView pool, zoom levels & deferred initial load URLs
+    // Per-tab WebView pool & deferred initial load tracking
     val tabWebViews = remember { mutableStateMapOf<String, WebView>() }
-    val tabZoomLevels = remember { mutableStateMapOf<String, Int>() }
     val tabDocStartHandlers = remember { mutableStateMapOf<String, MutableList<ScriptHandler>>() }
     val pendingLoadUrls = remember { ConcurrentHashMap<String, String>() }
-    // Track last auto-initiated URL per tab so recompositions before wv.url populates never re-trigger loadUrl
     val initiatedLoadUrls = remember { ConcurrentHashMap<String, String>() }
-    // Cap concurrent headless popup inspector WebViews so ad popup storms cannot cause TV OOM crashes
     val activePopupInspectors = remember { AtomicInteger(0) }
     val activeWebView = tabWebViews[activeTabId]
-    val defaultBrowserZoomPercent = if (settings.desktopUserAgent) 80 else 100
-    val activeZoomPercent = tabZoomLevels[activeTabId] ?: defaultBrowserZoomPercent
     val docStartSupported = remember {
         runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)
     }
 
-    // Address bar state (guarded so redirects never overwrite active typing)
+    // Address bar & page navigation state
     var urlInput by remember { mutableStateOf("") }
     var isAddressBarFocused by remember { mutableStateOf(false) }
     var pageProgress by remember { mutableIntStateOf(100) }
@@ -291,7 +210,7 @@ fun BrowserScreen(
         clean.isNotBlank() && clean in pausedShieldHosts
     }
 
-    // StreamRadar captured media & side drawer state
+    // StreamRadar captured media & Dialog drawer state
     var detectedMedia by remember { mutableStateOf<List<DetectedMedia>>(emptyList()) }
     val probedUrls = remember { Collections.synchronizedSet(HashSet<String>()) }
     val expandedHlsUrls = remember { Collections.synchronizedSet(HashSet<String>()) }
@@ -300,13 +219,12 @@ fun BrowserScreen(
     var isRightPanelExpanded by remember { mutableStateOf(false) }
     var activeRightTab by remember { mutableStateOf(RightPanelTab.STREAM_RADAR) }
 
-    // Modals & drawers
+    // Modal dialogs & prompts
     var showVpnPanel by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
     var qrDialogMode by remember { mutableStateOf(QrRemoteInputMode.BROWSER_URL) }
     var showShieldSettingsDialog by remember { mutableStateOf(false) }
-    // Transient toast prompt (host to url) when an unknown 3rd-party popup is intercepted so user can Allow Once if needed
     var blockedPopupPrompt by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     LaunchedEffect(blockedPopupPrompt) {
@@ -325,11 +243,9 @@ fun BrowserScreen(
         mutableStateOf(if (settings.browserVpnEnabled) "${settings.browserVpnMode.label} active" else "ShreeVPN Off")
     }
     var hasSyncedInitialProxy by remember { mutableStateOf(false) }
-
-    // Track last applied Desktop/Mobile mode so initial mount never causes a spurious reload
     var lastAppliedDesktopMode by remember { mutableStateOf(settings.desktopUserAgent) }
 
-    // Element Picker Pro, Long-Press Context Menu, Fullscreen Video & Telegram Blob Downloads
+    // Element Picker, Long-Press Context Menu, Fullscreen HTML5 Video & Blob downloads
     var pickerSelector by remember { mutableStateOf("") }
     var pickerTagLabel by remember { mutableStateOf("") }
     var pickerMatchCount by remember { mutableIntStateOf(0) }
@@ -346,7 +262,13 @@ fun BrowserScreen(
     val latestActiveTabId by rememberUpdatedState(activeTabId)
     val latestPendingRecapture by rememberUpdatedState(pendingRecapture)
 
-    // Reused main-thread handler for WebView long-press anchor extraction (avoids per-press allocations)
+    // Deterministic FocusRequesters connecting Toolbar <-> Pointer Overlay <-> StreamRadar Dock
+    val omniboxFocus = remember { FocusRequester() }
+    val toolbarShieldFocus = remember { FocusRequester() }
+    val toolbarStreamRadarFocus = remember { FocusRequester() }
+    val pointerFocus = remember { FocusRequester() }
+    val dockFocus = remember { FocusRequester() }
+
     val hrefMsgHandler = remember {
         object : Handler(Looper.getMainLooper()) {
             override fun handleMessage(msg: Message) {
@@ -366,7 +288,6 @@ fun BrowserScreen(
         }
     }
 
-    // Thread-safe volatile snapshot read by Chromium IO thread inside shouldInterceptRequest
     val webIoState = remember {
         object {
             @Volatile var shieldEnabled: Boolean = settings.shieldEnabled
@@ -408,7 +329,7 @@ fun BrowserScreen(
         ShreeSurfCoreEngine.resolveUserAgent(context, latestSettings.desktopUserAgent)
 
     val sessionBlockedAtomic = remember { AtomicInteger(0) }
-    val pendingBlockUiUpdate = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val pendingBlockUiUpdate = remember { AtomicBoolean(false) }
 
     fun flushBlockedStats() {
         val delta = pendingBlockedFlush.getAndSet(0)
@@ -662,9 +583,23 @@ fun BrowserScreen(
         }
     }
 
-    // JS-to-Kotlin bridge for StreamRadar, Telegram Live Range Proxy, blob downloads & Element Picker
     val jsBridge = remember {
         object {
+            @JavascriptInterface
+            fun onCursorLongPressResult(href: String, imgSrc: String, label: String) {
+                val cleanHref = href.trim()
+                val cleanImg = imgSrc.trim()
+                if (cleanHref.isNotBlank() || cleanImg.isNotBlank()) {
+                    mainHandler.post {
+                        contextMenuTarget = SurfContextTarget(
+                            linkUrl = cleanHref,
+                            imageUrl = cleanImg,
+                            label = label.trim().ifBlank { cleanHref.ifBlank { cleanImg } }
+                        )
+                    }
+                }
+            }
+
             @JavascriptInterface
             fun onMediaFound(url: String, pageTitle: String) {
                 onMediaFoundWithMeta(url, pageTitle, "", -1L)
@@ -672,7 +607,6 @@ fun BrowserScreen(
 
             @JavascriptInterface
             fun onMediaFoundWithMeta(url: String, pageTitle: String, mime: String, sizeBytes: Long) {
-                // Read thread-safe @Volatile webIoState on JS bridge thread instead of Compose snapshot state
                 val activeUrlSnap = webIoState.activeUrl
                 val activeTitleSnap = webIoState.activeTitle
                 val ua = ShreeSurfCoreEngine.resolveUserAgent(context, webIoState.desktopUserAgent)
@@ -804,7 +738,7 @@ fun BrowserScreen(
                     val file = entry.first
                     mainHandler.post {
                         savedLocalFileBanner = Uri.fromFile(file).toString() to file.name
-                        Toast.makeText(context, "Saved ${file.name} — ready to play!", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Saved ${file.name} - ready to play!", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -863,7 +797,6 @@ fun BrowserScreen(
         }
     }
 
-    // Safe default lambdas avoid UninitializedPropertyAccessException if WebView callbacks fire early
     var navigateInTab: (tabId: String, raw: String) -> Unit = { _, _ -> }
     var openUrlInNewTabFn: (rawUrl: String, switchToNewTab: Boolean) -> Unit = { _, _ -> }
 
@@ -872,9 +805,29 @@ fun BrowserScreen(
         if (headers.isNotEmpty()) wv.loadUrl(target, headers) else wv.loadUrl(target)
     }
 
-    // Create a clean ShreeSurf WebView instance with synced Client Hints & native multi-window popup gate
+    fun inspectCursorTargetForContextMenu(cursorX: Float, cursorY: Float) {
+        val wv = activeWebView ?: return
+        val js = """
+            (function(){
+              try {
+                var dpr = window.devicePixelRatio || 1;
+                var el = document.elementFromPoint($cursorX / dpr, $cursorY / dpr);
+                if (!el) return;
+                var linkEl = el.closest ? el.closest('a[href]') : null;
+                var href = linkEl ? (linkEl.href || '') : '';
+                var imgEl = (el.tagName === 'IMG') ? el : (el.closest ? el.closest('img') : null);
+                var imgSrc = imgEl ? (imgEl.currentSrc || imgEl.src || '') : '';
+                var label = ((linkEl && linkEl.innerText) || (el.innerText) || (imgEl && imgEl.alt) || '').trim();
+                if (href || imgSrc) {
+                  ShreeBridge.onCursorLongPressResult(href, imgSrc, label);
+                }
+              } catch(e) {}
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+    }
+
     fun createWebViewForTab(tabId: String, viewContext: Context): WebView {
-        // Signal StorageHygieneEngine that Chromium WebView is live so raw cache files are never deleted on disk
         StorageHygieneEngine.markWebViewProcessActive()
         return WebView(viewContext).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -885,9 +838,8 @@ fun BrowserScreen(
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = true
-            // Always keep WebView natively focusable for touchscreen keyboards & taps; VirtualCursorOverlay takes over only on TV D-Pad
-            isFocusable = true
-            isFocusableInTouchMode = true
+            isFocusable = false
+            isFocusableInTouchMode = false
 
             addJavascriptInterface(jsBridge, "ShreeBridge")
             CookieManager.getInstance().setAcceptCookie(true)
@@ -903,11 +855,10 @@ fun BrowserScreen(
                 blockNetworkImage = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 mediaPlaybackRequiresUserGesture = false
-                // Native multi-window support lets WebChromeClient.onCreateWindow kill ad popunders cleanly without breaking real links!
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = true
-                setSupportZoom(true)
-                builtInZoomControls = true
+                setSupportZoom(false)
+                builtInZoomControls = false
                 displayZoomControls = false
                 textZoom = 100
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -916,15 +867,7 @@ fun BrowserScreen(
                 ShreeSurfCoreEngine.applyBrowserProfile(viewContext, this, latestSettings.desktopUserAgent)
             }
 
-            // Sub-100% optical zoom is handled cleanly by ZoomableWebHostLayout; use initialScale only above 100%
-            val initZoom = tabZoomLevels[tabId] ?: if (latestSettings.desktopUserAgent) 80 else 100
-            if (initZoom > 100) {
-                val density = resources.displayMetrics.density.coerceIn(0.75f, 5.0f)
-                setInitialScale((density * initZoom.toFloat()).roundToInt().coerceIn(25, 800))
-            } else {
-                setInitialScale(0)
-            }
-
+            setInitialScale(0)
             resumeTimers()
             syncDocumentStartScripts(tabId, this)
 
@@ -975,7 +918,6 @@ fun BrowserScreen(
                     }
                 }
 
-                // Native popup & target="_blank" window gate (kills unsolicited popunders, routes real links cleanly)
                 override fun onCreateWindow(
                     view: WebView?,
                     isDialog: Boolean,
@@ -984,21 +926,17 @@ fun BrowserScreen(
                 ): Boolean {
                     val st = latestSettings
                     val paused = webIoState.isHostPaused(webIoState.currentHost)
-                    // 1. Immediately block unsolicited background popunders when Shield Popup Blocker is active
                     if (!isUserGesture && st.shieldEnabled && !paused && st.popupBlockEnabled) {
                         recordBlock()
                         return false
                     }
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-
-                    // 2. Cap concurrent popup inspector WebViews (max 2) so ad popup storms cannot OOM low-RAM TVs
                     if (activePopupInspectors.incrementAndGet() > 2) {
                         activePopupInspectors.decrementAndGet()
                         recordBlock()
                         return false
                     }
 
-                    // 3. Attach a lightweight headless inspector WebView to inspect the real target URL before deciding
                     var popupDestroyed = false
                     var cleanupRunnable: Runnable? = null
                     val popupInspector = runCatching {
@@ -1069,8 +1007,7 @@ fun BrowserScreen(
                                 }
 
                                 override fun shouldOverrideUrlLoading(v: WebView?, request: WebResourceRequest?): Boolean {
-                                    val u = request?.url?.toString().orEmpty()
-                                    return routePopupUrl(u)
+                                    return routePopupUrl(request?.url?.toString().orEmpty())
                                 }
 
                                 override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
@@ -1086,7 +1023,6 @@ fun BrowserScreen(
                     }
                     transport.webView = popupInspector
                     resultMsg.sendToTarget()
-                    // Safety cleanup in case popup stays blank and never triggers navigation (canceled automatically if already destroyed)
                     val fallbackCleanup = Runnable {
                         if (!popupDestroyed) {
                             popupDestroyed = true
@@ -1102,10 +1038,7 @@ fun BrowserScreen(
                     return true
                 }
 
-                override fun onGeolocationPermissionsShowPrompt(
-                    origin: String?,
-                    callback: GeolocationPermissions.Callback?
-                ) {
+                override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
                     callback?.invoke(origin, false, false)
                 }
 
@@ -1229,7 +1162,6 @@ fun BrowserScreen(
                 }
 
                 override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
-                    // Reject untrusted/mismatched SSL certificates to keep browsing secure and Play-compliant
                     handler?.cancel()
                     if (tabId == latestActiveTabId) {
                         val failedHost = runCatching { Uri.parse(error?.url.orEmpty()).host.orEmpty() }.getOrDefault("")
@@ -1238,7 +1170,7 @@ fun BrowserScreen(
                             loadErrorMessage = if (failedHost.isNotBlank()) {
                                 "SSL certificate error on $failedHost (check TV date/time or site HTTPS)"
                             } else {
-                                "SSL certificate error — connection blocked for security"
+                                "SSL certificate error - connection blocked for security"
                             }
                         }
                     }
@@ -1250,7 +1182,6 @@ fun BrowserScreen(
                     threatType: Int,
                     callback: SafeBrowsingResponse?
                 ) {
-                    // Show Safe Browsing warning instead of silently bypassing flagged malicious URLs
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                         callback?.showInterstitial(true)
                     }
@@ -1274,7 +1205,7 @@ fun BrowserScreen(
                                         view?.reload()
                                     }
                                 }
-                                Toast.makeText(context, "VPN relay HTTP $code — switched to Direct", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "VPN relay HTTP $code - switched to Direct", Toast.LENGTH_SHORT).show()
                             }
                         }
                     }
@@ -1331,7 +1262,7 @@ fun BrowserScreen(
                                             view?.reload()
                                         }
                                     }
-                                    Toast.makeText(context, "VPN relay unreachable — switched to Direct", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "VPN relay unreachable - switched to Direct", Toast.LENGTH_SHORT).show()
                                 }
                             }
                             return
@@ -1350,7 +1281,6 @@ fun BrowserScreen(
                         val reqUrl = req.url?.toString() ?: return null
                         val reqHost = req.url?.host
 
-                        // Never intercept Telegram Web or Cloudflare/CAPTCHA/OAuth challenge frames
                         if (reqHost != null && (reqHost.equals("web.telegram.org", ignoreCase = true) || reqHost.endsWith(".telegram.org", ignoreCase = true))) {
                             return null
                         }
@@ -1363,7 +1293,6 @@ fun BrowserScreen(
                             runCatching { Uri.parse(reqHeadersMap["Referer"].orEmpty()).host.orEmpty() }.getOrDefault("")
                         }
 
-                        // 1. ShreeShield network ad/tracker blocker (CORS-safe 200 OK noop responses)
                         if (webIoState.shieldEnabled &&
                             !webIoState.isHostPaused(activePageHost) &&
                             EasyListEngine.isBlockedSubresource(
@@ -1377,7 +1306,6 @@ fun BrowserScreen(
                             return EasyListEngine.blockedResponseForUrl(reqUrl)
                         }
 
-                        // 2. Passive StreamRadar detection (never fires background probes during VPN or WAF challenges!)
                         val allowBackgroundProbes = !webIoState.vpnEnabled && !webIoState.isChallengePage
                         if (MediaSnifferEngine.isPotentialMediaUrl(reqUrl, reqHeadersMap)) {
                             val enrichedHeaders = reqHeadersMap.toMutableMap()
@@ -1434,13 +1362,11 @@ fun BrowserScreen(
                     val finalTitle = view?.title?.takeIf { it.isNotBlank() } ?: host.ifBlank { "Web" }
                     webIoState.activeTitle = finalTitle
 
-                    // Flush session cookies (keeps Cloudflare cf_clearance & logins persisted across reloads!)
                     runCatching { CookieManager.getInstance().flush() }
 
                     val isChallenge = ShreeSurfCoreEngine.isBotChallengeOrAuthUrl(host, url) ||
                         ShreeSurfCoreEngine.isBotChallengeTitle(finalTitle)
                     webIoState.isChallengePage = isChallenge
-                    // Persist browsing history off the Main Thread to avoid SharedPreferences/JSON jank on TV
                     if (!isChallenge) {
                         scope.launch(Dispatchers.IO) {
                             store.recordBrowserHistory(finalTitle, url)
@@ -1458,7 +1384,6 @@ fun BrowserScreen(
                             tabs = tabs.map { if (it.id == tabId) it.copy(title = finalTitle, url = url) else it }
                         }
                         if (tabId == latestActiveTabId) {
-                            // Always complete progress on onPageFinished so Stop (X) icon resets back to Refresh cleanly!
                             pageProgress = 100
                             currentHost = host
                             if (!isAddressBarFocused && urlInput != url) urlInput = url
@@ -1508,57 +1433,9 @@ fun BrowserScreen(
         return tabWebViews[tabId] ?: createWebViewForTab(tabId, viewContext).also { tabWebViews[tabId] = it }
     }
 
-    // True native optical zoom (50%..200%): sub-100% uses layout-compensated container scaling, >100% uses Chromium zoomBy
-    fun applyNativeOpticalScale(wv: WebView, zoomPercent: Int, liveAdjust: Boolean) {
-        val clamped = zoomPercent.coerceIn(50, 200)
-        runCatching {
-            if (wv.settings.textZoom != 100) {
-                wv.settings.textZoom = 100
-            }
-            val density = wv.resources.displayMetrics.density.coerceIn(0.75f, 5.0f)
-            val host = wv.parent as? ZoomableWebHostLayout
-            host?.setOpticalScale(if (clamped < 100) clamped / 100f else 1f)
-
-            if (clamped > 100) {
-                wv.setInitialScale((density * clamped.toFloat()).roundToInt().coerceIn(25, 800))
-            } else {
-                wv.setInitialScale(0)
-            }
-
-            if (liveAdjust) {
-                wv.post {
-                    runCatching {
-                        @Suppress("DEPRECATION")
-                        val currentRealScale = wv.scale
-                        if (currentRealScale <= 0.1f) return@runCatching
-                        if (clamped > 100) {
-                            val targetRealScale = density * (clamped.toFloat() / 100f)
-                            if (abs(currentRealScale - targetRealScale) > 0.015f) {
-                                val factor = (targetRealScale / currentRealScale).coerceIn(0.25f, 4.0f)
-                                wv.zoomBy(factor)
-                            }
-                        } else if (currentRealScale > density + 0.02f) {
-                            val factor = (density / currentRealScale).coerceIn(0.25f, 1.0f)
-                            wv.zoomBy(factor)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun applyActiveTabZoom(targetPercent: Int) {
-        val clamped = targetPercent.coerceIn(50, 200)
-        val current = tabZoomLevels[activeTabId] ?: defaultBrowserZoomPercent
-        if (clamped == current) return
-        tabZoomLevels[activeTabId] = clamped
-        val wv = tabWebViews[activeTabId] ?: return
-        applyNativeOpticalScale(wv, clamped, liveAdjust = true)
-    }
-
     fun destroyTabResources(tabId: String) {
         pendingLoadUrls.remove(tabId)
-        tabZoomLevels.remove(tabId)
+        initiatedLoadUrls.remove(tabId)
         tabDocStartHandlers.remove(tabId)?.forEach { runCatching { it.remove() } }
         tabWebViews.remove(tabId)?.let { oldWv ->
             (oldWv.parent as? ViewGroup)?.removeView(oldWv)
@@ -1597,6 +1474,7 @@ fun BrowserScreen(
 
         if (target == BrowserTab.START_PAGE_URL) {
             pendingLoadUrls.remove(tabId)
+            initiatedLoadUrls.remove(tabId)
             tabWebViews[tabId]?.stopLoading()
             if (tabId == activeTabId) {
                 urlInput = ""
@@ -1622,6 +1500,7 @@ fun BrowserScreen(
             val existingWv = tabWebViews[tabId]
             if (existingWv != null && existingWv.isAttachedToWindow) {
                 pendingLoadUrls.remove(tabId)
+                initiatedLoadUrls[tabId] = target
                 issueLoadUrl(existingWv, target)
             } else {
                 pendingLoadUrls[tabId] = target
@@ -1640,7 +1519,7 @@ fun BrowserScreen(
                 findEvictableTab(currentTabs, activeTabId)?.let { evict ->
                     destroyTabResources(evict.id)
                     currentTabs = currentTabs.filterNot { it.id == evict.id }
-                    Toast.makeText(context, "Max $maxAllowedTabs tabs — recycled oldest tab", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Max $maxAllowedTabs tabs - recycled oldest tab", Toast.LENGTH_SHORT).show()
                 }
             }
             val newTab = BrowserTab(
@@ -1682,7 +1561,6 @@ fun BrowserScreen(
         navigateTo(bookmark.url)
     }
 
-    // Auto Re-Capture trigger from Video Player
     LaunchedEffect(pendingRecapture?.requestId) {
         val req = pendingRecapture ?: return@LaunchedEffect
         val targetUrl = req.originPageUrl.ifBlank { "https://web.telegram.org/k/" }
@@ -1708,7 +1586,6 @@ fun BrowserScreen(
         }
     }
 
-    // Background sync EasyList + ShreePrivacy Debounce rules
     LaunchedEffect(settings.shieldEnabled) {
         if (settings.shieldEnabled) {
             launch { EasyListEngine.syncEasyListLight(context) }
@@ -1716,7 +1593,6 @@ fun BrowserScreen(
         }
     }
 
-    // Re-sync DOCUMENT_START scripts only when user toggles shield / custom rules / WebRTC
     LaunchedEffect(
         settings.shieldEnabled,
         settings.popupBlockEnabled,
@@ -1729,7 +1605,6 @@ fun BrowserScreen(
         tabWebViews.forEach { (id, wv) -> syncDocumentStartScripts(id, wv) }
     }
 
-    // Sync WebView ProxyController ONLY when VPN settings actually change
     LaunchedEffect(
         settings.browserVpnEnabled,
         settings.browserVpnModeId,
@@ -1770,7 +1645,6 @@ fun BrowserScreen(
         }
     }
 
-    // Sync toolbar nav & address bar when switching tabs
     LaunchedEffect(activeTabId, isStartPage) {
         if (!isStartPage) {
             val active = tabWebViews[activeTabId]
@@ -1788,7 +1662,6 @@ fun BrowserScreen(
         }
     }
 
-    // Safety guard: if Chromium stops advancing progress due to a blocked tracker subresource, snap back to Refresh cleanly
     LaunchedEffect(activeTabId, isStartPage, pageProgress) {
         if (!isStartPage && pageProgress in 1..99) {
             delay(10_000L)
@@ -1801,7 +1674,6 @@ fun BrowserScreen(
         }
     }
 
-    // Trim excess tabs if user lowers Max Open Tabs in Settings
     LaunchedEffect(maxAllowedTabs) {
         if (tabs.size > maxAllowedTabs) {
             var remaining = tabs
@@ -1820,15 +1692,12 @@ fun BrowserScreen(
         }
     }
 
-    // Sync User-Agent, Sec-CH-UA Client Hints, and default optical zoom ONLY when user toggles Desktop <-> Mobile Agent
     LaunchedEffect(settings.desktopUserAgent) {
         if (settings.desktopUserAgent == lastAppliedDesktopMode) return@LaunchedEffect
         lastAppliedDesktopMode = settings.desktopUserAgent
-        val modeDefaultZoom = if (settings.desktopUserAgent) 80 else 100
-        tabZoomLevels.clear()
         tabWebViews.values.forEach { wv ->
             ShreeSurfCoreEngine.applyBrowserProfile(context, wv.settings, settings.desktopUserAgent)
-            applyNativeOpticalScale(wv, modeDefaultZoom, liveAdjust = false)
+            wv.setInitialScale(0)
         }
         if (!isStartPage) {
             loadErrorMessage = null
@@ -1836,7 +1705,6 @@ fun BrowserScreen(
         }
     }
 
-    // Pause inactive background WebViews (never pausing Telegram Keep-Alive WebViews) to save RAM & CPU
     LaunchedEffect(isScreenActive, activeTabId, settings.browserPauseInactiveTabs) {
         tabWebViews.forEach { (id, wv) ->
             val shouldBeActive = isScreenActive && id == activeTabId && !isStartPage
@@ -1867,7 +1735,6 @@ fun BrowserScreen(
         }
     }
 
-    // Clean disposal when leaving app
     DisposableEffect(Unit) {
         onDispose {
             mainHandler.removeCallbacksAndMessages(null)
@@ -1897,32 +1764,14 @@ fun BrowserScreen(
         }
     }
 
-    // Native Back key hierarchy inside ShreeSurf
     BackHandler(
-        enabled = isScreenActive && (
-            fullscreenVideoView != null ||
-                contextMenuTarget != null ||
-                showHistoryDialog ||
-                showQrDialog ||
-                showVpnPanel ||
-                isRightPanelExpanded ||
-                settings.elementBlockMode ||
-                !isStartPage
-            )
+        enabled = isScreenActive && (fullscreenVideoView != null || settings.elementBlockMode || !isStartPage)
     ) {
         when {
             fullscreenVideoView != null -> {
                 fullscreenVideoView = null
                 fullscreenViewCallback?.onCustomViewHidden()
                 fullscreenViewCallback = null
-            }
-            contextMenuTarget != null -> contextMenuTarget = null
-            showHistoryDialog -> showHistoryDialog = false
-            showQrDialog -> showQrDialog = false
-            showVpnPanel -> showVpnPanel = false
-            isRightPanelExpanded -> {
-                isRightPanelExpanded = false
-                if (activeRightTab == RightPanelTab.STREAM_RADAR) userDismissedSnifferOnPage = true
             }
             settings.elementBlockMode -> onToggleElementBlock()
             !isStartPage && activeWebView?.canGoBack() == true -> {
@@ -1933,7 +1782,7 @@ fun BrowserScreen(
         }
     }
 
-    val isOverlayActive = isRightPanelExpanded ||
+    val isDialogModalOpen = isRightPanelExpanded ||
         showVpnPanel ||
         showHistoryDialog ||
         showQrDialog ||
@@ -1941,37 +1790,11 @@ fun BrowserScreen(
         contextMenuTarget != null ||
         fullscreenVideoView != null
 
-    LaunchedEffect(isOverlayActive, activeTabId) {
-        if (isOverlayActive) {
-            focusManager.clearFocus(force = true)
-        }
-        tabWebViews[activeTabId]?.let { wv ->
-            if (isOverlayActive && wv.hasFocus()) {
-                wv.clearFocus()
-            }
-            wv.isFocusable = !isOverlayActive
-            wv.isFocusableInTouchMode = !isOverlayActive
-            (wv.parent as? ViewGroup)?.descendantFocusability =
-                if (isOverlayActive) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
-        @OptIn(ExperimentalComposeUiApi::class)
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .focusGroup()
-                .focusProperties {
-                    if (isOverlayActive) {
-                        enter = { FocusRequester.Cancel }
-                    }
-                }
-        ) {
-            // 1. Viewport-Responsive Glossy Tab Bar (scales proportionally to screen size via LocalNexusMetrics)
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. Tab Bar
             val tabBarBtnH = metrics.browserControlHeight
             val tabCloseBtnH = (metrics.browserTabHeight - 8.dp).coerceAtLeast(18.dp)
-            val zoomStepBtnH = (tabBarBtnH - 4.dp).coerceAtLeast(18.dp)
             val navBtnH = metrics.browserNavBtnHeight
             val navIconSz = metrics.browserNavIconSize
             val barPadH = metrics.pctW(0.014f, min = 8.dp, max = 16.dp)
@@ -1992,7 +1815,7 @@ fun BrowserScreen(
                     horizontalArrangement = Arrangement.spacedBy(barGap),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(tabs, key = { _, tab -> "tab_${tab.id}" }) { _, tab ->
+                    items(tabs, key = { tab -> "tab_${tab.id}" }) { tab ->
                         val selected = tab.id == activeTabId
                         Row(
                             modifier = Modifier
@@ -2060,80 +1883,6 @@ fun BrowserScreen(
                     }
                 }
 
-                // Native True Optical Page Zoom Controls (- 80% +) — zero JS injection, zero Cloudflare/cursor impact
-                if (!isStartPage) {
-                    Row(
-                        modifier = Modifier
-                            .height(tabBarBtnH)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x42000000))
-                            .border(0.7.dp, palette.glassHairline, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(zoomStepBtnH)
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    cornerRadius = 6.dp,
-                                    borderlessWhenIdle = true
-                                ) {
-                                    applyActiveTabZoom(activeZoomPercent - 10)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "−",
-                                color = if (activeZoomPercent > 50) palette.textPrimary else palette.textMuted,
-                                fontSize = metrics.labelSp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .height(zoomStepBtnH)
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    isSelected = activeZoomPercent != 100,
-                                    cornerRadius = 6.dp,
-                                    borderlessWhenIdle = true
-                                ) {
-                                    applyActiveTabZoom(if (activeZoomPercent == 100) defaultBrowserZoomPercent else 100)
-                                }
-                                .padding(horizontal = 4.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${activeZoomPercent}%",
-                                color = if (activeZoomPercent != 100) palette.accent else palette.textSecondary,
-                                fontSize = metrics.microSp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(zoomStepBtnH)
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    cornerRadius = 6.dp,
-                                    borderlessWhenIdle = true
-                                ) {
-                                    applyActiveTabZoom(activeZoomPercent + 10)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "+",
-                                color = if (activeZoomPercent < 200) palette.textPrimary else palette.textMuted,
-                                fontSize = metrics.labelSp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
                 // TV Virtual Pointer Toggle
                 Box(
                     modifier = Modifier
@@ -2187,7 +1936,7 @@ fun BrowserScreen(
                 }
             }
 
-            // 2. Unified Viewport-Responsive Navigation & Feature Action Toolbar
+            // 2. Navigation, Address & Quick Tools Toolbar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2254,6 +2003,10 @@ fun BrowserScreen(
                         verticalPadding = 2.dp,
                         backgroundColor = Color.Transparent,
                         imeAction = ImeAction.Go,
+                        focusRequester = omniboxFocus,
+                        focusModifier = Modifier.focusProperties {
+                            down = if (isStartPage || !settings.virtualCursorEnabled) FocusRequester.Default else pointerFocus
+                        },
                         onSubmitText = { submitted -> if (submitted.isNotBlank()) navigateTo(submitted) },
                         modifier = Modifier
                             .weight(1f)
@@ -2289,7 +2042,7 @@ fun BrowserScreen(
                     }
                 }
 
-                // Mobile Phone QR Input Button
+                // Phone QR Input Button
                 Box(
                     modifier = Modifier
                         .size(navBtnH)
@@ -2315,7 +2068,7 @@ fun BrowserScreen(
                     Text("Go", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = metrics.captionSp)
                 }
 
-                // Browsing History Button
+                // History Button
                 SurfToolbarIcon("HISTORY", palette, isActive = showHistoryDialog) {
                     historyItems = store.getBrowserHistory()
                     showHistoryDialog = true
@@ -2356,18 +2109,18 @@ fun BrowserScreen(
                 Row(
                     modifier = Modifier
                         .height(navBtnH)
+                        .focusRequester(toolbarShieldFocus)
+                        .focusProperties {
+                            down = if (!isStartPage) dockFocus else FocusRequester.Default
+                        }
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = isRightPanelExpanded && activeRightTab == RightPanelTab.SHREE_SHIELD,
                             cornerRadius = 8.dp
                         ) {
                             showVpnPanel = false
-                            if (isRightPanelExpanded && activeRightTab == RightPanelTab.SHREE_SHIELD) {
-                                isRightPanelExpanded = false
-                            } else {
-                                activeRightTab = RightPanelTab.SHREE_SHIELD
-                                isRightPanelExpanded = true
-                            }
+                            activeRightTab = RightPanelTab.SHREE_SHIELD
+                            isRightPanelExpanded = true
                         }
                         .padding(horizontal = metrics.pctW(0.008f, min = 6.dp, max = 9.dp)),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2385,15 +2138,14 @@ fun BrowserScreen(
                 Row(
                     modifier = Modifier
                         .height(navBtnH)
+                        .focusRequester(toolbarStreamRadarFocus)
+                        .focusProperties {
+                            down = if (!isStartPage) dockFocus else FocusRequester.Default
+                        }
                         .tvGlassFocusable(palette = palette, isSelected = detectedMedia.isNotEmpty(), cornerRadius = 8.dp) {
                             showVpnPanel = false
-                            if (isRightPanelExpanded && activeRightTab == RightPanelTab.STREAM_RADAR) {
-                                isRightPanelExpanded = false
-                                userDismissedSnifferOnPage = true
-                            } else {
-                                activeRightTab = RightPanelTab.STREAM_RADAR
-                                isRightPanelExpanded = true
-                            }
+                            activeRightTab = RightPanelTab.STREAM_RADAR
+                            isRightPanelExpanded = true
                         }
                         .padding(horizontal = metrics.pctW(0.008f, min = 6.dp, max = 9.dp)),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2422,7 +2174,7 @@ fun BrowserScreen(
                 )
             }
 
-            // 3. Main Viewport: Start Dashboard OR Direct Per-Tab AndroidView WebView inside VirtualCursorOverlay
+            // 3. Main Viewport: Start Dashboard OR Native 1:1 WebView + Pointer Overlay + Dock Handle
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (isStartPage) {
                     ShreeSurfStartDashboard(
@@ -2455,18 +2207,22 @@ fun BrowserScreen(
                         }
                     )
                 } else {
-                    VirtualCursorOverlay(
-                        enabled = isScreenActive && settings.virtualCursorEnabled && !isOverlayActive,
+                    ShreeSurfPointerOverlay(
+                        enabled = isScreenActive && settings.virtualCursorEnabled && !isDialogModalOpen,
                         cursorSpeed = settings.cursorSpeed,
                         accentColor = palette.accent,
                         webView = activeWebView,
-                        allowWebViewFocus = isScreenActive && !isOverlayActive
+                        allowWebViewFocus = isScreenActive && !isDialogModalOpen,
+                        focusRequester = pointerFocus,
+                        onExitTop = { runCatching { omniboxFocus.requestFocus() } },
+                        onExitRight = { runCatching { dockFocus.requestFocus() } },
+                        onExitLeft = { focusManager.moveFocus(FocusDirection.Left) },
+                        onLongPressAt = { x, y -> inspectCursorTargetForContextMenu(x, y) }
                     ) {
-                        // Single permanent ZoomableWebHostLayout host: swaps tab WebViews in-place and applies crisp sub-100% optical scale!
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { ctx ->
-                                ZoomableWebHostLayout(ctx).apply {
+                                FrameLayout(ctx).apply {
                                     layoutParams = ViewGroup.LayoutParams(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -2475,17 +2231,14 @@ fun BrowserScreen(
                             },
                             update = { container ->
                                 val wv = getOrCreateWebView(activeTabId, container.context)
-                                container.setOpticalScale(if (activeZoomPercent < 100) activeZoomPercent / 100f else 1f)
-                                container.descendantFocusability = if (isOverlayActive) {
+                                container.descendantFocusability = if (isDialogModalOpen) {
                                     ViewGroup.FOCUS_BLOCK_DESCENDANTS
                                 } else {
                                     ViewGroup.FOCUS_AFTER_DESCENDANTS
                                 }
-                                if (isOverlayActive && wv.hasFocus()) {
+                                if (isDialogModalOpen && wv.hasFocus()) {
                                     wv.clearFocus()
                                 }
-                                wv.isFocusable = !isOverlayActive
-                                wv.isFocusableInTouchMode = !isOverlayActive
                                 if (container.childCount != 1 || container.getChildAt(0) !== wv) {
                                     container.removeAllViews()
                                     (wv.parent as? ViewGroup)?.removeView(wv)
@@ -2503,7 +2256,6 @@ fun BrowserScreen(
                                 }
                                 val deferred = pendingLoadUrls.remove(activeTabId)
                                 val fallbackUrl = tabs.find { it.id == activeTabId }?.url
-                                // Guard against duplicate loadUrl calls during rapid recompositions before wv.url populates
                                 val toLoad = when {
                                     !deferred.isNullOrBlank() -> {
                                         initiatedLoadUrls[activeTabId] = deferred
@@ -2525,7 +2277,24 @@ fun BrowserScreen(
                         )
                     }
 
-                    // Main-Frame Load Error Recovery Card (with 1-tap Mobile/PC Switch, Retry, VPN Off, Pause Shield)
+                    // Always-reachable Right Edge StreamRadar & ShreeShield Dock Handle
+                    StreamRadarDockHandle(
+                        streamCount = detectedMedia.size,
+                        pageHasVideoTag = pageHasVideoTag,
+                        shieldBlockedCount = sessionBlockedCount,
+                        palette = palette,
+                        focusRequester = dockFocus,
+                        upTarget = toolbarStreamRadarFocus,
+                        leftTarget = pointerFocus,
+                        onOpenTab = { tab ->
+                            showVpnPanel = false
+                            activeRightTab = tab
+                            isRightPanelExpanded = true
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
+
+                    // Main-Frame Load Error Recovery Card
                     if (loadErrorMessage != null) {
                         Box(
                             modifier = Modifier
@@ -2601,7 +2370,7 @@ fun BrowserScreen(
                     }
 
                     // Auto Re-Capture Banner
-                    androidx.compose.animation.AnimatedVisibility(
+                    AnimatedVisibility(
                         visible = pendingRecapture != null,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),
@@ -2624,7 +2393,7 @@ fun BrowserScreen(
                                 Column(modifier = Modifier.widthIn(max = 360.dp)) {
                                     Text("Auto Re-Capture: ${req.title}", color = palette.textPrimary, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(
-                                        text = if (req.telegramSourceUrl.isNotBlank()) "Waiting for Telegram Web to refresh stream..." else "Tap the video once — StreamRadar will resume",
+                                        text = if (req.telegramSourceUrl.isNotBlank()) "Waiting for Telegram Web to refresh stream..." else "Tap the video once - StreamRadar will resume",
                                         color = palette.textSecondary,
                                         fontSize = metrics.captionSp,
                                         maxLines = 1,
@@ -2642,8 +2411,8 @@ fun BrowserScreen(
                         }
                     }
 
-                    // Interactive Element Picker Pro Control Bar
-                    androidx.compose.animation.AnimatedVisibility(
+                    // Interactive Element Picker Control Bar
+                    AnimatedVisibility(
                         visible = settings.elementBlockMode,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),
@@ -2670,7 +2439,7 @@ fun BrowserScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (pickerSelector.isNotBlank()) "$pickerTagLabel • Matches $pickerMatchCount" else "Tap any ad or overlay on the page",
+                                    text = if (pickerSelector.isNotBlank()) "$pickerTagLabel - Matches $pickerMatchCount" else "Tap any ad or overlay on the page",
                                     color = palette.textSecondary,
                                     fontSize = metrics.captionSp,
                                     maxLines = 1,
@@ -2685,7 +2454,7 @@ fun BrowserScreen(
                                         }
                                         .padding(horizontal = 9.dp, vertical = 6.dp)
                                 ) {
-                                    Text("\u2191 Wider", color = if (pickerCanExpand) palette.textPrimary else palette.textMuted, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
+                                    Text("Wider", color = if (pickerCanExpand) palette.textPrimary else palette.textMuted, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
                                 }
                                 Box(
                                     modifier = Modifier
@@ -2694,7 +2463,7 @@ fun BrowserScreen(
                                         }
                                         .padding(horizontal = 9.dp, vertical = 6.dp)
                                 ) {
-                                    Text("\u2193 Narrower", color = if (pickerCanShrink) palette.textPrimary else palette.textMuted, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
+                                    Text("Narrower", color = if (pickerCanShrink) palette.textPrimary else palette.textMuted, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
                                 }
                                 Box(
                                     modifier = Modifier
@@ -2719,155 +2488,129 @@ fun BrowserScreen(
             }
         }
 
-        // Touch-only scrim behind expanded StreamRadar / ShreeShield / ShreeVPN drawers
-        if (isRightPanelExpanded || showVpnPanel) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f))
-                    .tvScrimDismiss {
-                        if (isRightPanelExpanded) {
-                            isRightPanelExpanded = false
-                            if (activeRightTab == RightPanelTab.STREAM_RADAR) userDismissedSnifferOnPage = true
-                        }
-                        showVpnPanel = false
+        // StreamRadar & ShreeShield Isolated Dialog Drawer
+        if (isRightPanelExpanded) {
+            ShreeSurfDrawerDialog(
+                activeTab = activeRightTab,
+                settings = settings,
+                palette = palette,
+                blockedCount = sessionBlockedCount,
+                currentHost = currentHost,
+                customBlockedCountForHost = customBlockedCountForHost,
+                isCurrentSitePaused = isCurrentSitePaused,
+                pageHasVideoTag = pageHasVideoTag,
+                detectedMediaList = detectedMedia,
+                onSelectTab = { activeRightTab = it },
+                onRescanPage = {
+                    if (!isStartPage) {
+                        activeWebView?.evaluateJavascript(MediaSnifferEngine.getZeroAutoplayAndSnifferJs(), null)
+                        Toast.makeText(context, "StreamRadar rescanning page...", Toast.LENGTH_SHORT).show()
                     }
+                },
+                onToggleShield = onToggleShield,
+                onToggleCurrentSitePause = {
+                    if (currentHost.isNotBlank()) {
+                        val nowPaused = store.toggleShieldPausedForHost(currentHost)
+                        pausedShieldHosts = store.getPausedShieldHosts()
+                        webIoState.pausedHosts = pausedShieldHosts
+                        activeWebView?.let { wv ->
+                            syncDocumentStartScripts(activeTabId, wv)
+                            wv.reload()
+                        }
+                        Toast.makeText(
+                            context,
+                            if (nowPaused) "Shields paused for $currentHost" else "Shields restored for $currentHost",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onToggleAggressive = onToggleAggressive,
+                onTogglePopupBlock = onTogglePopupBlock,
+                onToggleThirdPartyRedirectBlock = {
+                    onUpdateSettings(settings.copy(browserBlockThirdPartyRedirects = !settings.browserBlockThirdPartyRedirects))
+                },
+                onToggleElementBlock = onToggleElementBlock,
+                onClearCustomBlocks = {
+                    store.clearBlockedSelectors(currentHost)
+                    customBlockVersion++
+                    activeWebView?.reload()
+                },
+                onApplyShieldPreset = { preset ->
+                    val updatedSettings = when (preset) {
+                        ShieldFilterPreset.MAXIMUM -> settings.copy(
+                            shieldEnabled = true,
+                            aggressiveAdBlock = true,
+                            popupBlockEnabled = true,
+                            browserBlockThirdPartyRedirects = true
+                        )
+                        ShieldFilterPreset.BALANCED -> settings.copy(
+                            shieldEnabled = true,
+                            aggressiveAdBlock = false,
+                            popupBlockEnabled = true,
+                            browserBlockThirdPartyRedirects = true
+                        )
+                        ShieldFilterPreset.CUSTOM -> settings
+                    }
+                    if (updatedSettings != settings) onUpdateSettings(updatedSettings)
+                    scope.launch {
+                        EasyListEngine.applyPreset(context, preset)
+                        Toast.makeText(context, "ShreeShield set to ${preset.label}", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onOpenShieldSettings = {
+                    isRightPanelExpanded = false
+                    showShieldSettingsDialog = true
+                },
+                onPlayStream = { media ->
+                    isRightPanelExpanded = false
+                    if (media.format.equals("TG", ignoreCase = true)) {
+                        navigateTo(MediaSnifferEngine.toTelegramWebUrl(media.url))
+                    } else {
+                        onPlayStreamInPlayer(media)
+                    }
+                },
+                onSaveStream = { media ->
+                    if (media.format.equals("TG", ignoreCase = true)) {
+                        onAddBookmark(media.title, media.url, false)
+                        Toast.makeText(context, "Bookmarked Telegram link!", Toast.LENGTH_SHORT).show()
+                    } else {
+                        onSaveStreamToPlayer(media)
+                        Toast.makeText(context, "Saved to Video Player -> Saved Streams", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDownloadStream = { media ->
+                    runCatching {
+                        val ext = media.format.lowercase(Locale.US).let {
+                            when {
+                                it.startsWith("hls") -> "m3u8"
+                                it.startsWith("dash") -> "mpd"
+                                it == "video" || it == "stream" -> "mp4"
+                                else -> it
+                            }
+                        }
+                        val safeBase = media.title.replace(Regex("[^a-zA-Z0-9._ -]"), "_").trim()
+                            .ifBlank { "ShreeNexus_${System.currentTimeMillis()}" }
+                        val fileName = if (safeBase.contains(".")) safeBase else "$safeBase.$ext"
+                        val req = DownloadManager.Request(Uri.parse(media.url))
+                            .setTitle(fileName)
+                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                        media.headers.forEach { (k, v) -> req.addRequestHeader(k, v) }
+                        (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+                        Toast.makeText(context, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(context, "Unable to download this stream URL", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onClose = {
+                    isRightPanelExpanded = false
+                    if (activeRightTab == RightPanelTab.STREAM_RADAR) userDismissedSnifferOnPage = true
+                }
             )
         }
 
-        // Right-Side Floating Rolling StreamRadar & ShreeShield Drawer
-        RollingSnifferContainer(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            isExpanded = isRightPanelExpanded,
-            activeTab = activeRightTab,
-            settings = settings,
-            palette = palette,
-            blockedCount = sessionBlockedCount,
-            currentHost = currentHost,
-            customBlockedCountForHost = customBlockedCountForHost,
-            isCurrentSitePaused = isCurrentSitePaused,
-            pageHasVideoTag = pageHasVideoTag,
-            detectedMediaList = detectedMedia,
-            onSelectTab = { activeRightTab = it },
-            onExpand = { tab ->
-                showVpnPanel = false
-                activeRightTab = tab
-                isRightPanelExpanded = true
-            },
-            onCollapse = {
-                isRightPanelExpanded = false
-                if (activeRightTab == RightPanelTab.STREAM_RADAR) userDismissedSnifferOnPage = true
-            },
-            onRescanPage = {
-                if (!isStartPage) {
-                    activeWebView?.evaluateJavascript(MediaSnifferEngine.getZeroAutoplayAndSnifferJs(), null)
-                    Toast.makeText(context, "StreamRadar rescanning page...", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onToggleShield = onToggleShield,
-            onToggleCurrentSitePause = {
-                if (currentHost.isNotBlank()) {
-                    val nowPaused = store.toggleShieldPausedForHost(currentHost)
-                    pausedShieldHosts = store.getPausedShieldHosts()
-                    webIoState.pausedHosts = pausedShieldHosts
-                    activeWebView?.let { wv ->
-                        syncDocumentStartScripts(activeTabId, wv)
-                        wv.reload()
-                    }
-                    Toast.makeText(
-                        context,
-                        if (nowPaused) "Shields paused for $currentHost" else "Shields restored for $currentHost",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            },
-            onToggleAggressive = onToggleAggressive,
-            onTogglePopupBlock = onTogglePopupBlock,
-            onToggleThirdPartyRedirectBlock = {
-                onUpdateSettings(settings.copy(browserBlockThirdPartyRedirects = !settings.browserBlockThirdPartyRedirects))
-            },
-            onToggleElementBlock = onToggleElementBlock,
-            onClearCustomBlocks = {
-                store.clearBlockedSelectors(currentHost)
-                customBlockVersion++
-                activeWebView?.reload()
-            },
-            onApplyShieldPreset = { preset ->
-                val updatedSettings = when (preset) {
-                    ShieldFilterPreset.MAXIMUM -> settings.copy(
-                        shieldEnabled = true,
-                        aggressiveAdBlock = true,
-                        popupBlockEnabled = true,
-                        browserBlockThirdPartyRedirects = true
-                    )
-                    ShieldFilterPreset.BALANCED -> settings.copy(
-                        shieldEnabled = true,
-                        aggressiveAdBlock = false,
-                        popupBlockEnabled = true,
-                        browserBlockThirdPartyRedirects = true
-                    )
-                    ShieldFilterPreset.CUSTOM -> settings
-                }
-                if (updatedSettings != settings) onUpdateSettings(updatedSettings)
-                scope.launch {
-                    EasyListEngine.applyPreset(context, preset)
-                    Toast.makeText(context, "ShreeShield set to ${preset.label}", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onOpenShieldSettings = {
-                isRightPanelExpanded = false
-                showShieldSettingsDialog = true
-            },
-            onPlayStream = { media ->
-                isRightPanelExpanded = false
-                if (media.format.equals("TG", ignoreCase = true)) {
-                    navigateTo(MediaSnifferEngine.toTelegramWebUrl(media.url))
-                } else {
-                    onPlayStreamInPlayer(media)
-                }
-            },
-            onSaveStream = { media ->
-                if (media.format.equals("TG", ignoreCase = true)) {
-                    onAddBookmark(media.title, media.url, false)
-                    Toast.makeText(context, "Bookmarked Telegram link!", Toast.LENGTH_SHORT).show()
-                } else {
-                    onSaveStreamToPlayer(media)
-                    Toast.makeText(context, "Saved to Video Player -> Saved Streams", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onDownloadStream = { media ->
-                runCatching {
-                    val ext = media.format.lowercase(Locale.US).let {
-                        when {
-                            it.startsWith("hls") -> "m3u8"
-                            it.startsWith("dash") -> "mpd"
-                            it == "video" || it == "stream" -> "mp4"
-                            else -> it
-                        }
-                    }
-                    val safeBase = media.title.replace(Regex("[^a-zA-Z0-9._ -]"), "_").trim()
-                        .ifBlank { "ShreeNexus_${System.currentTimeMillis()}" }
-                    val fileName = if (safeBase.contains(".")) safeBase else "$safeBase.$ext"
-                    val req = DownloadManager.Request(Uri.parse(media.url))
-                        .setTitle(fileName)
-                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                    media.headers.forEach { (k, v) -> req.addRequestHeader(k, v) }
-                    (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-                    Toast.makeText(context, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
-                }.onFailure {
-                    Toast.makeText(context, "Unable to download this stream URL", Toast.LENGTH_SHORT).show()
-                }
-            }
-        )
-
-        // Floating ShreeVPN Pro Drawer
-        androidx.compose.animation.AnimatedVisibility(
-            visible = showVpnPanel,
-            enter = fadeIn(tween(140)),
-            exit = fadeOut(tween(120)),
-            modifier = Modifier.align(Alignment.CenterEnd)
-        ) {
+        // ShreeVPN Pro Isolated Dialog
+        if (showVpnPanel) {
             BrowserVpnPanel(
                 settings = settings,
                 palette = palette,
@@ -2910,7 +2653,7 @@ fun BrowserScreen(
             )
         }
 
-        // Browsing History Modal Dialog (Search, 1-Click Open, Single Delete, Clear All History)
+        // History Dialog
         if (showHistoryDialog) {
             BrowserHistoryDialog(
                 palette = palette,
@@ -2988,22 +2731,19 @@ fun BrowserScreen(
             }
         }
 
-        // Mobile Phone QR Remote Input Dialog (Search/URL AND Quick Sites)
+        // Mobile Phone QR Remote Input Dialog
         if (showQrDialog) {
-            val qrQuickChips = remember(bookmarks) {
-                bookmarks.take(6).map { it.title to it.url }
-            }
             TvQrRemoteInputDialog(
                 mode = qrDialogMode,
                 palette = palette,
-                quickSites = qrQuickChips,
+                quickSites = bookmarks.take(12),
                 onReceived = { payload ->
                     showQrDialog = false
                     if (payload.actionType == "add_quick_site" || qrDialogMode == QrRemoteInputMode.BROWSER_QUICK_SITE) {
                         val cleanUrl = payload.url.trim()
                         if (cleanUrl.isNotBlank()) {
                             val normalized = if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) cleanUrl else "https://$cleanUrl"
-                            val title = payload.siteTitle.ifBlank { payload.playlistName }.ifBlank {
+                            val title = payload.title.ifBlank { payload.name }.ifBlank {
                                 runCatching { Uri.parse(normalized).host.orEmpty() }.getOrDefault(cleanUrl)
                             }
                             onAddBookmark(title, normalized, payload.useVpn)
@@ -3018,7 +2758,7 @@ fun BrowserScreen(
             )
         }
 
-        // True Fullscreen HTML5 Video Overlay
+        // Fullscreen HTML5 Video Overlay
         val fsView = fullscreenVideoView
         if (fsView != null) {
             val fsFocus = remember { FocusRequester() }
@@ -3038,7 +2778,6 @@ fun BrowserScreen(
                         } else false
                     }
             ) {
-                // Key by fsView and detach cleanly in onRelease so consecutive fullscreen videos swap properly
                 key(fsView) {
                     AndroidView(
                         factory = {
@@ -3065,83 +2804,89 @@ fun BrowserScreen(
             }
         }
 
-        // Long-Press Link & Image Context Menu
+        // Long-Press Link & Image Context Menu Dialog
         val menuTarget = contextMenuTarget
         if (menuTarget != null) {
             val primaryUrl = menuTarget.linkUrl.ifBlank { menuTarget.imageUrl }
             val isDirectMedia = MediaSnifferEngine.isPotentialMediaUrl(primaryUrl)
             val ctxFocus = remember { FocusRequester() }
-            TvModalFocusAnchor(focusRequester = ctxFocus, enabled = true, keys = arrayOf(primaryUrl))
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .tvScrimDismiss { contextMenuTarget = null },
-                contentAlignment = Alignment.Center
+            Dialog(
+                onDismissRequest = { contextMenuTarget = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
-                Column(
+                BackHandler { contextMenuTarget = null }
+                TvModalFocusAnchor(focusRequester = ctxFocus, enabled = true, keys = arrayOf(primaryUrl))
+                Box(
                     modifier = Modifier
-                        .widthIn(min = 320.dp, max = 440.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xF60A1520))
-                        .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                        .tvModalSurface(onDismiss = { contextMenuTarget = null })
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .tvScrimDismiss { contextMenuTarget = null },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = menuTarget.label.take(70),
-                        color = palette.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (menuTarget.linkUrl.isNotBlank()) {
-                        SurfContextAction("PLUS", "Open in New Tab", palette, true, Modifier.focusRequester(ctxFocus)) {
-                            contextMenuTarget = null
-                            openUrlInNewTabFn(menuTarget.linkUrl, true)
-                        }
-                        SurfContextAction("BROWSER", "Open in Background Tab", palette) {
-                            contextMenuTarget = null
-                            openUrlInNewTabFn(menuTarget.linkUrl, false)
-                        }
-                        SurfContextAction("BOOKMARK", "Pin to Speed Dial", palette) {
-                            val url = menuTarget.linkUrl
-                            val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("Site")
-                            onAddBookmark(host, url, settings.browserVpnEnabled)
-                            contextMenuTarget = null
-                            Toast.makeText(context, "Pinned $host to Speed Dial", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    if (isDirectMedia) {
-                        SurfContextAction("PLAY", "Play in Video Player", palette, true) {
-                            val ua = currentResolvedUa()
-                            val headers = mapOf("User-Agent" to ua, "Referer" to activeTab.url)
-                            val media = MediaSnifferEngine.detectFromUrl(primaryUrl, activeTab.title, headers)
-                            contextMenuTarget = null
-                            if (media != null) onPlayStreamInPlayer(media)
-                        }
-                    }
-                    SurfContextAction(
-                        icon = "EDIT",
-                        label = "Copy Address",
-                        palette = palette,
-                        modifier = if (menuTarget.linkUrl.isBlank()) Modifier.focusRequester(ctxFocus) else Modifier
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 320.dp, max = 440.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xF60A1520))
+                            .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                            .tvModalSurface(onDismiss = { contextMenuTarget = null })
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("URL", primaryUrl))
-                        contextMenuTarget = null
-                        Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
-                    }
-                    SurfContextAction("CLOSE", "Cancel", palette) {
-                        contextMenuTarget = null
+                        Text(
+                            text = menuTarget.label.take(70),
+                            color = palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (menuTarget.linkUrl.isNotBlank()) {
+                            SurfContextAction("PLUS", "Open in New Tab", palette, true, Modifier.focusRequester(ctxFocus)) {
+                                contextMenuTarget = null
+                                openUrlInNewTabFn(menuTarget.linkUrl, true)
+                            }
+                            SurfContextAction("BROWSER", "Open in Background Tab", palette) {
+                                contextMenuTarget = null
+                                openUrlInNewTabFn(menuTarget.linkUrl, false)
+                            }
+                            SurfContextAction("BOOKMARK", "Pin to Speed Dial", palette) {
+                                val url = menuTarget.linkUrl
+                                val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("Site")
+                                onAddBookmark(host, url, settings.browserVpnEnabled)
+                                contextMenuTarget = null
+                                Toast.makeText(context, "Pinned $host to Speed Dial", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        if (isDirectMedia) {
+                            SurfContextAction("PLAY", "Play in Video Player", palette, true) {
+                                val ua = currentResolvedUa()
+                                val headers = mapOf("User-Agent" to ua, "Referer" to activeTab.url)
+                                val media = MediaSnifferEngine.detectFromUrl(primaryUrl, activeTab.title, headers)
+                                contextMenuTarget = null
+                                if (media != null) onPlayStreamInPlayer(media)
+                            }
+                        }
+                        SurfContextAction(
+                            icon = "EDIT",
+                            label = "Copy Address",
+                            palette = palette,
+                            modifier = if (menuTarget.linkUrl.isBlank()) Modifier.focusRequester(ctxFocus) else Modifier
+                        ) {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("URL", primaryUrl))
+                            contextMenuTarget = null
+                            Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                        }
+                        SurfContextAction("CLOSE", "Cancel", palette) {
+                            contextMenuTarget = null
+                        }
                     }
                 }
             }
         }
 
-        // Transient glass bar when ShreeShield blocks a cross-domain popup (lets user Allow Once if intentional)
+        // Cross-domain popup bar
         val popupPrompt = blockedPopupPrompt
         if (popupPrompt != null) {
             Row(
@@ -3183,12 +2928,12 @@ fun BrowserScreen(
                         }
                         .padding(horizontal = 6.dp, vertical = 5.dp)
                 ) {
-                    Text("✕", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("X", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        // ShreeShield Pro Glass Customization Popup (AdGuard HostlistsRegistry + OISD + HaGeZi + uBlock + Custom URLs)
+        // ShreeShield Filter Customization Dialog
         if (showShieldSettingsDialog) {
             ShreeShieldSettingsDialog(
                 palette = palette,
