@@ -43,6 +43,7 @@ object YouTubePluginLoader {
 
     private const val PLUGIN_RELEASE_TAG = "yt-plugin-latest"
     private const val PLUGIN_DIR = "yt_plugins"
+    private const val PLUGIN_JAR_NAME = "shree-youtube-plugin.jar"
     private const val PLUGIN_DEX_NAME = "shree-youtube-plugin.dex"
     private const val DEFAULT_ENTRY_CLASS = "tv.shree.nexus.plugin.NewPipeBridgePlugin"
     private const val AUTO_CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L
@@ -59,9 +60,9 @@ object YouTubePluginLoader {
     val status: StateFlow<YouTubePluginStatus> = _status.asStateFlow()
 
     fun refreshLocalStatus(context: Context, store: NexusStore) {
-        val dexFile = dexFile(context)
+        val pluginFile = resolveInstalledPluginFile(context)
         val installedVer = store.getYouTubePluginVersion()
-        val ready = dexFile.exists() && isValidDexMagic(dexFile)
+        val ready = pluginFile != null
         _status.value = _status.value.copy(
             isInstalled = ready,
             installedVersion = if (ready) installedVer.ifBlank { "installed" } else "",
@@ -93,8 +94,8 @@ object YouTubePluginLoader {
     ): Result<YouTubeExtractorPlugin> = withContext(Dispatchers.IO) {
         mutex.withLock {
             val appCtx = context.applicationContext
-            val localDex = dexFile(appCtx)
-            val localExists = localDex.exists() && localDex.length() > 8_192L && isValidDexMagic(localDex)
+            val localPlugin = resolveInstalledPluginFile(appCtx)
+            val localExists = localPlugin != null
             val localVer = store.getYouTubePluginVersion()
 
             val cooldownElapsed = (System.currentTimeMillis() - store.getLastYouTubePluginCheckAtMs()) >= AUTO_CHECK_COOLDOWN_MS
@@ -274,7 +275,8 @@ object YouTubePluginLoader {
             setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
         }
         val manifestUrl: String
-        val dexUrl: String
+        val pluginUrl: String
+        val pluginAssetName: String
         try {
             val code = releaseConn.responseCode
             if (code == 404) error("Run 'Build YouTube Plugin DEX' workflow in GitHub Actions first")
@@ -282,17 +284,28 @@ object YouTubePluginLoader {
             val json = JSONObject(releaseConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
             val assets = json.optJSONArray("assets") ?: error("Plugin release has no assets")
             var foundManifest = ""
+            var foundJar = ""
             var foundDex = ""
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name").trim()
                 val dl = asset.optString("browser_download_url").trim()
                 if (name == "plugin-manifest.json") foundManifest = dl
+                if (name == PLUGIN_JAR_NAME) foundJar = dl
                 if (name == PLUGIN_DEX_NAME) foundDex = dl
             }
-            if (foundDex.isBlank()) error("Missing $PLUGIN_DEX_NAME asset in release")
+            when {
+                foundJar.isNotBlank() -> {
+                    pluginUrl = foundJar
+                    pluginAssetName = PLUGIN_JAR_NAME
+                }
+                foundDex.isNotBlank() -> {
+                    pluginUrl = foundDex
+                    pluginAssetName = PLUGIN_DEX_NAME
+                }
+                else -> error("Missing $PLUGIN_JAR_NAME asset in release")
+            }
             manifestUrl = foundManifest
-            dexUrl = foundDex
         } finally {
             releaseConn.disconnect()
         }
@@ -327,13 +340,14 @@ object YouTubePluginLoader {
         }
 
         val dir = pluginDir(appCtx).apply { if (!exists()) mkdirs() }
-        val partFile = File(dir, "$PLUGIN_DEX_NAME.part")
-        val targetFile = dexFile(appCtx)
+        val partFile = File(dir, "$pluginAssetName.part")
+        val targetFile = File(dir, pluginAssetName)
+        val staleOtherFile = File(dir, if (pluginAssetName == PLUGIN_JAR_NAME) PLUGIN_DEX_NAME else PLUGIN_JAR_NAME)
 
-        val dexConn = openRedirectSafeConnection(dexUrl)
+        val pluginConn = openRedirectSafeConnection(pluginUrl)
         try {
-            if (dexConn.responseCode !in 200..299) error("DEX download failed (HTTP ${dexConn.responseCode})")
-            BufferedInputStream(dexConn.inputStream, 32 * 1024).use { input ->
+            if (pluginConn.responseCode !in 200..299) error("Plugin download failed (HTTP ${pluginConn.responseCode})")
+            BufferedInputStream(pluginConn.inputStream, 32 * 1024).use { input ->
                 FileOutputStream(partFile).use { out ->
                     val buf = ByteArray(16 * 1024)
                     while (true) {
@@ -345,12 +359,14 @@ object YouTubePluginLoader {
                 }
             }
         } finally {
-            dexConn.disconnect()
+            pluginConn.disconnect()
         }
 
-        if (!partFile.exists() || !isValidDexMagic(partFile)) {
+        val expectedJar = pluginAssetName.endsWith(".jar", ignoreCase = true)
+        val validMagic = if (expectedJar) isValidZipMagic(partFile) else isValidDexMagic(partFile)
+        if (!partFile.exists() || !validMagic) {
             runCatching { partFile.delete() }
-            error("Downloaded plugin is not a valid Android DEX file")
+            error("Downloaded plugin is not a valid Android DEX/JAR archive")
         }
         if (expectedSha256.isNotBlank()) {
             val actualSha = computeSha256(partFile)
@@ -360,6 +376,10 @@ object YouTubePluginLoader {
             }
         }
 
+        if (staleOtherFile.exists()) {
+            staleOtherFile.setWritable(true)
+            staleOtherFile.delete()
+        }
         if (targetFile.exists()) {
             targetFile.setWritable(true)
             targetFile.delete()
@@ -388,10 +408,8 @@ object YouTubePluginLoader {
 
     private fun loadIntoMemoryLocked(appCtx: Context, store: NexusStore): Result<YouTubeExtractorPlugin> {
         activePlugin?.let { return Result.success(it) }
-        val target = dexFile(appCtx)
-        if (!target.exists() || !isValidDexMagic(target)) {
-            return Result.failure(IllegalStateException("YouTube .dex plugin not installed"))
-        }
+        val target = resolveInstalledPluginFile(appCtx)
+            ?: return Result.failure(IllegalStateException("YouTube plugin not installed"))
         return runCatching {
             // Ensure read-only permission even for files upgraded from prior app sessions
             target.setWritable(false, false)
@@ -429,8 +447,25 @@ object YouTubePluginLoader {
     }
 
     private fun pluginDir(context: Context): File = File(context.codeCacheDir, PLUGIN_DIR)
+    private fun jarFile(context: Context): File = File(pluginDir(context), PLUGIN_JAR_NAME)
     private fun dexFile(context: Context): File = File(pluginDir(context), PLUGIN_DEX_NAME)
     private fun entryClassFile(context: Context): File = File(pluginDir(context), "entry_class.txt")
+
+    private fun resolveInstalledPluginFile(context: Context): File? {
+        val jar = jarFile(context)
+        if (jar.exists() && jar.length() > 8_192L && isValidZipMagic(jar)) return jar
+        val dex = dexFile(context)
+        if (dex.exists() && dex.length() > 8_192L && isValidDexMagic(dex)) return dex
+        return null
+    }
+
+    private fun isValidZipMagic(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val b = ByteArray(4)
+            input.read(b) == 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte() &&
+                b[2] == 0x03.toByte() && b[3] == 0x04.toByte()
+        }
+    }.getOrDefault(false)
 
     private fun isValidDexMagic(file: File): Boolean = runCatching {
         file.inputStream().use { input ->

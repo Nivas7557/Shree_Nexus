@@ -1,0 +1,23 @@
+﻿2026-12-13T09:41:56.4857818Z ##[group]Run set -euo pipefail
+2026-12-13T09:41:56.4858253Z [36;1mset -euo pipefail[0m
+2026-12-13T09:41:56.4859178Z [36;1mTAG="$(curl -fsSL https://api.github.com/repos/TeamNewPipe/NewPipeExtractor/releases/latest | jq -r '.tag_name // empty')"[0m
+2026-12-13T09:41:56.4860153Z [36;1mif [ -z "$TAG" ]; then[0m
+2026-12-13T09:41:56.4861000Z [36;1m  TAG="v0.27.1"[0m
+2026-12-13T09:41:56.4861401Z [36;1mfi[0m
+2026-12-13T09:41:56.4861840Z [36;1mecho "tag=${TAG}" >> "$GITHUB_OUTPUT"[0m
+2026-12-13T09:41:56.4862691Z [36;1mecho "Resolved NewPipeExtractor release: ${TAG}"[0m
+2026-12-13T09:41:56.4902693Z shell: /usr/bin/bash -e {0}
+2026-12-13T09:41:56.4903121Z env:
+2026-12-13T09:41:56.4903712Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-13T09:41:56.4904664Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-13T09:41:56.4905399Z   MAVEN_ARGS: -ntp
+2026-12-13T09:41:56.4905856Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-13T09:41:56.4906501Z   GRADLE_ACTION_ID: gradle/actions/setup-gradle
+2026-12-13T09:41:56.4907142Z   GRADLE_USER_HOME: /home/runner/.gradle
+2026-12-13T09:41:56.4907676Z   GRADLE_BUILD_ACTION_SETUP_COMPLETED: true
+2026-12-13T09:41:56.4908188Z   GRADLE_BUILD_ACTION_CACHE_RESTORED: true
+2026-12-13T09:41:56.4908933Z   DEVELOCITY_INJECTION_INIT_SCRIPT_NAME: gradle-actions.inject-develocity.init.gradle
+2026-12-13T09:41:56.4909729Z   DEVELOCITY_INJECTION_CUSTOM_VALUE: gradle-actions
+2026-12-13T09:41:56.4910309Z   GITHUB_DEPENDENCY_GRAPH_ENABLED: false
+2026-12-13T09:41:56.4910848Z ##[endgroup]
+2026-12-13T09:41:56.7977379Z Resolved NewPipeExtractor release: v0.27.1

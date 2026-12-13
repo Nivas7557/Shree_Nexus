@@ -401,28 +401,29 @@ jobs:
           DEX_COUNT="$(ls -1 "$WORK/out"/classes*.dex | wc -l)"
           echo "Extracted DEX count: ${DEX_COUNT}"
 
-          if [ "$DEX_COUNT" -gt 1 ]; then
-            mkdir -p "$WORK/out_merged"
-            SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-            D8_BIN="$(find "$SDK_ROOT/build-tools" -name "d8" | sort -V | tail -n 1)"
-            "$D8_BIN" --min-api 26 --output "$WORK/out_merged" "$WORK/out"/classes*.dex
-            mv "$WORK/out_merged/classes.dex" "$WORK/out/shree-youtube-plugin.dex"
-          else
-            mv "$WORK/out/classes.dex" "$WORK/out/shree-youtube-plugin.dex"
-          fi
+          # Package all classes*.dex (including L8 core-library desugaring j$.* dex) into a lightweight
+          # multi-dex .jar archive that Android DexClassLoader loads natively on API 26-35 without
+          # triggering D8's forbidden 'j$.' single-dex merge restriction.
+          rm -f "$WORK/out/shree-youtube-plugin.jar"
+          (cd "$WORK/out" && zip -q -X shree-youtube-plugin.jar classes*.dex)
 
-          SHA256="$(sha256sum "$WORK/out/shree-youtube-plugin.dex" | awk '{print $1}')"
+          SHA256="$(sha256sum "$WORK/out/shree-youtube-plugin.jar" | awk '{print $1}')"
+          SIZE_BYTES="$(stat -c%s "$WORK/out/shree-youtube-plugin.jar")"
+          echo "Packaged shree-youtube-plugin.jar (${SIZE_BYTES} bytes, SHA256=${SHA256})"
+
           cat > "$WORK/out/plugin-manifest.json" << EOF
           {
             "version": "${EXTRACTOR_TAG}",
             "extractorTag": "${EXTRACTOR_TAG}",
+            "fileName": "shree-youtube-plugin.jar",
+            "dexCount": ${DEX_COUNT},
             "sha256": "${SHA256}",
             "entryClass": "tv.shree.nexus.plugin.NewPipeBridgePlugin",
             "builtAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
           }
           EOF
 
-          cp "$WORK/out/shree-youtube-plugin.dex" ./shree-youtube-plugin.dex
+          cp "$WORK/out/shree-youtube-plugin.jar" ./shree-youtube-plugin.jar
           cp "$WORK/out/plugin-manifest.json" ./plugin-manifest.json
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
 
@@ -431,11 +432,11 @@ jobs:
         with:
           tag_name: yt-plugin-latest
           name: "YouTube Extractor Plugin (${{ steps.upstream.outputs.tag }})"
-          body: "Auto-compiled NewPipeExtractor ${{ steps.upstream.outputs.tag }} dynamic .dex plugin for ShreeNexus In-App YouTube mode."
+          body: "Auto-compiled NewPipeExtractor ${{ steps.upstream.outputs.tag }} dynamic multi-dex plugin for ShreeNexus In-App YouTube mode."
           prerelease: true
           make_latest: false
           files: |
-            ./shree-youtube-plugin.dex
+            ./shree-youtube-plugin.jar
             ./plugin-manifest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
