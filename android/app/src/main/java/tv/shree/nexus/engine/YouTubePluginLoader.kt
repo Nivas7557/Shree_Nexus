@@ -447,11 +447,10 @@ object YouTubePluginLoader {
             target.setWritable(false, false)
             target.setReadOnly()
             val optDir = File(appCtx.codeCacheDir, "yt_plugins_opt").apply { if (!exists()) mkdirs() }
-            val loader = DexClassLoader(
-                target.absolutePath,
-                optDir.absolutePath,
-                null,
-                appCtx.classLoader
+            val loader = PluginDexClassLoader(
+                dexPath = target.absolutePath,
+                optimizedDirectory = optDir.absolutePath,
+                parent = appCtx.classLoader
             )
             val className = runCatching {
                 entryClassFile(appCtx).readText().trim().ifBlank { DEFAULT_ENTRY_CLASS }
@@ -475,6 +474,49 @@ object YouTubePluginLoader {
                 isSyncing = false,
                 statusMessage = "Plugin load failed: ${err.message}"
             )
+        }
+    }
+
+    /**
+     * Child-first DexClassLoader isolating plugin dependencies (`j$.*` L8 desugared library classes,
+     * `kotlin.*` helpers, `org.schabi.newpipe.*`, Rhino, Protobuf) from the host APK's R8-shrunk
+     * `base.apk!classes2.dex`, while keeping Android framework classes and the `YouTubeExtractorPlugin`
+     * contract interface strictly parent-first so cross-boundary casting always succeeds.
+     */
+    private class PluginDexClassLoader(
+        dexPath: String,
+        optimizedDirectory: String?,
+        parent: ClassLoader
+    ) : DexClassLoader(dexPath, optimizedDirectory, null, parent) {
+
+        override fun loadClass(name: String, resolve: Boolean): Class<*> {
+            if (isParentFirstClass(name)) {
+                return super.loadClass(name, resolve)
+            }
+            synchronized(getClassLoadingLock(name)) {
+                findLoadedClass(name)?.let { loaded ->
+                    if (resolve) resolveClass(loaded)
+                    return loaded
+                }
+                return try {
+                    findClass(name).also { loaded ->
+                        if (resolve) resolveClass(loaded)
+                    }
+                } catch (_: ClassNotFoundException) {
+                    super.loadClass(name, resolve)
+                }
+            }
+        }
+
+        private fun isParentFirstClass(name: String): Boolean {
+            return name == YouTubeExtractorPlugin::class.java.name ||
+                name.startsWith("java.") ||
+                name.startsWith("javax.") ||
+                name.startsWith("android.") ||
+                name.startsWith("dalvik.") ||
+                name.startsWith("org.json.") ||
+                name.startsWith("org.xml.") ||
+                name.startsWith("org.w3c.")
         }
     }
 
