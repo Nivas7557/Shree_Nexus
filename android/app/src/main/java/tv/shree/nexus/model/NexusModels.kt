@@ -1,0 +1,826 @@
+package tv.shree.nexus.model
+
+import java.util.UUID
+
+// Centralized Chrome User-Agent constants shared across ShreeSurf, Live TV, and stream downloaders
+object NexusUserAgents {
+    const val MOBILE_CHROME =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    const val DESKTOP_CHROME =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+}
+
+// Primary top-level modules shown in the left navigation rail (Live TV leads as primary TV hub)
+enum class NavDestination(val title: String, val iconType: String) {
+    LIVE_TV("Live TV", "LIVE_TV"),
+    VIDEO("Video Player", "VIDEO"),
+    FILES("File Manager", "FILES"),
+    BROWSER("ShreeSurf", "BROWSER"),
+    SETTINGS("Settings", "SETTINGS")
+}
+
+// Surface backdrop mode: rich multi-hue aurora gradients vs calm monochrome solid glass
+enum class ThemeSurfaceStyle(val id: String, val label: String, val subtitle: String) {
+    AURORA_GRADIENT("aurora_gradient", "Multi-Tone Aurora", "Rich layered glossy gradients with soft ambient depth"),
+    SOLID_GLASS("solid_glass", "Pure Solid Glass", "Calm single-tone matte obsidian surface with low eye strain");
+
+    companion object {
+        fun fromId(id: String?): ThemeSurfaceStyle = entries.find { it.id == id } ?: AURORA_GRADIENT
+    }
+}
+
+// Floating sub-sections inside the Video Player module
+enum class VideoSubSection(val label: String, val iconType: String) {
+    LOCAL_VIDEOS("Videos", "FOLDER"),
+    SAVED_STREAMS("Saved Streams", "STREAM"),
+    RECENT("Continue Watching", "HISTORY"),
+    CAST_URL("Cast & Stream", "CAST")
+}
+
+// Low-strain glossy multi-gradient & solid glass theme presets selectable dynamically in Settings
+enum class NexusThemePreset(
+    val id: String,
+    val label: String,
+    val bgTopHex: Long,
+    val bgMidHex: Long,
+    val bgBottomHex: Long,
+    val solidBgHex: Long,
+    val glowHex: Long,
+    val tertiaryGlowHex: Long,
+    val accentHex: Long,
+    val secondaryHex: Long
+) {
+    EMERALD_GARDEN(
+        id = "emerald_garden",
+        label = "Emerald Botanical",
+        bgTopHex = 0xFF0A241E,
+        bgMidHex = 0xFF0E1F24,
+        bgBottomHex = 0xFF060E0D,
+        solidBgHex = 0xFF0A1513,
+        glowHex = 0xFF19B37A,
+        tertiaryGlowHex = 0xFF1A8A9C,
+        accentHex = 0xFF2EE58D,
+        secondaryHex = 0xFF56E0C8
+    ),
+    NORTHERN_AURORA(
+        id = "northern_aurora",
+        label = "Northern Aurora",
+        bgTopHex = 0xFF082221,
+        bgMidHex = 0xFF0E1D33,
+        bgBottomHex = 0xFF090D1C,
+        solidBgHex = 0xFF0B141D,
+        glowHex = 0xFF1DD1A1,
+        tertiaryGlowHex = 0xFF4F46E5,
+        accentHex = 0xFF3BF0B8,
+        secondaryHex = 0xFF60A5FA
+    ),
+    OCEAN_GLASS(
+        id = "ocean_glass",
+        label = "Oceanic Lagoon",
+        bgTopHex = 0xFF081B2C,
+        bgMidHex = 0xFF0B2533,
+        bgBottomHex = 0xFF060D17,
+        solidBgHex = 0xFF09141E,
+        glowHex = 0xFF1D9BF0,
+        tertiaryGlowHex = 0xFF14B8A6,
+        accentHex = 0xFF38C6FF,
+        secondaryHex = 0xFF5EEAD4
+    ),
+    AURORA_SLATE(
+        id = "aurora_slate",
+        label = "Velvet Dusk",
+        bgTopHex = 0xFF15142C,
+        bgMidHex = 0xFF1D1730,
+        bgBottomHex = 0xFF090B16,
+        solidBgHex = 0xFF10111D,
+        glowHex = 0xFF7C3AED,
+        tertiaryGlowHex = 0xFF2563EB,
+        accentHex = 0xFFA78BFA,
+        secondaryHex = 0xFF38BDF8
+    ),
+    TWILIGHT_AMBER(
+        id = "twilight_amber",
+        label = "Terracotta Sunset",
+        bgTopHex = 0xFF231510,
+        bgMidHex = 0xFF24141D,
+        bgBottomHex = 0xFF0E0A0A,
+        solidBgHex = 0xFF16100E,
+        glowHex = 0xFFE67E22,
+        tertiaryGlowHex = 0xFFBE4B6C,
+        accentHex = 0xFFFF9B54,
+        secondaryHex = 0xFFF7CE68
+    ),
+    ROSE_MIST(
+        id = "rose_mist",
+        label = "Rose Quartz Mist",
+        bgTopHex = 0xFF22121B,
+        bgMidHex = 0xFF191627,
+        bgBottomHex = 0xFF0B0910,
+        solidBgHex = 0xFF150E14,
+        glowHex = 0xFFEC4899,
+        tertiaryGlowHex = 0xFF8B5CF6,
+        accentHex = 0xFFF472B6,
+        secondaryHex = 0xFFF5D0A9
+    ),
+    BOTANICAL_JADE(
+        id = "botanical_jade",
+        label = "Sage Garden",
+        bgTopHex = 0xFF102116,
+        bgMidHex = 0xFF15251E,
+        bgBottomHex = 0xFF070D09,
+        solidBgHex = 0xFF0E1611,
+        glowHex = 0xFF4ADE80,
+        tertiaryGlowHex = 0xFF84CC16,
+        accentHex = 0xFF6EE798,
+        secondaryHex = 0xFFBEF264
+    ),
+    OBSIDIAN_PLATINUM(
+        id = "obsidian_platinum",
+        label = "Obsidian Platinum",
+        bgTopHex = 0xFF151921,
+        bgMidHex = 0xFF11151B,
+        bgBottomHex = 0xFF080A0D,
+        solidBgHex = 0xFF0E1014,
+        glowHex = 0xFFCBD5E1,
+        tertiaryGlowHex = 0xFFEAB308,
+        accentHex = 0xFFF3D382,
+        secondaryHex = 0xFF94A3B8
+    );
+
+    companion object {
+        fun fromId(id: String?): NexusThemePreset =
+            entries.find { it.id == id } ?: EMERALD_GARDEN
+    }
+}
+
+// Dynamic search engine options used when typing non-URL queries in ShreeSurf
+enum class SearchEnginePreset(val id: String, val label: String, val searchUrlPrefix: String) {
+    DUCKDUCKGO("ddg", "DuckDuckGo", "https://duckduckgo.com/?q="),
+    GOOGLE("google", "Google", "https://www.google.com/search?q="),
+    STARTPAGE("startpage", "Startpage", "https://www.startpage.com/do/search?q="),
+    BING("bing", "Bing", "https://www.bing.com/search?q=");
+
+    companion object {
+        fun fromId(id: String?): SearchEnginePreset =
+            entries.find { it.id == id } ?: DUCKDUCKGO
+    }
+}
+
+// Player buffer tuning presets selectable inside the in-player Player Settings sheet
+enum class BufferProfile(
+    val id: String,
+    val label: String,
+    val minBufferSec: Int,
+    val maxBufferSec: Int,
+    val startBufferMs: Int,
+    val rebufferMs: Int,
+    val bufferSizeMb: Int
+) {
+    LOW_LATENCY("low_latency", "Fast Start", 10, 30, 800, 1500, 0),
+    BALANCED("balanced", "Balanced", 15, 50, 1200, 2200, 64),
+    CINEMA("cinema", "Cinema Smooth", 30, 120, 2500, 4000, 128),
+    ULTRA("ultra", "Ultra Stream", 60, 240, 4000, 6000, 256);
+
+    companion object {
+        fun fromId(id: String?): BufferProfile = entries.find { it.id == id } ?: BALANCED
+    }
+}
+
+// ExoPlayer codec decoder priority selectable in Player Settings
+enum class DecoderPriority(val id: String, val label: String) {
+    HW_FIRST("hw_first", "Hardware First"),
+    AUTO("auto", "Auto Balanced"),
+    SW_FALLBACK("sw_fallback", "Software Fallback");
+
+    companion object {
+        fun fromId(id: String?): DecoderPriority = entries.find { it.id == id } ?: HW_FIRST
+    }
+}
+
+// Real-time on-device OpenGL ES 2.0 Super-Resolution, denoise & filmic HDR profiles (zero extra data usage)
+enum class AiEnhanceMode(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val sharpness: Float,
+    val shadowLift: Float,
+    val highlightRoll: Float,
+    val vibrance: Float,
+    val clarity: Float,
+    val denoise: Float = 0f,
+    val blackDepth: Float = 0f,
+    val skinProtect: Float = 0.85f,
+    val upscaleBoost: Float = 0.85f
+) {
+    OFF(
+        id = "off",
+        label = "Original (Off)",
+        shortLabel = "AI+ OFF",
+        subtitle = "Unprocessed native source video",
+        sharpness = 0f,
+        shadowLift = 0f,
+        highlightRoll = 0f,
+        vibrance = 0f,
+        clarity = 0f,
+        denoise = 0f,
+        blackDepth = 0f,
+        skinProtect = 0f,
+        upscaleBoost = 0f
+    ),
+    SUPER_RES(
+        id = "super_res",
+        label = "Super-Res 4K",
+        shortLabel = "Super-Res",
+        subtitle = "8-tap CAS edge upscaling + compression denoise for low-res/HD streams",
+        sharpness = 0.62f,
+        shadowLift = 0.16f,
+        highlightRoll = 0.24f,
+        vibrance = 0.16f,
+        clarity = 0.18f,
+        denoise = 0.30f,
+        blackDepth = 0.08f,
+        skinProtect = 0.88f,
+        upscaleBoost = 1.0f
+    ),
+    CINEMA_CLARITY(
+        id = "cinema_clarity",
+        label = "Cinema HDR",
+        shortLabel = "Cinema HDR",
+        subtitle = "Filmic ACES tone mapping, rich blacks & natural skin tones",
+        sharpness = 0.44f,
+        shadowLift = 0.24f,
+        highlightRoll = 0.30f,
+        vibrance = 0.20f,
+        clarity = 0.14f,
+        denoise = 0.22f,
+        blackDepth = 0.11f,
+        skinProtect = 0.92f,
+        upscaleBoost = 0.85f
+    ),
+    LIVE_SPORTS(
+        id = "live_sports",
+        label = "Sports Crisp",
+        shortLabel = "Sports",
+        subtitle = "High micro-detail clarity & clean de-blocking for fast live broadcasts",
+        sharpness = 0.56f,
+        shadowLift = 0.18f,
+        highlightRoll = 0.24f,
+        vibrance = 0.26f,
+        clarity = 0.17f,
+        denoise = 0.20f,
+        blackDepth = 0.06f,
+        skinProtect = 0.82f,
+        upscaleBoost = 0.92f
+    ),
+    VIVID_HD(
+        id = "vivid_hd",
+        label = "Vivid Pop",
+        shortLabel = "Vivid Pop",
+        subtitle = "Punchy dynamic range, crisp contours & lively colors for TV/HDR feel",
+        sharpness = 0.58f,
+        shadowLift = 0.20f,
+        highlightRoll = 0.26f,
+        vibrance = 0.32f,
+        clarity = 0.18f,
+        denoise = 0.22f,
+        blackDepth = 0.10f,
+        skinProtect = 0.86f,
+        upscaleBoost = 0.90f
+    ),
+    NIGHT_SHADOW(
+        id = "night_shadow",
+        label = "Night Comfort",
+        shortLabel = "Night",
+        subtitle = "Soft glare-free highlights with deep shadow reveal for dark rooms",
+        sharpness = 0.34f,
+        shadowLift = 0.38f,
+        highlightRoll = 0.42f,
+        vibrance = 0.12f,
+        clarity = 0.08f,
+        denoise = 0.26f,
+        blackDepth = 0.04f,
+        skinProtect = 0.92f,
+        upscaleBoost = 0.72f
+    );
+
+    // Cycle smoothly through enhancement modes if triggered via shortcut
+    fun next(): AiEnhanceMode {
+        val all = entries
+        return all[(ordinal + 1) % all.size]
+    }
+
+    companion object {
+        fun fromId(id: String?): AiEnhanceMode = when (id) {
+            "vivid_hdr" -> VIVID_HD
+            "ultra_crisp" -> SUPER_RES
+            "night_soft" -> NIGHT_SHADOW
+            else -> entries.find { it.id == id } ?: CINEMA_CLARITY
+        }
+    }
+}
+
+// Network-layer adaptive streaming quality caps (fetches lower HLS/DASH chunks directly to prevent data waste)
+enum class StreamQualityCap(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val maxWidth: Int,
+    val maxHeight: Int,
+    val maxBitrateBps: Int
+) {
+    AUTO("auto", "Auto (Best)", "Auto", "Adaptive bitrate based on Wi-Fi speed", Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE),
+    P1080("1080p", "1080p Full HD", "1080p", "Up to Full HD (~4–6 Mbps)", 1920, 1080, 6_500_000),
+    P720("720p", "720p HD", "720p", "Crisp HD with moderate data (~2–3 Mbps)", 1280, 720, 3_200_000),
+    P540("540p", "540p Balanced", "540p", "Smooth playback & low data (~1.5 Mbps)", 960, 540, 1_800_000),
+    P480("480p", "480p Data Saver", "480p", "Saves ~65% data on mobile/hotspot", 854, 480, 1_200_000),
+    P360("360p", "360p Low Data", "360p", "Ultra-low bandwidth for weak networks", 640, 360, 750_000);
+
+    companion object {
+        fun fromId(id: String?): StreamQualityCap = entries.find { it.id == id } ?: AUTO
+    }
+}
+
+// Retention / auto-expiry policies for streams downloaded from the Video Player or Saved Streams
+enum class DownloadValidity(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val maxWatches: Int? = null,
+    val durationMs: Long? = null
+) {
+    PERMANENT("permanent", "Permanent", "Keep until you delete it", null, null),
+    ONE_WATCH("one_watch", "1 Full Watch", "Auto-delete after watching once", 1, null),
+    TWO_WATCHES("two_watches", "2 Full Watches", "Auto-delete after 2 full watches", 2, null),
+    ONE_DAY("one_day", "1 Day", "Auto-delete after 24 hours", null, 24L * 3_600_000L),
+    THREE_DAYS("three_days", "3 Days", "Auto-delete after 3 days", null, 3L * 24L * 3_600_000L),
+    ONE_WEEK("one_week", "1 Week", "Auto-delete after 7 days", null, 7L * 24L * 3_600_000L),
+    ONE_MONTH("one_month", "1 Month", "Auto-delete after 30 days", null, 30L * 24L * 3_600_000L);
+
+    companion object {
+        fun fromId(id: String?): DownloadValidity = entries.find { it.id == id } ?: ONE_WEEK
+    }
+}
+
+// Supported user-provided IPTV playlist source formats (zero hardcoded channels)
+enum class IptvSourceType(val id: String, val label: String) {
+    M3U_URL("m3u_url", "M3U URL"),
+    M3U_LOCAL("m3u_local", "Local M3U File"),
+    XTREAM("xtream", "Xtream Codes");
+
+    companion object {
+        fun fromId(id: String?): IptvSourceType = entries.find { it.id == id } ?: M3U_URL
+    }
+}
+
+// Saved IPTV playlist/portal configuration added dynamically by the user
+data class IptvPlaylistSource(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val typeId: String = IptvSourceType.M3U_URL.id,
+    val url: String = "",
+    val username: String = "",
+    val password: String = "",
+    val epgUrl: String = "",
+    val localFilePath: String = "",
+    val lastChannelCount: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val type: IptvSourceType get() = IptvSourceType.fromId(typeId)
+}
+
+// Single Live TV channel parsed from M3U/M3U8 or Xtream Codes API
+data class LiveTvChannel(
+    val id: String,
+    val name: String,
+    val streamUrl: String,
+    val groupTitle: String = "General",
+    val logoUrl: String = "",
+    val tvgId: String = "",
+    val headers: Map<String, String> = emptyMap(),
+    val sourceId: String = "",
+    val channelNumber: Int = 1
+)
+
+// Single XMLTV Electronic Program Guide (EPG) schedule slot
+data class EpgProgram(
+    val channelId: String,
+    val title: String,
+    val description: String = "",
+    val startMs: Long,
+    val endMs: Long
+) {
+    // Compute normalized playback progress (0f..1f) for a currently airing program
+    fun progressFraction(nowMs: Long = System.currentTimeMillis()): Float {
+        val total = (endMs - startMs).coerceAtLeast(1L)
+        return ((nowMs - startMs).toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    }
+}
+
+// Live TV zapping latency & stream stability buffer profiles
+enum class LiveTvBufferProfile(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val minBufferMs: Int,
+    val maxBufferMs: Int,
+    val startBufferMs: Int,
+    val rebufferMs: Int
+) {
+    ULTRA_FAST("ultra_fast", "Ultra-Fast Zap", "Instant channel zapping (6s buffer)", 6_000, 20_000, 600, 1_200),
+    BALANCED("balanced", "Balanced Live", "Smooth stream & quick zap (12s buffer)", 12_000, 35_000, 1_000, 2_000),
+    ANTI_FREEZE("anti_freeze", "Anti-Freeze", "Extra cushion for weak Wi-Fi (25s buffer)", 25_000, 65_000, 2_000, 3_500);
+
+    companion object {
+        fun fromId(id: String?): LiveTvBufferProfile = entries.find { it.id == id } ?: BALANCED
+    }
+}
+
+// Default video aspect ratio preset for Live TV playback
+enum class LiveTvAspectPreset(val id: String, val label: String) {
+    FIT("fit", "Fit"),
+    FILL("fill", "Fill"),
+    ZOOM("zoom", "Zoom");
+
+    companion object {
+        fun fromId(id: String?): LiveTvAspectPreset = entries.find { it.id == id } ?: FIT
+    }
+}
+
+// Custom HTTP User-Agent header presets for IPTV server compatibility
+enum class LiveTvUserAgentPreset(val id: String, val label: String, val userAgentValue: String) {
+    CHROME_DESKTOP(
+        id = "chrome",
+        label = "Desktop Web",
+        userAgentValue = NexusUserAgents.DESKTOP_CHROME
+    ),
+    MEDIA_COMPAT(
+        id = "media_compat",
+        label = "Media Compat",
+        userAgentValue = "Lavf/60.16.100"
+    ),
+    NEXUS_TV(
+        id = "nexus_tv",
+        label = "ShreeNexus TV",
+        userAgentValue = "ShreeNexusTV/1.0 (AndroidTV)"
+    );
+
+    companion object {
+        fun fromId(id: String?): LiveTvUserAgentPreset = entries.find { it.id == id } ?: CHROME_DESKTOP
+    }
+}
+
+// Controls whether Live TV waits for user selection or restores the last watched channel on launch
+enum class LiveTvStartupMode(val id: String, val label: String, val subtitle: String) {
+    MANUAL(
+        id = "manual",
+        label = "Manual Pick",
+        subtitle = "Never auto-play on open; browse freely until you pick a channel"
+    ),
+    RESUME_PREVIEW(
+        id = "resume_preview",
+        label = "Resume Preview",
+        subtitle = "Restore exact last active channel in the mini-preview pane"
+    ),
+    INSTANT_FULLSCREEN(
+        id = "instant_fullscreen",
+        label = "Instant Fullscreen",
+        subtitle = "Jump straight into your last watched channel in fullscreen"
+    );
+
+    companion object {
+        fun fromId(id: String?): LiveTvStartupMode = entries.find { it.id == id } ?: MANUAL
+    }
+}
+
+// ShreeSurf built-in privacy tunnel & VPN routing modes
+enum class BrowserVpnMode(val id: String, val label: String, val subtitle: String) {
+    AUTO_COUNTRY(
+        id = "auto_country",
+        label = "Auto / Country VPN",
+        subtitle = "Connect via fastest live country relay with real-time TCP ping & WebRTC guard"
+    ),
+    CUSTOM_PROXY(
+        id = "custom_proxy",
+        label = "Custom Proxy / Orbot",
+        subtitle = "Route ShreeSurf WebView via your own HTTP/SOCKS5 or local Orbot gateway"
+    ),
+    SYSTEM_VPN(
+        id = "system_vpn",
+        label = "Device System VPN",
+        subtitle = "Verify & launch Android system-wide WireGuard / WARP / OpenVPN tunnel"
+    );
+
+    companion object {
+        fun fromId(id: String?): BrowserVpnMode = when (id) {
+            "smart_doh" -> AUTO_COUNTRY
+            else -> entries.find { it.id == id } ?: AUTO_COUNTRY
+        }
+    }
+}
+
+// Live country relay node with real measured TCP ping latency (ms)
+data class VpnServerNode(
+    val id: String,
+    val countryCode: String,
+    val countryName: String,
+    val flag: String,
+    val host: String,
+    val port: Int,
+    val protocol: String = "HTTP",
+    val pingMs: Int = -1,
+    val reachable: Boolean = false
+) {
+    val proxyRule: String
+        get() = when (protocol.uppercase()) {
+            "SOCKS5" -> "socks5://$host:$port"
+            "HTTPS" -> "https://$host:$port"
+            else -> "http://$host:$port"
+        }
+}
+
+// Verified public exit IP & geolocation returned by real probe through the active tunnel
+data class VpnExitInfo(
+    val ip: String,
+    val countryCode: String,
+    val locationLabel: String = "",
+    val latencyMs: Int = -1,
+    val viaTunnel: Boolean = false
+)
+
+// Persisted user configuration across layout, theme, surface style, shield, cursor, AI+ enhance, VPN, Experiments, and ExoPlayer tuning
+data class NexusSettingsState(
+    val sidebarRatio: Float = 0.21f,
+    val autoHideSidebarInFullscreen: Boolean = true,
+    val themePresetId: String = NexusThemePreset.EMERALD_GARDEN.id,
+    val themeSurfaceStyleId: String = ThemeSurfaceStyle.AURORA_GRADIENT.id,
+    val searchEngineId: String = SearchEnginePreset.DUCKDUCKGO.id,
+    val shieldEnabled: Boolean = true,
+    val aggressiveAdBlock: Boolean = false,
+    val popupBlockEnabled: Boolean = true,
+    val elementBlockMode: Boolean = false,
+    val virtualCursorEnabled: Boolean = true,
+    val cursorSpeed: Float = 18f,
+    val aiEnhanceEnabled: Boolean = false,
+    val aiEnhanceModeId: String = AiEnhanceMode.OFF.id,
+    val aiEnhanceStrength: Float = 1.0f,
+    val dialogueBoostEnabled: Boolean = false,
+    val streamQualityCapId: String = StreamQualityCap.AUTO.id,
+    val desktopUserAgent: Boolean = true,
+    // In-player ExoPlayer buffer, decoder, seek, subtitle & fullscreen brightness preferences
+    val minBufferSec: Int = 15,
+    val maxBufferSec: Int = 50,
+    val startBufferMs: Int = 1200,
+    val rebufferMs: Int = 2200,
+    val bufferSizeMb: Int = 0,
+    val seekStepSec: Int = 10,
+    val decoderPriorityId: String = DecoderPriority.HW_FIRST.id,
+    val subtitleScale: Float = 1.05f,
+    val autoResumeEnabled: Boolean = true,
+    val fullscreenBrightness: Float = -1f,
+    // Live TV custom module settings (startup mode, timeshift buffer, decoder, aspect, reconnect, mini-preview, OSD & UA)
+    val liveTvBufferProfileId: String = LiveTvBufferProfile.BALANCED.id,
+    val liveTvAspectPresetId: String = LiveTvAspectPreset.FIT.id,
+    val liveTvDecoderPriorityId: String = DecoderPriority.HW_FIRST.id,
+    val liveTvUserAgentId: String = LiveTvUserAgentPreset.CHROME_DESKTOP.id,
+    val liveTvStartupModeId: String = LiveTvStartupMode.MANUAL.id,
+    val liveTvTimeshiftMinutes: Int = 10,
+    val liveTvDirectFullscreenOnSelect: Boolean = false,
+    val liveTvAutoReconnect: Boolean = true,
+    val liveTvAutoPlayLast: Boolean = false,
+    val liveTvMiniPreviewEnabled: Boolean = true,
+    val liveTvOsdTimeoutSec: Int = 5,
+    val liveTvShowChannelNumbers: Boolean = true,
+    val liveTvLastSourceId: String = "",
+    val liveTvLastChannelUrl: String = "",
+    val liveTvLastChannelName: String = "",
+    val liveTvLastCategory: String = "All",
+    // Experiments (OFF by default — zero impact on standard playback unless explicitly enabled)
+    val transcoderEnabled: Boolean = false,
+    val transcoderServerUrl: String = "",
+    val transcoderAccessToken: String = "",
+    // ShreeSurf Browser VPN & Per-Bookmark Privacy Tunnel configuration
+    val browserVpnEnabled: Boolean = false,
+    val browserVpnModeId: String = BrowserVpnMode.AUTO_COUNTRY.id,
+    val browserVpnCountryCode: String = "AUTO",
+    val browserVpnProxyHost: String = "127.0.0.1",
+    val browserVpnProxyPort: Int = 8118,
+    val browserVpnAutoBookmarks: Boolean = false,
+    val browserVpnBlockWebRtc: Boolean = true,
+    val browserBlockThirdPartyRedirects: Boolean = true,
+    // Android TV Leanback UI & D-Pad Navigation preferences
+    val tvUiModeId: String = TvUiMode.AUTO.id,
+    val leanbackAutoCollapseRail: Boolean = true,
+    val leanbackOverscanSafeArea: Boolean = false,
+    val leanbackShowRemoteHints: Boolean = true,
+    // Global UI Icon Rendering Style (Colourful Gradients, Smart Focus Glow, or Normal single-color tint)
+    val uiIconStyleId: String = UiIconStyle.COLORFUL_GRADIENTS.id,
+    // Live TV Hub Layout Mode (Cinema Stage, Ambient Curtain, Zen 2-Pane, Classic 3-Column)
+    val liveTvUiModeId: String = LiveTvUiMode.CINEMA_STAGE.id,
+    // Browser RAM & Long-Term Storage Hygiene controls (strictly capped tabs + safe cache cleanup keeping logins)
+    val browserMaxTabs: Int = 3,
+    val browserAutoCleanCache: Boolean = true,
+    val browserPauseInactiveTabs: Boolean = true,
+    val sidebarAnimateLogo: Boolean = false,
+    // In-app GitHub Releases APK updater & background AdBlock/IPTV auto-sync preferences
+    val githubReleaseRepo: String = "Nivas7557/ShreeNexus",
+    val autoCheckAppUpdates: Boolean = true,
+    val skippedUpdateTag: String = "",
+    val autoSyncContentLists: Boolean = true,
+    val contentSyncIntervalHours: Int = 24,
+    val contentSyncWifiOnly: Boolean = true
+) {
+    val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
+    val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
+    val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
+    val decoderPriority: DecoderPriority get() = DecoderPriority.fromId(decoderPriorityId)
+    val effectiveAiEnhanceMode: AiEnhanceMode
+        get() = if (!aiEnhanceEnabled) AiEnhanceMode.OFF else AiEnhanceMode.fromId(aiEnhanceModeId)
+    val streamQualityCap: StreamQualityCap get() = StreamQualityCap.fromId(streamQualityCapId)
+    val liveTvBufferProfile: LiveTvBufferProfile get() = LiveTvBufferProfile.fromId(liveTvBufferProfileId)
+    val liveTvAspectPreset: LiveTvAspectPreset get() = LiveTvAspectPreset.fromId(liveTvAspectPresetId)
+    val liveTvDecoderPriority: DecoderPriority get() = DecoderPriority.fromId(liveTvDecoderPriorityId)
+    val liveTvUserAgent: LiveTvUserAgentPreset get() = LiveTvUserAgentPreset.fromId(liveTvUserAgentId)
+    val liveTvStartupMode: LiveTvStartupMode get() = LiveTvStartupMode.fromId(liveTvStartupModeId)
+    val browserVpnMode: BrowserVpnMode get() = BrowserVpnMode.fromId(browserVpnModeId)
+    val tvUiMode: TvUiMode get() = TvUiMode.fromId(tvUiModeId)
+    val uiIconStyle: UiIconStyle get() = UiIconStyle.fromId(uiIconStyleId)
+    val liveTvUiMode: LiveTvUiMode get() = LiveTvUiMode.fromId(liveTvUiModeId)
+}
+
+// Creative Live TV Workspace UI Layouts selectable live in Main Settings & Live TV Settings
+enum class LiveTvUiMode(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    CINEMA_STAGE("cinema_stage", "Cinema Stage", "Top frameless live stage + floating horizontal channel ribbon"),
+    GLASS_CURTAIN("glass_curtain", "Ambient Curtain", "Full-bleed live TV with auto-fading frosted glass channel curtain"),
+    ZEN_TWO_PANE("zen_two_pane", "Zen 2-Pane", "Top category bar, clean channel stack & ambient theater preview"),
+    CLASSIC_SPLIT("classic_split", "Classic 3-Col", "Traditional 3-column Categories, Channels & Mini-Preview");
+
+    companion object {
+        fun fromId(id: String?): LiveTvUiMode = entries.firstOrNull { it.id == id } ?: CINEMA_STAGE
+    }
+}
+
+// Global UI Icon Style selectable live in Main Settings
+enum class UiIconStyle(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    COLORFUL_GRADIENTS("colorful", "Colourful Gradients", "Vibrant multi-color gradient icons across all menus"),
+    SMART_FOCUS("smart_focus", "Smart Focus Glow", "Sidebar stays colourful; action icons glow when active"),
+    NORMAL("normal", "Normal", "Clean single-color icons synced with your active theme");
+
+    companion object {
+        fun fromId(id: String?): UiIconStyle = entries.firstOrNull { it.id == id } ?: COLORFUL_GRADIENTS
+    }
+}
+
+// Android TV Leanback UI mode: Auto-detect TV devices, force Leanback 10-foot UI, or keep Classic Split UI
+enum class TvUiMode(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    AUTO("auto", "Auto (TV Detect)", "Leanback on Android TV, Classic on touch devices"),
+    LEANBACK("leanback", "Leanback TV", "Collapsible icon rail, cinema swimlanes & D-Pad focus"),
+    STANDARD("standard", "Classic Split", "Fixed split sidebar & touch-friendly folder grid");
+
+    companion object {
+        fun fromId(id: String?): TvUiMode = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+// User-saved Speed Dial bookmark item for the ShreeSurf start dashboard (supports per-bookmark VPN routing)
+data class BrowserBookmark(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val url: String,
+    val useVpn: Boolean = false
+)
+
+// Browsing history record with title, URL, and timestamp
+data class BrowserHistoryItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val url: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+// Represents a single browser tab state inside ShreeSurf
+data class BrowserTab(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "ShreeSurf Start",
+    val url: String = START_PAGE_URL
+) {
+    companion object {
+        const val START_PAGE_URL = "shreesurf://start"
+    }
+}
+
+// Valid playable stream captured in real time by StreamRadar
+data class DetectedMedia(
+    val url: String,
+    val title: String,
+    val format: String,
+    val headers: Map<String, String> = emptyMap(),
+    val host: String = "",
+    val sizeLabel: String = "",
+    val detectedAt: Long = System.currentTimeMillis(),
+    val originPageUrl: String = "",
+    val telegramSourceUrl: String = ""
+)
+
+// Stream bookmarked from ShreeSurf into the Video Player's Saved Streams queue
+data class SavedStream(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val url: String,
+    val format: String = "STREAM",
+    val headers: Map<String, String> = emptyMap(),
+    val savedAt: Long = System.currentTimeMillis(),
+    val originPageUrl: String = "",
+    val telegramSourceUrl: String = ""
+)
+
+// Offline downloaded stream file tracked with smart watch-count or time-based retention
+data class DownloadedStreamRecord(
+    val id: String = UUID.randomUUID().toString(),
+    val sourceUrl: String,
+    val localFilePath: String,
+    val title: String,
+    val format: String = "MP4",
+    val validityId: String = DownloadValidity.ONE_WEEK.id,
+    val downloadedAt: Long = System.currentTimeMillis(),
+    val expiresAt: Long? = null,
+    val maxWatches: Int? = null,
+    val completedWatches: Int = 0,
+    val fileSizeBytes: Long = 0L
+) {
+    val validity: DownloadValidity get() = DownloadValidity.fromId(validityId)
+
+    // Check whether this offline copy has passed its time limit or watch quota
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (expiresAt != null && nowMs >= expiresAt) return true
+        if (maxWatches != null && completedWatches >= maxWatches) return true
+        return false
+    }
+
+    // Format concise human-readable remaining validity tag (e.g. "Permanent", "1 watch left", "6d left")
+    fun remainingLabel(nowMs: Long = System.currentTimeMillis()): String {
+        if (maxWatches != null) {
+            val left = (maxWatches - completedWatches).coerceAtLeast(0)
+            return if (left == 1) "1 watch left" else "$left watches left"
+        }
+        if (expiresAt != null) {
+            val remMs = (expiresAt - nowMs).coerceAtLeast(0L)
+            val hrs = remMs / 3_600_000L
+            return when {
+                hrs >= 48L -> "${hrs / 24L}d left"
+                hrs >= 1L -> "${hrs}h left"
+                else -> "${(remMs / 60_000L).coerceAtLeast(1L)}m left"
+            }
+        }
+        return "Permanent"
+    }
+}
+
+// Playback resume record saved for Continue Watching
+data class WatchHistoryItem(
+    val uri: String,
+    val title: String,
+    val format: String = "VIDEO",
+    val headers: Map<String, String> = emptyMap(),
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis(),
+    val originPageUrl: String = "",
+    val telegramSourceUrl: String = ""
+)
+
+// Active playback session handed to the unified ExoPlayer (local file, saved stream, or live URL)
+data class ActiveMediaSession(
+    val uri: String,
+    val title: String,
+    val format: String = "VIDEO",
+    val headers: Map<String, String> = emptyMap(),
+    val resumePositionMs: Long = 0L,
+    val sourceStreamUrl: String? = null,
+    val originPageUrl: String = "",
+    val telegramSourceUrl: String = ""
+)
+
+// 1DM-style stream refresh / auto re-capture request passed from Video Player -> ShreeSurf Browser
+data class PendingRecaptureRequest(
+    val requestId: Long = System.currentTimeMillis(),
+    val oldUri: String,
+    val title: String,
+    val format: String = "STREAM",
+    val originPageUrl: String,
+    val telegramSourceUrl: String = "",
+    val resumePositionMs: Long = 0L
+)

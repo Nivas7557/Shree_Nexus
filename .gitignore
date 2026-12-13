@@ -1,0 +1,18 @@
+# Gradle / Android build outputs (root or android/)
+.gradle/
+.kotlin/
+.build-outputs/
+build/
+app/build/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+local.properties
+android/local.properties
+*.iml
+.idea/
+
+# Lightweight TypeScript preview stub build/deps
+node_modules/
+dist/

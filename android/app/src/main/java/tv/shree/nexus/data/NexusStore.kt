@@ -1,0 +1,877 @@
+package tv.shree.nexus.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import android.util.JsonReader
+import android.util.JsonToken
+import org.json.JSONArray
+import org.json.JSONObject
+import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.BrowserBookmark
+import tv.shree.nexus.model.BrowserHistoryItem
+import tv.shree.nexus.model.BrowserTab
+import tv.shree.nexus.model.BrowserVpnMode
+import tv.shree.nexus.model.DecoderPriority
+import tv.shree.nexus.model.DownloadValidity
+import tv.shree.nexus.model.DownloadedStreamRecord
+import tv.shree.nexus.model.IptvPlaylistSource
+import tv.shree.nexus.model.IptvSourceType
+import tv.shree.nexus.model.LiveTvAspectPreset
+import tv.shree.nexus.model.LiveTvBufferProfile
+import tv.shree.nexus.model.LiveTvChannel
+import tv.shree.nexus.model.LiveTvStartupMode
+import tv.shree.nexus.model.LiveTvUiMode
+import tv.shree.nexus.model.LiveTvUserAgentPreset
+import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.NexusThemePreset
+import tv.shree.nexus.model.SavedStream
+import tv.shree.nexus.model.SearchEnginePreset
+import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.model.ThemeSurfaceStyle
+import tv.shree.nexus.model.TvUiMode
+import tv.shree.nexus.model.UiIconStyle
+import tv.shree.nexus.model.VideoSubSection
+import tv.shree.nexus.model.WatchHistoryItem
+import java.io.File
+
+/**
+ * Lightweight zero-dependency persistence layer (SharedPreferences + org.json + app cacheDir).
+ * Everything user-facing is dynamic and persisted across sessions with zero APK bloat.
+ */
+class NexusStore(context: Context) {
+    private val appContext: Context = context.applicationContext
+    private val prefs: SharedPreferences =
+        appContext.getSharedPreferences("shree_nexus_prefs_v2", Context.MODE_PRIVATE)
+
+    @Volatile
+    private var cachedBlockedSelectorsByHost: Map<String, Set<String>>? = null
+
+    @Volatile
+    private var cachedPausedShieldHosts: Set<String>? = null
+
+    // Load all user preferences (layout, theme, shield, AI+ enhance, UA mode, and ExoPlayer tuning) with safe defaults
+    fun loadSettings(): NexusSettingsState {
+        // One-time safe migration: clear stale auto-enabled proxy VPN flags from older builds so direct browsing works immediately
+        if (!prefs.getBoolean("browser_vpn_v3_migrated", false)) {
+            prefs.edit()
+                .putBoolean("browser_vpn_enabled", false)
+                .putBoolean("browser_vpn_auto_bookmarks", false)
+                .putBoolean("browser_vpn_v3_migrated", true)
+                .apply()
+        }
+        return NexusSettingsState(
+            sidebarRatio = prefs.getFloat("sidebar_ratio", 0.21f).coerceIn(0.18f, 0.30f),
+            autoHideSidebarInFullscreen = prefs.getBoolean("auto_hide_sidebar", true),
+            themePresetId = prefs.getString("theme_preset", NexusThemePreset.EMERALD_GARDEN.id)
+                ?: NexusThemePreset.EMERALD_GARDEN.id,
+            themeSurfaceStyleId = prefs.getString("theme_surface_style", ThemeSurfaceStyle.AURORA_GRADIENT.id)
+                ?: ThemeSurfaceStyle.AURORA_GRADIENT.id,
+            searchEngineId = prefs.getString("search_engine", SearchEnginePreset.DUCKDUCKGO.id)
+                ?: SearchEnginePreset.DUCKDUCKGO.id,
+            shieldEnabled = prefs.getBoolean("shield_enabled", true),
+            aggressiveAdBlock = prefs.getBoolean("aggressive_ad_block", false),
+            popupBlockEnabled = prefs.getBoolean("popup_block", true),
+            elementBlockMode = prefs.getBoolean("element_block", false),
+            virtualCursorEnabled = prefs.getBoolean("virtual_cursor", true),
+            cursorSpeed = prefs.getFloat("cursor_speed", 18f).coerceIn(10f, 32f),
+            aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", false),
+            aiEnhanceModeId = prefs.getString("ai_enhance_mode", AiEnhanceMode.OFF.id)
+                ?: AiEnhanceMode.OFF.id,
+            aiEnhanceStrength = prefs.getFloat("ai_enhance_strength", 1.0f).coerceIn(0.55f, 1.45f),
+            dialogueBoostEnabled = prefs.getBoolean("dialogue_boost_enabled", false),
+            streamQualityCapId = prefs.getString("stream_quality_cap", StreamQualityCap.AUTO.id)
+                ?: StreamQualityCap.AUTO.id,
+            desktopUserAgent = prefs.getBoolean("desktop_user_agent", true),
+            minBufferSec = prefs.getInt("player_min_buffer_sec", 15).coerceIn(5, 120),
+            maxBufferSec = prefs.getInt("player_max_buffer_sec", 50).coerceIn(15, 300),
+            startBufferMs = prefs.getInt("player_start_buffer_ms", 1200).coerceIn(500, 10_000),
+            rebufferMs = prefs.getInt("player_rebuffer_ms", 2200).coerceIn(1000, 15_000),
+            bufferSizeMb = prefs.getInt("player_buffer_size_mb", 0).coerceIn(0, 512),
+            seekStepSec = prefs.getInt("player_seek_step_sec", 10).coerceIn(5, 60),
+            decoderPriorityId = prefs.getString("player_decoder_priority", DecoderPriority.HW_FIRST.id)
+                ?: DecoderPriority.HW_FIRST.id,
+            subtitleScale = prefs.getFloat("player_subtitle_scale", 1.05f).coerceIn(0.75f, 1.8f),
+            autoResumeEnabled = prefs.getBoolean("player_auto_resume", true),
+            fullscreenBrightness = prefs.getFloat("player_fullscreen_brightness", -1f),
+            liveTvBufferProfileId = prefs.getString("livetv_buffer_profile", LiveTvBufferProfile.BALANCED.id)
+                ?: LiveTvBufferProfile.BALANCED.id,
+            liveTvAspectPresetId = prefs.getString("livetv_aspect_preset", LiveTvAspectPreset.FIT.id)
+                ?: LiveTvAspectPreset.FIT.id,
+            liveTvDecoderPriorityId = prefs.getString("livetv_decoder_priority", DecoderPriority.HW_FIRST.id)
+                ?: DecoderPriority.HW_FIRST.id,
+            liveTvUserAgentId = prefs.getString("livetv_user_agent", LiveTvUserAgentPreset.CHROME_DESKTOP.id)
+                ?: LiveTvUserAgentPreset.CHROME_DESKTOP.id,
+            liveTvStartupModeId = prefs.getString("livetv_startup_mode", LiveTvStartupMode.MANUAL.id)
+                ?: LiveTvStartupMode.MANUAL.id,
+            liveTvTimeshiftMinutes = prefs.getInt("livetv_timeshift_minutes", 10).coerceIn(0, 20),
+            liveTvDirectFullscreenOnSelect = prefs.getBoolean("livetv_direct_fullscreen", false),
+            liveTvAutoReconnect = prefs.getBoolean("livetv_auto_reconnect", true),
+            liveTvAutoPlayLast = prefs.getBoolean("livetv_auto_play_last", false),
+            liveTvMiniPreviewEnabled = prefs.getBoolean("livetv_mini_preview", true),
+            liveTvOsdTimeoutSec = prefs.getInt("livetv_osd_timeout_sec", 5).coerceIn(3, 15),
+            liveTvShowChannelNumbers = prefs.getBoolean("livetv_show_ch_numbers", true),
+            liveTvLastSourceId = prefs.getString("livetv_last_source_id", "") ?: "",
+            liveTvLastChannelUrl = prefs.getString("livetv_last_channel_url", "") ?: "",
+            liveTvLastChannelName = prefs.getString("livetv_last_channel_name", "") ?: "",
+            liveTvLastCategory = prefs.getString("livetv_last_category", "All") ?: "All",
+            transcoderEnabled = prefs.getBoolean("exp_transcoder_enabled", false),
+            transcoderServerUrl = prefs.getString("exp_transcoder_url", "") ?: "",
+            transcoderAccessToken = prefs.getString("exp_transcoder_token", "") ?: "",
+            browserVpnEnabled = prefs.getBoolean("browser_vpn_enabled", false),
+            browserVpnModeId = prefs.getString("browser_vpn_mode", BrowserVpnMode.AUTO_COUNTRY.id)
+                ?: BrowserVpnMode.AUTO_COUNTRY.id,
+            browserVpnCountryCode = prefs.getString("browser_vpn_country", "AUTO") ?: "AUTO",
+            browserVpnProxyHost = prefs.getString("browser_vpn_proxy_host", "127.0.0.1") ?: "127.0.0.1",
+            browserVpnProxyPort = prefs.getInt("browser_vpn_proxy_port", 8118).coerceIn(1, 65535),
+            browserVpnAutoBookmarks = prefs.getBoolean("browser_vpn_auto_bookmarks", false),
+            browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true),
+            browserBlockThirdPartyRedirects = prefs.getBoolean("browser_block_3p_redirects", true),
+            tvUiModeId = prefs.getString("tv_ui_mode", TvUiMode.AUTO.id) ?: TvUiMode.AUTO.id,
+            leanbackAutoCollapseRail = prefs.getBoolean("leanback_auto_collapse_rail", true),
+            leanbackOverscanSafeArea = prefs.getBoolean("leanback_overscan_safe_area", false),
+            leanbackShowRemoteHints = prefs.getBoolean("leanback_show_remote_hints", true),
+            uiIconStyleId = prefs.getString("ui_icon_style", UiIconStyle.COLORFUL_GRADIENTS.id)
+                ?: UiIconStyle.COLORFUL_GRADIENTS.id,
+            liveTvUiModeId = prefs.getString("livetv_ui_mode", LiveTvUiMode.CINEMA_STAGE.id)
+                ?: LiveTvUiMode.CINEMA_STAGE.id,
+            browserMaxTabs = prefs.getInt("browser_max_tabs", 3).coerceIn(1, 3),
+            browserAutoCleanCache = prefs.getBoolean("browser_auto_clean_cache", true),
+            browserPauseInactiveTabs = prefs.getBoolean("browser_pause_inactive_tabs", true),
+            sidebarAnimateLogo = prefs.getBoolean("sidebar_animate_logo", false),
+            githubReleaseRepo = prefs.getString("updater_github_repo", "Nivas7557/ShreeNexus")
+                ?: "Nivas7557/ShreeNexus",
+            autoCheckAppUpdates = prefs.getBoolean("updater_auto_check_apk", true),
+            skippedUpdateTag = prefs.getString("updater_skipped_tag", "") ?: "",
+            autoSyncContentLists = prefs.getBoolean("updater_auto_sync_content", true),
+            contentSyncIntervalHours = prefs.getInt("updater_sync_interval_hours", 24).coerceIn(24, 168),
+            contentSyncWifiOnly = prefs.getBoolean("updater_sync_wifi_only", true)
+        )
+    }
+
+    // Persist updated user settings asynchronously using SharedPreferences.apply()
+    fun saveSettings(state: NexusSettingsState) {
+        prefs.edit()
+            .putFloat("sidebar_ratio", state.sidebarRatio)
+            .putBoolean("auto_hide_sidebar", state.autoHideSidebarInFullscreen)
+            .putString("theme_preset", state.themePresetId)
+            .putString("theme_surface_style", state.themeSurfaceStyleId)
+            .putString("search_engine", state.searchEngineId)
+            .putBoolean("shield_enabled", state.shieldEnabled)
+            .putBoolean("aggressive_ad_block", state.aggressiveAdBlock)
+            .putBoolean("popup_block", state.popupBlockEnabled)
+            .putBoolean("element_block", state.elementBlockMode)
+            .putBoolean("virtual_cursor", state.virtualCursorEnabled)
+            .putFloat("cursor_speed", state.cursorSpeed)
+            .putBoolean("ai_enhance_enabled", state.aiEnhanceEnabled)
+            .putString("ai_enhance_mode", state.aiEnhanceModeId)
+            .putFloat("ai_enhance_strength", state.aiEnhanceStrength)
+            .putBoolean("dialogue_boost_enabled", state.dialogueBoostEnabled)
+            .putString("stream_quality_cap", state.streamQualityCapId)
+            .putBoolean("desktop_user_agent", state.desktopUserAgent)
+            .putInt("player_min_buffer_sec", state.minBufferSec)
+            .putInt("player_max_buffer_sec", state.maxBufferSec)
+            .putInt("player_start_buffer_ms", state.startBufferMs)
+            .putInt("player_rebuffer_ms", state.rebufferMs)
+            .putInt("player_buffer_size_mb", state.bufferSizeMb)
+            .putInt("player_seek_step_sec", state.seekStepSec)
+            .putString("player_decoder_priority", state.decoderPriorityId)
+            .putFloat("player_subtitle_scale", state.subtitleScale)
+            .putBoolean("player_auto_resume", state.autoResumeEnabled)
+            .putFloat("player_fullscreen_brightness", state.fullscreenBrightness)
+            .putString("livetv_buffer_profile", state.liveTvBufferProfileId)
+            .putString("livetv_aspect_preset", state.liveTvAspectPresetId)
+            .putString("livetv_decoder_priority", state.liveTvDecoderPriorityId)
+            .putString("livetv_user_agent", state.liveTvUserAgentId)
+            .putString("livetv_startup_mode", state.liveTvStartupModeId)
+            .putInt("livetv_timeshift_minutes", state.liveTvTimeshiftMinutes)
+            .putBoolean("livetv_direct_fullscreen", state.liveTvDirectFullscreenOnSelect)
+            .putBoolean("livetv_auto_reconnect", state.liveTvAutoReconnect)
+            .putBoolean("livetv_auto_play_last", state.liveTvAutoPlayLast)
+            .putBoolean("livetv_mini_preview", state.liveTvMiniPreviewEnabled)
+            .putInt("livetv_osd_timeout_sec", state.liveTvOsdTimeoutSec)
+            .putBoolean("livetv_show_ch_numbers", state.liveTvShowChannelNumbers)
+            .putString("livetv_last_source_id", state.liveTvLastSourceId)
+            .putString("livetv_last_channel_url", state.liveTvLastChannelUrl)
+            .putString("livetv_last_channel_name", state.liveTvLastChannelName)
+            .putString("livetv_last_category", state.liveTvLastCategory)
+            .putBoolean("exp_transcoder_enabled", state.transcoderEnabled)
+            .putString("exp_transcoder_url", state.transcoderServerUrl)
+            .putString("exp_transcoder_token", state.transcoderAccessToken)
+            .putBoolean("browser_vpn_enabled", state.browserVpnEnabled)
+            .putString("browser_vpn_mode", state.browserVpnModeId)
+            .putString("browser_vpn_country", state.browserVpnCountryCode)
+            .putString("browser_vpn_proxy_host", state.browserVpnProxyHost)
+            .putInt("browser_vpn_proxy_port", state.browserVpnProxyPort)
+            .putBoolean("browser_vpn_auto_bookmarks", state.browserVpnAutoBookmarks)
+            .putBoolean("browser_vpn_block_webrtc", state.browserVpnBlockWebRtc)
+            .putBoolean("browser_block_3p_redirects", state.browserBlockThirdPartyRedirects)
+            .putString("tv_ui_mode", state.tvUiModeId)
+            .putBoolean("leanback_auto_collapse_rail", state.leanbackAutoCollapseRail)
+            .putBoolean("leanback_overscan_safe_area", state.leanbackOverscanSafeArea)
+            .putBoolean("leanback_show_remote_hints", state.leanbackShowRemoteHints)
+            .putString("ui_icon_style", state.uiIconStyleId)
+            .putString("livetv_ui_mode", state.liveTvUiModeId)
+            .putInt("browser_max_tabs", state.browserMaxTabs.coerceIn(1, 3))
+            .putBoolean("browser_auto_clean_cache", state.browserAutoCleanCache)
+            .putBoolean("browser_pause_inactive_tabs", state.browserPauseInactiveTabs)
+            .putBoolean("sidebar_animate_logo", state.sidebarAnimateLogo)
+            .putString("updater_github_repo", state.githubReleaseRepo.trim())
+            .putBoolean("updater_auto_check_apk", state.autoCheckAppUpdates)
+            .putString("updater_skipped_tag", state.skippedUpdateTag.trim())
+            .putBoolean("updater_auto_sync_content", state.autoSyncContentLists)
+            .putInt("updater_sync_interval_hours", state.contentSyncIntervalHours.coerceIn(24, 168))
+            .putBoolean("updater_sync_wifi_only", state.contentSyncWifiOnly)
+            .apply()
+    }
+
+    // Read and increment lifetime ad/tracker block counter for the ShreeSurf stats dashboard
+    fun getTotalBlockedCount(): Int = prefs.getInt("lifetime_blocked_count", 0)
+    fun incrementTotalBlocked(delta: Int = 1): Int {
+        val next = getTotalBlockedCount() + delta
+        prefs.edit().putInt("lifetime_blocked_count", next).apply()
+        return next
+    }
+
+    // Read and increment lifetime media stream capture counter for StreamRadar stats
+    fun getTotalStreamsCaptured(): Int = prefs.getInt("lifetime_streams_captured", 0)
+    fun incrementTotalStreamsCaptured(): Int {
+        val next = getTotalStreamsCaptured() + 1
+        prefs.edit().putInt("lifetime_streams_captured", next).apply()
+        return next
+    }
+
+    // Load user-created Speed Dial bookmarks from JSON storage
+    fun loadBookmarks(): List<BrowserBookmark> {
+        val raw = prefs.getString("browser_bookmarks_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val url = obj.optString("url")
+                    if (url.isNotBlank()) {
+                        add(
+                            BrowserBookmark(
+                                id = obj.optString("id"),
+                                title = obj.optString("title", url),
+                                url = url,
+                                useVpn = obj.optBoolean("useVpn", false)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // Save up to 40 browser bookmarks as JSON (including per-bookmark VPN flag)
+    fun saveBookmarks(bookmarks: List<BrowserBookmark>) {
+        val arr = JSONArray()
+        bookmarks.take(40).forEach { b ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", b.id)
+                    put("title", b.title)
+                    put("url", b.url)
+                    put("useVpn", b.useVpn)
+                }
+            )
+        }
+        prefs.edit().putString("browser_bookmarks_json", arr.toString()).apply()
+    }
+
+    // Load persisted browsing history (capped at 150 items to keep memory ultra-low)
+    fun getBrowserHistory(): List<BrowserHistoryItem> {
+        val raw = prefs.getString("browser_history_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val url = obj.optString("url")
+                    if (url.isNotBlank() && url != BrowserTab.START_PAGE_URL) {
+                        add(
+                            BrowserHistoryItem(
+                                id = obj.optString("id"),
+                                title = obj.optString("title", url),
+                                url = url,
+                                timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // Save browser history as JSON capped at 150 items
+    fun saveBrowserHistory(history: List<BrowserHistoryItem>) {
+        val arr = JSONArray()
+        history.take(150).forEach { h ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", h.id)
+                    put("title", h.title)
+                    put("url", h.url)
+                    put("timestamp", h.timestamp)
+                }
+            )
+        }
+        prefs.edit().putString("browser_history_json", arr.toString()).apply()
+    }
+
+    // Add a single visited page to history (deduplicates recent visits and puts newest at front)
+    fun recordBrowserHistory(title: String, url: String) {
+        if (url.isBlank() || url == BrowserTab.START_PAGE_URL || url == "about:blank") return
+        val current = getBrowserHistory().toMutableList()
+        current.removeAll { it.url.equals(url, ignoreCase = true) }
+        val cleanTitle = title.ifBlank { runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault(url) }
+        current.add(0, BrowserHistoryItem(title = cleanTitle.take(64), url = url))
+        saveBrowserHistory(current)
+    }
+
+    // Delete a single history record
+    fun deleteBrowserHistoryItem(id: String) {
+        val filtered = getBrowserHistory().filterNot { it.id == id }
+        saveBrowserHistory(filtered)
+    }
+
+    // Clear all browsing history
+    fun clearBrowserHistory() {
+        prefs.edit().remove("browser_history_json").apply()
+    }
+
+    // Load saved browser streams (with their auth/referer headers & origin page for 1DM-style refresh)
+    fun loadSavedStreams(): List<SavedStream> {
+        val raw = prefs.getString("saved_streams_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        SavedStream(
+                            id = obj.optString("id"),
+                            title = obj.optString("title", "Saved Stream"),
+                            url = obj.optString("url"),
+                            format = obj.optString("format", "STREAM"),
+                            headers = jsonToMap(obj.optJSONObject("headers")),
+                            savedAt = obj.optLong("savedAt", System.currentTimeMillis()),
+                            originPageUrl = obj.optString("originPageUrl", ""),
+                            telegramSourceUrl = obj.optString("telegramSourceUrl", "")
+                        )
+                    )
+                }
+            }.filter { it.url.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    // Persist up to 100 captured streams along with their required HTTP request headers & origin page metadata
+    fun saveSavedStreams(streams: List<SavedStream>) {
+        val arr = JSONArray()
+        streams.take(100).forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("title", s.title)
+                    put("url", s.url)
+                    put("format", s.format)
+                    put("headers", mapToJson(s.headers))
+                    put("savedAt", s.savedAt)
+                    if (s.originPageUrl.isNotBlank()) put("originPageUrl", s.originPageUrl)
+                    if (s.telegramSourceUrl.isNotBlank()) put("telegramSourceUrl", s.telegramSourceUrl)
+                }
+            )
+        }
+        prefs.edit().putString("saved_streams_json", arr.toString()).apply()
+    }
+
+    // Load recent playback history for the Continue Watching resume section
+    fun loadWatchHistory(): List<WatchHistoryItem> {
+        val raw = prefs.getString("watch_history_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        WatchHistoryItem(
+                            uri = obj.optString("uri"),
+                            title = obj.optString("title", "Video"),
+                            format = obj.optString("format", "VIDEO"),
+                            headers = jsonToMap(obj.optJSONObject("headers")),
+                            positionMs = obj.optLong("positionMs", 0L),
+                            durationMs = obj.optLong("durationMs", 0L),
+                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                            originPageUrl = obj.optString("originPageUrl", ""),
+                            telegramSourceUrl = obj.optString("telegramSourceUrl", "")
+                        )
+                    )
+                }
+            }.filter { it.uri.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    // Save up to 40 recently played media items with playback timestamps & origin refresh metadata
+    fun saveWatchHistory(items: List<WatchHistoryItem>) {
+        val arr = JSONArray()
+        items.take(40).forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("uri", item.uri)
+                    put("title", item.title)
+                    put("format", item.format)
+                    put("headers", mapToJson(item.headers))
+                    put("positionMs", item.positionMs)
+                    put("durationMs", item.durationMs)
+                    put("updatedAt", item.updatedAt)
+                    if (item.originPageUrl.isNotBlank()) put("originPageUrl", item.originPageUrl)
+                    if (item.telegramSourceUrl.isNotBlank()) put("telegramSourceUrl", item.telegramSourceUrl)
+                }
+            )
+        }
+        prefs.edit().putString("watch_history_json", arr.toString()).apply()
+    }
+
+    // Remember last active Video Player library tab across module switches and app restarts
+    fun loadLastVideoSubSection(): VideoSubSection {
+        val name = prefs.getString("last_video_sub_section", null)
+        return VideoSubSection.entries.firstOrNull { it.name == name } ?: VideoSubSection.LOCAL_VIDEOS
+    }
+
+    fun saveLastVideoSubSection(section: VideoSubSection) {
+        prefs.edit().putString("last_video_sub_section", section.name).apply()
+    }
+
+    // Load offline downloaded stream records along with their validity & watch-count metadata
+    fun loadDownloadedStreams(): List<DownloadedStreamRecord> {
+        val raw = prefs.getString("downloaded_streams_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val path = obj.optString("localFilePath")
+                    if (path.isNotBlank()) {
+                        add(
+                            DownloadedStreamRecord(
+                                id = obj.optString("id"),
+                                sourceUrl = obj.optString("sourceUrl"),
+                                localFilePath = path,
+                                title = obj.optString("title", "Downloaded Video"),
+                                format = obj.optString("format", "MP4"),
+                                validityId = obj.optString("validityId", DownloadValidity.ONE_WEEK.id),
+                                downloadedAt = obj.optLong("downloadedAt", System.currentTimeMillis()),
+                                expiresAt = if (obj.has("expiresAt") && !obj.isNull("expiresAt")) obj.optLong("expiresAt") else null,
+                                maxWatches = if (obj.has("maxWatches") && !obj.isNull("maxWatches")) obj.optInt("maxWatches") else null,
+                                completedWatches = obj.optInt("completedWatches", 0),
+                                fileSizeBytes = obj.optLong("fileSizeBytes", 0L)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // Persist offline downloaded stream records as JSON
+    fun saveDownloadedStreams(records: List<DownloadedStreamRecord>) {
+        val arr = JSONArray()
+        records.take(100).forEach { r ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", r.id)
+                    put("sourceUrl", r.sourceUrl)
+                    put("localFilePath", r.localFilePath)
+                    put("title", r.title)
+                    put("format", r.format)
+                    put("validityId", r.validityId)
+                    put("downloadedAt", r.downloadedAt)
+                    if (r.expiresAt != null) put("expiresAt", r.expiresAt) else put("expiresAt", JSONObject.NULL)
+                    if (r.maxWatches != null) put("maxWatches", r.maxWatches) else put("maxWatches", JSONObject.NULL)
+                    put("completedWatches", r.completedWatches)
+                    put("fileSizeBytes", r.fileSizeBytes)
+                }
+            )
+        }
+        prefs.edit().putString("downloaded_streams_json", arr.toString()).apply()
+    }
+
+    // Load user-configured IPTV playlist sources (M3U URL, Local M3U file, Xtream Codes)
+    fun loadIptvSources(): List<IptvPlaylistSource> {
+        val raw = prefs.getString("iptv_sources_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id")
+                    if (id.isNotBlank()) {
+                        add(
+                            IptvPlaylistSource(
+                                id = id,
+                                name = obj.optString("name", "My IPTV"),
+                                typeId = obj.optString("typeId", IptvSourceType.M3U_URL.id),
+                                url = obj.optString("url"),
+                                username = obj.optString("username"),
+                                password = obj.optString("password"),
+                                epgUrl = obj.optString("epgUrl"),
+                                localFilePath = obj.optString("localFilePath"),
+                                lastChannelCount = obj.optInt("lastChannelCount", 0),
+                                updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // Persist user-configured IPTV playlist sources as JSON
+    fun saveIptvSources(sources: List<IptvPlaylistSource>) {
+        val arr = JSONArray()
+        sources.take(25).forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("name", s.name)
+                    put("typeId", s.typeId)
+                    put("url", s.url)
+                    put("username", s.username)
+                    put("password", s.password)
+                    put("epgUrl", s.epgUrl)
+                    put("localFilePath", s.localFilePath)
+                    put("lastChannelCount", s.lastChannelCount)
+                    put("updatedAt", s.updatedAt)
+                }
+            )
+        }
+        prefs.edit().putString("iptv_sources_json", arr.toString()).apply()
+    }
+
+    // Load & persist Live TV favorite channel stream URLs
+    fun loadLiveTvFavorites(): Set<String> =
+        prefs.getStringSet("live_tv_favorites", emptySet())?.toSet() ?: emptySet()
+
+    // Persist Live TV favorite channel stream URLs with a safe upper cap to prevent unbounded XML growth
+    fun saveLiveTvFavorites(favorites: Set<String>) {
+        prefs.edit().putStringSet("live_tv_favorites", favorites.take(500).toSet()).apply()
+    }
+
+    // Fast app cacheDir snapshot of parsed IPTV channels so Live TV opens instantaneously on launch
+    private fun channelCacheFile(sourceId: String): File {
+        val safeId = sourceId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        return File(appContext.cacheDir, "iptv_channels_$safeId.json")
+    }
+
+    fun loadCachedChannels(sourceId: String): List<LiveTvChannel> {
+        if (sourceId.isBlank()) return emptyList()
+        val file = channelCacheFile(sourceId)
+        if (!file.exists() || file.length() > 24L * 1024L * 1024L) return emptyList()
+        return runCatching {
+            val out = ArrayList<LiveTvChannel>(256)
+            val seenIds = HashSet<String>(512)
+            file.bufferedReader(Charsets.UTF_8).use { reader ->
+                reader.mark(8)
+                val firstChar = reader.read()
+                reader.reset()
+                if (firstChar == '['.code) {
+                    // Stream legacy JSON array snapshots with JsonReader to prevent 24MB+ String OOM on TV devices
+                    JsonReader(reader).use { jr ->
+                        jr.isLenient = true
+                        jr.beginArray()
+                        var i = 0
+                        while (jr.hasNext() && out.size < 15_000) {
+                            if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+                                jr.skipValue()
+                                continue
+                            }
+                            var streamUrl = ""
+                            var rawId = ""
+                            var name = ""
+                            var group = "General"
+                            var logo = ""
+                            var tvgId = ""
+                            var channelNo = i + 1
+                            val headers = LinkedHashMap<String, String>()
+                            jr.beginObject()
+                            while (jr.hasNext()) {
+                                val key = jr.nextName()
+                                if (jr.peek() == JsonToken.NULL) {
+                                    jr.nextNull()
+                                    continue
+                                }
+                                when (key) {
+                                    "u" -> streamUrl = runCatching { jr.nextString() }.getOrDefault("")
+                                    "i" -> rawId = runCatching { jr.nextString() }.getOrDefault("")
+                                    "n" -> name = runCatching { jr.nextString() }.getOrDefault("")
+                                    "g" -> group = runCatching { jr.nextString() }.getOrDefault("General")
+                                    "l" -> logo = runCatching { jr.nextString() }.getOrDefault("")
+                                    "t" -> tvgId = runCatching { jr.nextString() }.getOrDefault("")
+                                    "c" -> channelNo = runCatching { jr.nextInt() }.getOrDefault(i + 1)
+                                    "h" -> if (jr.peek() == JsonToken.BEGIN_OBJECT) {
+                                        jr.beginObject()
+                                        while (jr.hasNext()) {
+                                            val hk = jr.nextName()
+                                            if (jr.peek() == JsonToken.STRING) {
+                                                headers[hk] = jr.nextString()
+                                            } else {
+                                                jr.skipValue()
+                                            }
+                                        }
+                                        jr.endObject()
+                                    } else {
+                                        jr.skipValue()
+                                    }
+                                    else -> jr.skipValue()
+                                }
+                            }
+                            jr.endObject()
+                            if (streamUrl.isNotBlank()) {
+                                val resolvedId = rawId.ifBlank { "${sourceId}_$i" }
+                                val uniqueId = if (seenIds.add(resolvedId)) resolvedId else "${resolvedId}_$i"
+                                out.add(
+                                    LiveTvChannel(
+                                        id = uniqueId,
+                                        name = name.ifBlank { "Channel ${i + 1}" },
+                                        streamUrl = streamUrl,
+                                        groupTitle = group.ifBlank { "General" },
+                                        logoUrl = logo,
+                                        tvgId = tvgId,
+                                        headers = headers,
+                                        sourceId = sourceId,
+                                        channelNumber = channelNo
+                                    )
+                                )
+                            }
+                            i++
+                        }
+                        if (jr.peek() == JsonToken.END_ARRAY) jr.endArray()
+                    }
+                } else {
+                    // Low-RAM streaming JSONL cache (1 small JSONObject per line -> zero giant String heap spike!)
+                    var idx = 0
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null && out.size < 15_000) {
+                        val trimmed = line?.trim().orEmpty()
+                        if (trimmed.isEmpty() || !trimmed.startsWith("{")) continue
+                        val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: continue
+                        val streamUrl = obj.optString("u")
+                        if (streamUrl.isNotBlank()) {
+                            val rawId = obj.optString("i", "${sourceId}_$idx")
+                            val uniqueId = if (seenIds.add(rawId)) rawId else "${rawId}_$idx"
+                            out.add(
+                                LiveTvChannel(
+                                    id = uniqueId,
+                                    name = obj.optString("n", "Channel ${idx + 1}"),
+                                    streamUrl = streamUrl,
+                                    groupTitle = obj.optString("g", "General"),
+                                    logoUrl = obj.optString("l"),
+                                    tvgId = obj.optString("t"),
+                                    headers = jsonToMap(obj.optJSONObject("h")),
+                                    sourceId = sourceId,
+                                    channelNumber = obj.optInt("c", idx + 1)
+                                )
+                            )
+                            idx++
+                        }
+                    }
+                }
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCachedChannels(sourceId: String, channels: List<LiveTvChannel>) {
+        if (sourceId.isBlank()) return
+        runCatching {
+            val target = channelCacheFile(sourceId)
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.bufferedWriter(Charsets.UTF_8).use { writer ->
+                channels.take(15_000).forEach { ch ->
+                    val obj = JSONObject().apply {
+                        put("i", ch.id)
+                        put("n", ch.name)
+                        put("u", ch.streamUrl)
+                        put("g", ch.groupTitle)
+                        if (ch.logoUrl.isNotBlank()) put("l", ch.logoUrl)
+                        if (ch.tvgId.isNotBlank()) put("t", ch.tvgId)
+                        if (ch.headers.isNotEmpty()) put("h", mapToJson(ch.headers))
+                        put("c", ch.channelNumber)
+                    }
+                    writer.write(obj.toString())
+                    writer.newLine()
+                }
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    // Delete cached channel JSON snapshot and any imported local M3U file for a removed IPTV source
+    fun deleteCachedChannels(sourceId: String) {
+        if (sourceId.isBlank()) return
+        runCatching { channelCacheFile(sourceId).delete() }
+        deleteLocalPlaylistFile(sourceId)
+    }
+
+    // Delete imported local M3U copy stored in filesDir/iptv_playlists so removed playlists never leak storage
+    fun deleteLocalPlaylistFile(sourceId: String) {
+        if (sourceId.isBlank()) return
+        val dir = File(appContext.filesDir, "iptv_playlists")
+        runCatching { File(dir, "playlist_$sourceId.m3u").delete() }
+        val safeId = sourceId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        runCatching { File(dir, "playlist_$safeId.m3u").delete() }
+    }
+
+    // Retrieve custom CSS selectors blocked by the user for a specific website host
+    fun getBlockedSelectors(host: String): Set<String> {
+        if (host.isBlank()) return emptySet()
+        return prefs.getStringSet("blocked_css_${host.lowercase()}", emptySet()) ?: emptySet()
+    }
+
+    // Return all persisted per-host custom blocked CSS selectors for pre-load DOCUMENT_START injection (cached in RAM)
+    fun getAllBlockedSelectorsByHost(): Map<String, Set<String>> {
+        cachedBlockedSelectorsByHost?.let { return it }
+        val result = mutableMapOf<String, Set<String>>()
+        prefs.all.forEach { (key, value) ->
+            if (key.startsWith("blocked_css_")) {
+                val host = key.removePrefix("blocked_css_")
+                val set = (value as? Set<*>)?.mapNotNull { it as? String }?.toSet().orEmpty()
+                if (host.isNotBlank() && set.isNotEmpty()) {
+                    result[host] = set
+                }
+            }
+        }
+        return result.toMap().also { cachedBlockedSelectorsByHost = it }
+    }
+
+    // Permanently save a picked CSS element selector to hide on future visits to this host (bounded to 40 hosts)
+    fun addBlockedSelector(host: String, selector: String) {
+        if (host.isBlank() || selector.isBlank()) return
+        val key = "blocked_css_${host.lowercase()}"
+        val current = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (current.size < 40) {
+            current.add(selector)
+            prefs.edit().putStringSet(key, current).apply()
+            cachedBlockedSelectorsByHost = null
+            prunePreferencesBounds()
+        }
+    }
+
+    // Reset all custom blocked element rules for the given host
+    fun clearBlockedSelectors(host: String) {
+        if (host.isBlank()) return
+        prefs.edit().remove("blocked_css_${host.lowercase()}").apply()
+        cachedBlockedSelectorsByHost = null
+    }
+
+    // Enforce long-term bounds on SharedPreferences host sets so app data never grows indefinitely over months
+    fun prunePreferencesBounds() {
+        val cssKeys = prefs.all.keys.filter { it.startsWith("blocked_css_") }
+        if (cssKeys.size > 40) {
+            val editor = prefs.edit()
+            cssKeys.drop(40).forEach { editor.remove(it) }
+            editor.apply()
+            cachedBlockedSelectorsByHost = null
+        }
+        val paused = getPausedShieldHosts()
+        if (paused.size > 50) {
+            val trimmed = paused.take(50).toSet()
+            prefs.edit().putStringSet("shield_paused_hosts", trimmed).apply()
+            cachedPausedShieldHosts = trimmed
+        }
+    }
+
+    // Per-Site ShreeShield Pause Allowlist: allows pausing ShreeShield for one specific site without disabling global protection
+    fun getPausedShieldHosts(): Set<String> {
+        cachedPausedShieldHosts?.let { return it }
+        val loaded = prefs.getStringSet("shield_paused_hosts", emptySet())
+            ?.map { it.lowercase().removePrefix("www.") }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+        cachedPausedShieldHosts = loaded
+        return loaded
+    }
+
+    fun isShieldPausedForHost(host: String): Boolean {
+        val clean = host.lowercase().removePrefix("www.")
+        if (clean.isBlank()) return false
+        return clean in getPausedShieldHosts()
+    }
+
+    // Toggle per-site Shield pause and return true if the site is now PAUSED (Shields Down)
+    fun toggleShieldPausedForHost(host: String): Boolean {
+        val clean = host.lowercase().removePrefix("www.")
+        if (clean.isBlank()) return false
+        val next = getPausedShieldHosts().toMutableSet()
+        val nowPaused = if (clean in next) {
+            next.remove(clean)
+            false
+        } else {
+            next.add(clean)
+            true
+        }
+        val bounded = next.take(50).toSet()
+        prefs.edit().putStringSet("shield_paused_hosts", bounded).apply()
+        cachedPausedShieldHosts = bounded
+        return nowPaused
+    }
+
+    // Load & persist recently watched Live TV channel stream URLs (most recent first, up to 8)
+    fun loadRecentLiveChannels(): List<String> {
+        val raw = prefs.getString("livetv_recent_channels_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val url = arr.optString(i)
+                    if (url.isNotBlank()) add(url)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveRecentLiveChannels(urls: List<String>) {
+        val arr = JSONArray()
+        urls.distinct().take(8).forEach { arr.put(it) }
+        prefs.edit().putString("livetv_recent_channels_json", arr.toString()).apply()
+    }
+
+    // Track timestamps and concise summaries for silent APK release checks & background AdBlock/IPTV sync
+    fun getLastApkCheckAtMs(): Long = prefs.getLong("updater_last_apk_check_ms", 0L)
+    fun setLastApkCheckAtMs(ts: Long) = prefs.edit().putLong("updater_last_apk_check_ms", ts).apply()
+
+    fun getLastAdBlockSyncAtMs(): Long = prefs.getLong("updater_last_adblock_sync_ms", 0L)
+    fun setLastAdBlockSyncAtMs(ts: Long) = prefs.edit().putLong("updater_last_adblock_sync_ms", ts).apply()
+
+    fun getLastIptvSyncAtMs(): Long = prefs.getLong("updater_last_iptv_sync_ms", 0L)
+    fun setLastIptvSyncAtMs(ts: Long) = prefs.edit().putLong("updater_last_iptv_sync_ms", ts).apply()
+
+    fun getLastContentSyncSummary(): String = prefs.getString("updater_last_sync_summary", "") ?: ""
+    fun setLastContentSyncSummary(summary: String) =
+        prefs.edit().putString("updater_last_sync_summary", summary.take(120)).apply()
+
+    // Helper: serialize a String->String header map to JSONObject
+    private fun mapToJson(map: Map<String, String>): JSONObject {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj
+    }
+
+    // Helper: deserialize a JSONObject back into a String->String header map
+    private fun jsonToMap(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val result = mutableMapOf<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            result[k] = obj.optString(k)
+        }
+        return result
+    }
+}

@@ -1,0 +1,1455 @@
+package tv.shree.nexus.ui.screens
+
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import tv.shree.nexus.BuildConfig
+import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.AppUpdateUiState
+import tv.shree.nexus.engine.AppUpdaterEngine
+import tv.shree.nexus.engine.BackgroundSyncEngine
+import tv.shree.nexus.engine.CrashLogger
+import tv.shree.nexus.engine.StorageHygieneEngine
+import tv.shree.nexus.engine.StorageUsageSnapshot
+import tv.shree.nexus.engine.SystemMemorySnapshot
+import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.LiveTvUiMode
+import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.NexusThemePreset
+import tv.shree.nexus.model.SearchEnginePreset
+import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.model.ThemeSurfaceStyle
+import tv.shree.nexus.model.TvUiMode
+import tv.shree.nexus.model.UiIconStyle
+import tv.shree.nexus.ui.components.CrashLogViewerDialog
+import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
+import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.TvGlassTextField
+import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvFocusMemory
+import tv.shree.nexus.ui.components.tvSkipFocus
+
+// Dynamic Settings screen controlling themes, split ratio, AI+ video enhance, browser tabs, storage hygiene, ShreeShield & Experiments
+@Composable
+fun SettingsScreen(
+    settings: NexusSettingsState,
+    palette: NexusPalette,
+    store: NexusStore,
+    isScreenActive: Boolean = true,
+    activeDownloadUrls: Set<String> = emptySet(),
+    onClearBrowserCacheNow: () -> Unit = {},
+    onUpdateSettings: (NexusSettingsState) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val metrics = LocalNexusMetrics.current
+
+    // Live app storage breakdown, device RAM & internal storage, updater status, background sync status & crash log count
+    var storageSnapshot by remember { mutableStateOf<StorageUsageSnapshot?>(null) }
+    var systemMemory by remember { mutableStateOf<SystemMemorySnapshot?>(null) }
+    var isCleaningCache by remember { mutableStateOf(false) }
+    var crashLogCount by remember { mutableIntStateOf(0) }
+    var showCrashLogsDialog by remember { mutableStateOf(false) }
+    var lastApkCheckMs by remember { mutableLongStateOf(store.getLastApkCheckAtMs()) }
+    val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
+    val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(isScreenActive) {
+        if (isScreenActive) {
+            storageSnapshot = StorageHygieneEngine.inspectStorageUsage(context)
+            systemMemory = StorageHygieneEngine.inspectSystemMemory(context)
+            crashLogCount = CrashLogger.listLogs(context).size
+            lastApkCheckMs = store.getLastApkCheckAtMs()
+            BackgroundSyncEngine.refreshSnapshotFromStore(store)
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .tvFocusMemory()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = metrics.padH, vertical = metrics.padV),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+    ) {
+        // Header + Dynamic Incremental Build Badge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Settings",
+                    color = palette.textPrimary,
+                    fontSize = metrics.titleSp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Dynamic appearance, hardware decoding, ShreeSurf & ShreeShield controls",
+                    color = palette.textSecondary,
+                    fontSize = metrics.labelSp
+                )
+            }
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}  •  Build #${BuildConfig.VERSION_CODE}",
+                color = palette.accent,
+                fontSize = metrics.captionSp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.accent.copy(alpha = 0.14f))
+                    .border(0.75.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+
+        // 1. Glossy Surface Mode (Multi-Tone Aurora vs Pure Solid Glass) & Color Theme Palette
+        SettingsGroupHeader("1. Glossy Surface Style & Color Theme", palette)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ThemeSurfaceStyle.entries.forEachIndexed { idx, style ->
+                val isSelected = settings.surfaceStyle == style
+                val isAurora = style == ThemeSurfaceStyle.AURORA_GRADIENT
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = isSelected,
+                            cornerRadius = 14.dp
+                        ) { onUpdateSettings(settings.copy(themeSurfaceStyleId = style.id)) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Mini visual preview badge contrasting layered multi-gradient aurora vs pure solid glass
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isAurora) {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(settings.theme.bgTopHex),
+                                            Color(settings.theme.glowHex),
+                                            Color(settings.theme.tertiaryGlowHex),
+                                            Color(settings.theme.secondaryHex)
+                                        )
+                                    )
+                                } else {
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(settings.theme.solidBgHex),
+                                            Color(settings.theme.solidBgHex)
+                                        )
+                                    )
+                                }
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) palette.accent else Color(0x44FFFFFF),
+                                shape = RoundedCornerShape(10.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!isAurora) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(settings.theme.accentHex))
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = style.label,
+                            color = if (isSelected) palette.accent else palette.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                        )
+                        Text(
+                            text = style.subtitle,
+                            color = palette.textMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // Multi-stop pleasant glossy color themes in 2 clean rows x 4 columns (no horizontal side-scroll!)
+        val showAuroraSwatch = settings.surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            NexusThemePreset.entries.chunked(4).forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowPresets.forEach { preset ->
+                        val isSelected = settings.themePresetId == preset.id
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = isSelected,
+                                    cornerRadius = 13.dp
+                                ) { onUpdateSettings(settings.copy(themePresetId = preset.id)) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 30.dp, height = 22.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (showAuroraSwatch) {
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    Color(preset.bgTopHex),
+                                                    Color(preset.glowHex),
+                                                    Color(preset.tertiaryGlowHex),
+                                                    Color(preset.secondaryHex)
+                                                )
+                                            )
+                                        } else {
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    Color(preset.solidBgHex),
+                                                    Color(preset.solidBgHex)
+                                                )
+                                            )
+                                        }
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) Color(preset.accentHex) else Color(0x55FFFFFF),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                if (!showAuroraSwatch) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 5.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(preset.accentHex))
+                                    )
+                                }
+                            }
+                            Text(
+                                text = preset.label,
+                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // UI Icon Style Switcher (Colourful Gradients vs Smart Focus Glow vs Normal single-color tint)
+        Text(
+            text = "UI ICON STYLE",
+            color = palette.textMuted,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.2.sp,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            UiIconStyle.entries.forEach { iconStyle ->
+                val isSelected = settings.uiIconStyle == iconStyle
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = isSelected,
+                            cornerRadius = 13.dp
+                        ) { onUpdateSettings(settings.copy(uiIconStyleId = iconStyle.id)) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        val previewTint = if (isSelected) palette.accent else palette.textSecondary
+                        VectorIcon("LIVE_TV", previewTint, Modifier.size(16.dp), overrideStyle = iconStyle)
+                        VectorIcon("VIDEO", previewTint, Modifier.size(16.dp), overrideStyle = iconStyle)
+                        VectorIcon("BROWSER", previewTint, Modifier.size(16.dp), overrideStyle = iconStyle)
+                        VectorIcon("SEARCH", palette.textSecondary, Modifier.size(14.dp), overrideStyle = iconStyle)
+                    }
+                    Text(
+                        text = iconStyle.label,
+                        color = if (isSelected) palette.accent else palette.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = iconStyle.subtitle,
+                        color = palette.textMuted,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Live TV UI Mode Switcher (Cinema Stage / Ambient Curtain / Zen 2-Pane / Classic 3-Col)
+        Text(
+            text = "LIVE TV UI",
+            color = palette.textMuted,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.2.sp,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LiveTvUiMode.entries.forEach { liveMode ->
+                val isSelected = settings.liveTvUiMode == liveMode
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = isSelected,
+                            cornerRadius = 13.dp
+                        ) { onUpdateSettings(settings.copy(liveTvUiModeId = liveMode.id)) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LiveTvUiModePreviewThumbnail(
+                        mode = liveMode,
+                        palette = palette,
+                        isSelected = isSelected
+                    )
+                    Text(
+                        text = liveMode.label,
+                        color = if (isSelected) palette.accent else palette.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = liveMode.subtitle,
+                        color = palette.textMuted,
+                        fontSize = 9.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // 2. Android TV Leanback UI, D-Pad Navigation & Workspace Split Ratio
+        SettingsGroupHeader("2. Android TV Leanback UI & D-Pad Navigation", palette)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TvUiMode.entries.forEach { mode ->
+                val isSelected = settings.tvUiMode == mode
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 13.dp) {
+                            onUpdateSettings(settings.copy(tvUiModeId = mode.id))
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = mode.label,
+                        color = if (isSelected) palette.accent else palette.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = mode.subtitle,
+                        color = palette.textMuted,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassToggleRow(
+                label = "Auto-Collapse Leanback Navigation Rail",
+                subtitle = "Shrinks left sidebar to a sleek icon rail while browsing content with D-Pad",
+                checked = settings.leanbackAutoCollapseRail,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(leanbackAutoCollapseRail = it)) }
+            GlassToggleRow(
+                label = "TV Overscan Safe Margin",
+                subtitle = "Adds living-room TV bezel protection padding around edges",
+                checked = settings.leanbackOverscanSafeArea,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(leanbackOverscanSafeArea = it)) }
+            GlassToggleRow(
+                label = "Show D-Pad Remote Shortcut Hints",
+                subtitle = "Displays subtle TV remote legend bar at bottom-right in Leanback mode",
+                checked = settings.leanbackShowRemoteHints,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(leanbackShowRemoteHints = it)) }
+            GlassToggleRow(
+                label = "Animated Sidebar Signature Shimmer",
+                subtitle = "OFF by default for zero idle GPU load on TV boxes; turn ON for continuous logo sheen",
+                checked = settings.sidebarAnimateLogo,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(sidebarAnimateLogo = it)) }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Sidebar Width:", color = palette.textSecondary, fontSize = 12.sp)
+            listOf(
+                0.18f to "18 : 82 (Wide)",
+                0.21f to "21 : 79 (Balanced)",
+                0.25f to "25 : 75 (Classic)",
+                0.30f to "30 : 70 (Large)"
+            ).forEach { (ratio, label) ->
+                val selected = kotlin.math.abs(settings.sidebarRatio - ratio) < 0.015f
+                GlassOptionPill(label, selected, palette) {
+                    onUpdateSettings(settings.copy(sidebarRatio = ratio))
+                }
+            }
+        }
+
+        // 3. Cinema Video Player, Real GPU GLSL AI+ Enhance & Streaming Quality Cap
+        SettingsGroupHeader("3. Video Player, AI+ GPU Enhance & Stream Quality", palette)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AiEnhanceMode.entries.forEach { mode ->
+                    val active = settings.effectiveAiEnhanceMode == mode
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 12.dp) {
+                                onUpdateSettings(
+                                    settings.copy(
+                                        aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
+                                        aiEnhanceModeId = mode.id
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = mode.shortLabel,
+                            color = if (active) palette.accent else palette.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = mode.subtitle,
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Default Stream Quality:", color = palette.textSecondary, fontSize = 12.sp)
+                StreamQualityCap.entries.forEach { cap ->
+                    GlassOptionPill(cap.shortLabel, settings.streamQualityCap == cap, palette) {
+                        onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
+                    }
+                }
+            }
+
+            GlassToggleRow(
+                label = "Hide Left Banner in Fullscreen Cinema Mode",
+                subtitle = "Automatically expands video to 100% full TV screen",
+                checked = settings.autoHideSidebarInFullscreen,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(autoHideSidebarInFullscreen = it)) }
+        }
+
+        // 4. ShreeSurf Browser, Tab Cap, Auto-Cache Hygiene & ShreeShield
+        SettingsGroupHeader("4. ShreeSurf Browser, Cache Hygiene & ShreeShield", palette)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Search Engine:", color = palette.textSecondary, fontSize = 12.sp)
+            SearchEnginePreset.entries.forEach { engine ->
+                GlassOptionPill(engine.label, settings.searchEngineId == engine.id, palette) {
+                    onUpdateSettings(settings.copy(searchEngineId = engine.id))
+                }
+            }
+        }
+
+        // Browser Agent (Desktop default for Android TV, with optional Mobile mode)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Browser Agent:", color = palette.textSecondary, fontSize = 12.sp)
+            GlassOptionPill("Desktop", settings.desktopUserAgent, palette) {
+                onUpdateSettings(settings.copy(desktopUserAgent = true))
+            }
+            GlassOptionPill("Mobile", !settings.desktopUserAgent, palette) {
+                onUpdateSettings(settings.copy(desktopUserAgent = false))
+            }
+        }
+
+        // Strict Browser Tab Limit (1..3 tabs max) to guarantee low RAM usage on Android TV boxes
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Max Open Tabs:", color = palette.textSecondary, fontSize = 12.sp)
+            listOf(
+                1 to "1 Tab (Ultra Light)",
+                2 to "2 Tabs",
+                3 to "3 Tabs (Max)"
+            ).forEach { (limit, label) ->
+                GlassOptionPill(label, settings.browserMaxTabs.coerceIn(1, 3) == limit, palette) {
+                    onUpdateSettings(settings.copy(browserMaxTabs = limit))
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassToggleRow(
+                label = "Auto-Clean Unwanted Cache (Keeps Logins Safe)",
+                subtitle = "Automatically wipes WebView HTTP/GPU cache, Telegram temp files & orphan data while keeping cookies & Telegram logged in",
+                checked = settings.browserAutoCleanCache,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(browserAutoCleanCache = it)) }
+
+            GlassToggleRow(
+                label = "Pause Background Tabs to Save RAM & CPU",
+                subtitle = "Freezes hidden browser tabs and JS timers while watching Live TV or Movies",
+                checked = settings.browserPauseInactiveTabs,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(browserPauseInactiveTabs = it)) }
+
+            GlassToggleRow(
+                label = "ShreeShield Ad & Tracker Protection",
+                subtitle = "Blocks ad networks and trackers with cached O(1) filter list",
+                checked = settings.shieldEnabled,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(shieldEnabled = it)) }
+
+            GlassToggleRow(
+                label = "Block Spam Popups & Redirect Tabs",
+                subtitle = "Prevents streaming sites from hijacking focus with popup windows",
+                checked = settings.popupBlockEnabled,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(popupBlockEnabled = it)) }
+
+            GlassToggleRow(
+                label = "TV Remote Virtual Mouse Cursor",
+                subtitle = "Smooth accelerated pointer for clicking web links & video players",
+                checked = settings.virtualCursorEnabled,
+                palette = palette
+            ) { onUpdateSettings(settings.copy(virtualCursorEnabled = it)) }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Cursor Speed:", color = palette.textSecondary, fontSize = 12.sp)
+            GlassOptionPill("Gentle", settings.cursorSpeed <= 15f, palette) {
+                onUpdateSettings(settings.copy(cursorSpeed = 14f))
+            }
+            GlassOptionPill("Balanced", settings.cursorSpeed in 16f..21f, palette) {
+                onUpdateSettings(settings.copy(cursorSpeed = 18f))
+            }
+            GlassOptionPill("Fast", settings.cursorSpeed >= 22f, palette) {
+                onUpdateSettings(settings.copy(cursorSpeed = 26f))
+            }
+        }
+
+        // Live Storage Hygiene Dashboard: inspect exact app cache sizes and clean unwanted files with 1 click
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0x28000000))
+                .border(0.85.dp, palette.glassHairline, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "STORAGE HYGIENE & CACHE MONITOR",
+                        color = palette.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp
+                    )
+                    Text(
+                        text = "Cleaning removes temporary browser/Telegram caches only — your logins, cookies & offline videos stay untouched",
+                        color = palette.textMuted,
+                        fontSize = 10.sp
+                    )
+                }
+                GlassOptionPill(
+                    label = if (isCleaningCache) "Cleaning..." else "Clean Cache Now",
+                    isSelected = !isCleaningCache,
+                    palette = palette
+                ) {
+                    if (!isCleaningCache) {
+                        isCleaningCache = true
+                        onClearBrowserCacheNow()
+                        scope.launch {
+                            TelegramStreamProxy.cleanupIdleCache(context, activeDownloadUrls)
+                            val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeDownloadUrls)
+                            val result = StorageHygieneEngine.runSafeAutoHygiene(
+                                context = context,
+                                store = store,
+                                clearWebViewDiskCache = true,
+                                activeDownloadUrls = activeDownloadUrls,
+                                activeTelegramFiles = protectedTg
+                            )
+                            storageSnapshot = StorageHygieneEngine.inspectStorageUsage(context)
+                            systemMemory = StorageHygieneEngine.inspectSystemMemory(context)
+                            isCleaningCache = false
+                            val msg = if (result.bytesFreed > 0L) {
+                                "Cleaned ${StorageHygieneEngine.formatBytes(result.bytesFreed)} (${result.filesRemoved} files) • Logins kept safe"
+                            } else {
+                                "Already clean! Zero unwanted cache found"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+
+            val memSnap = systemMemory
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SystemResourceMeterTile(
+                    title = "INTERNAL STORAGE",
+                    primaryText = memSnap?.takeIf { it.internalTotalBytes > 0L }?.let {
+                        "${StorageHygieneEngine.formatBytes(it.internalUsedBytes)} / ${StorageHygieneEngine.formatBytes(it.internalTotalBytes)}"
+                    } ?: "...",
+                    trailingText = memSnap?.takeIf { it.internalTotalBytes > 0L }?.let {
+                        "${StorageHygieneEngine.formatBytes(it.internalFreeBytes)} free"
+                    } ?: "",
+                    progress = memSnap?.internalUsedRatio ?: 0f,
+                    barColor = palette.accent,
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
+                SystemResourceMeterTile(
+                    title = "DEVICE RAM",
+                    primaryText = memSnap?.takeIf { it.totalRamBytes > 0L }?.let {
+                        "${StorageHygieneEngine.formatBytes(it.usedRamBytes)} / ${StorageHygieneEngine.formatBytes(it.totalRamBytes)}"
+                    } ?: "...",
+                    trailingText = memSnap?.takeIf { it.totalRamBytes > 0L }?.let {
+                        "${StorageHygieneEngine.formatBytes(it.availableRamBytes)} free"
+                    } ?: "",
+                    progress = memSnap?.ramUsedRatio ?: 0f,
+                    barColor = if ((memSnap?.ramUsedRatio ?: 0f) > 0.85f) palette.danger else palette.secondary,
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            val snap = storageSnapshot
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                StorageStatTile(
+                    label = "Browser Cache",
+                    value = snap?.let { StorageHygieneEngine.formatBytes(it.webViewCacheBytes) } ?: "...",
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
+                StorageStatTile(
+                    label = "Telegram Temp",
+                    value = snap?.let { StorageHygieneEngine.formatBytes(it.telegramTempBytes) } ?: "...",
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
+                StorageStatTile(
+                    label = "IPTV Cache",
+                    value = snap?.let { StorageHygieneEngine.formatBytes(it.iptvCacheBytes) } ?: "...",
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
+                StorageStatTile(
+                    label = "Offline Videos",
+                    value = snap?.let { StorageHygieneEngine.formatBytes(it.downloadsBytes) } ?: "...",
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 5. Experiments (Beta Labs) — Strictly OFF by default with zero effect on existing playback
+        SettingsGroupHeader("5. Experiments (Beta Labs)", palette)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0x28000000))
+                .border(
+                    width = 0.85.dp,
+                    color = if (settings.transcoderEnabled) palette.accent.copy(alpha = 0.55f) else palette.glassHairline,
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "LIVE CLOUD TRANSCODER RELAY",
+                        color = if (settings.transcoderEnabled) palette.accent else palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp
+                    )
+                    Text(
+                        text = if (settings.transcoderEnabled) "ACTIVE" else "OFF",
+                        color = if (settings.transcoderEnabled) Color.Black else palette.textMuted,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (settings.transcoderEnabled) palette.accent else Color(0x33FFFFFF))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = "Zero-Card HF Space / VPS Compatible",
+                    color = palette.textMuted,
+                    fontSize = 10.sp
+                )
+            }
+
+            GlassToggleRow(
+                label = "Enable Custom Quality Cloud Transcoder",
+                subtitle = if (settings.transcoderEnabled) {
+                    "When Quality is set to 1080p/720p/540p/480p/360p, streams route via your personal relay server"
+                } else {
+                    "OFF by default — zero impact on normal streaming, Live TV, or downloads"
+                },
+                checked = settings.transcoderEnabled,
+                palette = palette
+            ) { enabled ->
+                onUpdateSettings(settings.copy(transcoderEnabled = enabled))
+            }
+
+            AnimatedVisibility(visible = settings.transcoderEnabled) {
+                var showToken by remember { mutableStateOf(false) }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Transcoder Server URL Field
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Personal Transcoder Server URL (Hugging Face Private Space or Oracle VPS)",
+                            color = palette.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        TvGlassTextField(
+                            value = settings.transcoderServerUrl,
+                            onValueChange = { raw ->
+                                onUpdateSettings(settings.copy(transcoderServerUrl = raw.trim()))
+                            },
+                            placeholder = "https://your-name-shree-transcoder.hf.space",
+                            palette = palette,
+                            fontSize = 12.sp,
+                            cornerRadius = 10.dp,
+                            backgroundColor = Color(0x55000000),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // Optional Bearer Access Token Field (used for Private Hugging Face Space or custom token lock)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Private Access / HF Token (Optional — sent via Authorization Bearer header)",
+                                color = palette.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            GlassOptionPill(if (showToken) "Hide" else "Show", showToken, palette) {
+                                showToken = !showToken
+                            }
+                        }
+                        TvGlassTextField(
+                            value = settings.transcoderAccessToken,
+                            onValueChange = { raw ->
+                                onUpdateSettings(settings.copy(transcoderAccessToken = raw.trim()))
+                            },
+                            placeholder = "hf_xxxxxxxxxxxx or custom ACCESS_TOKEN (leave blank if open)",
+                            palette = palette,
+                            fontSize = 12.sp,
+                            cornerRadius = 10.dp,
+                            backgroundColor = Color(0x55000000),
+                            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Tip: Leave Quality on 'Auto' for direct original playback; pick 720p/540p/480p in Player to transcode live.",
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                        )
+                        GlassOptionPill("Clear Fields", false, palette) {
+                            onUpdateSettings(
+                                settings.copy(
+                                    transcoderServerUrl = "",
+                                    transcoderAccessToken = ""
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. App Updates (GitHub Releases) & Background Auto-Sync (AdBlock + IPTV/EPG)
+        SettingsGroupHeader("6. App Updates & Auto-Sync", palette)
+
+        // Card A: In-App APK Auto-Updater backed directly by GitHub Releases (zero tokens required)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0x28000000))
+                .border(0.85.dp, palette.glassHairline, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val badgeText = when (val st = appUpdateState) {
+                is AppUpdateUiState.Checking -> "CHECKING..."
+                is AppUpdateUiState.UpdateAvailable -> "v${st.release.versionName} READY"
+                is AppUpdateUiState.Downloading -> "${(st.progress * 100).toInt()}% DOWNLOADING"
+                is AppUpdateUiState.PermissionRequired -> "PERMISSION NEEDED"
+                is AppUpdateUiState.ReadyToInstall -> "READY TO INSTALL"
+                is AppUpdateUiState.UpToDate -> "UP TO DATE"
+                is AppUpdateUiState.Error -> "CHECK ISSUE"
+                AppUpdateUiState.Idle -> "v${BuildConfig.VERSION_NAME}"
+            }
+            val isUpdateHighlight = appUpdateState is AppUpdateUiState.UpdateAvailable ||
+                appUpdateState is AppUpdateUiState.ReadyToInstall ||
+                appUpdateState is AppUpdateUiState.PermissionRequired
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "IN-APP GITHUB RELEASES UPDATER",
+                            color = palette.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp
+                        )
+                        Text(
+                            text = badgeText,
+                            color = Color.Black,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isUpdateHighlight) Color(0xFFFBBF24) else palette.accent)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = "Installed: v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.VERSION_CODE})  •  Last checked: ${formatRelativeTime(lastApkCheckMs)}",
+                        color = palette.textSecondary,
+                        fontSize = 10.sp
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassOptionPill(
+                        label = if (appUpdateState is AppUpdateUiState.Checking) "Checking..." else "Check for Update",
+                        isSelected = true,
+                        palette = palette
+                    ) {
+                        if (appUpdateState !is AppUpdateUiState.Checking) {
+                            scope.launch {
+                                val res = AppUpdaterEngine.checkForUpdates(context, store, manual = true)
+                                lastApkCheckMs = store.getLastApkCheckAtMs()
+                                when (res) {
+                                    is AppUpdateUiState.UpToDate -> {
+                                        Toast.makeText(context, "ShreeNexus v${res.currentVersion} is up to date", Toast.LENGTH_SHORT).show()
+                                    }
+                                    is AppUpdateUiState.Error -> {
+                                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+
+                    if (isUpdateHighlight || appUpdateState is AppUpdateUiState.Downloading) {
+                        GlassOptionPill(
+                            label = "Open Prompt",
+                            isSelected = false,
+                            palette = palette
+                        ) {
+                            AppUpdaterEngine.openPromptModal()
+                        }
+                    }
+                }
+            }
+
+            if (appUpdateState is AppUpdateUiState.Downloading) {
+                val dl = appUpdateState as AppUpdateUiState.Downloading
+                LinearProgressIndicator(
+                    progress = { dl.progress },
+                    color = palette.accent,
+                    trackColor = Color(0x33FFFFFF),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                )
+            } else if (appUpdateState is AppUpdateUiState.Error) {
+                Text(
+                    text = (appUpdateState as AppUpdateUiState.Error).message,
+                    color = Color(0xFFFCA5A5),
+                    fontSize = 11.sp
+                )
+            }
+
+            GlassToggleRow(
+                label = "Silent APK Check on Startup",
+                subtitle = "Automatically check GitHub Releases in the background on launch and alert only when a newer build is posted",
+                checked = settings.autoCheckAppUpdates,
+                palette = palette
+            ) { enabled ->
+                onUpdateSettings(settings.copy(autoCheckAppUpdates = enabled))
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "GitHub Releases Repository (owner/repo)",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                TvGlassTextField(
+                    value = settings.githubReleaseRepo,
+                    onValueChange = { raw ->
+                        onUpdateSettings(settings.copy(githubReleaseRepo = raw.trim()))
+                    },
+                    placeholder = "Nivas7557/ShreeNexus",
+                    palette = palette,
+                    fontSize = 12.sp,
+                    cornerRadius = 10.dp,
+                    backgroundColor = Color(0x55000000),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // Card B: Background Auto-Update for ShreeShield AdBlock Lists & IPTV/EPG Playlists
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0x28000000))
+                .border(0.85.dp, palette.glassHairline, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "ADBLOCK & IPTV BACKGROUND AUTO-SYNC",
+                            color = palette.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp
+                        )
+                        Text(
+                            text = if (contentSyncState.isSyncing) "SYNCING..." else if (settings.autoSyncContentLists) "AUTO ON" else "MANUAL",
+                            color = Color.Black,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (contentSyncState.isSyncing) Color(0xFFFBBF24) else palette.accent)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = "AdBlock synced: ${formatRelativeTime(contentSyncState.lastAdBlockSyncAtMs)}  •  IPTV/EPG synced: ${formatRelativeTime(contentSyncState.lastIptvSyncAtMs)}",
+                        color = palette.textSecondary,
+                        fontSize = 10.sp
+                    )
+                    if (contentSyncState.statusText.isNotBlank() || contentSyncState.lastSummary.isNotBlank()) {
+                        Text(
+                            text = contentSyncState.statusText.ifBlank { contentSyncState.lastSummary },
+                            color = palette.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                GlassOptionPill(
+                    label = if (contentSyncState.isSyncing) "Syncing..." else "Sync All Lists Now",
+                    isSelected = true,
+                    palette = palette
+                ) {
+                    if (!contentSyncState.isSyncing) {
+                        scope.launch {
+                            val ok = BackgroundSyncEngine.syncAllContent(context, store, force = true)
+                            Toast.makeText(
+                                context,
+                                if (ok) "AdBlock & IPTV lists updated!" else "Check internet connection to sync",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+            }
+
+            GlassToggleRow(
+                label = "Auto-Update AdBlock Filters & IPTV Lists",
+                subtitle = "Quietly refreshes ShreeShield Pro lists, M3U/Xtream channels & XMLTV EPG on startup and on schedule",
+                checked = settings.autoSyncContentLists,
+                palette = palette
+            ) { enabled ->
+                val updated = settings.copy(autoSyncContentLists = enabled)
+                onUpdateSettings(updated)
+                BackgroundSyncEngine.scheduleOrCancelJob(context, updated)
+            }
+
+            if (settings.autoSyncContentLists) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(24 to "Daily (24h)", 72 to "Every 3 Days", 168 to "Weekly (7d)").forEach { (hours, label) ->
+                        GlassOptionPill(
+                            label = label,
+                            isSelected = settings.contentSyncIntervalHours == hours,
+                            palette = palette,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            val updated = settings.copy(contentSyncIntervalHours = hours)
+                            onUpdateSettings(updated)
+                            BackgroundSyncEngine.scheduleOrCancelJob(context, updated)
+                        }
+                    }
+                }
+
+                GlassToggleRow(
+                    label = "Background Sync Only on Wi-Fi / Ethernet",
+                    subtitle = "Protects mobile hotspots and cellular plans during large AdBlock or IPTV EPG downloads",
+                    checked = settings.contentSyncWifiOnly,
+                    palette = palette
+                ) { wifiOnly ->
+                    val updated = settings.copy(contentSyncWifiOnly = wifiOnly)
+                    onUpdateSettings(updated)
+                    BackgroundSyncEngine.scheduleOrCancelJob(context, updated)
+                }
+            }
+        }
+
+        // 7. Offline Diagnostics & Local Crash Logs (zero external tools, works on TV & Mobile)
+        SettingsGroupHeader("7. Offline Diagnostics & Crash Logs", palette)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0x28000000))
+                .border(0.85.dp, palette.glassHairline, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "LOCAL CRASH & OS EXIT LOGGER",
+                            color = palette.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp
+                        )
+                        Text(
+                            text = if (crashLogCount > 0) "$crashLogCount SAVED" else "CLEAN",
+                            color = Color.Black,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (crashLogCount > 0) Color(0xFFFBBF24) else palette.accent)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = "Automatically saves Kotlin crashes, Native/WebView kills, ANRs & OOM exits locally. View on screen, copy, or scan QR from your phone over Wi-Fi.",
+                        color = palette.textMuted,
+                        fontSize = 10.sp
+                    )
+                    Text(
+                        text = "Folder: ${CrashLogger.getDisplayDirectoryPath(context)}",
+                        color = palette.textSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassOptionPill(
+                        label = "Open Crash Logs",
+                        isSelected = true,
+                        palette = palette
+                    ) {
+                        showCrashLogsDialog = true
+                    }
+                    if (crashLogCount > 0) {
+                        GlassOptionPill(
+                            label = "Clear",
+                            isSelected = false,
+                            palette = palette
+                        ) {
+                            scope.launch {
+                                CrashLogger.clearAllLogs(context)
+                                crashLogCount = 0
+                                Toast.makeText(context, "Crash logs cleared", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCrashLogsDialog) {
+        CrashLogViewerDialog(
+            palette = palette,
+            onLogsChanged = {
+                scope.launch {
+                    crashLogCount = CrashLogger.listLogs(context).size
+                }
+            },
+            onDismiss = { showCrashLogsDialog = false }
+        )
+    }
+}
+
+// Styled section header label for Settings groups
+@Composable
+private fun SettingsGroupHeader(title: String, palette: NexusPalette) {
+    val metrics = LocalNexusMetrics.current
+    Text(
+        text = title,
+        color = palette.accent,
+        fontSize = metrics.bodySp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.5.sp
+    )
+}
+
+// Reusable glossy selectable option pill for Settings choices
+@Composable
+private fun GlassOptionPill(
+    label: String,
+    isSelected: Boolean,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = metrics.controlPillHeight)
+            .tvGlassFocusable(
+                palette = palette,
+                isSelected = isSelected,
+                cornerRadius = 10.dp,
+                onClick = onClick
+            )
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected) palette.accent else palette.textPrimary,
+            fontSize = metrics.labelSp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
+// Reusable D-Pad focusable toggle row with dynamic row height, title, subtitle, and Material3 Switch
+@Composable
+private fun GlassToggleRow(
+    label: String,
+    subtitle: String,
+    checked: Boolean,
+    palette: NexusPalette,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = metrics.rowHeightStandard)
+            .tvGlassFocusable(palette = palette, cornerRadius = 12.dp) {
+                onCheckedChange(!checked)
+            }
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = metrics.gapMd), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = label, color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+            Text(text = subtitle, color = palette.textMuted, fontSize = metrics.captionSp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.tvSkipFocus(),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = palette.accent
+            )
+        )
+    }
+}
+
+// Compact non-focusable device RAM / Internal Storage gauge card displayed inside the Storage Hygiene Monitor
+@Composable
+private fun SystemResourceMeterTile(
+    title: String,
+    primaryText: String,
+    trailingText: String,
+    progress: Float,
+    barColor: Color,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x2EFFFFFF))
+            .border(0.7.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                color = barColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                maxLines = 1
+            )
+            if (trailingText.isNotEmpty()) {
+                Text(
+                    text = trailingText,
+                    color = palette.textSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+        Text(
+            text = primaryText,
+            color = palette.textPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            color = barColor,
+            trackColor = Color(0x22FFFFFF),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+        )
+    }
+}
+
+// Compact non-focusable storage metric tile displayed inside the Storage Hygiene Monitor card
+@Composable
+private fun StorageStatTile(
+    label: String,
+    value: String,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x26FFFFFF))
+            .border(0.6.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            color = palette.textMuted,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            color = palette.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+private fun formatRelativeTime(tsMs: Long): String {
+    if (tsMs <= 0L) return "Never"
+    val diffSec = ((System.currentTimeMillis() - tsMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> "Just now"
+        diffSec < 3600L -> "${diffSec / 60L}m ago"
+        diffSec < 86_400L -> "${diffSec / 3600L}h ago"
+        else -> "${diffSec / 86_400L}d ago"
+    }
+}

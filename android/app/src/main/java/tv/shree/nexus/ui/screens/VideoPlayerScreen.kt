@@ -1,0 +1,2815 @@
+package tv.shree.nexus.ui.screens
+
+import android.content.ContentValues
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.util.LruCache
+import android.util.Size as AndroidSize
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultAllocator
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import tv.shree.nexus.engine.ExoPlayerPool
+import tv.shree.nexus.engine.StreamDownloadManager
+import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.model.ActiveMediaSession
+import tv.shree.nexus.model.DecoderPriority
+import tv.shree.nexus.model.DownloadValidity
+import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.NexusUserAgents
+import tv.shree.nexus.model.PendingRecaptureRequest
+import tv.shree.nexus.model.SavedStream
+import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.model.VideoSubSection
+import tv.shree.nexus.model.WatchHistoryItem
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import tv.shree.nexus.ui.components.AiEnhanceVideoView
+import tv.shree.nexus.ui.components.DialogueBoostEffect
+import tv.shree.nexus.ui.components.KeepScreenOnEffect
+import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.StreamDownloadValiditySheet
+import tv.shree.nexus.ui.components.StreamQualityController
+import tv.shree.nexus.ui.components.TvActionMenuItem
+import tv.shree.nexus.ui.components.TvConfirmDeleteDialog
+import tv.shree.nexus.ui.components.TvGlassTextField
+import tv.shree.nexus.ui.components.TvItemActionMenuDialog
+import tv.shree.nexus.ui.components.TvItemInfoDialog
+import tv.shree.nexus.ui.components.TvModalFocusAnchor
+import tv.shree.nexus.ui.components.TvRenameItemDialog
+import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.ShreePlaybackOverlay
+import tv.shree.nexus.ui.components.formatTime
+import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvLazyFocusMemory
+import tv.shree.nexus.ui.components.tvModalSurface
+import tv.shree.nexus.ui.components.tvScrimDismiss
+import java.io.File
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+// Represents a local video discovered via Android MediaStore
+data class LocalVideoEntry(
+    val id: Long,
+    val title: String,
+    val uri: String,
+    val durationMs: Long,
+    val formatTag: String,
+    val sizeBytes: Long = 0L,
+    val dateModifiedSec: Long = 0L,
+    val filePath: String = "",
+    val folderName: String = ""
+)
+
+// In-memory LRU cache (max 24 bitmaps) + bounded decode semaphore to protect low-RAM TVs during fast scrolls
+internal object VideoThumbCache {
+    val cache = LruCache<Long, Bitmap>(24)
+    val decodeSemaphore = Semaphore(permits = 2)
+    private val infoDateFormatter = ThreadLocal.withInitial {
+        SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+    }
+
+    fun formatModifiedDate(epochMs: Long): String =
+        infoDateFormatter.get()?.format(Date(epochMs)).orEmpty()
+
+    fun clear() {
+        cache.evictAll()
+    }
+}
+
+// Main Video Player screen: handles unified ExoPlayer playback (with Player Settings & Downloads) and the 4-section media library hub
+@OptIn(UnstableApi::class)
+@Composable
+fun VideoPlayerScreen(
+    activeSession: ActiveMediaSession?,
+    activeSubSection: VideoSubSection,
+    onSelectSubSection: (VideoSubSection) -> Unit,
+    isFullscreen: Boolean,
+    isLeanbackMode: Boolean = false,
+    isScreenActive: Boolean = true,
+    hasStoragePermission: Boolean,
+    onRequestStoragePermission: () -> Unit,
+    savedStreams: List<SavedStream>,
+    watchHistory: List<WatchHistoryItem>,
+    settings: NexusSettingsState,
+    palette: NexusPalette,
+    downloadManager: StreamDownloadManager,
+    onToggleAiEnhance: () -> Unit,
+    onUpdateSettings: (NexusSettingsState) -> Unit,
+    onPlaySession: (ActiveMediaSession) -> Unit,
+    onExitPlayback: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onDeleteSavedStream: (String) -> Unit,
+    onDeleteWatchHistoryItem: (String) -> Unit,
+    onClearWatchHistory: () -> Unit,
+    onRequestRecapture: (PendingRecaptureRequest) -> Unit,
+    onProgressUpdate: (
+        uri: String,
+        title: String,
+        format: String,
+        headers: Map<String, String>,
+        posMs: Long,
+        durMs: Long,
+        originPageUrl: String,
+        telegramSourceUrl: String
+    ) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val downloadedRecords by downloadManager.downloads.collectAsState()
+    val activeDownloads by downloadManager.activeTasks.collectAsState()
+    var selectedFolder by remember { mutableStateOf(tv.shree.nexus.data.WorkspaceSessionCache.videoSelectedFolder) }
+    var customStreamUrl by remember { mutableStateOf("") }
+    var folderVideos by remember { mutableStateOf(tv.shree.nexus.data.WorkspaceSessionCache.videoFolderCache) }
+    var isScanning by remember { mutableStateOf(!tv.shree.nexus.data.WorkspaceSessionCache.videoHasScannedOnce) }
+    var rescanTrigger by remember { mutableIntStateOf(0) }
+    var downloadDialogStream by remember { mutableStateOf<SavedStream?>(null) }
+    var listDownloadValidity by remember { mutableStateOf(DownloadValidity.ONE_WEEK) }
+    var menuLocalVideo by remember { mutableStateOf<LocalVideoEntry?>(null) }
+    var renameLocalVideo by remember { mutableStateOf<LocalVideoEntry?>(null) }
+    var infoLocalVideo by remember { mutableStateOf<LocalVideoEntry?>(null) }
+    var deleteLocalVideo by remember { mutableStateOf<LocalVideoEntry?>(null) }
+    var menuSavedStream by remember { mutableStateOf<SavedStream?>(null) }
+    var infoSavedStream by remember { mutableStateOf<SavedStream?>(null) }
+    var deleteSavedStream by remember { mutableStateOf<SavedStream?>(null) }
+    var menuHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
+    var infoHistoryItem by remember { mutableStateOf<WatchHistoryItem?>(null) }
+
+    val hasAnyHubDialog = downloadDialogStream != null ||
+        menuLocalVideo != null || renameLocalVideo != null || infoLocalVideo != null || deleteLocalVideo != null ||
+        menuSavedStream != null || infoSavedStream != null || deleteSavedStream != null ||
+        menuHistoryItem != null || infoHistoryItem != null
+
+    // TV Remote Back dismisses active action/rename/info/delete/download dialog first, then exits a local folder
+    BackHandler(enabled = isScreenActive && activeSession == null && hasAnyHubDialog) {
+        when {
+            deleteLocalVideo != null -> deleteLocalVideo = null
+            renameLocalVideo != null -> renameLocalVideo = null
+            infoLocalVideo != null -> infoLocalVideo = null
+            menuLocalVideo != null -> menuLocalVideo = null
+            deleteSavedStream != null -> deleteSavedStream = null
+            infoSavedStream != null -> infoSavedStream = null
+            menuSavedStream != null -> menuSavedStream = null
+            infoHistoryItem != null -> infoHistoryItem = null
+            menuHistoryItem != null -> menuHistoryItem = null
+            downloadDialogStream != null -> downloadDialogStream = null
+        }
+    }
+    BackHandler(enabled = isScreenActive && activeSession == null && !hasAnyHubDialog && selectedFolder != null) {
+        selectedFolder = null
+    }
+
+    // Persist folder selection across tab switches without holding ExoPlayer RAM
+    LaunchedEffect(selectedFolder) {
+        tv.shree.nexus.data.WorkspaceSessionCache.videoSelectedFolder = selectedFolder
+    }
+
+    // Scan device & USB video files asynchronously on Dispatchers.IO (reuse session cache on tab switch unless rescanned!)
+    LaunchedEffect(hasStoragePermission, rescanTrigger) {
+        val cache = tv.shree.nexus.data.WorkspaceSessionCache
+        if (rescanTrigger == 0 && cache.videoHasScannedOnce && (cache.videoFolderCache.isNotEmpty() || !hasStoragePermission)) {
+            folderVideos = cache.videoFolderCache
+            isScanning = false
+            return@LaunchedEffect
+        }
+        isScanning = folderVideos.isEmpty()
+        val scanned = withContext(Dispatchers.IO) {
+            val map = linkedMapOf<String, MutableList<LocalVideoEntry>>()
+            @Suppress("DEPRECATION")
+            val projection = arrayOf(
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.DURATION,
+                MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+                MediaStore.Video.Media.SIZE,
+                MediaStore.Video.Media.DATE_MODIFIED,
+                MediaStore.Video.Media.DATA
+            )
+            runCatching {
+                context.contentResolver.query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                    val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                    val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
+                    val modCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+                    @Suppress("DEPRECATION")
+                    val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val contentUri = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id.toString()).toString()
+                        val folder = cursor.getString(bucketCol)?.takeIf { it.isNotBlank() } ?: "Device Videos"
+                        val displayName = cursor.getString(nameCol)?.takeIf { it.isNotBlank() } ?: "Video"
+                        val ext = displayName.substringAfterLast('.', "MP4").uppercase().take(5)
+                        val dur = cursor.getLong(durCol).coerceAtLeast(0L)
+                        val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                        val modSec = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) else 0L
+                        val filePath = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                        map.getOrPut(folder) { mutableListOf() }.add(
+                            LocalVideoEntry(
+                                id = id,
+                                title = displayName,
+                                uri = contentUri,
+                                durationMs = dur,
+                                formatTag = ext,
+                                sizeBytes = sizeBytes,
+                                dateModifiedSec = modSec,
+                                filePath = filePath,
+                                folderName = folder
+                            )
+                        )
+                    }
+                }
+            }
+            map.toMap()
+        }
+        folderVideos = scanned
+        tv.shree.nexus.data.WorkspaceSessionCache.videoFolderCache = scanned
+        tv.shree.nexus.data.WorkspaceSessionCache.videoHasScannedOnce = true
+        isScanning = false
+    }
+
+    // 1. UNIFIED HARDWARE-ACCELERATED CINEMA PLAYBACK WITH REAL-TIME GLSL AI+, STREAM QUALITY, PLAYER SETTINGS & DOWNLOADS
+    if (activeSession != null) {
+        var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+        var speedIdx by remember { mutableIntStateOf(0) }
+        var osdVisible by remember { mutableStateOf(true) }
+        val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+
+        // Streaming quality controls apply STRICTLY to active network streams (never local/offline files!)
+        val isNetworkStream = activeSession.uri.startsWith("http", ignoreCase = true)
+
+        // Resolve original stream URL for download/validity tracking (works even when playing local offline copy)
+        val canonicalStreamUrl = activeSession.sourceStreamUrl
+            ?: activeSession.uri.takeIf { it.startsWith("http", ignoreCase = true) }
+        val isDownloadableStream = canonicalStreamUrl != null
+        val activeDownload = canonicalStreamUrl?.let { activeDownloads[it] }
+        val downloadedRecord = remember(downloadedRecords, canonicalStreamUrl, activeSession.uri) {
+            downloadManager.findOfflineRecord(canonicalStreamUrl ?: activeSession.uri)
+        }
+
+        // Preserve live playback timestamp across dynamic ExoPlayer rebuilds when user changes buffer/decoder settings
+        val livePositionRef = remember(activeSession.uri) {
+            mutableLongStateOf(if (settings.autoResumeEnabled) activeSession.resumePositionMs else 0L)
+        }
+        var watchCountRecorded by remember(activeSession.uri) { mutableStateOf(false) }
+
+        // Experiments Cloud Transcoder Relay: strictly inactive when OFF; active ONLY when enabled + valid URL + non-Auto quality
+        val useCloudTranscoder = isNetworkStream &&
+            settings.transcoderEnabled &&
+            settings.transcoderServerUrl.startsWith("http", ignoreCase = true) &&
+            settings.streamQualityCap != StreamQualityCap.AUTO
+
+        val effectiveStreamUri = remember(
+            activeSession.uri,
+            useCloudTranscoder,
+            settings.transcoderServerUrl,
+            settings.streamQualityCapId
+        ) {
+            if (!useCloudTranscoder) {
+                activeSession.uri
+            } else {
+                val base = settings.transcoderServerUrl.trim().trimEnd('/')
+                val encodedSrc = runCatching { URLEncoder.encode(activeSession.uri, "UTF-8") }
+                    .getOrDefault(activeSession.uri)
+                "$base/stream?url=$encodedSrc&q=${settings.streamQualityCap.id}"
+            }
+        }
+
+        val playerConfigKey = remember(
+            effectiveStreamUri,
+            settings.minBufferSec,
+            settings.maxBufferSec,
+            settings.startBufferMs,
+            settings.rebufferMs,
+            settings.bufferSizeMb,
+            settings.decoderPriorityId,
+            if (useCloudTranscoder) settings.transcoderAccessToken else ""
+        ) {
+            "$effectiveStreamUri|${settings.minBufferSec}|${settings.maxBufferSec}|${settings.startBufferMs}|${settings.rebufferMs}|${settings.bufferSizeMb}|${settings.decoderPriorityId}"
+        }
+
+        // Detect local 127.0.0.1 Telegram live proxy:
+        // - /tg/r/ = True Range-Seekable (/k/stream/ or blob:) -> Full MKV Cues & random seeking to 20:00/45:00/anywhere!
+        // - /tg/p/ = Progressive-Only fallback (/k/d/) -> Disable Cues jump so frame 1 starts immediately
+        val isTelegramLiveProxy = remember(effectiveStreamUri) {
+            TelegramStreamProxy.isLocalTelegramProxyUrl(effectiveStreamUri)
+        }
+        val isTelegramProgressiveOnly = remember(effectiveStreamUri) {
+            effectiveStreamUri.startsWith("http://127.0.0.1:", ignoreCase = true) &&
+                effectiveStreamUri.contains("/tg/p/", ignoreCase = true)
+        }
+        val isDeadLocalProxy = remember(effectiveStreamUri) {
+            TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
+        }
+        var playbackErrorMessage by remember(playerConfigKey) {
+            mutableStateOf(
+                if (isDeadLocalProxy) {
+                    "Local Telegram proxy expired because ShreeSurf was closed. Use Auto Re-Capture to refresh and resume."
+                } else {
+                    null
+                }
+            )
+        }
+
+        // Build ExoPlayer using user's persisted Player Settings (buffer duration, buffer MB size, decoder priority)
+        val exoPlayer = remember(playerConfigKey) {
+            // Immediately free any parked Live TV ExoPlayer so Android TV hardware MediaCodec slots never contend
+            ExoPlayerPool.evictIdle()
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(if (useCloudTranscoder || isTelegramLiveProxy) 20_000 else 12_000)
+                .setReadTimeoutMs(
+                    when {
+                        isTelegramLiveProxy -> 60_000
+                        useCloudTranscoder -> 30_000
+                        else -> 18_000
+                    }
+                )
+
+            val headers = activeSession.headers.toMutableMap()
+            if (isTelegramLiveProxy) {
+                headers["X-Shree-Player"] = "1"
+            }
+            if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                headers["User-Agent"] = tv.shree.nexus.engine.ShreeSurfCoreEngine.cachedHttpUserAgent()
+            }
+            // Forward original headers + optional Bearer token only when Experiments Cloud Transcoder Relay is active
+            if (useCloudTranscoder) {
+                headers.entries.find { it.key.equals("Referer", ignoreCase = true) }?.value?.let {
+                    headers["X-Original-Referer"] = it
+                }
+                headers.entries.find { it.key.equals("Cookie", ignoreCase = true) }?.value?.let {
+                    headers["X-Original-Cookie"] = it
+                }
+                headers.entries.find { it.key.equals("User-Agent", ignoreCase = true) }?.value?.let {
+                    headers["X-Original-UA"] = it
+                }
+                if (settings.transcoderAccessToken.isNotBlank()) {
+                    headers["Authorization"] = "Bearer ${settings.transcoderAccessToken.trim()}"
+                }
+            }
+            httpFactory.setDefaultRequestProperties(headers)
+
+            // Use applicationContext so ExoPlayer, RenderersFactory, and DataSource never leak the Activity
+            val appCtx = context.applicationContext
+            val dataSourceFactory = DefaultDataSource.Factory(appCtx, httpFactory)
+            val extractorsFactory = DefaultExtractorsFactory().apply {
+                if (isTelegramProgressiveOnly) {
+                    // Progressive-only /k/d/ fallback: start Cluster 0 immediately instead of waiting for EOF Cues
+                    setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
+                    setConstantBitrateSeekingEnabled(true)
+                } else if (isTelegramLiveProxy) {
+                    // True Range-seekable /k/stream/ proxy: keep full Matroska Cues seeking enabled for instant 20m/45m+ jumps!
+                    setConstantBitrateSeekingEnabled(true)
+                }
+            }
+            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+
+            val isLocalPlayback = !isNetworkStream && !isTelegramLiveProxy
+            val renderersFactory = DefaultRenderersFactory(appCtx).apply {
+                setEnableDecoderFallback(true)
+                val extMode = when (settings.decoderPriority) {
+                    DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                    DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                    DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                }
+                setExtensionRendererMode(extMode)
+            }
+
+            val loadControlBuilder = DefaultLoadControl.Builder()
+                .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
+            if (isLocalPlayback) {
+                // High-bitrate local videos (MKV/MP4 1080p/4K): generous durations and zero byte-capping so playback is butter smooth
+                loadControlBuilder.setBufferDurationsMs(
+                    DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                    DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                    500,
+                    1000
+                )
+                loadControlBuilder.setPrioritizeTimeOverSizeThresholds(true)
+            } else {
+                // Convert BOTH minBufferSec and maxBufferSec from seconds to milliseconds so user Max Buffer setting takes effect
+                val minBufMs = (settings.minBufferSec.coerceIn(5, 120)) * 1000
+                val maxBufMs = (settings.maxBufferSec.coerceIn(15, 300) * 1000).coerceAtLeast(minBufMs + 5000)
+                val startBufMs = if (isTelegramLiveProxy) {
+                    settings.startBufferMs.coerceIn(500, 1500)
+                } else {
+                    settings.startBufferMs.coerceIn(500, minBufMs)
+                }
+                val rebufMs = if (isTelegramLiveProxy) {
+                    settings.rebufferMs.coerceIn(startBufMs, 2500)
+                } else {
+                    settings.rebufferMs.coerceIn(startBufMs, minBufMs)
+                }
+                loadControlBuilder.setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)
+                loadControlBuilder.setPrioritizeTimeOverSizeThresholds(settings.bufferSizeMb <= 0 || isTelegramLiveProxy)
+                if (settings.bufferSizeMb > 0 && !isTelegramLiveProxy) {
+                    loadControlBuilder.setTargetBufferBytes(settings.bufferSizeMb * 1024 * 1024)
+                }
+            }
+
+            ExoPlayer.Builder(appCtx, renderersFactory)
+                .setMediaSourceFactory(mediaSourceFactory)
+                .setLoadControl(loadControlBuilder.build())
+                .build()
+                .apply {
+                    videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                    if (isNetworkStream && !useCloudTranscoder && !isTelegramLiveProxy) {
+                        StreamQualityController.applyQualityCap(this, settings.streamQualityCap)
+                    }
+                    val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(effectiveStreamUri))
+                    val fmtUpper = activeSession.format.uppercase()
+                    if (!useCloudTranscoder) {
+                        when {
+                            fmtUpper.startsWith("HLS") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                            fmtUpper.startsWith("DASH") -> mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+                        }
+                    }
+                    if (!isDeadLocalProxy) {
+                        setMediaItem(mediaItemBuilder.build())
+                        prepare()
+                        val resumeAt = livePositionRef.longValue
+                        if (resumeAt > 3000L && !useCloudTranscoder && !isTelegramProgressiveOnly) {
+                            seekTo(resumeAt)
+                        }
+                        playWhenReady = true
+                    }
+                }
+        }
+
+        // Periodically checkpoint playback position every 5s and track full-watch completion (>= 90%) for retention cleanup
+        LaunchedEffect(exoPlayer, activeSession.uri) {
+            while (true) {
+                delay(5000)
+                val posDur = runCatching { exoPlayer.currentPosition to exoPlayer.duration }.getOrNull() ?: break
+                val (pos, dur) = posDur
+                if (pos > 0L) livePositionRef.longValue = pos
+                if (pos > 2000L && dur > 0L) {
+                    onProgressUpdate(
+                        canonicalStreamUrl ?: activeSession.uri,
+                        activeSession.title,
+                        activeSession.format,
+                        activeSession.headers,
+                        pos,
+                        dur,
+                        activeSession.originPageUrl,
+                        activeSession.telegramSourceUrl
+                    )
+                    if (!watchCountRecorded && dur > 10_000L && (pos.toFloat() / dur.toFloat()) >= 0.90f) {
+                        watchCountRecorded = true
+                        downloadManager.recordFullWatch(canonicalStreamUrl ?: activeSession.uri)
+                    }
+                }
+            }
+        }
+
+        DisposableEffect(playerConfigKey) {
+            onDispose {
+                val posDur = runCatching { exoPlayer.currentPosition to exoPlayer.duration }.getOrNull()
+                if (posDur != null) {
+                    val (pos, dur) = posDur
+                    if (pos > 0L) livePositionRef.longValue = pos
+                    if (pos > 2000L && dur > 0L) {
+                        onProgressUpdate(
+                            canonicalStreamUrl ?: activeSession.uri,
+                            activeSession.title,
+                            activeSession.format,
+                            activeSession.headers,
+                            pos,
+                            dur,
+                            activeSession.originPageUrl,
+                            activeSession.telegramSourceUrl
+                        )
+                    }
+                }
+                runCatching {
+                    exoPlayer.playWhenReady = false
+                    exoPlayer.clearVideoSurface()
+                    exoPlayer.stop()
+                    exoPlayer.clearMediaItems()
+                    exoPlayer.release()
+                }
+            }
+        }
+
+        // Purge expired downloads and reclaim idle Telegram progressive temp files off the Main Thread on playback exit
+        DisposableEffect(activeSession.uri) {
+            onDispose {
+                val appCtx = context.applicationContext
+                val activeUrls = downloadManager.activeTasks.value.keys
+                scope.launch(Dispatchers.IO) {
+                    downloadManager.purgeExpiredDownloads()
+                    TelegramStreamProxy.cleanupIdleCache(appCtx, activeUrls)
+                }
+            }
+        }
+
+        // AspectRatioFrameLayout + Real GPU GLSL AiEnhanceVideoView + Clean Shadow SubtitleView
+        var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
+        var aiSurfaceRef by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
+        var subtitleViewRef by remember { mutableStateOf<SubtitleView?>(null) }
+        var splitCompareEnabled by remember { mutableStateOf(false) }
+        var videoIsPlaying by remember { mutableStateOf(true) }
+        var videoAudioSessionId by remember { mutableIntStateOf(0) }
+
+        KeepScreenOnEffect(keepOn = videoIsPlaying)
+        DialogueBoostEffect(audioSessionId = videoAudioSessionId, enabled = settings.dialogueBoostEnabled)
+
+        LaunchedEffect(exoPlayer) {
+            while (true) {
+                val ok = runCatching {
+                    videoIsPlaying = exoPlayer.isPlaying
+                    videoAudioSessionId = exoPlayer.audioSessionId
+                }.isSuccess
+                if (!ok) break
+                delay(500)
+            }
+        }
+
+        var liveAutoRetries by remember(playerConfigKey) { mutableIntStateOf(0) }
+
+        DisposableEffect(exoPlayer, aspectFrameRef, aiSurfaceRef, subtitleViewRef, isTelegramLiveProxy) {
+            val listener = object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                        aspectFrameRef?.setAspectRatio(ratio)
+                        aiSurfaceRef?.updateVideoDimensions(videoSize.width, videoSize.height)
+                    }
+                }
+
+                override fun onCues(cueGroup: CueGroup) {
+                    subtitleViewRef?.setCues(cueGroup.cues)
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) {
+                        playbackErrorMessage = null
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    val deadProxyNow = TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
+                    if (isTelegramLiveProxy && !deadProxyNow && liveAutoRetries < 2) {
+                        liveAutoRetries++
+                        val resumePos = exoPlayer.currentPosition.coerceAtLeast(livePositionRef.longValue)
+                        exoPlayer.prepare()
+                        if (!isTelegramProgressiveOnly && resumePos > 3000L) {
+                            exoPlayer.seekTo(resumePos)
+                        }
+                        exoPlayer.playWhenReady = true
+                    } else {
+                        exoPlayer.stop()
+                        val detail = error.cause?.message?.take(72) ?: error.errorCodeName
+                        playbackErrorMessage = if (isTelegramLiveProxy) {
+                            "Telegram stream session expired or closed. Tap Auto Re-Capture to refresh."
+                        } else {
+                            "Stream link expired or failed to load ($detail)."
+                        }
+                    }
+                }
+            }
+            exoPlayer.addListener(listener)
+            onDispose { exoPlayer.removeListener(listener) }
+        }
+
+        // Re-bind GPU GLSL surface cleanly whenever ExoPlayer is rebuilt due to live Player Settings changes
+        LaunchedEffect(exoPlayer, aiSurfaceRef) {
+            aiSurfaceRef?.attachPlayer(exoPlayer)
+        }
+
+        // Instant <1ms GPU GLSL shader uniform update for AI+ preset, strength & live Before | After split compare
+        LaunchedEffect(
+            settings.aiEnhanceEnabled,
+            settings.aiEnhanceModeId,
+            settings.aiEnhanceStrength,
+            splitCompareEnabled,
+            aiSurfaceRef
+        ) {
+            aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
+            aiSurfaceRef?.setEnhanceStrength(settings.aiEnhanceStrength)
+            aiSurfaceRef?.setSplitCompare(splitCompareEnabled)
+        }
+
+        // Apply streaming quality cap immediately on active adaptive network streams (skip single-track local Telegram proxy)
+        LaunchedEffect(exoPlayer, settings.streamQualityCapId, isNetworkStream, isTelegramLiveProxy) {
+            if (isNetworkStream && !isTelegramLiveProxy) {
+                StreamQualityController.applyQualityCap(exoPlayer, settings.streamQualityCap)
+            }
+        }
+
+        // Apply live subtitle font scale from Player Settings
+        LaunchedEffect(settings.subtitleScale, subtitleViewRef) {
+            subtitleViewRef?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleScale)
+        }
+
+        // Lift subtitles cleanly above bottom controls whenever OSD is visible
+        LaunchedEffect(osdVisible, isFullscreen, subtitleViewRef) {
+            val bottomFraction = if (isFullscreen && osdVisible) 0.27f else if (!isFullscreen) 0.25f else 0.08f
+            subtitleViewRef?.setBottomPaddingFraction(bottomFraction)
+        }
+
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        keepScreenOn = true
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+
+                        val aspectFrame = AspectRatioFrameLayout(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                Gravity.CENTER
+                            )
+                            this.resizeMode = resizeMode
+                        }
+
+                        // Real-time OpenGL ES 2.0 Cinema AI+ Super-Res Video View
+                        val glVideo = AiEnhanceVideoView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                            setEnhanceMode(settings.effectiveAiEnhanceMode)
+                            setEnhanceStrength(settings.aiEnhanceStrength)
+                            setSplitCompare(splitCompareEnabled)
+                            attachPlayer(exoPlayer)
+                        }
+                        aspectFrame.addView(glVideo)
+
+                        // Crisp Cinema Subtitles (transparent background + soft drop shadow — zero ugly black box!)
+                        val subs = SubtitleView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                            setApplyEmbeddedStyles(false)
+                            setApplyEmbeddedFontSizes(false)
+                            setStyle(
+                                CaptionStyleCompat(
+                                    android.graphics.Color.WHITE,
+                                    android.graphics.Color.TRANSPARENT,
+                                    android.graphics.Color.TRANSPARENT,
+                                    CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                                    android.graphics.Color.BLACK,
+                                    null
+                                )
+                            )
+                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleScale)
+                            setBottomPaddingFraction(0.25f)
+                        }
+
+                        addView(aspectFrame)
+                        addView(subs)
+
+                        aspectFrameRef = aspectFrame
+                        aiSurfaceRef = glVideo
+                        subtitleViewRef = subs
+                    }
+                },
+                update = {
+                    aspectFrameRef?.resizeMode = resizeMode
+                    aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
+                    aiSurfaceRef?.setEnhanceStrength(settings.aiEnhanceStrength)
+                    aiSurfaceRef?.setSplitCompare(splitCompareEnabled)
+                }
+            )
+
+            // Floating Before | After badge when GPU Split-Screen Compare is enabled
+            if (splitCompareEnabled) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 64.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp)
+                ) {
+                    Text(
+                        text = "ORIGINAL",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xA6000000))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                    Text(
+                        text = settings.effectiveAiEnhanceMode.shortLabel.uppercase(),
+                        color = palette.accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xA6000000))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            ShreePlaybackOverlay(
+                player = exoPlayer,
+                title = activeSession.title,
+                palette = palette,
+                settings = settings,
+                isFullscreen = isFullscreen,
+                isLeanbackMode = isLeanbackMode,
+                isNetworkStream = isNetworkStream,
+                isDownloadableStream = isDownloadableStream,
+                activeDownload = activeDownload,
+                downloadedRecord = downloadedRecord,
+                aspectLabel = when (resizeMode) {
+                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
+                    else -> "Fit"
+                },
+                speedLabel = "${speeds[speedIdx]}x",
+                splitCompareEnabled = splitCompareEnabled,
+                onToggleSplitCompare = { splitCompareEnabled = !splitCompareEnabled },
+                onToggleAiEnhance = onToggleAiEnhance,
+                onUpdateSettings = onUpdateSettings,
+                onStartDownload = { validity ->
+                    canonicalStreamUrl?.let { url ->
+                        downloadManager.startDownload(
+                            sourceUrl = url,
+                            title = activeSession.title,
+                            format = activeSession.format,
+                            headers = activeSession.headers,
+                            validity = validity
+                        )
+                    }
+                },
+                onCancelDownload = {
+                    canonicalStreamUrl?.let { downloadManager.cancelDownload(it) }
+                },
+                onUpdateDownloadValidity = { recId, validity ->
+                    downloadManager.updateValidity(recId, validity)
+                },
+                onDeleteDownload = { recId ->
+                    downloadManager.deleteDownload(recId)
+                },
+                onCycleAspect = {
+                    resizeMode = when (resizeMode) {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
+                onCycleSpeed = {
+                    speedIdx = (speedIdx + 1) % speeds.size
+                    exoPlayer.setPlaybackSpeed(speeds[speedIdx])
+                },
+                onToggleFullscreen = onToggleFullscreen,
+                onStopAndExit = {
+                    exoPlayer.stop()
+                    onExitPlayback()
+                },
+                onBackToLibrary = onExitPlayback,
+                onOsdVisibilityChanged = { visible -> osdVisible = visible }
+            )
+
+            // Non-stuck Stream Expired / Failed Recovery Card (1DM-style Auto Re-Capture, Retry, or Back to Library)
+            playbackErrorMessage?.let { errText ->
+                val recaptureOrigin = activeSession.originPageUrl.ifBlank {
+                    if (isTelegramLiveProxy) "https://web.telegram.org/k/" else ""
+                }
+                val errorCardFocus = remember { FocusRequester() }
+                val errorPrimaryFocus = remember { FocusRequester() }
+                val focusRecapture = recaptureOrigin.isNotBlank()
+                val focusRetry = !focusRecapture && !isDeadLocalProxy
+                val focusBack = !focusRecapture && isDeadLocalProxy
+
+                BackHandler(enabled = isScreenActive) {
+                    exoPlayer.stop()
+                    onExitPlayback()
+                }
+                TvModalFocusAnchor(
+                    focusRequester = errorPrimaryFocus,
+                    enabled = isScreenActive,
+                    keys = arrayOf(errText, isDeadLocalProxy, recaptureOrigin)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(50f)
+                        .background(Color(0xD8050A10))
+                        .tvScrimDismiss { },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 320.dp, max = 500.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(palette.glossyCardBrush(true, false))
+                            .border(1.dp, palette.glossyBorderBrush(true, false), RoundedCornerShape(20.dp))
+                            .tvModalSurface(
+                                onDismiss = {
+                                    exoPlayer.stop()
+                                    onExitPlayback()
+                                }
+                            )
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.danger.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon("REFRESH", palette.accent, Modifier.size(24.dp))
+                        }
+                        Text(
+                            text = if (isTelegramLiveProxy) "Stream Session Expired" else "Stream Unavailable",
+                            color = palette.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = activeSession.title,
+                            color = palette.accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = errText,
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 3
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (recaptureOrigin.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .focusRequester(errorPrimaryFocus)
+                                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 11.dp) {
+                                            exoPlayer.stop()
+                                            onRequestRecapture(
+                                                PendingRecaptureRequest(
+                                                    oldUri = canonicalStreamUrl ?: activeSession.uri,
+                                                    title = activeSession.title,
+                                                    format = activeSession.format,
+                                                    originPageUrl = recaptureOrigin,
+                                                    telegramSourceUrl = activeSession.telegramSourceUrl,
+                                                    resumePositionMs = livePositionRef.longValue.coerceAtLeast(activeSession.resumePositionMs)
+                                                )
+                                            )
+                                        }
+                                        .padding(horizontal = 15.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    VectorIcon("REFRESH", palette.accent, Modifier.size(15.dp))
+                                    Text(
+                                        text = "Auto Re-Capture",
+                                        color = palette.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (!isDeadLocalProxy) {
+                                Row(
+                                    modifier = Modifier
+                                        .then(if (focusRetry) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
+                                        .tvGlassFocusable(palette = palette, cornerRadius = 11.dp) {
+                                            playbackErrorMessage = null
+                                            liveAutoRetries = 0
+                                            exoPlayer.prepare()
+                                            exoPlayer.playWhenReady = true
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    VectorIcon("PLAY", palette.secondary, Modifier.size(14.dp))
+                                    Text("Retry", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .then(if (focusBack) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 11.dp) {
+                                        exoPlayer.stop()
+                                        onExitPlayback()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VectorIcon("BACK", palette.textSecondary, Modifier.size(14.dp))
+                                Text("Back", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // 2. VIDEO LIBRARY HUB (Leanback 10-Foot Cinema Hub OR Classic Hub) + Shared Hold-OK Action Dialogs
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isLeanbackMode) {
+            LeanbackVideoLibraryHub(
+                folderVideos = folderVideos,
+                savedStreams = savedStreams,
+                watchHistory = watchHistory,
+                isScanning = isScanning,
+                hasStoragePermission = hasStoragePermission,
+                customStreamUrl = customStreamUrl,
+                palette = palette,
+                downloadManager = downloadManager,
+                activeDownloads = activeDownloads,
+                onCustomUrlChange = { customStreamUrl = it },
+                onRequestStoragePermission = onRequestStoragePermission,
+                onPlaySession = onPlaySession,
+                onClearWatchHistory = onClearWatchHistory,
+                onOpenLocalVideoMenu = { menuLocalVideo = it },
+                onOpenSavedStreamMenu = { menuSavedStream = it },
+                onOpenHistoryMenu = { menuHistoryItem = it }
+            )
+        } else {
+            // 2B. CLASSIC VIDEO LIBRARY HUB — FLOATING ROLLING SUB-MENU (Zero Right-Side Resizing!)
+            Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 66.dp, end = 20.dp, top = 18.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val activeFolder = selectedFolder
+                    Text(
+                        text = if (activeSubSection == VideoSubSection.LOCAL_VIDEOS && activeFolder != null) {
+                            activeFolder
+                        } else {
+                            activeSubSection.label
+                        },
+                        color = palette.textPrimary,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = when (activeSubSection) {
+                            VideoSubSection.LOCAL_VIDEOS -> "${folderVideos.size} folders  •  ${folderVideos.values.sumOf { it.size }} videos"
+                            VideoSubSection.SAVED_STREAMS -> "${savedStreams.size} captured browser streams"
+                            VideoSubSection.RECENT -> "Pick up right where you paused"
+                            VideoSubSection.CAST_URL -> "Play HLS / DASH / MP4 or cast from phone"
+                        },
+                        color = palette.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+
+                if (activeSubSection == VideoSubSection.LOCAL_VIDEOS && selectedFolder != null) {
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                selectedFolder = null
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon("BACK", palette.accent, Modifier.size(14.dp))
+                        Text("All Folders", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else if (activeSubSection == VideoSubSection.RECENT && watchHistory.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                onClearWatchHistory()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon("TRASH", palette.danger, Modifier.size(14.dp))
+                        Text("Clear All", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            when (activeSubSection) {
+                VideoSubSection.LOCAL_VIDEOS -> {
+                    if (isScanning) {
+                        GlassEmptyState(palette, "Scanning video folders...", "Checking internal storage and USB drives.")
+                    } else if (folderVideos.isEmpty()) {
+                        GlassEmptyState(
+                            palette = palette,
+                            title = if (!hasStoragePermission) "Video Access Needed" else "No Local Videos Found",
+                            subtitle = if (!hasStoragePermission) {
+                                "Allow access once so ShreeNexus can show all your device & USB video folders with thumbnails."
+                            } else {
+                                "Copy movies to storage, download from ShreeSurf, or plug in a USB drive."
+                            },
+                            actionLabel = if (!hasStoragePermission) "Allow Video Access" else null,
+                            onAction = if (!hasStoragePermission) onRequestStoragePermission else null
+                        )
+                    } else if (selectedFolder == null) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 210.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .tvLazyFocusMemory()
+                        ) {
+                            items(folderVideos.keys.toList()) { folder ->
+                                val list = folderVideos[folder].orEmpty()
+                                val firstVideo = list.firstOrNull()
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .tvGlassFocusable(palette = palette, cornerRadius = 14.dp) {
+                                            selectedFolder = folder
+                                        }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(palette.accent.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            VectorIcon("FOLDER", palette.accent, Modifier.size(20.dp))
+                                        }
+                                        Text(
+                                            text = "${list.size} items",
+                                            color = palette.accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Text(
+                                        text = folder,
+                                        color = palette.textPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (firstVideo != null) {
+                                        Text(
+                                            text = firstVideo.title,
+                                            color = palette.textMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val list = folderVideos[selectedFolder].orEmpty()
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 215.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .tvLazyFocusMemory()
+                        ) {
+                            itemsIndexed(list, key = { _, video -> "local_${video.id}" }) { _, video ->
+                                val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
+                                VideoThumbnailCard(
+                                    video = video,
+                                    palette = palette,
+                                    onLongClick = { menuLocalVideo = video },
+                                    onClick = {
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = video.uri,
+                                                title = video.title,
+                                                format = video.formatTag,
+                                                resumePositionMs = savedResume
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                VideoSubSection.SAVED_STREAMS -> {
+                    if (savedStreams.isEmpty()) {
+                        GlassEmptyState(
+                            palette = palette,
+                            title = "No Saved Streams Yet",
+                            subtitle = "Browse in ShreeSurf — when StreamRadar rolls in from the right, tap 'Save' to pin streams here for 1-click cinema playback or offline downloads."
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.tvLazyFocusMemory(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            itemsIndexed(savedStreams, key = { _, stream -> "saved_${stream.id}" }) { _, stream ->
+                                val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
+                                val offlineRec = downloadManager.findOfflineRecord(stream.url)
+                                val dlTask = activeDownloads[stream.url]
+                                val isExpiredLocal = offlineRec == null && TelegramStreamProxy.isDeadLocalProxyUrl(stream.url)
+                                val canRefresh = offlineRec == null && (
+                                    stream.originPageUrl.isNotBlank() || TelegramStreamProxy.isLocalTelegramProxyUrl(stream.url)
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(palette.glossyCardBrush(false, false))
+                                        .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(13.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    cornerRadius = 10.dp,
+                                                    borderlessWhenIdle = true,
+                                                    onLongClick = { menuSavedStream = stream }
+                                                ) {
+                                                    // Play instant offline copy if saved & valid, otherwise stream live with auth headers
+                                                    val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
+                                                    onPlaySession(
+                                                        ActiveMediaSession(
+                                                            uri = playUri,
+                                                            title = stream.title,
+                                                            format = offlineRec?.format ?: stream.format,
+                                                            headers = stream.headers,
+                                                            resumePositionMs = resumeMs,
+                                                            sourceStreamUrl = stream.url,
+                                                            originPageUrl = stream.originPageUrl,
+                                                            telegramSourceUrl = stream.telegramSourceUrl
+                                                        )
+                                                    )
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(
+                                                        (if (offlineRec != null) palette.accent else palette.secondary).copy(alpha = 0.16f)
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                VectorIcon("PLAY", if (offlineRec != null) palette.accent else palette.secondary, Modifier.size(16.dp))
+                                            }
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                                ) {
+                                                    Text(
+                                                        text = stream.title,
+                                                        color = palette.textPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    Text(
+                                                        text = stream.format,
+                                                        color = Color.Black,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .background(palette.accent, RoundedCornerShape(5.dp))
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                    if (offlineRec != null) {
+                                                        Text(
+                                                            text = "OFFLINE • ${offlineRec.remainingLabel()}",
+                                                            color = palette.accent,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier
+                                                                .background(palette.accent.copy(alpha = 0.16f), RoundedCornerShape(5.dp))
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    } else if (isExpiredLocal) {
+                                                        Text(
+                                                            text = "EXPIRED",
+                                                            color = Color(0xFFFFB74D),
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier
+                                                                .background(Color(0x28FFB74D), RoundedCornerShape(5.dp))
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = when {
+                                                        offlineRec != null -> "Saved locally (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)}) • Zero-buffer playback"
+                                                        isExpiredLocal -> "Tap Refresh icon to auto re-capture in ShreeSurf"
+                                                        else -> stream.url
+                                                    },
+                                                    color = palette.textMuted,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        // 1DM-Style Refresh / Re-Capture Button
+                                        if (canRefresh) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .tvGlassFocusable(
+                                                        palette = palette,
+                                                        isSelected = isExpiredLocal,
+                                                        cornerRadius = 8.dp,
+                                                        borderlessWhenIdle = !isExpiredLocal
+                                                    ) {
+                                                        onRequestRecapture(
+                                                            PendingRecaptureRequest(
+                                                                oldUri = stream.url,
+                                                                title = stream.title,
+                                                                format = stream.format,
+                                                                originPageUrl = stream.originPageUrl.ifBlank { "https://web.telegram.org/k/" },
+                                                                telegramSourceUrl = stream.telegramSourceUrl,
+                                                                resumePositionMs = resumeMs
+                                                            )
+                                                        )
+                                                    }
+                                                    .padding(8.dp)
+                                            ) {
+                                                VectorIcon(
+                                                    type = "REFRESH",
+                                                    tint = if (isExpiredLocal) Color(0xFFFFB74D) else palette.secondary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        // Download / Manage Offline Validity Button
+                                        Box(
+                                            modifier = Modifier
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    isSelected = offlineRec != null || (dlTask != null && dlTask.errorMessage == null),
+                                                    cornerRadius = 8.dp,
+                                                    borderlessWhenIdle = offlineRec == null
+                                                ) {
+                                                    downloadDialogStream = stream
+                                                }
+                                                .padding(8.dp)
+                                        ) {
+                                            VectorIcon(
+                                                type = if (offlineRec != null) "CHECK" else "DOWNLOAD",
+                                                tint = palette.accent,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                                    onDeleteSavedStream(stream.id)
+                                                }
+                                                .padding(8.dp)
+                                        ) {
+                                            VectorIcon("TRASH", palette.danger, Modifier.size(16.dp))
+                                        }
+                                    }
+
+                                    // Inline live download progress bar when downloading from Saved Streams
+                                    if (dlTask != null && dlTask.errorMessage == null) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            LinearProgressIndicator(
+                                                progress = { dlTask.fraction.coerceIn(0f, 1f) },
+                                                color = palette.accent,
+                                                trackColor = Color(0x22FFFFFF),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                            )
+                                            Text(
+                                                text = "${(dlTask.fraction * 100f).roundToInt()}% • ${StreamDownloadManager.formatBytes(dlTask.speedBytesPerSec)}/s",
+                                                color = palette.accent,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VideoSubSection.RECENT -> {
+                    if (watchHistory.isEmpty()) {
+                        GlassEmptyState(
+                            palette = palette,
+                            title = "Nothing Watched Yet",
+                            subtitle = "Local videos and streams automatically save your position here so you can resume effortlessly."
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.tvLazyFocusMemory(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            itemsIndexed(watchHistory, key = { _, item -> "hist_${item.uri}" }) { _, item ->
+                                val progress = if (item.durationMs > 0L) {
+                                    (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+                                } else 0f
+                                val isExpiredLocal = TelegramStreamProxy.isDeadLocalProxyUrl(item.uri)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(palette.glossyCardBrush(false, false))
+                                        .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(13.dp))
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .tvGlassFocusable(
+                                                palette = palette,
+                                                cornerRadius = 10.dp,
+                                                borderlessWhenIdle = true,
+                                                onLongClick = { menuHistoryItem = item }
+                                            ) {
+                                                onPlaySession(
+                                                    ActiveMediaSession(
+                                                        uri = item.uri,
+                                                        title = item.title,
+                                                        format = item.format,
+                                                        headers = item.headers,
+                                                        resumePositionMs = item.positionMs,
+                                                        originPageUrl = item.originPageUrl,
+                                                        telegramSourceUrl = item.telegramSourceUrl
+                                                    )
+                                                )
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = item.title,
+                                                    color = palette.textPrimary,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (isExpiredLocal) {
+                                                    Text(
+                                                        text = "EXPIRED",
+                                                        color = Color(0xFFFFB74D),
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .background(Color(0x28FFB74D), RoundedCornerShape(5.dp))
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Resume ${formatTime(item.positionMs)}",
+                                                color = palette.accent,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { progress },
+                                            color = palette.accent,
+                                            trackColor = Color(0x22FFFFFF),
+                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                                        )
+                                    }
+                                    if (isExpiredLocal || item.originPageUrl.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    isSelected = isExpiredLocal,
+                                                    cornerRadius = 8.dp,
+                                                    borderlessWhenIdle = !isExpiredLocal
+                                                ) {
+                                                    onRequestRecapture(
+                                                        PendingRecaptureRequest(
+                                                            oldUri = item.uri,
+                                                            title = item.title,
+                                                            format = item.format,
+                                                            originPageUrl = item.originPageUrl.ifBlank { "https://web.telegram.org/k/" },
+                                                            telegramSourceUrl = item.telegramSourceUrl,
+                                                            resumePositionMs = item.positionMs
+                                                        )
+                                                    )
+                                                }
+                                                .padding(9.dp)
+                                        ) {
+                                            VectorIcon(
+                                                type = "REFRESH",
+                                                tint = if (isExpiredLocal) Color(0xFFFFB74D) else palette.secondary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .tvGlassFocusable(
+                                                palette = palette,
+                                                cornerRadius = 8.dp,
+                                                borderlessWhenIdle = true
+                                            ) {
+                                                onDeleteWatchHistoryItem(item.uri)
+                                            }
+                                            .padding(9.dp)
+                                    ) {
+                                        VectorIcon("TRASH", palette.danger, Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VideoSubSection.CAST_URL -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.glossyCardBrush(false, false))
+                            .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            "Direct Stream URL (HLS / DASH / MKV / MP4)",
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TvGlassTextField(
+                                value = customStreamUrl,
+                                onValueChange = { customStreamUrl = it },
+                                placeholder = "Paste .m3u8, .mpd, or direct video link...",
+                                palette = palette,
+                                fontSize = 13.sp,
+                                cornerRadius = 10.dp,
+                                horizontalPadding = 14.dp,
+                                verticalPadding = 11.dp,
+                                backgroundColor = Color(0x40000000),
+                                imeAction = ImeAction.Go,
+                                onSubmit = {
+                                    if (customStreamUrl.isNotBlank()) {
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = customStreamUrl.trim(),
+                                                title = "Network Stream",
+                                                format = "STREAM"
+                                            )
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                        if (customStreamUrl.isNotBlank()) {
+                                            onPlaySession(
+                                                ActiveMediaSession(
+                                                    uri = customStreamUrl.trim(),
+                                                    title = "Network Stream",
+                                                    format = "STREAM"
+                                                )
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VectorIcon("PLAY", palette.accent, Modifier.size(14.dp))
+                                Text("Play", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.75.dp)
+                                .background(palette.glassHairline)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Wireless TV Cast", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Open Android system cast receiver settings", color = palette.textSecondary, fontSize = 12.sp)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                        runCatching { context.startActivity(Intent("android.settings.CAST_SETTINGS")) }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                VectorIcon("CAST", palette.accent, Modifier.size(15.dp))
+                                Text("Cast Settings", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // FLOATING Left Sub-Menu Rail Overlay (Zero right-side resizing)
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(56.dp)
+                .background(Color(0x28000000))
+                .align(Alignment.CenterStart)
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .zIndex(20f)
+                .padding(start = 8.dp, top = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            VideoSubSection.entries.forEach { section ->
+                val badgeCount = when (section) {
+                    VideoSubSection.LOCAL_VIDEOS -> folderVideos.values.sumOf { it.size }
+                    VideoSubSection.SAVED_STREAMS -> savedStreams.size
+                    VideoSubSection.RECENT -> watchHistory.size
+                    VideoSubSection.CAST_URL -> 0
+                }
+                FloatingRollingSubIcon(
+                    section = section,
+                    isSelected = activeSubSection == section,
+                    count = badgeCount,
+                    palette = palette,
+                    modifier = Modifier,
+                    onSelect = {
+                        onSelectSubSection(section)
+                        if (section == VideoSubSection.LOCAL_VIDEOS) selectedFolder = null
+                    }
+                )
+            }
+        }
+
+            }
+        }
+
+        // Download & Validity Sheet (shared by Leanback & Classic Hubs)
+        downloadDialogStream?.let { stream ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(30f)
+                    .background(Color(0x99000000))
+                    .tvScrimDismiss { downloadDialogStream = null }
+            ) {
+                StreamDownloadValiditySheet(
+                    title = stream.title,
+                    palette = palette,
+                    activeDownload = activeDownloads[stream.url],
+                    downloadedRecord = downloadManager.findOfflineRecord(stream.url),
+                    selectedValidity = listDownloadValidity,
+                    onSelectValidity = { listDownloadValidity = it },
+                    onStartDownload = {
+                        downloadManager.startDownload(
+                            sourceUrl = stream.url,
+                            title = stream.title,
+                            format = stream.format,
+                            headers = stream.headers,
+                            validity = listDownloadValidity
+                        )
+                    },
+                    onCancelDownload = { downloadManager.cancelDownload(stream.url) },
+                    onUpdateValidity = { recId, next -> downloadManager.updateValidity(recId, next) },
+                    onDeleteDownload = { recId -> downloadManager.deleteDownload(recId) },
+                    onClose = { downloadDialogStream = null }
+                )
+            }
+        }
+    }
+
+    // Hold-OK Action Menu for Local Videos: Play/Resume, Rename, Video Info, Delete Video
+    menuLocalVideo?.let { video ->
+        val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
+        val metaParts = buildList {
+            if (video.folderName.isNotBlank()) add(video.folderName)
+            if (video.durationMs > 0L) add(formatTime(video.durationMs))
+            if (video.sizeBytes > 0L) add(StreamDownloadManager.formatBytes(video.sizeBytes))
+        }
+        TvItemActionMenuDialog(
+            title = video.title,
+            subtitle = metaParts.joinToString("  •  "),
+            palette = palette,
+            actions = listOf(
+                TvActionMenuItem(
+                    icon = "PLAY",
+                    label = if (savedResume > 3000L) "Resume (${formatTime(savedResume)})" else "Play Video",
+                    isHighlighted = true
+                ) {
+                    menuLocalVideo = null
+                    onPlaySession(
+                        ActiveMediaSession(
+                            uri = video.uri,
+                            title = video.title,
+                            format = video.formatTag,
+                            resumePositionMs = savedResume
+                        )
+                    )
+                },
+                TvActionMenuItem(icon = "EDIT", label = "Rename Video") {
+                    menuLocalVideo = null
+                    renameLocalVideo = video
+                },
+                TvActionMenuItem(icon = "INFO", label = "Video Info / Details") {
+                    menuLocalVideo = null
+                    infoLocalVideo = video
+                },
+                TvActionMenuItem(icon = "TRASH", label = "Delete Video", isDanger = true) {
+                    menuLocalVideo = null
+                    deleteLocalVideo = video
+                }
+            ),
+            onDismiss = { menuLocalVideo = null }
+        )
+    }
+
+    // Rename Local Video Dialog (MediaStore update + File.renameTo fallback)
+    renameLocalVideo?.let { video ->
+        TvRenameItemDialog(
+            title = "Rename Video",
+            initialName = video.title,
+            palette = palette,
+            onConfirmRename = { newName ->
+                val safeName = newName.replace("/", "").replace("\\", "").trim()
+                renameLocalVideo = null
+                if (safeName.isNotEmpty() && safeName != video.title) {
+                    // Run MediaStore/filesystem rename on Dispatchers.IO to avoid blocking the UI thread
+                    scope.launch(Dispatchers.IO) {
+                        var renamed = false
+                        runCatching {
+                            val values = ContentValues().apply {
+                                put(MediaStore.Video.Media.DISPLAY_NAME, safeName)
+                            }
+                            renamed = context.contentResolver.update(Uri.parse(video.uri), values, null, null) > 0
+                        }
+                        if (!renamed && video.filePath.isNotBlank()) {
+                            runCatching {
+                                val src = File(video.filePath)
+                                val dst = src.parentFile?.let { File(it, safeName) }
+                                if (src.exists() && dst != null && !dst.exists()) {
+                                    renamed = src.renameTo(dst)
+                                }
+                            }
+                        }
+                        withContext(Dispatchers.Main) {
+                            if (renamed) {
+                                Toast.makeText(context, "Renamed to $safeName", Toast.LENGTH_SHORT).show()
+                                rescanTrigger++
+                            } else {
+                                Toast.makeText(context, "Could not rename video (check storage permission)", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            },
+            onDismiss = { renameLocalVideo = null }
+        )
+    }
+
+    // Local Video Info Dialog
+    infoLocalVideo?.let { video ->
+        val dateText = remember(video.dateModifiedSec) {
+            if (video.dateModifiedSec > 0L) {
+                VideoThumbCache.formatModifiedDate(video.dateModifiedSec * 1000L)
+            } else "Unknown"
+        }
+        TvItemInfoDialog(
+            title = "Video Info",
+            infoRows = listOf(
+                "Title" to video.title,
+                "Format" to video.formatTag,
+                "Duration" to if (video.durationMs > 0L) formatTime(video.durationMs) else "Unknown",
+                "Size" to if (video.sizeBytes > 0L) StreamDownloadManager.formatBytes(video.sizeBytes) else "Unknown",
+                "Folder" to video.folderName.ifBlank { "Device Videos" },
+                "Modified" to dateText,
+                "Location" to video.filePath.ifBlank { video.uri }
+            ),
+            palette = palette,
+            onDismiss = { infoLocalVideo = null }
+        )
+    }
+
+    // Delete Local Video Confirmation Dialog (MediaStore delete + File.delete fallback off Main Thread)
+    deleteLocalVideo?.let { video ->
+        TvConfirmDeleteDialog(
+            title = "Delete Video?",
+            message = "Permanently delete '${video.title}'${if (video.sizeBytes > 0L) " (${StreamDownloadManager.formatBytes(video.sizeBytes)})" else ""} from device storage?",
+            palette = palette,
+            confirmLabel = "Delete Video",
+            onConfirmDelete = {
+                deleteLocalVideo = null
+                scope.launch(Dispatchers.IO) {
+                    var deleted = false
+                    runCatching {
+                        deleted = context.contentResolver.delete(Uri.parse(video.uri), null, null) > 0
+                    }
+                    if (!deleted && video.filePath.isNotBlank()) {
+                        runCatching {
+                            val f = File(video.filePath)
+                            if (f.exists()) deleted = f.delete()
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (deleted) {
+                            VideoThumbCache.cache.remove(video.id)
+                            onDeleteWatchHistoryItem(video.uri)
+                            Toast.makeText(context, "Deleted '${video.title}'", Toast.LENGTH_SHORT).show()
+                            rescanTrigger++
+                        } else {
+                            Toast.makeText(context, "Could not delete video (allow All Files Access in Settings)", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
+            onDismiss = { deleteLocalVideo = null }
+        )
+    }
+
+    // Hold-OK Action Menu for Saved Streams: Play, Offline Download/Validity, Info, Delete Saved Stream
+    menuSavedStream?.let { stream ->
+        val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
+        val offlineRec = downloadManager.findOfflineRecord(stream.url)
+        TvItemActionMenuDialog(
+            title = stream.title,
+            subtitle = if (offlineRec != null) {
+                "Offline Ready (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)})  •  ${offlineRec.remainingLabel()}"
+            } else {
+                "${stream.format}  •  ${stream.url}"
+            },
+            palette = palette,
+            actions = listOf(
+                TvActionMenuItem(icon = "PLAY", label = "Play Stream", isHighlighted = true) {
+                    menuSavedStream = null
+                    val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
+                    onPlaySession(
+                        ActiveMediaSession(
+                            uri = playUri,
+                            title = stream.title,
+                            format = offlineRec?.format ?: stream.format,
+                            headers = stream.headers,
+                            resumePositionMs = resumeMs,
+                            sourceStreamUrl = stream.url,
+                            originPageUrl = stream.originPageUrl,
+                            telegramSourceUrl = stream.telegramSourceUrl
+                        )
+                    )
+                },
+                TvActionMenuItem(
+                    icon = if (offlineRec != null) "CHECK" else "DOWNLOAD",
+                    label = if (offlineRec != null) "Offline Validity / Manage" else "Save Offline Download"
+                ) {
+                    menuSavedStream = null
+                    if (offlineRec != null) listDownloadValidity = offlineRec.validity
+                    downloadDialogStream = stream
+                },
+                TvActionMenuItem(icon = "INFO", label = "Stream Info") {
+                    menuSavedStream = null
+                    infoSavedStream = stream
+                },
+                TvActionMenuItem(icon = "TRASH", label = "Delete Saved Stream", isDanger = true) {
+                    menuSavedStream = null
+                    deleteSavedStream = stream
+                }
+            ),
+            onDismiss = { menuSavedStream = null }
+        )
+    }
+
+    // Saved Stream Info Dialog
+    infoSavedStream?.let { stream ->
+        val offlineRec = downloadManager.findOfflineRecord(stream.url)
+        TvItemInfoDialog(
+            title = "Stream Info",
+            infoRows = listOf(
+                "Title" to stream.title,
+                "Format" to stream.format,
+                "Offline" to if (offlineRec != null) {
+                    "${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)} (${offlineRec.remainingLabel()})"
+                } else "Not downloaded",
+                "Stream URL" to stream.url,
+                "Origin Page" to stream.originPageUrl.ifBlank { "Direct Capture" }
+            ),
+            palette = palette,
+            onDismiss = { infoSavedStream = null }
+        )
+    }
+
+    // Delete Saved Stream Confirmation Dialog
+    deleteSavedStream?.let { stream ->
+        TvConfirmDeleteDialog(
+            title = "Delete Saved Stream?",
+            message = "Remove '${stream.title}' from your Saved Streams list?",
+            palette = palette,
+            confirmLabel = "Delete",
+            onConfirmDelete = {
+                onDeleteSavedStream(stream.id)
+                Toast.makeText(context, "Removed '${stream.title}'", Toast.LENGTH_SHORT).show()
+                deleteSavedStream = null
+            },
+            onDismiss = { deleteSavedStream = null }
+        )
+    }
+
+    // Hold-OK Action Menu for Continue Watching items: Resume, Start Over, Info, Remove
+    menuHistoryItem?.let { item ->
+        TvItemActionMenuDialog(
+            title = item.title,
+            subtitle = "Paused at ${formatTime(item.positionMs)} / ${formatTime(item.durationMs)}  •  ${item.format}",
+            palette = palette,
+            actions = listOf(
+                TvActionMenuItem(icon = "PLAY", label = "Resume at ${formatTime(item.positionMs)}", isHighlighted = true) {
+                    menuHistoryItem = null
+                    onPlaySession(
+                        ActiveMediaSession(
+                            uri = item.uri,
+                            title = item.title,
+                            format = item.format,
+                            headers = item.headers,
+                            resumePositionMs = item.positionMs,
+                            originPageUrl = item.originPageUrl,
+                            telegramSourceUrl = item.telegramSourceUrl
+                        )
+                    )
+                },
+                TvActionMenuItem(icon = "REFRESH", label = "Play from Beginning") {
+                    menuHistoryItem = null
+                    onPlaySession(
+                        ActiveMediaSession(
+                            uri = item.uri,
+                            title = item.title,
+                            format = item.format,
+                            headers = item.headers,
+                            resumePositionMs = 0L,
+                            originPageUrl = item.originPageUrl,
+                            telegramSourceUrl = item.telegramSourceUrl
+                        )
+                    )
+                },
+                TvActionMenuItem(icon = "INFO", label = "Video Info") {
+                    menuHistoryItem = null
+                    infoHistoryItem = item
+                },
+                TvActionMenuItem(icon = "TRASH", label = "Remove from Continue Watching", isDanger = true) {
+                    menuHistoryItem = null
+                    onDeleteWatchHistoryItem(item.uri)
+                    Toast.makeText(context, "Removed from Continue Watching", Toast.LENGTH_SHORT).show()
+                }
+            ),
+            onDismiss = { menuHistoryItem = null }
+        )
+    }
+
+    // Continue Watching Info Dialog
+    infoHistoryItem?.let { item ->
+        TvItemInfoDialog(
+            title = "Continue Watching Info",
+            infoRows = listOf(
+                "Title" to item.title,
+                "Format" to item.format,
+                "Progress" to "${formatTime(item.positionMs)} / ${formatTime(item.durationMs)}",
+                "Source" to item.uri
+            ),
+            palette = palette,
+            onDismiss = { infoHistoryItem = null }
+        )
+    }
+}
+
+// Floating sub-menu icon that smoothly rolls out its label to the right on focus without resizing content
+@Composable
+private fun FloatingRollingSubIcon(
+    section: VideoSubSection,
+    isSelected: Boolean,
+    count: Int,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier,
+    onSelect: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier
+            .then(if (isFocused) Modifier.shadow(12.dp, RoundedCornerShape(12.dp)) else Modifier)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (isFocused) palette.bgMid.copy(alpha = 0.96f) else Color.Transparent,
+                RoundedCornerShape(12.dp)
+            )
+            .tvGlassFocusable(
+                palette = palette,
+                isSelected = isSelected,
+                cornerRadius = 12.dp,
+                borderlessWhenIdle = !isSelected,
+                onFocusStateChanged = { isFocused = it },
+                onClick = onSelect
+            )
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        VectorIcon(
+            type = section.iconType,
+            tint = if (isFocused || isSelected) palette.accent else palette.textSecondary,
+            modifier = Modifier.size(19.dp)
+        )
+        AnimatedVisibility(
+            visible = isFocused,
+            enter = expandHorizontally(animationSpec = tween(210)) + fadeIn(tween(160)),
+            exit = shrinkHorizontally(animationSpec = tween(170)) + fadeOut(tween(120))
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(start = 10.dp, end = 4.dp)
+            ) {
+                Text(
+                    text = section.label,
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                if (count > 0) {
+                    Text(
+                        text = count.toString(),
+                        color = Color.Black,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .background(palette.accent, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Local video grid/swimlane card that loads and caches thumbnail bitmaps asynchronously on Dispatchers.IO
+@Composable
+private fun VideoThumbnailCard(
+    video: LocalVideoEntry,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    onFocused: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    var thumb by remember(video.id) { mutableStateOf(VideoThumbCache.cache.get(video.id)) }
+
+    LaunchedEffect(video.id) {
+        if (thumb == null || thumb?.isRecycled == true) {
+            val cachedAgain = VideoThumbCache.cache.get(video.id)
+            if (cachedAgain != null && !cachedAgain.isRecycled) {
+                thumb = cachedAgain
+                return@LaunchedEffect
+            }
+            val loaded = VideoThumbCache.decodeSemaphore.withPermit {
+                withContext(Dispatchers.IO) {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            context.contentResolver.loadThumbnail(Uri.parse(video.uri), AndroidSize(320, 180), null)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            MediaStore.Video.Thumbnails.getThumbnail(
+                                context.contentResolver,
+                                video.id,
+                                MediaStore.Video.Thumbnails.MINI_KIND,
+                                null
+                            )
+                        }
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            }
+            if (loaded != null && !loaded.isRecycled) {
+                VideoThumbCache.cache.put(video.id, loaded)
+                thumb = loaded
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .tvGlassFocusable(
+                palette = palette,
+                cornerRadius = 14.dp,
+                onFocusStateChanged = { if (it) onFocused?.invoke() },
+                onLongClick = onLongClick,
+                onClick = onClick
+            )
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Brush.linearGradient(listOf(Color(0x28FFFFFF), Color(0x10000000)))),
+            contentAlignment = Alignment.Center
+        ) {
+            val safeThumb = thumb
+            if (safeThumb != null && !safeThumb.isRecycled) {
+                Image(
+                    bitmap = safeThumb.asImageBitmap(),
+                    contentDescription = video.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                VectorIcon("VIDEO", palette.accent.copy(alpha = 0.7f), Modifier.size(32.dp))
+            }
+
+            Text(
+                text = video.formatTag,
+                color = Color.White,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+
+            if (video.durationMs > 0L) {
+                Text(
+                    text = formatTime(video.durationMs),
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .background(Color(0xAA000000), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        Text(
+            text = video.title,
+            color = palette.textPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun GlassEmptyState(
+    palette: NexusPalette,
+    title: String,
+    subtitle: String,
+    actionLabel: String? = null,
+    actionFocusRequester: FocusRequester? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.glossyCardBrush(false, false))
+            .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
+            .padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, color = palette.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(2.dp))
+            Row(
+                modifier = Modifier
+                    .then(if (actionFocusRequester != null) Modifier.focusRequester(actionFocusRequester) else Modifier)
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp, onClick = onAction)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VectorIcon("FOLDER", palette.accent, Modifier.size(16.dp))
+                Text(actionLabel, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+// Focused Hero metadata displayed dynamically at the top of the Android TV Leanback Video Hub
+@Immutable
+private data class LeanbackSpotlightItem(
+    val title: String,
+    val badge: String,
+    val subtitle: String,
+    val hint: String,
+    val progress: Float? = null
+)
+
+// True 10-foot Android TV Leanback Video Hub:
+// - Live Hero Spotlight header that updates instantaneously as D-Pad highlights any card
+// - Horizontal Leanback swimlanes (Continue Watching, Saved & Offline Streams, Local/USB Folder Shelves)
+// - Full D-Pad Left/Right/Up/Down traversal with focus restoration per row + Hold OK for Offline Download!
+@Composable
+private fun LeanbackVideoLibraryHub(
+    folderVideos: Map<String, List<LocalVideoEntry>>,
+    savedStreams: List<SavedStream>,
+    watchHistory: List<WatchHistoryItem>,
+    isScanning: Boolean,
+    hasStoragePermission: Boolean,
+    customStreamUrl: String,
+    palette: NexusPalette,
+    downloadManager: StreamDownloadManager,
+    activeDownloads: Map<String, tv.shree.nexus.engine.ActiveDownloadProgress>,
+    onCustomUrlChange: (String) -> Unit,
+    onRequestStoragePermission: () -> Unit,
+    onPlaySession: (ActiveMediaSession) -> Unit,
+    onClearWatchHistory: () -> Unit,
+    onOpenLocalVideoMenu: (LocalVideoEntry) -> Unit,
+    onOpenSavedStreamMenu: (SavedStream) -> Unit,
+    onOpenHistoryMenu: (WatchHistoryItem) -> Unit
+) {
+    val firstFocusTarget = remember(
+        watchHistory.isEmpty(),
+        savedStreams.isEmpty(),
+        isScanning,
+        folderVideos.isEmpty(),
+        hasStoragePermission
+    ) {
+        when {
+            watchHistory.isNotEmpty() -> "CONTINUE"
+            savedStreams.isNotEmpty() -> "SAVED"
+            !isScanning && folderVideos.isNotEmpty() -> "LOCAL"
+            !isScanning && folderVideos.isEmpty() && !hasStoragePermission -> "PERMISSION"
+            else -> "DIRECT_URL"
+        }
+    }
+    val firstFolderKey = remember(folderVideos) { folderVideos.keys.firstOrNull() }
+    val defaultSpotlight = remember(watchHistory.size, savedStreams.size, folderVideos.size) {
+        val firstRecent = watchHistory.firstOrNull()
+        val firstSaved = savedStreams.firstOrNull()
+        val firstLocal = folderVideos.values.firstOrNull()?.firstOrNull()
+        when {
+            firstRecent != null -> LeanbackSpotlightItem(
+                title = firstRecent.title,
+                badge = firstRecent.format,
+                subtitle = "Resume from ${formatTime(firstRecent.positionMs)}  •  Continue Watching",
+                hint = "Press OK to resume playback",
+                progress = if (firstRecent.durationMs > 0L) (firstRecent.positionMs.toFloat() / firstRecent.durationMs.toFloat()).coerceIn(0f, 1f) else null
+            )
+            firstSaved != null -> LeanbackSpotlightItem(
+                title = firstSaved.title,
+                badge = firstSaved.format,
+                subtitle = "Captured ShreeSurf Stream  •  1-click hardware cinema playback",
+                hint = "OK Play  •  Hold OK Offline Download"
+            )
+            firstLocal != null -> LeanbackSpotlightItem(
+                title = firstLocal.title,
+                badge = firstLocal.formatTag,
+                subtitle = "Device & USB Video Library  •  ${folderVideos.values.sumOf { it.size }} videos ready",
+                hint = "Use D-Pad arrows to browse shelves • OK to play"
+            )
+            else -> LeanbackSpotlightItem(
+                title = "ShreeNexus Cinema Hub",
+                badge = "LEANBACK TV",
+                subtitle = "Browse device/USB videos, captured ShreeSurf streams, or paste a direct stream URL below.",
+                hint = "◄ Left for Sidebar  •  OK to select"
+            )
+        }
+    }
+    var userFocusedSpotlight by remember { mutableStateOf<LeanbackSpotlightItem?>(null) }
+    val spotlight = userFocusedSpotlight ?: defaultSpotlight
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .tvLazyFocusMemory(),
+        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 44.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // 1. Dynamic Leanback Hero Spotlight Banner
+        item(key = "leanback_hero") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                palette.accent.copy(alpha = 0.16f),
+                                palette.bgMid.copy(alpha = 0.85f),
+                                palette.secondary.copy(alpha = 0.10f)
+                            )
+                        )
+                    )
+                    .border(0.9.dp, palette.glossyBorderBrush(focused = false, selected = true), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = spotlight.badge,
+                        color = Color.Black,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.accent)
+                            .padding(horizontal = 8.dp, vertical = 2.5.dp)
+                    )
+                    Text(
+                        text = spotlight.hint,
+                        color = palette.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = spotlight.title,
+                    color = palette.textPrimary,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = spotlight.subtitle,
+                    color = palette.textSecondary,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                spotlight.progress?.let { frac ->
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        color = palette.accent,
+                        trackColor = Color(0x28FFFFFF),
+                        modifier = Modifier
+                            .fillMaxWidth(0.45f)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                    )
+                }
+            }
+        }
+
+        // 2. Swimlane: Continue Watching
+        if (watchHistory.isNotEmpty()) {
+            item(key = "shelf_continue") {
+                LeanbackShelfSection(
+                    title = "Continue Watching",
+                    countLabel = "${watchHistory.size}",
+                    palette = palette,
+                    headerAction = {
+                        Row(
+                            modifier = Modifier
+                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                    onClearWatchHistory()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            VectorIcon("TRASH", palette.danger, Modifier.size(12.dp))
+                            Text("Clear All", color = palette.danger, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                ) {
+                    LazyRow(
+                        modifier = Modifier.tvLazyFocusMemory(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        itemsIndexed(watchHistory, key = { _, item -> "lb_hist_${item.uri}" }) { _, item ->
+                            val frac = if (item.durationMs > 0L) {
+                                (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            Column(
+                                modifier = Modifier
+                                    .width(235.dp)
+                                    .tvGlassFocusable(
+                                        palette = palette,
+                                        cornerRadius = 14.dp,
+                                        onFocusStateChanged = { focused ->
+                                            if (focused) {
+                                                userFocusedSpotlight = LeanbackSpotlightItem(
+                                                    title = item.title,
+                                                    badge = item.format,
+                                                    subtitle = "Paused at ${formatTime(item.positionMs)} / ${formatTime(item.durationMs)}",
+                                                    hint = "OK Resume  •  Hold OK for Info / Remove",
+                                                    progress = frac
+                                                )
+                                            }
+                                        },
+                                        onLongClick = { onOpenHistoryMenu(item) }
+                                    ) {
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = item.uri,
+                                                title = item.title,
+                                                format = item.format,
+                                                headers = item.headers,
+                                                resumePositionMs = item.positionMs,
+                                                originPageUrl = item.originPageUrl,
+                                                telegramSourceUrl = item.telegramSourceUrl
+                                            )
+                                        )
+                                    }
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.format,
+                                        color = Color.Black,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .background(palette.accent, RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = "Resume ${formatTime(item.positionMs)}",
+                                        color = palette.accent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Text(
+                                    text = item.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.heightIn(min = 34.dp)
+                                )
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    color = palette.accent,
+                                    trackColor = Color(0x28FFFFFF),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Swimlane: Saved & Offline Streams
+        if (savedStreams.isNotEmpty()) {
+            item(key = "shelf_saved_streams") {
+                LeanbackShelfSection(
+                    title = "Saved & Offline Streams",
+                    countLabel = "${savedStreams.size}",
+                    palette = palette
+                ) {
+                    LazyRow(
+                        modifier = Modifier.tvLazyFocusMemory(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        itemsIndexed(savedStreams, key = { _, stream -> "lb_saved_${stream.id}" }) { _, stream ->
+                            val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
+                            val offlineRec = downloadManager.findOfflineRecord(stream.url)
+                            val dlTask = activeDownloads[stream.url]
+                            Column(
+                                modifier = Modifier
+                                    .width(245.dp)
+                                    .tvGlassFocusable(
+                                        palette = palette,
+                                        isSelected = offlineRec != null,
+                                        cornerRadius = 14.dp,
+                                        onFocusStateChanged = { focused ->
+                                            if (focused) {
+                                                userFocusedSpotlight = LeanbackSpotlightItem(
+                                                    title = stream.title,
+                                                    badge = if (offlineRec != null) "OFFLINE • ${offlineRec.format}" else stream.format,
+                                                    subtitle = if (offlineRec != null) {
+                                                        "Saved offline (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)}) • ${offlineRec.remainingLabel()}"
+                                                    } else {
+                                                        stream.url
+                                                    },
+                                                    hint = "OK Play  •  Hold OK for Download / Info / Delete"
+                                                )
+                                            }
+                                        },
+                                        onLongClick = { onOpenSavedStreamMenu(stream) }
+                                    ) {
+                                        val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = playUri,
+                                                title = stream.title,
+                                                format = offlineRec?.format ?: stream.format,
+                                                headers = stream.headers,
+                                                resumePositionMs = resumeMs,
+                                                sourceStreamUrl = stream.url,
+                                                originPageUrl = stream.originPageUrl,
+                                                telegramSourceUrl = stream.telegramSourceUrl
+                                            )
+                                        )
+                                    }
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stream.format,
+                                        color = Color.Black,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .background(palette.accent, RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                    if (offlineRec != null) {
+                                        Text(
+                                            text = "OFFLINE",
+                                            color = palette.accent,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Hold OK = Menu",
+                                            color = palette.textMuted,
+                                            fontSize = 9.sp
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stream.title,
+                                    color = palette.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.heightIn(min = 34.dp)
+                                )
+                                if (dlTask != null && dlTask.errorMessage == null) {
+                                    LinearProgressIndicator(
+                                        progress = { dlTask.fraction.coerceIn(0f, 1f) },
+                                        color = palette.accent,
+                                        trackColor = Color(0x28FFFFFF),
+                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Swimlanes: Device & USB Local Video Folders (1 horizontal Leanback shelf per folder!)
+        if (isScanning) {
+            item(key = "scanning_state") {
+                GlassEmptyState(palette, "Scanning Device & USB Videos...", "Checking internal storage and attached drives.")
+            }
+        } else if (folderVideos.isEmpty()) {
+            item(key = "empty_videos_state") {
+                GlassEmptyState(
+                    palette = palette,
+                    title = if (!hasStoragePermission) "Video Access Needed" else "No Local Videos Found",
+                    subtitle = if (!hasStoragePermission) {
+                        "Allow storage access once so Leanback shelves show all your local & USB videos."
+                    } else {
+                        "Copy videos to storage, download from ShreeSurf, or plug in a USB drive."
+                    },
+                    actionLabel = if (!hasStoragePermission) "Allow Video Access" else null,
+                    onAction = if (!hasStoragePermission) onRequestStoragePermission else null
+                )
+            }
+        } else {
+            folderVideos.forEach { (folderName, list) ->
+                item(key = "shelf_folder_$folderName") {
+                    LeanbackShelfSection(
+                        title = folderName,
+                        countLabel = "${list.size} videos",
+                        palette = palette
+                    ) {
+                        LazyRow(
+                            modifier = Modifier.tvLazyFocusMemory(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            itemsIndexed(list, key = { _, video -> "lb_local_${video.id}" }) { _, video ->
+                                val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
+                                VideoThumbnailCard(
+                                    video = video,
+                                    palette = palette,
+                                    modifier = Modifier.width(228.dp),
+                                    onFocused = {
+                                        userFocusedSpotlight = LeanbackSpotlightItem(
+                                            title = video.title,
+                                            badge = video.formatTag,
+                                            subtitle = "$folderName  •  ${if (video.durationMs > 0L) formatTime(video.durationMs) else "Local Video"}",
+                                            hint = if (savedResume > 3000L) {
+                                                "OK Resume (${formatTime(savedResume)})  •  Hold OK Rename / Info / Delete"
+                                            } else {
+                                                "OK Play  •  Hold OK Rename / Info / Delete"
+                                            }
+                                        )
+                                    },
+                                    onLongClick = { onOpenLocalVideoMenu(video) },
+                                    onClick = {
+                                        onPlaySession(
+                                            ActiveMediaSession(
+                                                uri = video.uri,
+                                                title = video.title,
+                                                format = video.formatTag,
+                                                resumePositionMs = savedResume
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Compact Direct Stream URL / Cast Row at bottom for TV remote playback
+        item(key = "shelf_direct_url") {
+            LeanbackShelfSection(
+                title = "Play Direct Stream URL",
+                countLabel = "HLS / DASH / MKV / MP4",
+                palette = palette
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TvGlassTextField(
+                        value = customStreamUrl,
+                        onValueChange = onCustomUrlChange,
+                        placeholder = "Paste .m3u8, .mpd, .mkv or .mp4 stream URL...",
+                        palette = palette,
+                        fontSize = 13.sp,
+                        cornerRadius = 10.dp,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 11.dp,
+                        backgroundColor = Color(0x45000000),
+                        imeAction = ImeAction.Go,
+                        onSubmit = {
+                            if (customStreamUrl.isNotBlank()) {
+                                onPlaySession(
+                                    ActiveMediaSession(
+                                        uri = customStreamUrl.trim(),
+                                        title = "Network Stream",
+                                        format = "STREAM"
+                                    )
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                if (customStreamUrl.isNotBlank()) {
+                                    onPlaySession(
+                                        ActiveMediaSession(
+                                            uri = customStreamUrl.trim(),
+                                            title = "Network Stream",
+                                            format = "STREAM"
+                                        )
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 18.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VectorIcon("PLAY", palette.accent, Modifier.size(14.dp))
+                        Text("Play", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeanbackShelfSection(
+    title: String,
+    countLabel: String,
+    palette: NexusPalette,
+    headerAction: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = countLabel,
+                    color = palette.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(palette.accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                )
+            }
+            headerAction?.invoke()
+        }
+        content()
+    }
+}

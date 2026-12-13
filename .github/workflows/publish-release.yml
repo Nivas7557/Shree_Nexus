@@ -1,0 +1,140 @@
+# Manual GitHub Release Workflow for ShreeNexus with Auto-Incrementing Stable & Beta Versioning
+
+name: Publish Verified GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Release Channel Type'
+        required: true
+        default: 'beta'
+        type: choice
+        options:
+          - beta
+          - stable
+      release_notes:
+        description: 'Changelog Notes for this Release'
+        required: false
+        default: 'Performance improvements, bug fixes, and updated AdBlock & IPTV auto-sync.'
+        type: string
+
+jobs:
+  publish:
+    name: Determine Version, Fetch APK & Publish Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      # Calculate next semantic version tag based on existing GitHub releases (Stable vs Beta)
+      - name: Auto-Compute Version Tag
+        id: versioning
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+        run: |
+          set -euo pipefail
+
+          # Fetch latest tags from GitHub repository
+          git fetch --tags || true
+          LATEST_TAG="$(git tag -l 'v*' | sort -V | tail -n 1 || true)"
+          
+          if [ -z "$LATEST_TAG" ]; then
+            MAJOR=0
+            MINOR=1
+          else
+            # Strip 'v' and split major.minor
+            CLEAN_LATEST="${LATEST_TAG#v}"
+            MAJOR="$(echo "$CLEAN_LATEST" | cut -d'.' -f1)"
+            MINOR="$(echo "$CLEAN_LATEST" | cut -d'.' -f2)"
+            [ -z "$MAJOR" ] && MAJOR=0
+            [ -z "$MINOR" ] && MINOR=0
+          fi
+
+          if [ "$RELEASE_TYPE" = "stable" ]; then
+            # Stable increment: bump major version (e.g. v0.x -> v1.0, v1.x -> v2.0) or increment minor if preferred
+            MAJOR=$((MAJOR + 1))
+            MINOR=0
+          else
+            # Beta increment: bump minor version (e.g. v0.1 -> v0.2 -> v0.3)
+            MINOR=$((MINOR + 1))
+          fi
+
+          NEW_TAG="v${MAJOR}.${MINOR}"
+          IS_PRERELEASE="false"
+          if [ "$RELEASE_TYPE" = "beta" ]; then
+            IS_PRERELEASE="true"
+          fi
+
+          TITLE="ShreeNexus ${NEW_TAG} (${RELEASE_TYPE^^})"
+          echo "tag_name=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_title=${TITLE}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "::notice::Calculated next ${RELEASE_TYPE} version tag: ${NEW_TAG}"
+
+      # Clone private storage repo Nivas7557/My_Generated_Apks to grab the latest verified APK
+      - name: Fetch Latest Verified APK from Private Storage
+        id: fetch_apk
+        env:
+          PAT_TOKEN: ${{ secrets.TESTER_REPO_TOKEN }}
+          PRIVATE_REPO: 'Nivas7557/My_Generated_Apks'
+          PRIVATE_BRANCH: 'main'
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+
+          PAT_TOKEN="$(printf '%s' "${PAT_TOKEN:-}" | tr -d '[:space:]')"
+          if [ -z "$PAT_TOKEN" ]; then
+            echo "::error::TESTER_REPO_TOKEN secret is empty or not set. Add a valid GitHub PAT in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          B64_AUTH="$(printf 'x-access-token:%s' "$PAT_TOKEN" | base64 -w0)"
+          echo "::add-mask::$B64_AUTH"
+          REPO_URL="https://github.com/${PRIVATE_REPO}.git"
+          GIT_AUTH_ARG="http.https://github.com/.extraheader=AUTHORIZATION: basic ${B64_AUTH}"
+
+          rm -rf private_apk_fetch
+          git -c "$GIT_AUTH_ARG" clone --depth 1 --branch "$PRIVATE_BRANCH" "$REPO_URL" private_apk_fetch
+
+          TARGET_FOLDER="${REPO_NAME}_main"
+          if [ ! -d "private_apk_fetch/${TARGET_FOLDER}" ]; then
+            TARGET_FOLDER="$(ls private_apk_fetch | grep "${REPO_NAME}" | head -n 1 || true)"
+          fi
+
+          if [ -z "$TARGET_FOLDER" ] || [ ! -d "private_apk_fetch/${TARGET_FOLDER}" ]; then
+            echo "::error::Could not locate build folder for ${REPO_NAME} in private storage repo!"
+            exit 1
+          fi
+
+          APK_FILE="$(find "private_apk_fetch/${TARGET_FOLDER}" -maxdepth 1 -name 'ShreeNexus_new_*.apk' | sort | tail -n 1 || true)"
+          if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
+            echo "::error::No verified ShreeNexus APK found in private storage folder ${TARGET_FOLDER}!"
+            exit 1
+          fi
+
+          NEW_TAG="${{ steps.versioning.outputs.tag_name }}"
+          CLEAN_TAG="${NEW_TAG#v}"
+          FINAL_APK_NAME="ShreeNexus-v${CLEAN_TAG}-universal.apk"
+          cp "$APK_FILE" "./${FINAL_APK_NAME}"
+
+          echo "apk_path=./${FINAL_APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${FINAL_APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "::notice::Successfully prepared APK for release: ${FINAL_APK_NAME}"
+
+      - name: Create GitHub Release & Upload APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.versioning.outputs.tag_name }}
+          name: ${{ steps.versioning.outputs.release_title }}
+          body: ${{ inputs.release_notes }}
+          draft: false
+          prerelease: ${{ steps.versioning.outputs.is_prerelease }}
+          files: ${{ steps.fetch_apk.outputs.apk_path }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

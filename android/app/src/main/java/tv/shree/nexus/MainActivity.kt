@@ -1,0 +1,984 @@
+package tv.shree.nexus
+
+import android.Manifest
+import android.app.Activity
+import android.content.ComponentCallbacks2
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.data.WorkspaceSessionCache
+import tv.shree.nexus.engine.AppUpdateUiState
+import tv.shree.nexus.engine.AppUpdaterEngine
+import tv.shree.nexus.engine.BackgroundSyncEngine
+import tv.shree.nexus.engine.CrashLogger
+import tv.shree.nexus.engine.ExoPlayerPool
+import tv.shree.nexus.engine.StorageHygieneEngine
+import tv.shree.nexus.engine.StreamDownloadManager
+import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.model.ActiveMediaSession
+import tv.shree.nexus.model.BrowserBookmark
+import tv.shree.nexus.model.NavDestination
+import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.PendingRecaptureRequest
+import tv.shree.nexus.model.SavedStream
+import tv.shree.nexus.model.VideoSubSection
+import tv.shree.nexus.model.WatchHistoryItem
+import tv.shree.nexus.ui.components.AppUpdateDialog
+import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
+import tv.shree.nexus.ui.components.LocalNexusTokens
+import tv.shree.nexus.ui.components.LocalUiIconStyle
+import tv.shree.nexus.ui.components.NexusSidebar
+import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
+import tv.shree.nexus.ui.components.WarmBrowserHost
+import tv.shree.nexus.ui.components.resolveLeanbackMode
+import tv.shree.nexus.ui.components.toPalette
+import tv.shree.nexus.ui.components.tvFocusMemory
+import tv.shree.nexus.ui.screens.BrowserScreen
+import tv.shree.nexus.ui.screens.FileManagerScreen
+import tv.shree.nexus.ui.screens.LiveTvScreen
+import tv.shree.nexus.ui.screens.SettingsScreen
+import tv.shree.nexus.ui.screens.VideoPlayerScreen
+import tv.shree.nexus.ui.screens.VideoThumbCache
+
+// Main entry Activity for ShreeNexus TV Suite
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Install offline uncaught exception logger before Compose starts so boot-time crashes are captured too
+        CrashLogger.install(applicationContext)
+
+        // Enable wide color gamut rendering for vivid HDR/rich color playback on supported TVs
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
+        }
+
+        // Enable edge-to-edge full-screen immersive mode by hiding system status & navigation bars
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+        insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+
+        setContent {
+            tv.shree.nexus.ui.components.ProvideNexusResponsiveScale {
+                ShreeNexusApp()
+            }
+        }
+    }
+
+    // Re-hide system bars whenever the window regains focus (e.g., after system dialogs)
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            WindowInsetsControllerCompat(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Reclaim idle ExoPlayer pool slots, thumbnail bitmaps, and non-essential caches under TV memory pressure
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            ExoPlayerPool.evictIdle()
+            VideoThumbCache.clear()
+            WorkspaceSessionCache.evictOnLowMemory(
+                keepActiveLiveChannels = level < ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+            )
+        }
+    }
+}
+
+// Root composable managing shared state, permissions, sidebar, and Keep-Alive zero-stutter workspace routing
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun ShreeNexusApp() {
+    val context = LocalContext.current
+    val store = remember { NexusStore(context) }
+    val downloadManager = remember { StreamDownloadManager(context, store) }
+
+    // Core reactive states loaded dynamically from persistent local storage (Live TV leads as primary tab)
+    var currentDestination by remember { mutableStateOf(NavDestination.LIVE_TV) }
+    // Keep ONLY WebView-backed Browser warm in memory once visited (zero focus interference when hidden!)
+    var hasMountedBrowser by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(store.loadSettings()) }
+    var bookmarks by remember { mutableStateOf(store.loadBookmarks()) }
+    var savedStreams by remember { mutableStateOf(store.loadSavedStreams()) }
+    var watchHistory by remember { mutableStateOf(store.loadWatchHistory()) }
+    var activeVideoSubSection by remember { mutableStateOf(store.loadLastVideoSubSection()) }
+    var pendingRecapture by remember { mutableStateOf<PendingRecaptureRequest?>(null) }
+    var activeSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
+    var isLiveTvFullscreen by remember { mutableStateOf(false) }
+    var isVideoFullscreen by remember { mutableStateOf(false) }
+    var isBrowserFullWidth by remember { mutableStateOf(false) }
+    var browserCacheClearNonce by remember { mutableIntStateOf(0) }
+    val latestSettings by rememberUpdatedState(settings)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
+    val showAppUpdatePrompt by AppUpdaterEngine.showPromptModal.collectAsStateWithLifecycle()
+
+    // Record active workspace screen breadcrumbs so crash logs identify where a failure occurred
+    LaunchedEffect(currentDestination) {
+        CrashLogger.recordScreen(currentDestination.name)
+    }
+
+    // Automatically resume APK installation once the user returns from "Allow unknown app installs" Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                AppUpdaterEngine.resumeInstallIfPermitted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Pre-warm Chromium UA, record OS exit logs, schedule background sync, & run silent startup updates
+    LaunchedEffect(Unit) {
+        CrashLogger.captureSystemExitReasons(context)
+        tv.shree.nexus.engine.ShreeSurfCoreEngine.warmUp(context)
+        if (latestSettings.browserAutoCleanCache) {
+            val activeUrls = downloadManager.activeTasks.value.keys
+            val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeUrls)
+            StorageHygieneEngine.runSafeAutoHygiene(
+                context = context,
+                store = store,
+                clearWebViewDiskCache = false,
+                activeDownloadUrls = activeUrls,
+                activeTelegramFiles = protectedTg
+            )
+        } else {
+            store.prunePreferencesBounds()
+        }
+
+        // Schedule native periodic JobScheduler sync and run silent startup AdBlock + IPTV + APK checks
+        BackgroundSyncEngine.scheduleOrCancelJob(context, latestSettings)
+        launch(Dispatchers.IO) {
+            BackgroundSyncEngine.syncAllContent(context, store, force = false)
+            delay(2_200L)
+            AppUpdaterEngine.checkForUpdates(context, store, manual = false)
+        }
+    }
+
+    // Release download coroutines, pooled ExoPlayer instances, and idle temp files cleanly when ShreeNexus closes
+    DisposableEffect(Unit) {
+        onDispose {
+            val activeUrls = downloadManager.activeTasks.value.keys
+            ExoPlayerPool.evictAll()
+            VideoThumbCache.clear()
+            downloadManager.shutdown()
+            TelegramStreamProxy.cleanupIdleCache(context, emptySet())
+            if (latestSettings.browserAutoCleanCache) {
+                val appCtx = context.applicationContext
+                // Never delete raw Chromium cache files if WebView ran in this process (prevents native SIGSEGV on exit)
+                val safeToPruneWebViewDisk = !StorageHygieneEngine.isWebViewProcessActive()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    StorageHygieneEngine.runSafeAutoHygiene(
+                        context = appCtx,
+                        store = store,
+                        clearWebViewDiskCache = safeToPruneWebViewDisk,
+                        activeDownloadUrls = activeUrls,
+                        activeTelegramFiles = emptySet()
+                    )
+                }
+            }
+        }
+    }
+
+    // Resolve palette dynamically from both Theme Preset and Surface Style (Multi-Tone Aurora vs Pure Solid Glass)
+    val palette = remember(settings.themePresetId, settings.themeSurfaceStyleId) {
+        settings.theme.toPalette(settings.surfaceStyle)
+    }
+
+    // Pick Android 13+ scoped video permission or legacy storage permission dynamically
+    val requiredPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    var hasStoragePermission by remember {
+        mutableStateOf(
+            requiredPermissions.all {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            }
+        )
+    }
+
+    // Launcher to request runtime media/storage permissions from the OS
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        hasStoragePermission = result.values.all { it }
+    }
+
+    // Resolve Android TV Leanback UI mode (Auto-detects Android TV devices or follows user override)
+    val isLeanbackMode = remember(settings.tvUiModeId) {
+        resolveLeanbackMode(context, settings.tvUiMode)
+    }
+    var isSidebarFocused by remember { mutableStateOf(true) }
+    val sidebarFocusRequester = remember { FocusRequester() }
+    val inputModeManager = LocalInputModeManager.current
+
+    // Helper to switch destination cleanly
+    fun selectDestination(dest: NavDestination) {
+        if (dest != NavDestination.LIVE_TV) isLiveTvFullscreen = false
+        if (dest != NavDestination.VIDEO) isVideoFullscreen = false
+        if (dest != NavDestination.BROWSER) isBrowserFullWidth = false
+        if (dest == NavDestination.BROWSER) hasMountedBrowser = true
+        currentDestination = dest
+    }
+
+    // Ensure TV launch starts in Keyboard/D-Pad input mode and highlights the Sidebar rail once on boot
+    LaunchedEffect(isLeanbackMode) {
+        if (isLeanbackMode) {
+            runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (isLeanbackMode) {
+            withFrameNanos { }
+            runCatching { sidebarFocusRequester.requestFocus() }
+        }
+    }
+
+    // TV remote Back key for Video Player: exit fullscreen first, then exit active video playback session
+    BackHandler(enabled = currentDestination == NavDestination.VIDEO && activeSession != null) {
+        if (isVideoFullscreen) {
+            isVideoFullscreen = false
+        } else {
+            activeSession = null
+        }
+    }
+
+    // TV remote Leanback Back-to-Sidebar & Double-Back to Exit guard at root
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    val isAtRootLevel = !isLiveTvFullscreen &&
+        !(currentDestination == NavDestination.VIDEO && activeSession != null) &&
+        !isBrowserFullWidth
+    BackHandler(enabled = isAtRootLevel) {
+        if (isLeanbackMode && !isSidebarFocused) {
+            // Standard Android TV Leanback behavior: Back from content jumps cleanly to the left navigation rail first!
+            runCatching { sidebarFocusRequester.requestFocus() }
+            return@BackHandler
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressMs <= 2_000L) {
+            (context as? Activity)?.finish()
+        } else {
+            lastBackPressMs = now
+            Toast.makeText(context, "Press Back again to exit ShreeNexus", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Update settings in memory and persist immediately to SharedPreferences
+    fun updateSettings(newSettings: NexusSettingsState) {
+        settings = newSettings
+        store.saveSettings(newSettings)
+    }
+
+    // Replace an expired stream URL across Saved Streams & Continue Watching cleanly after rehydration or 1DM re-capture
+    fun replaceExpiredStreamUrl(
+        oldUri: String,
+        newUri: String,
+        newHeaders: Map<String, String>,
+        originPageUrl: String,
+        telegramSourceUrl: String
+    ) {
+        if (oldUri.isBlank() || newUri.isBlank() || oldUri == newUri) return
+        if (savedStreams.any { it.url == oldUri }) {
+            val updatedSaved = savedStreams.map { s ->
+                if (s.url == oldUri) {
+                    s.copy(
+                        url = newUri,
+                        headers = if (newHeaders.isNotEmpty()) newHeaders else s.headers,
+                        originPageUrl = originPageUrl.ifBlank { s.originPageUrl },
+                        telegramSourceUrl = telegramSourceUrl.ifBlank { s.telegramSourceUrl }
+                    )
+                } else s
+            }
+            savedStreams = updatedSaved
+            store.saveSavedStreams(updatedSaved)
+        }
+        if (watchHistory.any { it.uri == oldUri }) {
+            val updatedHistory = watchHistory.map { h ->
+                if (h.uri == oldUri) {
+                    h.copy(
+                        uri = newUri,
+                        headers = if (newHeaders.isNotEmpty()) newHeaders else h.headers,
+                        originPageUrl = originPageUrl.ifBlank { h.originPageUrl },
+                        telegramSourceUrl = telegramSourceUrl.ifBlank { h.telegramSourceUrl }
+                    )
+                } else h
+            }
+            watchHistory = updatedHistory
+            store.saveWatchHistory(updatedHistory)
+        }
+    }
+
+    // Launch any local file, saved stream, or captured URL into the single unified ExoPlayer
+    fun launchInUnifiedPlayer(session: ActiveMediaSession) {
+        val savedMatch = savedStreams.find { it.url == session.uri || it.url == session.sourceStreamUrl }
+        val historyMatch = watchHistory.find { it.uri == session.uri || it.uri == session.sourceStreamUrl }
+        val resolvedOrigin = session.originPageUrl
+            .ifBlank { savedMatch?.originPageUrl.orEmpty() }
+            .ifBlank { historyMatch?.originPageUrl.orEmpty() }
+        val resolvedTgSrc = session.telegramSourceUrl
+            .ifBlank { savedMatch?.telegramSourceUrl.orEmpty() }
+            .ifBlank { historyMatch?.telegramSourceUrl.orEmpty() }
+            .ifBlank { TelegramStreamProxy.getOriginalSourceUrl(session.uri).orEmpty() }
+
+        var resolvedSession = session.copy(
+            originPageUrl = resolvedOrigin,
+            telegramSourceUrl = resolvedTgSrc
+        )
+
+        // Instant 0ms silent rehydration: if local Telegram proxy port changed but Telegram Web tab is open, revive seamlessly!
+        if (TelegramStreamProxy.isDeadLocalProxyUrl(resolvedSession.uri) && resolvedTgSrc.isNotBlank()) {
+            val rehydrated = TelegramStreamProxy.rehydrateTelegramUrl(
+                context = context,
+                telegramSourceUrl = resolvedTgSrc,
+                fileName = resolvedSession.title,
+                originPageUrl = resolvedOrigin
+            )
+            if (rehydrated != null) {
+                replaceExpiredStreamUrl(
+                    oldUri = resolvedSession.uri,
+                    newUri = rehydrated.url,
+                    newHeaders = rehydrated.headers,
+                    originPageUrl = resolvedOrigin,
+                    telegramSourceUrl = resolvedTgSrc
+                )
+                resolvedSession = resolvedSession.copy(
+                    uri = rehydrated.url,
+                    sourceStreamUrl = if (resolvedSession.sourceStreamUrl != null) rehydrated.url else null
+                )
+            }
+        }
+
+        val resumeMs = if (resolvedSession.resumePositionMs > 0L) {
+            resolvedSession.resumePositionMs
+        } else {
+            watchHistory.find { it.uri == resolvedSession.uri }?.positionMs ?: 0L
+        }
+        activeSession = resolvedSession.copy(resumePositionMs = resumeMs)
+        isLiveTvFullscreen = false
+        isVideoFullscreen = false
+        isBrowserFullWidth = false
+        currentDestination = NavDestination.VIDEO
+        // Immediately stop any background Telegram <video> buffering or bubble download so ZERO extra data is wasted!
+        val isProgressiveTg = resolvedSession.uri.contains("/tg/p/", ignoreCase = true)
+        TelegramStreamProxy.stopBackgroundBrowserDownloads(
+            activeOfflineDownloadUrls = downloadManager.activeTasks.value.keys +
+                if (isProgressiveTg) setOf(resolvedSession.uri) else emptySet(),
+            cancelBubbleDownloads = !isProgressiveTg
+        )
+    }
+
+    // Hide left navigation rail in fullscreen cinema/Live TV playback OR when user toggles full-width browsing
+    val showSidebar = !(
+        (currentDestination == NavDestination.LIVE_TV && isLiveTvFullscreen && settings.autoHideSidebarInFullscreen) ||
+            (currentDestination == NavDestination.VIDEO && activeSession != null && isVideoFullscreen && settings.autoHideSidebarInFullscreen) ||
+            (currentDestination == NavDestination.BROWSER && isBrowserFullWidth)
+        )
+    val shouldCollapseRail = isLeanbackMode && settings.leanbackAutoCollapseRail && !isSidebarFocused
+
+    ProvideNexusDesignTokens(isLeanbackMode = isLeanbackMode) {
+    CompositionLocalProvider(LocalUiIconStyle provides settings.uiIconStyle) {
+    val tokens = LocalNexusTokens.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.rootGradient)
+            // Global Android TV remote Menu / Guide button -> instantly expand & focus left navigation rail from anywhere
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu || event.key == Key.Guide)) {
+                    if (showSidebar) {
+                        runCatching { sidebarFocusRequester.requestFocus() }
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+    ) {
+        // Feel-good architectural silk aurora wave & fine contour vector background (zero circles, GPU-cached paths)
+        FeelGoodAuroraVectorBackground(
+            palette = palette,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        val overscanMod = if (settings.leanbackOverscanSafeArea && showSidebar) {
+            Modifier.padding(horizontal = tokens.overscanHorizontal, vertical = tokens.overscanVertical)
+        } else {
+            Modifier
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(overscanMod)
+        ) {
+            val expandedSidebarWidth = maxWidth * settings.sidebarRatio
+            val useOverlayExpandRail = isLeanbackMode && settings.leanbackAutoCollapseRail
+            val animatedSidebarWidth by animateDpAsState(
+                targetValue = if (shouldCollapseRail) tokens.sidebarCollapsedWidth else expandedSidebarWidth,
+                animationSpec = tween(durationMillis = tokens.animStandardMs, easing = FastOutSlowInEasing),
+                label = "leanbackRailWidth"
+            )
+            // Keep workspace width 100% CONSTANT during Leanback rail expand/collapse so WebView & ExoPlayer NEVER re-measure 60fps!
+            val workspaceStartPad = when {
+                !showSidebar -> 0.dp
+                useOverlayExpandRail -> tokens.sidebarCollapsedWidth
+                else -> expandedSidebarWidth
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Pure Single-Active-Screen Workspace with constant bounds (zero sidebar-resize thrashing!)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = workspaceStartPad)
+                ) {
+                    if (currentDestination != NavDestination.BROWSER) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .tvFocusMemory()
+                        ) {
+                            when (currentDestination) {
+                                    NavDestination.LIVE_TV -> {
+                            LiveTvScreen(
+                                isScreenActive = true,
+                                isFullscreen = isLiveTvFullscreen,
+                                settings = settings,
+                                palette = palette,
+                                store = store,
+                                onToggleAiEnhance = {
+                                    updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
+                                },
+                                onUpdateSettings = { updated -> updateSettings(updated) },
+                                onToggleFullscreen = { full ->
+                                    isLiveTvFullscreen = full
+                                }
+                            )
+                        }
+
+                        NavDestination.VIDEO -> {
+                            VideoPlayerScreen(
+                                isScreenActive = true,
+                                activeSession = activeSession,
+                                activeSubSection = activeVideoSubSection,
+                                onSelectSubSection = { section ->
+                                    activeVideoSubSection = section
+                                    store.saveLastVideoSubSection(section)
+                                },
+                                isFullscreen = isVideoFullscreen,
+                                isLeanbackMode = isLeanbackMode,
+                                hasStoragePermission = hasStoragePermission,
+                                onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
+                                savedStreams = savedStreams,
+                                watchHistory = watchHistory,
+                                settings = settings,
+                                palette = palette,
+                                downloadManager = downloadManager,
+                                onToggleAiEnhance = {
+                                    updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
+                                },
+                                onUpdateSettings = { updated -> updateSettings(updated) },
+                                onPlaySession = { session -> launchInUnifiedPlayer(session) },
+                                onExitPlayback = {
+                                    isVideoFullscreen = false
+                                    activeSession = null
+                                    TelegramStreamProxy.stopBackgroundBrowserDownloads(
+                                        activeOfflineDownloadUrls = downloadManager.activeTasks.value.keys,
+                                        cancelBubbleDownloads = true
+                                    )
+                                },
+                                onToggleFullscreen = {
+                                    isVideoFullscreen = !isVideoFullscreen
+                                },
+                                onDeleteSavedStream = { streamId ->
+                                    val updated = savedStreams.filterNot { it.id == streamId }
+                                    savedStreams = updated
+                                    store.saveSavedStreams(updated)
+                                },
+                                onDeleteWatchHistoryItem = { uri ->
+                                    val updated = watchHistory.filterNot { it.uri == uri }
+                                    watchHistory = updated
+                                    store.saveWatchHistory(updated)
+                                },
+                                onClearWatchHistory = {
+                                    watchHistory = emptyList()
+                                    store.saveWatchHistory(emptyList())
+                                    Toast.makeText(context, "Cleared Continue Watching", Toast.LENGTH_SHORT).show()
+                                },
+                                onRequestRecapture = { req ->
+                                    isVideoFullscreen = false
+                                    activeSession = null
+                                    pendingRecapture = req
+                                    selectDestination(NavDestination.BROWSER)
+                                },
+                                onProgressUpdate = { uri, title, format, headers, posMs, durMs, originPageUrl, telegramSourceUrl ->
+                                    val existing = watchHistory.find { it.uri == uri }
+                                    val entry = WatchHistoryItem(
+                                        uri = uri,
+                                        title = title,
+                                        format = format,
+                                        headers = headers,
+                                        positionMs = posMs,
+                                        durationMs = durMs,
+                                        updatedAt = System.currentTimeMillis(),
+                                        originPageUrl = originPageUrl.ifBlank { existing?.originPageUrl.orEmpty() },
+                                        telegramSourceUrl = telegramSourceUrl.ifBlank { existing?.telegramSourceUrl.orEmpty() }
+                                    )
+                                    val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
+                                    watchHistory = updated
+                                    store.saveWatchHistory(updated)
+                                }
+                            )
+                        }
+
+                        NavDestination.FILES -> {
+                            FileManagerScreen(
+                                isScreenActive = true,
+                                palette = palette,
+                                hasStoragePermission = hasStoragePermission,
+                                onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
+                                onPlayVideo = { uri, title ->
+                                    launchInUnifiedPlayer(
+                                        ActiveMediaSession(
+                                            uri = uri,
+                                            title = title,
+                                            format = "LOCAL"
+                                        )
+                                    )
+                                }
+                            )
+                        }
+
+                        NavDestination.SETTINGS -> {
+                            SettingsScreen(
+                                isScreenActive = true,
+                                settings = settings,
+                                palette = palette,
+                                store = store,
+                                activeDownloadUrls = downloadManager.activeTasks.value.keys,
+                                onClearBrowserCacheNow = { browserCacheClearNonce++ },
+                                onUpdateSettings = { updateSettings(it) }
+                            )
+                        }
+
+                                NavDestination.BROWSER -> Unit
+                            }
+                        }
+                    }
+
+                    if (hasMountedBrowser) {
+                        WarmBrowserHost(
+                            isVisible = currentDestination == NavDestination.BROWSER,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .tvFocusMemory()
+                            ) {
+                                BrowserScreen(
+                                isScreenActive = currentDestination == NavDestination.BROWSER,
+                                isBrowserFullWidth = isBrowserFullWidth,
+                                settings = settings,
+                                palette = palette,
+                                store = store,
+                                bookmarks = bookmarks,
+                                onToggleFullWidth = { isBrowserFullWidth = !isBrowserFullWidth },
+                                onAddBookmark = { title, url, useVpn ->
+                                    if (bookmarks.none { it.url == url }) {
+                                        val updated = listOf(
+                                            BrowserBookmark(title = title.take(24), url = url, useVpn = useVpn)
+                                        ) + bookmarks
+                                        bookmarks = updated
+                                        store.saveBookmarks(updated)
+                                    }
+                                },
+                                onToggleBookmarkVpn = { id ->
+                                    val updated = bookmarks.map { bm ->
+                                        if (bm.id == id) bm.copy(useVpn = !bm.useVpn) else bm
+                                    }
+                                    bookmarks = updated
+                                    store.saveBookmarks(updated)
+                                },
+                                onRemoveBookmark = { id ->
+                                    val updated = bookmarks.filterNot { it.id == id }
+                                    bookmarks = updated
+                                    store.saveBookmarks(updated)
+                                },
+                                onUpdateSettings = { updated -> updateSettings(updated) },
+                                onToggleShield = { updateSettings(settings.copy(shieldEnabled = !settings.shieldEnabled)) },
+                                onToggleAggressive = { updateSettings(settings.copy(aggressiveAdBlock = !settings.aggressiveAdBlock)) },
+                                onTogglePopupBlock = { updateSettings(settings.copy(popupBlockEnabled = !settings.popupBlockEnabled)) },
+                                onToggleElementBlock = { updateSettings(settings.copy(elementBlockMode = !settings.elementBlockMode)) },
+                                onToggleCursor = { updateSettings(settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled)) },
+                                pendingRecapture = pendingRecapture,
+                                onRecaptureCompleted = { req, freshMedia ->
+                                    pendingRecapture = null
+                                    replaceExpiredStreamUrl(
+                                        oldUri = req.oldUri,
+                                        newUri = freshMedia.url,
+                                        newHeaders = freshMedia.headers,
+                                        originPageUrl = freshMedia.originPageUrl.ifBlank { req.originPageUrl },
+                                        telegramSourceUrl = freshMedia.telegramSourceUrl.ifBlank { req.telegramSourceUrl }
+                                    )
+                                    Toast.makeText(context, "Fresh stream captured — resuming ${freshMedia.title}", Toast.LENGTH_SHORT).show()
+                                    launchInUnifiedPlayer(
+                                        ActiveMediaSession(
+                                            uri = freshMedia.url,
+                                            title = freshMedia.title.ifBlank { req.title },
+                                            format = freshMedia.format,
+                                            headers = freshMedia.headers,
+                                            resumePositionMs = req.resumePositionMs,
+                                            sourceStreamUrl = freshMedia.url,
+                                            originPageUrl = freshMedia.originPageUrl.ifBlank { req.originPageUrl },
+                                            telegramSourceUrl = freshMedia.telegramSourceUrl.ifBlank { req.telegramSourceUrl }
+                                        )
+                                    )
+                                },
+                                onDismissRecapture = { pendingRecapture = null },
+                                cacheClearNonce = browserCacheClearNonce,
+                                onPlayStreamInPlayer = { media ->
+                                    launchInUnifiedPlayer(
+                                        ActiveMediaSession(
+                                            uri = media.url,
+                                            title = media.title,
+                                            format = media.format,
+                                            headers = media.headers,
+                                            originPageUrl = media.originPageUrl,
+                                            telegramSourceUrl = media.telegramSourceUrl
+                                        )
+                                    )
+                                },
+                                onSaveStreamToPlayer = { media ->
+                                    if (savedStreams.none { it.url == media.url }) {
+                                        val updated = listOf(
+                                            SavedStream(
+                                                title = media.title,
+                                                url = media.url,
+                                                format = media.format,
+                                                headers = media.headers,
+                                                originPageUrl = media.originPageUrl,
+                                                telegramSourceUrl = media.telegramSourceUrl
+                                            )
+                                        ) + savedStreams
+                                        savedStreams = updated
+                                        store.saveSavedStreams(updated)
+                                    }
+                                }
+                            )
+                            }
+                        }
+                    }
+                }
+
+                // Left Navigation Rail: overlays smoothly on top of workspace gutter in Leanback auto-collapse mode
+                if (showSidebar) {
+                    NexusSidebar(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(if (useOverlayExpandRail) animatedSidebarWidth else expandedSidebarWidth)
+                            .fillMaxHeight()
+                            .zIndex(30f)
+                            .then(
+                                if (useOverlayExpandRail && !shouldCollapseRail) {
+                                    Modifier.background(palette.bgTop.copy(alpha = 0.94f))
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                        currentDestination = currentDestination,
+                        palette = palette,
+                        savedStreamsCount = savedStreams.size,
+                        isCollapsed = shouldCollapseRail,
+                        animateLogo = settings.sidebarAnimateLogo,
+                        externalFocusRequester = sidebarFocusRequester,
+                        onFocusWithinChanged = { hasFocus -> isSidebarFocused = hasFocus },
+                        onSelect = { dest -> selectDestination(dest) }
+                    )
+                }
+            }
+
+            // Subtle Android TV Leanback D-Pad remote legend bar (hidden on Browser & playback to avoid overlapping controls)
+            val showRemoteHints = isLeanbackMode &&
+                settings.leanbackShowRemoteHints &&
+                showSidebar &&
+                currentDestination != NavDestination.BROWSER &&
+                !(currentDestination == NavDestination.VIDEO && activeSession != null)
+            if (showRemoteHints) {
+                val contextHints = when (currentDestination) {
+                    NavDestination.LIVE_TV -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Favorite", "Back" to "Menu")
+                    NavDestination.VIDEO -> listOf("◄" to "Sidebar", "OK" to "Play", "Hold OK" to "Rename / Info / Del", "Back" to "Menu")
+                    NavDestination.FILES -> listOf("◄" to "Sidebar", "OK" to "Open", "Hold OK" to "Rename / Info / Del", "Back" to "Up")
+                    NavDestination.BROWSER -> listOf("D-Pad" to "Pointer", "OK" to "Click", "Hold OK" to "Link Menu", "Ch±" to "Scroll")
+                    else -> listOf("◄" to "Sidebar", "OK" to "Select", "Back" to "Back")
+                }
+                LeanbackRemoteHintsBar(
+                    palette = palette,
+                    hints = contextHints,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 10.dp)
+                        .zIndex(40f)
+                )
+            }
+
+            if (showAppUpdatePrompt &&
+                appUpdateState !is AppUpdateUiState.Idle &&
+                appUpdateState !is AppUpdateUiState.Checking &&
+                appUpdateState !is AppUpdateUiState.UpToDate
+            ) {
+                AppUpdateDialog(
+                    updateState = appUpdateState,
+                    palette = palette,
+                    onDownloadAndInstall = { rel ->
+                        AppUpdaterEngine.startDownloadAndInstall(context, rel)
+                    },
+                    onGrantInstallPermission = {
+                        AppUpdaterEngine.openUnknownSourcesSettings(context)
+                    },
+                    onInstallDownloaded = { ready ->
+                        AppUpdaterEngine.launchPackageInstaller(context, ready.apkFile)
+                    },
+                    onCancelDownload = {
+                        AppUpdaterEngine.cancelActiveDownload()
+                    },
+                    onSkipVersion = { tag ->
+                        AppUpdaterEngine.skipVersion(store, settings, tag) { updated ->
+                            updateSettings(updated)
+                        }
+                    },
+                    onDismiss = {
+                        AppUpdaterEngine.dismissPromptModal()
+                    }
+                )
+            }
+        }
+    }
+    }
+    }
+}
+
+// GPU-cached feel-good vector wallpaper: flowing layered silk aurora waves, fine luminous contour ribbons,
+// diagonal prism light veil, and tiny 4-point starlight diamonds (zero harsh circles, ultra-low eye strain)
+@Composable
+private fun FeelGoodAuroraVectorBackground(
+    palette: tv.shree.nexus.ui.components.NexusPalette,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+
+            // Flowing upper-sky silk ribbon sweeping gracefully from left to right
+            val upperWaveRibbon = Path().apply {
+                moveTo(0f, h * 0.24f)
+                cubicTo(w * 0.26f, h * 0.06f, w * 0.56f, h * 0.34f, w, h * 0.14f)
+            }
+            val upperWaveFill = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(w, 0f)
+                lineTo(w, h * 0.28f)
+                cubicTo(w * 0.68f, h * 0.42f, w * 0.34f, h * 0.14f, 0f, h * 0.32f)
+                close()
+            }
+
+            // Serene rolling mid-horizon mountain/aurora silk wave
+            val midWaveRibbon = Path().apply {
+                moveTo(0f, h * 0.70f)
+                cubicTo(w * 0.28f, h * 0.48f, w * 0.64f, h * 0.80f, w, h * 0.56f)
+            }
+            val midWaveFill = Path().apply {
+                moveTo(0f, h * 0.70f)
+                cubicTo(w * 0.28f, h * 0.48f, w * 0.64f, h * 0.80f, w, h * 0.56f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+
+            // Deep foreground velvet wave horizon for rich multi-plane depth
+            val lowerWaveRibbon = Path().apply {
+                moveTo(0f, h * 0.84f)
+                cubicTo(w * 0.35f, h * 0.94f, w * 0.66f, h * 0.66f, w, h * 0.78f)
+            }
+            val lowerWaveFill = Path().apply {
+                moveTo(0f, h * 0.84f)
+                cubicTo(w * 0.35f, h * 0.94f, w * 0.66f, h * 0.66f, w, h * 0.78f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+
+            // Soft diagonal architectural prism light beam from top-right
+            val prismBeam = Path().apply {
+                moveTo(w * 0.52f, 0f)
+                lineTo(w * 0.88f, 0f)
+                lineTo(w * 0.56f, h)
+                lineTo(w * 0.22f, h)
+                close()
+            }
+
+            // Helper to build a crisp 4-point starlight micro-diamond (no circles!)
+            fun starDiamond(cx: Float, cy: Float, r: Float): Path = Path().apply {
+                moveTo(cx, cy - r)
+                quadraticTo(cx + r * 0.16f, cy - r * 0.16f, cx + r, cy)
+                quadraticTo(cx + r * 0.16f, cy + r * 0.16f, cx, cy + r)
+                quadraticTo(cx - r * 0.16f, cy + r * 0.16f, cx - r, cy)
+                quadraticTo(cx - r * 0.16f, cy - r * 0.16f, cx, cy - r)
+                close()
+            }
+
+            val starPaths = listOf(
+                starDiamond(w * 0.18f, h * 0.14f, 6.dp.toPx()),
+                starDiamond(w * 0.44f, h * 0.22f, 4.dp.toPx()),
+                starDiamond(w * 0.74f, h * 0.13f, 7.dp.toPx()),
+                starDiamond(w * 0.88f, h * 0.32f, 4.5.dp.toPx()),
+                starDiamond(w * 0.62f, h * 0.38f, 3.8.dp.toPx()),
+                starDiamond(w * 0.28f, h * 0.44f, 4.2.dp.toPx())
+            )
+
+            val upperFillBrush = Brush.linearGradient(
+                colors = listOf(
+                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.03f),
+                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.08f else 0.015f),
+                    Color.Transparent
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(w, h * 0.42f)
+            )
+            val midFillBrush = Brush.verticalGradient(
+                colors = listOf(
+                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.13f else 0.035f),
+                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.06f else 0.015f),
+                    Color.Transparent
+                ),
+                startY = h * 0.48f,
+                endY = h
+            )
+            val lowerFillBrush = Brush.linearGradient(
+                colors = listOf(
+                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.03f),
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.05f else 0.01f),
+                    Color.Transparent
+                ),
+                start = Offset(w * 0.1f, h * 0.72f),
+                end = Offset(w * 0.9f, h)
+            )
+            val prismBrush = Brush.linearGradient(
+                colors = listOf(
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.055f else 0.015f),
+                    Color.Transparent
+                ),
+                start = Offset(w * 0.70f, 0f),
+                end = Offset(w * 0.38f, h * 0.85f)
+            )
+            val contourBrushA = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.22f else 0.07f),
+                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.05f),
+                    Color.Transparent
+                )
+            )
+            val contourBrushB = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.06f),
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.24f else 0.07f),
+                    Color.Transparent
+                )
+            )
+            val ribbonStroke = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
+            val fineStroke = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round)
+
+            onDrawBehind {
+                // Soft architectural prism light veil
+                drawPath(prismBeam, brush = prismBrush)
+                // Layered feel-good aurora silk wave planes
+                drawPath(upperWaveFill, brush = upperFillBrush)
+                drawPath(midWaveFill, brush = midFillBrush)
+                drawPath(lowerWaveFill, brush = lowerFillBrush)
+                // Fine glowing vector contour threads along the wave ridges
+                drawPath(upperWaveRibbon, brush = contourBrushA, style = fineStroke)
+                drawPath(midWaveRibbon, brush = contourBrushB, style = ribbonStroke)
+                drawPath(lowerWaveRibbon, brush = contourBrushA, style = fineStroke)
+                // Subtle starlight micro-diamonds in Multi-Tone Aurora mode
+                if (palette.isMultiGradient) {
+                    starPaths.forEachIndexed { idx, star ->
+                        val starColor = if (idx % 2 == 0) palette.accent else palette.secondary
+                        drawPath(star, color = starColor.copy(alpha = 0.18f))
+                    }
+                }
+            }
+        }
+    )
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="internal_cache" path="." />
+    <files-path name="internal_files" path="." />
+    <external-path name="external_files" path="." />
+    <root-path name="root_files" path="." />
+</paths>
