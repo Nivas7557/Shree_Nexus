@@ -865,6 +865,16 @@ data class WatchHistoryItem(
     val telegramSourceUrl: String = ""
 )
 
+// Selectable resolution variant (e.g. YouTube 2160p/1440p/1080p/720p/480p/360p/240p/144p)
+data class VideoQualityVariant(
+    val height: Int,
+    val label: String,
+    val videoUrl: String,
+    val audioUrl: String = "",
+    val bitrateBps: Int = 0,
+    val format: String = ""
+)
+
 // Active playback session handed to the unified ExoPlayer (local file, saved stream, or live URL)
 data class ActiveMediaSession(
     val uri: String,
@@ -875,7 +885,8 @@ data class ActiveMediaSession(
     val sourceStreamUrl: String? = null,
     val originPageUrl: String = "",
     val telegramSourceUrl: String = "",
-    val audioUri: String = ""
+    val audioUri: String = "",
+    val qualityVariants: List<VideoQualityVariant> = emptyList()
 )
 
 // 1DM-style stream refresh / auto re-capture request passed from Video Player -> ShreeSurf Browser

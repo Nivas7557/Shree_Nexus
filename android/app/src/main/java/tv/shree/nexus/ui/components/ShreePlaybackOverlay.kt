@@ -71,6 +71,7 @@ import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.DownloadedStreamRecord
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.model.VideoQualityVariant
 import kotlin.math.roundToInt
 
 // Active floating panel mode inside the cinema playback overlay
@@ -135,7 +136,10 @@ fun ShreePlaybackOverlay(
     onToggleFullscreen: () -> Unit,
     onStopAndExit: () -> Unit,
     onBackToLibrary: () -> Unit,
-    onOsdVisibilityChanged: (Boolean) -> Unit
+    onOsdVisibilityChanged: (Boolean) -> Unit,
+    qualityVariants: List<VideoQualityVariant> = emptyList(),
+    activeVariantUrl: String = "",
+    onSelectVariant: ((VideoQualityVariant) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val hostActivity = remember(context) { context.findHostActivity() }
@@ -1343,11 +1347,33 @@ fun ShreePlaybackOverlay(
                 player = player,
                 currentCap = settings.streamQualityCap,
                 palette = palette,
+                qualityVariants = qualityVariants,
+                activeVariantUrl = activeVariantUrl,
+                onSelectVariant = { variant ->
+                    touchOsd()
+                    onSelectVariant?.invoke(variant)
+                    hudToast = "Video Quality: ${variant.height}p"
+                    panelMode = OverlayPanelMode.NONE
+                },
                 onSelectCap = { cap ->
                     touchOsd()
                     StreamQualityController.applyQualityCap(player, cap)
                     onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
-                    hudToast = "Stream Quality: ${cap.label}"
+                    if (qualityVariants.isNotEmpty() && onSelectVariant != null) {
+                        val targetMax = if (cap == StreamQualityCap.AUTO) 1080 else cap.maxHeight
+                        val matched = qualityVariants
+                            .filter { it.height <= targetMax }
+                            .maxByOrNull { it.height }
+                            ?: qualityVariants.minByOrNull { it.height }
+                        if (matched != null) {
+                            onSelectVariant(matched)
+                            hudToast = "Quality: ${matched.height}p (${cap.shortLabel})"
+                        } else {
+                            hudToast = "Stream Quality: ${cap.label}"
+                        }
+                    } else {
+                        hudToast = "Stream Quality: ${cap.label}"
+                    }
                     panelMode = OverlayPanelMode.NONE
                 },
                 onSelectExactTrack = { track ->
@@ -2226,7 +2252,10 @@ fun BoxScope.StreamQualitySheet(
     palette: NexusPalette,
     onSelectCap: (StreamQualityCap) -> Unit,
     onSelectExactTrack: (DetectedVideoQuality) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    qualityVariants: List<VideoQualityVariant> = emptyList(),
+    activeVariantUrl: String = "",
+    onSelectVariant: ((VideoQualityVariant) -> Unit)? = null
 ) {
     val detectedTracks = remember(player.currentTracks) {
         StreamQualityController.collectVideoQualities(player)
@@ -2251,7 +2280,7 @@ fun BoxScope.StreamQualitySheet(
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         SheetHeader(
-            title = "Stream Quality (Data Saver)",
+            title = if (qualityVariants.isNotEmpty()) "Video Resolution" else "Stream Quality (Data Saver)",
             palette = palette,
             closeFocusRequester = qualityFocusRequester,
             onClose = onClose
@@ -2276,10 +2305,10 @@ fun BoxScope.StreamQualitySheet(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (detectedTracks.size > 1) {
-                        "${detectedTracks.size} adaptive server streams available • Zero data waste"
-                    } else {
-                        "Adaptive cap fetches lower chunks automatically on HLS/DASH"
+                    text = when {
+                        qualityVariants.isNotEmpty() -> "${qualityVariants.size} resolutions available • Switches smoothly at current time"
+                        detectedTracks.size > 1 -> "${detectedTracks.size} adaptive server streams available • Zero data waste"
+                        else -> "Adaptive cap fetches lower chunks automatically on HLS/DASH"
                     },
                     color = palette.textMuted,
                     fontSize = 9.sp
@@ -2302,8 +2331,42 @@ fun BoxScope.StreamQualitySheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // 0. Direct Multi-Resolution Variants (YouTube 2160p 4K / 1440p 2K / 1080p / 720p / 480p / 360p / 240p / 144p)
+            if (qualityVariants.isNotEmpty() && onSelectVariant != null) {
+                SettingSectionLabel("Available Resolutions", palette)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    qualityVariants.forEach { variant ->
+                        val isActive = (activeVariantUrl.isNotBlank() && variant.videoUrl == activeVariantUrl) ||
+                            (activeVariantUrl.isBlank() && activeHeight > 0 && variant.height == activeHeight)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvGlassFocusable(palette = palette, isSelected = isActive, cornerRadius = 10.dp) {
+                                    onSelectVariant(variant)
+                                }
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = variant.label,
+                                color = if (isActive) palette.accent else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
+                            )
+                            if (isActive) {
+                                Text("ACTIVE", color = palette.accent, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. Custom Resolution Cap Tiers (1080p / 720p / 540p / 480p / 360p / Auto)
-            SettingSectionLabel("Custom Stream Quality Limit", palette)
+            SettingSectionLabel(
+                if (qualityVariants.isNotEmpty()) "Default Quality Preference" else "Custom Stream Quality Limit",
+                palette
+            )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StreamQualityCap.entries.forEach { cap ->
                     val isSelected = currentCap == cap

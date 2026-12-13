@@ -94,6 +94,7 @@ import tv.shree.nexus.model.NexusUserAgents
 import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.model.VideoQualityVariant
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
 import androidx.compose.ui.focus.FocusRequester
@@ -395,8 +396,8 @@ fun VideoPlayerScreen(
             )
         }
 
-        // Build ExoPlayer using user's persisted Player Settings (buffer duration, buffer MB size, decoder priority)
-        val exoPlayer = remember(playerConfigKey) {
+        // Build ExoPlayer + MediaSourceFactory using user's persisted Player Settings (buffer duration, buffer MB size, decoder priority)
+        val (exoPlayer, sessionMediaSourceFactory) = remember(playerConfigKey) {
             // Immediately free any parked Live TV ExoPlayer so Android TV hardware MediaCodec slots never contend
             ExoPlayerPool.evictIdle()
             val httpFactory = DefaultHttpDataSource.Factory()
@@ -535,7 +536,37 @@ fun VideoPlayerScreen(
                         }
                         playWhenReady = true
                     }
+                } to mediaSourceFactory
+        }
+
+        // Track currently active resolution variant for multi-resolution streams (e.g. YouTube 4K/2K/1080p/720p/480p/360p/240p/144p)
+        var activeQualityVariant by remember(activeSession.uri) {
+            mutableStateOf(
+                activeSession.qualityVariants.firstOrNull { it.videoUrl == activeSession.uri }
+                    ?: activeSession.qualityVariants.firstOrNull()
+            )
+        }
+
+        fun switchQualityVariant(variant: VideoQualityVariant) {
+            if (variant.videoUrl.isBlank()) return
+            val resumePos = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+            val shouldPlay = runCatching { exoPlayer.playWhenReady }.getOrDefault(true)
+            activeQualityVariant = variant
+            livePositionRef.longValue = resumePos
+            runCatching {
+                val videoItem = MediaItem.Builder().setUri(Uri.parse(variant.videoUrl)).build()
+                if (variant.audioUrl.isNotBlank()) {
+                    val videoSrc = sessionMediaSourceFactory.createMediaSource(videoItem)
+                    val audioSrc = sessionMediaSourceFactory.createMediaSource(
+                        MediaItem.fromUri(Uri.parse(variant.audioUrl))
+                    )
+                    exoPlayer.setMediaSource(MergingMediaSource(videoSrc, audioSrc), resumePos)
+                } else {
+                    exoPlayer.setMediaItem(videoItem, resumePos)
                 }
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = shouldPlay
+            }
         }
 
         // Periodically checkpoint playback position every 5s and track full-watch completion (>= 90%) for retention cleanup
@@ -844,6 +875,13 @@ fun VideoPlayerScreen(
                     // Lift subtitles directly on the independent SubtitleView — ZERO VideoPlayerScreen recomposition!
                     val bottomFraction = if (isFullscreen && visible) 0.27f else if (!isFullscreen) 0.25f else 0.08f
                     subtitleViewRef?.setBottomPaddingFraction(bottomFraction)
+                },
+                qualityVariants = activeSession.qualityVariants,
+                activeVariantUrl = activeQualityVariant?.videoUrl ?: activeSession.uri,
+                onSelectVariant = if (activeSession.qualityVariants.isNotEmpty()) {
+                    { variant -> switchQualityVariant(variant) }
+                } else {
+                    null
                 }
             )
 

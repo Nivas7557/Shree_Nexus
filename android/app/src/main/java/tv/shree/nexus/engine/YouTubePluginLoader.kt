@@ -15,6 +15,7 @@ import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.model.VideoQualityVariant
 import tv.shree.nexus.model.YouTubeVideoItem
 import tv.shree.nexus.plugin.YouTubeExtractorPlugin
 import java.io.BufferedInputStream
@@ -178,43 +179,83 @@ object YouTubePluginLoader {
                 error(json.optString("error"))
             }
             val title = json.optString("title").trim().ifBlank { video.title }
-            val maxHeight = qualityCap.maxHeight.takeIf { it > 0 } ?: 2160
+            // Default to crisp 1080p when Auto (instead of forcing 4K), while exposing 4K/2K/1080p/720p/480p/360p/240p/144p in Quality picker
+            val targetMaxHeight = if (qualityCap == StreamQualityCap.AUTO) {
+                1080
+            } else {
+                qualityCap.maxHeight.coerceIn(144, 2160)
+            }
 
             val videoOnly = parseStreamCandidates(json.optJSONArray("videoOnlyStreams"))
             val audioStreams = parseStreamCandidates(json.optJSONArray("audioStreams"))
             val muxed = parseStreamCandidates(json.optJSONArray("muxedStreams"))
             val hlsUrl = json.optString("hlsUrl").trim()
 
-            // Prefer adaptive Video + best M4A/Opus audio for 1080p/4K playback, with muxed MP4 / HLS fallback
-            val bestVideoOnly = videoOnly
-                .filter { it.height in 144..maxHeight }
-                .maxByOrNull { it.height * 10_000 + it.bitrate }
-                ?: videoOnly.minByOrNull { it.height }
             val bestAudio = audioStreams
                 .sortedByDescending { (if (it.format.contains("M4A", true)) 100_000 else 0) + it.bitrate }
                 .firstOrNull()
 
-            if (bestVideoOnly != null && bestAudio != null) {
-                return@runCatching ActiveMediaSession(
-                    uri = bestVideoOnly.url,
-                    audioUri = bestAudio.url,
-                    title = title,
-                    format = "YT ${bestVideoOnly.height}p",
-                    originPageUrl = video.watchUrl
-                )
+            // Build deduplicated YouTube resolution variants sorted high -> low (2160p, 1440p, 1080p, 720p, 480p, 360p, 240p, 144p)
+            val variantsByHeight = linkedMapOf<Int, VideoQualityVariant>()
+
+            if (bestAudio != null) {
+                videoOnly
+                    .filter { it.height >= 144 }
+                    .groupBy { it.height }
+                    .forEach { (height, group) ->
+                        // Prefer hardware-friendly MP4/H.264 or VP9 streams with highest bitrate for each resolution
+                        val bestForHeight = group.maxByOrNull { c ->
+                            val codecBonus = when {
+                                c.format.contains("MP4", ignoreCase = true) || c.format.contains("MPEG", ignoreCase = true) -> 50_000_000L
+                                c.format.contains("WEBM", ignoreCase = true) -> 20_000_000L
+                                else -> 0L
+                            }
+                            codecBonus + c.bitrate.toLong()
+                        } ?: return@forEach
+                        variantsByHeight[height] = VideoQualityVariant(
+                            height = height,
+                            label = formatResolutionLabel(height, bestForHeight.bitrate),
+                            videoUrl = bestForHeight.url,
+                            audioUrl = bestAudio.url,
+                            bitrateBps = bestForHeight.bitrate,
+                            format = bestForHeight.format
+                        )
+                    }
             }
 
-            val bestMuxed = muxed
-                .filter { it.height in 144..maxHeight }
-                .maxByOrNull { it.height * 10_000 + it.bitrate }
-                ?: muxed.firstOrNull()
+            muxed
+                .filter { it.height >= 144 }
+                .groupBy { it.height }
+                .forEach { (height, group) ->
+                    if (!variantsByHeight.containsKey(height)) {
+                        val bestMux = group.maxByOrNull { it.bitrate } ?: return@forEach
+                        variantsByHeight[height] = VideoQualityVariant(
+                            height = height,
+                            label = formatResolutionLabel(height, bestMux.bitrate),
+                            videoUrl = bestMux.url,
+                            audioUrl = "",
+                            bitrateBps = bestMux.bitrate,
+                            format = bestMux.format
+                        )
+                    }
+                }
 
-            if (bestMuxed != null) {
+            val allVariants = variantsByHeight.values.sortedByDescending { it.height }
+
+            if (allVariants.isNotEmpty()) {
+                val initialVariant = allVariants
+                    .filter { it.height <= targetMaxHeight }
+                    .maxByOrNull { it.height }
+                    ?: allVariants.minByOrNull { it.height }
+                    ?: allVariants.first()
+
                 return@runCatching ActiveMediaSession(
-                    uri = bestMuxed.url,
+                    uri = initialVariant.videoUrl,
+                    audioUri = initialVariant.audioUrl,
                     title = title,
-                    format = "MP4 ${bestMuxed.height}p",
-                    originPageUrl = video.watchUrl
+                    format = "YT ${initialVariant.height}p",
+                    originPageUrl = video.watchUrl,
+                    qualityVariants = allVariants
                 )
             }
 
@@ -229,6 +270,22 @@ object YouTubePluginLoader {
 
             error("No playable YouTube stream found for ${video.videoId}")
         }
+    }
+
+    private fun formatResolutionLabel(height: Int, bitrateBps: Int): String {
+        val tier = when {
+            height >= 2100 -> "4K"
+            height >= 1400 -> "2K"
+            height >= 1060 -> "FHD"
+            height >= 700 -> "HD"
+            else -> ""
+        }
+        val base = if (tier.isNotEmpty()) "${height}p $tier" else "${height}p"
+        val brText = if (bitrateBps > 0) {
+            if (bitrateBps >= 1_000_000) String.format(Locale.US, " • %.1f Mbps", bitrateBps / 1_000_000f)
+            else " • ${bitrateBps / 1000} kbps"
+        } else ""
+        return "$base$brText"
     }
 
     private data class StreamCandidate(
