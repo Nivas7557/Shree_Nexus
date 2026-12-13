@@ -127,8 +127,24 @@ jobs:
           -keep class org.schabi.newpipe.** { *; }
           -keep class org.mozilla.javascript.** { *; }
           -keep class org.mozilla.classfile.ClassFileWriter
-          -dontwarn org.mozilla.javascript.tools.**
+          -dontwarn org.mozilla.javascript.**
+          -dontwarn org.mozilla.classfile.**
+          -dontwarn org.schabi.newpipe.**
+          -dontwarn java.beans.**
+          -dontwarn java.awt.**
+          -dontwarn javax.swing.**
+          -dontwarn javax.script.**
+          -dontwarn javax.annotation.**
           -dontwarn java.lang.invoke.**
+          -dontwarn java.lang.instrument.**
+          -dontwarn java.lang.management.**
+          -dontwarn java.rmi.**
+          -dontwarn javax.naming.**
+          -dontwarn org.w3c.dom.**
+          -dontwarn org.slf4j.**
+          -dontwarn org.jspecify.**
+          -dontwarn com.google.errorprone.**
+          -dontwarn kotlin.**
           EOF
 
           cat > "$WORK/plugin_app/src/main/java/tv/shree/nexus/plugin/NewPipeBridgePlugin.kt" << 'EOF'
@@ -256,7 +272,7 @@ jobs:
                               muxedArr.put(
                                   JSONObject().apply {
                                       put("url", u)
-                                      put("height", s.resolution.replace(Regex("[^0-9]"), "").toIntOrNull() ?: 360)
+                                      put("height", s.getResolution().replace(Regex("[^0-9]"), "").toIntOrNull() ?: 360)
                                       put("bitrate", s.bitrate)
                                       put("format", s.format?.name ?: "MP4")
                                   }
@@ -270,7 +286,7 @@ jobs:
                               videoOnlyArr.put(
                                   JSONObject().apply {
                                       put("url", u)
-                                      put("height", s.resolution.replace(Regex("[^0-9]"), "").toIntOrNull() ?: 720)
+                                      put("height", s.getResolution().replace(Regex("[^0-9]"), "").toIntOrNull() ?: 720)
                                       put("bitrate", s.bitrate)
                                       put("format", s.format?.name ?: "MP4")
                                   }
@@ -356,6 +372,11 @@ jobs:
               }
               kotlinOptions {
                   jvmTarget = "17"
+              }
+              packaging {
+                  resources {
+                      excludes += "META-INF/services/javax.script.ScriptEngineFactory"
+                  }
               }
               buildTypes {
                   release {
