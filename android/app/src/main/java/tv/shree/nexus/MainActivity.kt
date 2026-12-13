@@ -3,10 +3,15 @@ package tv.shree.nexus
 import android.Manifest
 import android.app.Activity
 import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -184,11 +189,50 @@ fun ShreeNexusApp() {
         CrashLogger.recordScreen(currentDestination.name)
     }
 
-    // Automatically resume APK installation once the user returns from "Allow unknown app installs" Settings
+    // Pick Android 13+ scoped media permissions or legacy storage permission dynamically
+    val requiredPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_AUDIO
+            )
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    var hasAllFilesAccess by remember {
+        mutableStateOf(hasAllFilesStorageAccess())
+    }
+
+    var hasStoragePermission by remember {
+        mutableStateOf(
+            hasAllFilesStorageAccess() || requiredPermissions.all {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            }
+        )
+    }
+
+    // Launcher to request runtime media/storage permissions from the OS
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val allFilesGranted = hasAllFilesStorageAccess()
+        hasAllFilesAccess = allFilesGranted
+        hasStoragePermission = allFilesGranted || result.values.all { it }
+    }
+
+    // Automatically resume APK installs and refresh storage permissions when returning from Android Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 AppUpdaterEngine.resumeInstallIfPermitted(context)
+                val allFilesGranted = hasAllFilesStorageAccess()
+                hasAllFilesAccess = allFilesGranted
+                hasStoragePermission = allFilesGranted || requiredPermissions.all {
+                    ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -256,29 +300,7 @@ fun ShreeNexusApp() {
         settings.theme.toPalette(settings.surfaceStyle)
     }
 
-    // Pick Android 13+ scoped video permission or legacy storage permission dynamically
-    val requiredPermissions = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
-        } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-    }
-
-    var hasStoragePermission by remember {
-        mutableStateOf(
-            requiredPermissions.all {
-                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-            }
-        )
-    }
-
-    // Launcher to request runtime media/storage permissions from the OS
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        hasStoragePermission = result.values.all { it }
-    }
+    // Storage permission state is initialized above so ON_RESUME refreshes All Files Access immediately
 
     // Resolve Android TV Leanback UI mode (Auto-detects Android TV devices or follows user override)
     val isLeanbackMode = remember(settings.tvUiModeId) {
@@ -655,7 +677,9 @@ fun ShreeNexusApp() {
                                 isScreenActive = true,
                                 palette = palette,
                                 hasStoragePermission = hasStoragePermission,
+                                hasAllFilesAccess = hasAllFilesAccess,
                                 onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
+                                onRequestAllFilesAccess = { openAllFilesAccessSettings(context) },
                                 onPlayVideo = { uri, title ->
                                     launchInUnifiedPlayer(
                                         ActiveMediaSession(
@@ -1035,3 +1059,35 @@ private fun FeelGoodAuroraVectorBackground(
         }
     )
 }
+
+private fun hasAllFilesStorageAccess(): Boolean {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+}
+
+private fun openAllFilesAccessSettings(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    val appIntent = Intent(
+        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+        Uri.parse("package:${context.packageName}")
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val launched = runCatching {
+        context.startActivity(appIntent)
+        true
+    }.getOrDefault(false)
+    if (!launched) {
+        val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(fallbackIntent) }
+            .onFailure {
+                Toast.makeText(
+                    context,
+                    "Open Android Settings → Apps → Special app access → All files access → ShreeNexus",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+    }
+}
+

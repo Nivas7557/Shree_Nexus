@@ -2386,7 +2386,7 @@ private fun LiveAudioSubtitleSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x9E000000))
+            .background(Color(0x4D020706))
             .tvScrimDismiss { onClose() },
         contentAlignment = Alignment.CenterEnd
     ) {
@@ -2626,7 +2626,7 @@ private fun IptvSourcesManagerSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xC4000000))
+            .background(Color(0x5C020706))
             .tvScrimDismiss { onClose() },
         contentAlignment = Alignment.Center
     ) {
@@ -3197,7 +3197,7 @@ private fun LiveTvSettingsDrawer(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x9E000000))
+            .background(Color(0x4D020706))
             .tvScrimDismiss { onClose() },
         contentAlignment = Alignment.CenterEnd
     ) {

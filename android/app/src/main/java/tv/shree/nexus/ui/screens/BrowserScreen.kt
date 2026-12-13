@@ -2827,7 +2827,7 @@ fun BrowserScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.65f))
+                        .background(Color(0x4D020706))
                         .tvScrimDismiss { contextMenuTarget = null },
                     contentAlignment = Alignment.Center
                 ) {

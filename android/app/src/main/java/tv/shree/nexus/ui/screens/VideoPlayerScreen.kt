@@ -1613,7 +1613,7 @@ fun VideoPlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(30f)
-                    .background(Color(0x99000000))
+                    .background(Color(0x4D020706))
                     .tvScrimDismiss { downloadDialogStream = null }
             ) {
                 StreamDownloadValiditySheet(

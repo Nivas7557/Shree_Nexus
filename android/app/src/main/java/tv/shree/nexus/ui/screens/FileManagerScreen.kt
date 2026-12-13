@@ -1,6 +1,7 @@
 package tv.shree.nexus.ui.screens
 
 import android.content.Intent
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.widget.Toast
@@ -84,7 +85,9 @@ fun FileManagerScreen(
     isScreenActive: Boolean = true,
     palette: NexusPalette,
     hasStoragePermission: Boolean,
+    hasAllFilesAccess: Boolean = true,
     onRequestStoragePermission: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit = {},
     onPlayVideo: (uri: String, title: String) -> Unit
 ) {
     val context = LocalContext.current
@@ -133,7 +136,7 @@ fun FileManagerScreen(
     }
     var storageStats by remember { mutableStateOf(tv.shree.nexus.data.WorkspaceSessionCache.fmStorageStats) }
     var systemMemory by remember { mutableStateOf<SystemMemorySnapshot?>(null) }
-    val initialCacheKey = "${currentDir.absolutePath}|$selectedCategory|${sortMode.name}|$hasStoragePermission"
+    val initialCacheKey = "${currentDir.absolutePath}|$selectedCategory|${sortMode.name}|$hasStoragePermission|$hasAllFilesAccess"
     var files by remember {
         mutableStateOf(
             if (tv.shree.nexus.data.WorkspaceSessionCache.fmCachedKey == initialCacheKey) {
@@ -146,7 +149,7 @@ fun FileManagerScreen(
     var isLoading by remember { mutableStateOf(files.isEmpty()) }
 
     // Async discovery of mounted drives + storage stats + live RAM on IO dispatcher
-    LaunchedEffect(isScreenActive, currentDir, refreshTrigger, hasStoragePermission) {
+    LaunchedEffect(isScreenActive, currentDir, refreshTrigger, hasStoragePermission, hasAllFilesAccess) {
         tv.shree.nexus.data.WorkspaceSessionCache.fmCurrentDirPath = currentDir.absolutePath
         val (roots, stats) = withContext(Dispatchers.IO) {
             val foundRoots = buildList {
@@ -184,10 +187,10 @@ fun FileManagerScreen(
     }
 
     // Async folder listing + sorting strictly off Main thread (instant restore from session cache on tab switch!)
-    LaunchedEffect(currentDir, selectedCategory, sortMode, refreshTrigger, hasStoragePermission) {
+    LaunchedEffect(currentDir, selectedCategory, sortMode, refreshTrigger, hasStoragePermission, hasAllFilesAccess) {
         tv.shree.nexus.data.WorkspaceSessionCache.fmSelectedCategory = selectedCategory
         tv.shree.nexus.data.WorkspaceSessionCache.fmSortMode = sortMode
-        val cacheKey = "${currentDir.absolutePath}|$selectedCategory|${sortMode.name}|$hasStoragePermission"
+        val cacheKey = "${currentDir.absolutePath}|$selectedCategory|${sortMode.name}|$hasStoragePermission|$hasAllFilesAccess"
         if (refreshTrigger == 0 && tv.shree.nexus.data.WorkspaceSessionCache.fmCachedKey == cacheKey && files.isNotEmpty()) {
             isLoading = false
             return@LaunchedEffect
@@ -429,6 +432,7 @@ fun FileManagerScreen(
                 }
             }
 
+        val needsAllFilesGrant = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess
         if (!hasStoragePermission) {
             Row(
                 modifier = Modifier
@@ -437,11 +441,49 @@ fun FileManagerScreen(
                     .background(palette.accent.copy(alpha = 0.14f))
                     .border(0.75.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Allow storage access to browse folders, videos, and USB drives.",
+                    text = "Allow storage access to browse folders, play videos, and delete or rename files.",
+                    color = palette.textPrimary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (needsAllFilesGrant) {
+                    Box(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                                onRequestAllFilesAccess()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text("All Files Access", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = !needsAllFilesGrant, cornerRadius = 8.dp) {
+                            onRequestStoragePermission()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("Allow Access", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        } else if (needsAllFilesGrant) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.accent.copy(alpha = 0.12f))
+                    .border(0.75.dp, palette.accent.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Enable All Files Access to delete, rename, and manage files across internal & USB storage.",
                     color = palette.textPrimary,
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f)
@@ -449,11 +491,11 @@ fun FileManagerScreen(
                 Box(
                     modifier = Modifier
                         .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
-                            onRequestStoragePermission()
+                            onRequestAllFilesAccess()
                         }
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    Text("Allow Access", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Enable All Files Access", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -664,13 +706,22 @@ fun FileManagerScreen(
                     scope.launch(Dispatchers.IO) {
                         val parent = entry.file.parentFile
                         val targetFile = if (parent != null) File(parent, safeName) else null
-                        val renamed = runCatching {
-                            targetFile != null && !targetFile.exists() && entry.file.renameTo(targetFile)
-                        }.getOrDefault(false)
+                        val missingAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                            !Environment.isExternalStorageManager()
+                        val renamed = if (missingAllFiles) {
+                            false
+                        } else {
+                            runCatching {
+                                targetFile != null && !targetFile.exists() && entry.file.renameTo(targetFile)
+                            }.getOrDefault(false)
+                        }
                         withContext(Dispatchers.Main) {
                             if (renamed) {
                                 Toast.makeText(context, "Renamed to $safeName", Toast.LENGTH_SHORT).show()
                                 refreshTrigger++
+                            } else if (missingAllFiles) {
+                                Toast.makeText(context, "Enable 'All files access' for ShreeNexus to rename files", Toast.LENGTH_LONG).show()
+                                onRequestAllFilesAccess()
                             } else {
                                 Toast.makeText(context, "Could not rename (name exists or read-only storage)", Toast.LENGTH_SHORT).show()
                             }
@@ -721,13 +772,22 @@ fun FileManagerScreen(
                 pendingDeleteFile = null
                 // Run deleteRecursively() off the Main Thread so deleting large directories never triggers ANR
                 scope.launch(Dispatchers.IO) {
-                    val deleted = runCatching {
-                        if (target.isDirectory) target.file.deleteRecursively() else target.file.delete()
-                    }.getOrDefault(false)
+                    val missingAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                        !Environment.isExternalStorageManager()
+                    val deleted = if (missingAllFiles) {
+                        false
+                    } else {
+                        runCatching {
+                            if (target.isDirectory) target.file.deleteRecursively() else target.file.delete()
+                        }.getOrDefault(false)
+                    }
                     withContext(Dispatchers.Main) {
                         if (deleted) {
                             Toast.makeText(context, "Deleted '${target.name}'", Toast.LENGTH_SHORT).show()
                             refreshTrigger++
+                        } else if (missingAllFiles) {
+                            Toast.makeText(context, "Enable 'All files access' for ShreeNexus to delete files", Toast.LENGTH_LONG).show()
+                            onRequestAllFilesAccess()
                         } else {
                             Toast.makeText(context, "Could not delete '${target.name}' (storage permission or read-only)", Toast.LENGTH_SHORT).show()
                         }

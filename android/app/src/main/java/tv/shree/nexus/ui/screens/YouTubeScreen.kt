@@ -1045,7 +1045,7 @@ fun YouTubeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0x99000000)),
+                        .background(Color(0x52020706)),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -1096,7 +1096,7 @@ fun YouTubeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xA6000000))
+                    .background(Color(0x5C020706))
                     .tvScrimDismiss { selectedChannelForMenu = null }
                     .nexusDialogSafePadding(),
                 contentAlignment = Alignment.Center

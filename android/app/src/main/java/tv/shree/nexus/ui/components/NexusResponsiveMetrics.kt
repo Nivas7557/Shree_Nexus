@@ -175,12 +175,12 @@ fun NexusResponsiveDialogHost(
                     attrsChanged = true
                 }
             }
-            // Subtle native frosted blur behind active popups, modals, and side drawers on Android 12+ (API 31+)
+            // Gentle native frosted hint behind active popups and side drawers on Android 12+ (API 31+)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 runCatching {
                     win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    if (attrs.blurBehindRadius != 20) {
-                        attrs.blurBehindRadius = 20
+                    if (attrs.blurBehindRadius != 7) {
+                        attrs.blurBehindRadius = 7
                         attrsChanged = true
                     }
                 }

@@ -76,7 +76,7 @@ fun AppUpdateDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xB8000000))
+                .background(Color(0x5C020706))
                 .tvScrimDismiss {
                     if (updateState !is AppUpdateUiState.Downloading) {
                         onDismiss()

@@ -192,7 +192,7 @@ fun ShreeSurfDrawerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0x94000000))
+                .background(Color(0x4D020706))
                 .tvScrimDismiss { onClose() },
             contentAlignment = Alignment.CenterEnd
         ) {

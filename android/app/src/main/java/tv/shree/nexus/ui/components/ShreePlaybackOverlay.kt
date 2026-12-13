@@ -1182,7 +1182,7 @@ fun ShreePlaybackOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xA8020706))
+                    .background(Color(0x4D020706))
                     .tvScrimDismiss {
                         panelMode = OverlayPanelMode.NONE
                         touchOsd()

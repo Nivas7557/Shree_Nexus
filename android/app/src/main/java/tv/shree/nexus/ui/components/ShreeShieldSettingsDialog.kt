@@ -87,7 +87,7 @@ fun ShreeShieldSettingsDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xB8000000))
+                .background(Color(0x5C020706))
                 .tvScrimDismiss { onDismiss() }
                 .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
