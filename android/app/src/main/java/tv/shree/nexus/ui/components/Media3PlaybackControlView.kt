@@ -377,8 +377,8 @@ fun Media3SeekBar(
     val bufferedPercent = (buffered * 100f).toInt().coerceIn(0, 100)
 
     val trackHeight by animateDpAsState(
-        targetValue = if (isFocused || isDragging) 8.dp else 4.5.dp,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
+        targetValue = if (isFocused || isDragging) 3.8.dp else 2.4.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
         label = "seekTrackHeight"
     )
 
@@ -440,25 +440,12 @@ fun Media3SeekBar(
             }
         }
 
-        // Interactive Seek Track (generous 34dp touch hit-target + luminous Leanback D-Pad focus ring)
+        // Interactive Sleek Cinema Seek Track (28dp touch hit-target, zero bulky focus box)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (isFocused) palette.accent.copy(alpha = 0.16f) else Color.Transparent)
-                .then(
-                    if (isFocused) {
-                        Modifier.border(
-                            width = 1.6.dp,
-                            brush = palette.glossyBorderBrush(focused = true, selected = true),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .padding(horizontal = 10.dp)
+                .height(28.dp)
+                .padding(horizontal = 6.dp)
                 .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
                 .then(
                     if (seekBarFocusRequester != null) Modifier.focusRequester(seekBarFocusRequester)
@@ -557,42 +544,37 @@ fun Media3SeekBar(
                 val centerY = size.height / 2f
                 val corner = CornerRadius(trackH / 2f, trackH / 2f)
 
-                // Layer 1: Unfilled glass rail
+                // Layer 1: Hairline glass rail
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.20f),
+                    color = Color.White.copy(alpha = if (isFocused || isDragging) 0.24f else 0.16f),
                     topLeft = Offset(0f, centerY - trackH / 2f),
                     size = Size(size.width, trackH),
                     cornerRadius = corner
                 )
 
-                // Layer 2: High-contrast buffered progress indicator + subtle leading buffer tick
+                // Layer 2: Subtle translucent buffered track
                 val bufferedW = (size.width * buffered).coerceIn(0f, size.width)
                 if (bufferedW > 0f) {
                     drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.42f),
-                                palette.accent.copy(alpha = 0.45f)
-                            ),
-                            startX = 0f,
-                            endX = bufferedW.coerceAtLeast(1f)
-                        ),
+                        color = Color.White.copy(alpha = 0.34f),
                         topLeft = Offset(0f, centerY - trackH / 2f),
                         size = Size(bufferedW, trackH),
                         cornerRadius = corner
                     )
-                    if (buffered in 0.01f..0.995f) {
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.72f),
-                            radius = (trackH * 0.42f).coerceAtLeast(2.dp.toPx()),
-                            center = Offset(bufferedW, centerY)
-                        )
-                    }
                 }
 
-                // Layer 3: Active played/scrubbed gradient progress track
+                // Layer 3: Sleek played gradient line (+ soft luminous aura while focused or dragging)
                 val activeW = (size.width * progress).coerceIn(0f, size.width)
                 if (activeW > 0f) {
+                    if (isFocused || isDragging) {
+                        val auraH = trackH + 5.dp.toPx()
+                        drawRoundRect(
+                            color = palette.accent.copy(alpha = 0.26f),
+                            topLeft = Offset(0f, centerY - auraH / 2f),
+                            size = Size(activeW, auraH),
+                            cornerRadius = CornerRadius(auraH / 2f, auraH / 2f)
+                        )
+                    }
                     drawRoundRect(
                         brush = Brush.horizontalGradient(listOf(palette.accent, palette.secondary)),
                         topLeft = Offset(0f, centerY - trackH / 2f),
@@ -601,15 +583,20 @@ fun Media3SeekBar(
                     )
                 }
 
-                // Sleek cinema vertical-pill playhead (no oversized cursor-like round bubble!)
-                val pillW = if (isFocused || isDragging) 4.5.dp.toPx() else 3.2.dp.toPx()
-                val pillH = if (isFocused || isDragging) 16.dp.toPx() else 11.dp.toPx()
-                val thumbX = activeW.coerceIn(pillW * 0.5f, (size.width - pillW * 0.5f).coerceAtLeast(pillW * 0.5f))
-                drawRoundRect(
+                // Sleek cinema playhead orb (minimal 4.2dp dot idle, crisp 6.5dp haloed orb when scrubbing/focused)
+                val dotR = if (isFocused || isDragging) 6.2.dp.toPx() else 4.2.dp.toPx()
+                val thumbX = activeW.coerceIn(dotR, (size.width - dotR).coerceAtLeast(dotR))
+                if (isFocused || isDragging) {
+                    drawCircle(
+                        color = palette.accent.copy(alpha = 0.38f),
+                        radius = dotR + 4.dp.toPx(),
+                        center = Offset(thumbX, centerY)
+                    )
+                }
+                drawCircle(
                     color = Color.White,
-                    topLeft = Offset(thumbX - pillW * 0.5f, centerY - pillH * 0.5f),
-                    size = Size(pillW, pillH),
-                    cornerRadius = CornerRadius(pillW, pillW)
+                    radius = dotR,
+                    center = Offset(thumbX, centerY)
                 )
             }
         }
@@ -676,7 +663,7 @@ fun AiEnhanceDropUpMenu(
                     )
                     Column {
                         Text(
-                            text = "AI+ Super-Res Studio",
+                            text = "Enhance Video • AI+",
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold

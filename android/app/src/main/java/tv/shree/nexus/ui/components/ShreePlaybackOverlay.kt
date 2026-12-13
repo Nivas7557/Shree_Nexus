@@ -853,16 +853,6 @@ fun ShreePlaybackOverlay(
                                     )
                                 }
                             }
-                            CircleIconControl(
-                                icon = "EXIT_FULLSCREEN",
-                                accentColor = palette.accent,
-                                isActive = false,
-                                sizeDp = 38,
-                                modifier = Modifier.focusProperties { down = playPauseRequester }
-                            ) {
-                                panelMode = OverlayPanelMode.NONE
-                                onToggleFullscreen()
-                            }
                         }
 
                         // CENTER CINEMA TRANSPORT STAGE: Airy frameless Rewind / Hero Play-Pause / Forward on OSD wake
@@ -1070,12 +1060,71 @@ fun ShreePlaybackOverlay(
                                 }
                             }
 
-                            // Row 2: Airy Apple TV / Netflix Cinema Action Bar (ONLY 5 Spacious Labeled Pills — Zero Cramped Icons!)
+                            // Row 2: Evenly Spread Full-Width Cinema Bar: Lock • Tools • Enhance • Download • Quality • Audio • Subtitles • Fullscreen
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isLeanbackMode) 14.dp else 10.dp, Alignment.CenterHorizontally)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                // 1. Left-most: Lock
+                                CinemaActionPill(
+                                    icon = "LOCK",
+                                    label = "Lock",
+                                    accentColor = palette.accent,
+                                    isActive = false
+                                ) {
+                                    isLocked = true
+                                    panelMode = OverlayPanelMode.NONE
+                                    touchOsd()
+                                }
+
+                                // 2. Tools (Speed, Aspect, Brightness, Settings, Stop)
+                                val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
+                                CinemaActionPill(
+                                    icon = "GEAR",
+                                    label = toolsLabel,
+                                    accentColor = palette.accent,
+                                    isActive = panelMode == OverlayPanelMode.MORE_TOOLS ||
+                                        panelMode == OverlayPanelMode.PLAYER_SETTINGS ||
+                                        panelMode == OverlayPanelMode.BRIGHTNESS
+                                ) {
+                                    touchOsd()
+                                    panelMode = if (panelMode == OverlayPanelMode.MORE_TOOLS) OverlayPanelMode.NONE else OverlayPanelMode.MORE_TOOLS
+                                }
+
+                                // 3. Enhance Video (AI+ presets, strength, split compare, voice boost)
+                                val aiMode = settings.effectiveAiEnhanceMode
+                                val isAiOn = aiMode != AiEnhanceMode.OFF
+                                CinemaActionPill(
+                                    icon = "SPARKLE",
+                                    label = if (isAiOn) "AI+ ${aiMode.shortLabel}" else "Enhance",
+                                    accentColor = palette.accent,
+                                    isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE
+                                ) {
+                                    touchOsd()
+                                    panelMode = if (panelMode == OverlayPanelMode.AI_ENHANCE) OverlayPanelMode.NONE else OverlayPanelMode.AI_ENHANCE
+                                }
+
+                                // 4. Center: Download (for streams / saved offline copies)
+                                if (isDownloadableStream || downloadedRecord != null) {
+                                    val isDownloading = activeDownload != null && activeDownload.errorMessage == null
+                                    val dlLabel = when {
+                                        isDownloading -> "${(activeDownload!!.fraction * 100).roundToInt()}%"
+                                        downloadedRecord != null -> "Saved"
+                                        else -> "Download"
+                                    }
+                                    CinemaActionPill(
+                                        icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
+                                        label = dlLabel,
+                                        accentColor = palette.accent,
+                                        isActive = isDownloading || downloadedRecord != null || panelMode == OverlayPanelMode.DOWNLOAD
+                                    ) {
+                                        touchOsd()
+                                        panelMode = if (panelMode == OverlayPanelMode.DOWNLOAD) OverlayPanelMode.NONE else OverlayPanelMode.DOWNLOAD
+                                    }
+                                }
+
+                                // 5. Quality (for network streams)
                                 if (isNetworkStream) {
                                     val qLabel = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
                                     CinemaActionPill(
@@ -1088,6 +1137,8 @@ fun ShreePlaybackOverlay(
                                         panelMode = if (panelMode == OverlayPanelMode.QUALITY) OverlayPanelMode.NONE else OverlayPanelMode.QUALITY
                                     }
                                 }
+
+                                // 6. Audio
                                 CinemaActionPill(
                                     icon = "AUDIO_TRACK",
                                     label = "Audio",
@@ -1097,6 +1148,8 @@ fun ShreePlaybackOverlay(
                                     touchOsd()
                                     panelMode = if (panelMode == OverlayPanelMode.AUDIO) OverlayPanelMode.NONE else OverlayPanelMode.AUDIO
                                 }
+
+                                // 7. Subtitles
                                 CinemaActionPill(
                                     icon = "SUBTITLES",
                                     label = "Subtitles",
@@ -1106,34 +1159,16 @@ fun ShreePlaybackOverlay(
                                     touchOsd()
                                     panelMode = if (panelMode == OverlayPanelMode.SUBTITLE) OverlayPanelMode.NONE else OverlayPanelMode.SUBTITLE
                                 }
-                                val aiMode = settings.effectiveAiEnhanceMode
-                                val isAiOn = aiMode != AiEnhanceMode.OFF
+
+                                // 8. Right-most: Exit Fullscreen
                                 CinemaActionPill(
-                                    icon = "SPARKLE",
-                                    label = if (isAiOn) aiMode.shortLabel else "AI+",
+                                    icon = "EXIT_FULLSCREEN",
+                                    label = "Exit",
                                     accentColor = palette.accent,
-                                    isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE
+                                    isActive = false
                                 ) {
-                                    touchOsd()
-                                    panelMode = if (panelMode == OverlayPanelMode.AI_ENHANCE) OverlayPanelMode.NONE else OverlayPanelMode.AI_ENHANCE
-                                }
-                                val isDownloading = activeDownload != null && activeDownload.errorMessage == null
-                                val toolsLabel = when {
-                                    isDownloading -> "Tools • ${(activeDownload!!.fraction * 100).roundToInt()}%"
-                                    speedLabel != "1.0x" && speedLabel != "1x" -> "Tools • $speedLabel"
-                                    else -> "Tools"
-                                }
-                                CinemaActionPill(
-                                    icon = "GEAR",
-                                    label = toolsLabel,
-                                    accentColor = palette.accent,
-                                    isActive = panelMode == OverlayPanelMode.MORE_TOOLS ||
-                                        panelMode == OverlayPanelMode.PLAYER_SETTINGS ||
-                                        panelMode == OverlayPanelMode.BRIGHTNESS ||
-                                        panelMode == OverlayPanelMode.DOWNLOAD
-                                ) {
-                                    touchOsd()
-                                    panelMode = if (panelMode == OverlayPanelMode.MORE_TOOLS) OverlayPanelMode.NONE else OverlayPanelMode.MORE_TOOLS
+                                    panelMode = OverlayPanelMode.NONE
+                                    onToggleFullscreen()
                                 }
                             }
                         }
@@ -2313,7 +2348,7 @@ private fun NormalControlPill(
     }
 }
 
-// Spacious labeled primary pill for the airy Apple TV / Netflix fullscreen bottom bar
+// Spacious labeled pill for the evenly-spread fullscreen cinema bottom bar
 @Composable
 private fun CinemaActionPill(
     icon: String,
@@ -2324,21 +2359,21 @@ private fun CinemaActionPill(
 ) {
     Row(
         modifier = Modifier
-            .height(40.dp)
+            .height(38.dp)
             .cinemaCircleFocusable(accentColor, isActive = isActive, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         VectorIcon(
             type = icon,
             tint = if (isActive) accentColor else Color.White,
-            modifier = Modifier.size(15.dp)
+            modifier = Modifier.size(14.5.dp)
         )
         Text(
             text = label,
             color = if (isActive) accentColor else Color.White,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
