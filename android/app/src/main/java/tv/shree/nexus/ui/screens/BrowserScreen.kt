@@ -2370,7 +2370,7 @@ fun BrowserScreen(
                     }
 
                     // Auto Re-Capture Banner
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = pendingRecapture != null,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),
@@ -2412,7 +2412,7 @@ fun BrowserScreen(
                     }
 
                     // Interactive Element Picker Control Bar
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = settings.elementBlockMode,
                         enter = fadeIn(tween(150)),
                         exit = fadeOut(tween(120)),

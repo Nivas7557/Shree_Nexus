@@ -131,7 +131,7 @@ fun ShreeSurfPointerOverlay(
         delay(540L)
         if (isHoldingOk && !longPressTriggered) {
             longPressTriggered = true
-            TvOkKeyGuard.suppressNextOkClick()
+            TvOkKeyGuard.markLongPressTriggered()
             onLongPressAt(cursorX, cursorY)
         }
     }
@@ -208,7 +208,13 @@ fun ShreeSurfPointerOverlay(
                 if (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter) {
                     return@onPreviewKeyEvent when (ev.type) {
                         KeyEventType.KeyDown -> {
-                            if (ev.nativeKeyEvent.repeatCount == 0 && !isHoldingOk) {
+                            val repeat = ev.nativeKeyEvent.repeatCount
+                            if (TvOkKeyGuard.onOkKeyDown(repeat)) {
+                                isHoldingOk = false
+                                longPressTriggered = false
+                                return@onPreviewKeyEvent true
+                            }
+                            if (repeat == 0 && !isHoldingOk) {
                                 isHoldingOk = true
                                 longPressTriggered = false
                             }
@@ -218,7 +224,10 @@ fun ShreeSurfPointerOverlay(
                             val wasLongPress = longPressTriggered
                             isHoldingOk = false
                             longPressTriggered = false
-                            if (!wasLongPress && !TvOkKeyGuard.consumeIfSuppressed()) {
+                            if (TvOkKeyGuard.onOkKeyUp()) {
+                                return@onPreviewKeyEvent true
+                            }
+                            if (!wasLongPress && !TvOkKeyGuard.isClickSuppressed()) {
                                 dispatchWebTap(cursorX, cursorY)
                             }
                             true

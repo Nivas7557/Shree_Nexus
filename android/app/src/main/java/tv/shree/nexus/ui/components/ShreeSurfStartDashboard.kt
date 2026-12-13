@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -291,7 +291,7 @@ fun ShreeSurfStartDashboard(
                     .weight(1f)
                     .tvLazyFocusMemory()
             ) {
-                items(bookmarks, key = { bm -> bm.id }) { bm ->
+                gridItems(bookmarks, key = { bm -> bm.id }) { bm ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -320,7 +320,7 @@ fun ShreeSurfStartDashboard(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = bm.title.firstOrNull()?.uppercase() ?: "S",
+                                    text = bm.title.firstOrNull()?.uppercaseChar()?.toString() ?: "S",
                                     color = palette.accent,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
