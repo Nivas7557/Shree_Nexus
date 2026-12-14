@@ -101,7 +101,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.ui.components.AnchoredRollUpPopover
-import tv.shree.nexus.ui.components.DialogueBoostEffect
+import tv.shree.nexus.engine.AudioEnhancerEffect
+import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
 import tv.shree.nexus.ui.components.LiveTvAmbientCurtainLayout
 import tv.shree.nexus.ui.components.LiveTvCinemaStageLayout
@@ -220,6 +221,7 @@ fun LiveTvScreen(
     var showQualitySheet by remember { mutableStateOf(false) }
     var showAudioSubSheet by remember { mutableStateOf(false) }
     var showAiMenu by remember { mutableStateOf(false) }
+    var showAudioEnhanceMenu by remember { mutableStateOf(false) }
     var splitCompareEnabled by remember { mutableStateOf(false) }
     var showFullscreenDrawer by remember { mutableStateOf(false) }
     var fullscreenOsdVisible by remember { mutableStateOf(true) }
@@ -571,10 +573,11 @@ fun LiveTvScreen(
         showQualitySheet,
         showAudioSubSheet,
         showAiMenu,
+        showAudioEnhanceMenu,
         settings.liveTvOsdTimeoutSec
     ) {
         if (isFullscreen && fullscreenOsdVisible &&
-            !showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet && !showAudioSubSheet && !showAiMenu
+            !showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet && !showAudioSubSheet && !showAiMenu && !showAudioEnhanceMenu
         ) {
             val timeoutMs = settings.liveTvOsdTimeoutSec.coerceIn(3, 15) * 1000L
             delay(timeoutMs)
@@ -584,15 +587,16 @@ fun LiveTvScreen(
         }
     }
 
-    // Back button closes AI+ menu / Audio-Sub / Quality / Settings / Sources / Channel drawer first, then exits Live TV fullscreen
+    // Back button closes Video/Audio Enhancement / Audio-Sub / Quality / Settings / Sources / Channel drawer first, then exits Live TV fullscreen
     BackHandler(
         enabled = isScreenActive && (
-            showAiMenu || showAudioSubSheet || showQualitySheet || showLiveSettingsSheet ||
+            showAiMenu || showAudioEnhanceMenu || showAudioSubSheet || showQualitySheet || showLiveSettingsSheet ||
                 showSourcesSheet || showFullscreenDrawer || isFullscreen
             )
     ) {
         when {
             showAiMenu -> showAiMenu = false
+            showAudioEnhanceMenu -> showAudioEnhanceMenu = false
             showAudioSubSheet -> showAudioSubSheet = false
             showQualitySheet -> showQualitySheet = false
             showLiveSettingsSheet -> showLiveSettingsSheet = false
@@ -685,7 +689,12 @@ fun LiveTvScreen(
 
     // Keep Android TV screen awake while Live TV is actively playing + apply native Dialogue Boost
     KeepScreenOnEffect(keepOn = isScreenActive && isPlaying)
-    DialogueBoostEffect(audioSessionId = liveAudioSessionId, enabled = settings.dialogueBoostEnabled)
+    // Attach native Android AudioEffect DSP (Dolby+, Voice Boost, Cinema Bass, Night Loudness + Boost dB) to Live TV audio
+    AudioEnhancerEffect(
+        audioSessionId = liveAudioSessionId,
+        mode = settings.audioEnhanceMode,
+        boostDb = settings.audioBoostDb
+    )
 
     // Sync initial state cleanly when player changes or playback is paused
     LaunchedEffect(livePlayer, shouldPlayLive) {
@@ -881,11 +890,12 @@ fun LiveTvScreen(
         val liveChannelsBtnFocus = remember { FocusRequester() }
         val liveAudioBtnFocus = remember { FocusRequester() }
         val liveAiBtnFocus = remember { FocusRequester() }
+        val liveAudioEnhanceBtnFocus = remember { FocusRequester() }
         val liveQualityBtnFocus = remember { FocusRequester() }
         val liveSettingsBtnFocus = remember { FocusRequester() }
         var lastLiveTriggerKey by remember { mutableStateOf<String?>(null) }
 
-        val hasAnySubmenu = showFullscreenDrawer || showLiveSettingsSheet || showQualitySheet || showAudioSubSheet || showAiMenu
+        val hasAnySubmenu = showFullscreenDrawer || showLiveSettingsSheet || showQualitySheet || showAudioSubSheet || showAiMenu || showAudioEnhanceMenu
         val fullscreenIdleFocus = !fullscreenOsdVisible && !hasAnySubmenu
 
         // Keep TV D-Pad focus naturally anchored on the fullscreen surface whenever OSD/drawers hide.
@@ -899,6 +909,7 @@ fun LiveTvScreen(
             "live_channels" -> liveChannelsBtnFocus
             "live_audio_sub" -> liveAudioBtnFocus
             "live_ai" -> liveAiBtnFocus
+            "live_audio_enhance" -> liveAudioEnhanceBtnFocus
             "live_quality" -> liveQualityBtnFocus
             "live_settings" -> liveSettingsBtnFocus
             else -> fullscreenPlayRequester
@@ -917,6 +928,7 @@ fun LiveTvScreen(
             showFullscreenDrawer = false
             showAudioSubSheet = false
             showAiMenu = false
+            showAudioEnhanceMenu = false
             showQualitySheet = false
             showLiveSettingsSheet = false
         }
@@ -982,7 +994,7 @@ fun LiveTvScreen(
                         }
                         else -> Unit
                     }
-                    if (!showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet && !showAudioSubSheet && !showAiMenu && !fullscreenOsdVisible) {
+                    if (!showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet && !showAudioSubSheet && !showAiMenu && !showAudioEnhanceMenu && !fullscreenOsdVisible) {
                         when (event.key) {
                             Key.DirectionUp -> {
                                 zapChannel(-1)
@@ -1134,6 +1146,7 @@ fun LiveTvScreen(
                 showFullscreenDrawer = showFullscreenDrawer,
                 showAudioSubSheet = showAudioSubSheet,
                 showAiMenu = showAiMenu,
+                showAudioEnhanceMenu = showAudioEnhanceMenu,
                 showQualitySheet = showQualitySheet,
                 showLiveSettingsSheet = showLiveSettingsSheet,
                 splitCompareEnabled = splitCompareEnabled,
@@ -1144,6 +1157,7 @@ fun LiveTvScreen(
                 channelsButtonFocus = liveChannelsBtnFocus,
                 audioSubButtonFocus = liveAudioBtnFocus,
                 aiButtonFocus = liveAiBtnFocus,
+                audioEnhanceButtonFocus = liveAudioEnhanceBtnFocus,
                 qualityButtonFocus = liveQualityBtnFocus,
                 settingsButtonFocus = liveSettingsBtnFocus,
                 onTouchOsd = { lastOsdTouchMs = System.currentTimeMillis() },
@@ -1175,6 +1189,12 @@ fun LiveTvScreen(
                     lastLiveTriggerKey = "live_ai"
                     showAiMenu = open
                 },
+                onToggleAudioEnhanceMenu = {
+                    val open = !showAudioEnhanceMenu
+                    closeAllLiveSubmenus()
+                    lastLiveTriggerKey = "live_audio_enhance"
+                    showAudioEnhanceMenu = open
+                },
                 onToggleQualitySheet = {
                     val open = !showQualitySheet
                     closeAllLiveSubmenus()
@@ -1201,7 +1221,7 @@ fun LiveTvScreen(
                             aiEnhanceModeId = mode.id
                         )
                     )
-                    zapBannerText = "AI+: ${mode.label}"
+                    zapBannerText = "Video Enhancement: ${mode.label}"
                 },
                 onSelectAiStrength = { lvl ->
                     onUpdateSettings(settings.copy(aiEnhanceStrength = lvl))
@@ -1210,9 +1230,23 @@ fun LiveTvScreen(
                 onToggleDialogueBoost = {
                     val next = !settings.dialogueBoostEnabled
                     onUpdateSettings(settings.copy(dialogueBoostEnabled = next))
-                    zapBannerText = if (next) "Voice Clarity Boost ON" else "Voice Clarity Boost OFF"
+                    zapBannerText = if (next) "Voice Boost ON" else "Voice Boost OFF"
                 },
-                onDismissAiMenu = { showAiMenu = false }
+                onSelectAudioEnhanceMode = { mode ->
+                    onUpdateSettings(
+                        settings.copy(
+                            audioEnhanceModeId = mode.id,
+                            dialogueBoostEnabled = mode == AudioEnhanceMode.VOICE_CLARITY
+                        )
+                    )
+                    zapBannerText = "Audio Enhancer: ${mode.label}"
+                },
+                onSelectAudioBoostDb = { db ->
+                    onUpdateSettings(settings.copy(audioBoostDb = db))
+                    zapBannerText = if (db == 0) "Volume Boost: 0 dB" else "Volume Boost: +${db} dB"
+                },
+                onDismissAiMenu = { showAiMenu = false },
+                onDismissAudioEnhanceMenu = { showAudioEnhanceMenu = false }
             )
 
             // Floating Quick Channel Switcher Drawer over Live Fullscreen (Dialog-trapped for leak-proof TV D-Pad focus)

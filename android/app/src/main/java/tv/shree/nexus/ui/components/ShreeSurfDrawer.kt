@@ -395,6 +395,7 @@ fun ShreeSurfDrawerDialog(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
+                                            // Equal-width primary Play button
                                             Row(
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -410,35 +411,66 @@ fun ShreeSurfDrawerDialog(
                                                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
                                                         onPlayStream(media)
                                                     }
-                                                    .padding(vertical = 7.dp),
+                                                    .padding(horizontal = 6.dp, vertical = 8.dp),
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 VectorIcon("PLAY", palette.accent, Modifier.size(12.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Play", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    text = "Play",
+                                                    color = palette.accent,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
 
-                                            Box(
+                                            // Equal-width Download button with full label
+                                            Row(
                                                 modifier = Modifier
-                                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
-                                                        onSaveStream(media)
-                                                    }
-                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text("Save", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                            }
-
-                                            Box(
-                                                modifier = Modifier
+                                                    .weight(1f)
                                                     .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
                                                         onDownloadStream(media)
                                                     }
-                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                                contentAlignment = Alignment.Center
+                                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text("DL", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                                VectorIcon("DOWNLOAD", palette.textPrimary, Modifier.size(12.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Download",
+                                                    color = palette.textPrimary,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            // Equal-width Save to Player button with full label
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                                                        onSaveStream(media)
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                VectorIcon("PLUS", palette.secondary, Modifier.size(11.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Save to Player",
+                                                    color = palette.textPrimary,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }

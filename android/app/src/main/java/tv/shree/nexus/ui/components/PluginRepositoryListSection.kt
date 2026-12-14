@@ -270,45 +270,41 @@ private fun PluginRepositoryListCard(
     val isHighlighted = isFocused || isHovered
     val cardShape = remember { RoundedCornerShape(13.dp) }
 
-    // Dedicated spring animations for Android TV D-Pad focus & hover feel
+    // Critically damped spring animations for silky Android TV D-Pad focus & hover (zero overshoot jitter)
     val cardScale by animateFloatAsState(
         targetValue = when {
-            isFocused -> 1.045f
-            isHovered -> 1.022f
+            isFocused -> 1.042f
+            isHovered -> 1.020f
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
         label = "pluginRepoScale"
     )
     val cardLiftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -4.5f
-            isHovered -> -2.5f
+            isFocused -> -4.0f
+            isHovered -> -2.2f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
         label = "pluginRepoLift"
     )
     val cardElevation by animateDpAsState(
         targetValue = when {
-            isFocused -> 18.dp
-            isHovered -> 11.dp
-            isActive -> 5.dp
+            isFocused -> 16.dp
+            isHovered -> 10.dp
+            isActive -> 4.dp
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
         label = "pluginRepoElevation"
     )
-    val borderWidth by animateDpAsState(
-        targetValue = when {
-            isFocused -> 2.2.dp
-            isHovered -> 1.6.dp
-            isActive -> 1.25.dp
-            else -> 0.8.dp
-        },
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
-        label = "pluginRepoBorder"
-    )
+    val borderWidth = when {
+        isFocused -> 2.1.dp
+        isHovered -> 1.55.dp
+        isActive -> 1.25.dp
+        else -> 0.8.dp
+    }
     val accentBarHeight by animateDpAsState(
         targetValue = when {
             isFocused -> 30.dp
@@ -316,7 +312,7 @@ private fun PluginRepositoryListCard(
             isActive -> 20.dp
             else -> 10.dp
         },
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
         label = "pluginRepoBarHeight"
     )
 
@@ -345,7 +341,7 @@ private fun PluginRepositoryListCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Primary TV D-Pad & Hover animated repository card
+        // Primary TV D-Pad & Hover animated repository card with GPU-composited shadow
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -354,20 +350,12 @@ private fun PluginRepositoryListCard(
                     scaleX = cardScale
                     scaleY = cardScale
                     translationY = cardLiftY
+                    shadowElevation = cardElevation.toPx()
+                    shape = cardShape
+                    clip = true
+                    ambientShadowColor = palette.accent
+                    spotShadowColor = palette.accent
                 }
-                .then(
-                    if (cardElevation > 0.dp) {
-                        Modifier.shadow(
-                            elevation = cardElevation,
-                            shape = cardShape,
-                            ambientColor = palette.accent,
-                            spotColor = palette.accent
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .clip(cardShape)
                 .background(
                     brush = palette.glossyCardBrush(focused = isHighlighted, selected = isActive),
                     shape = cardShape

@@ -262,51 +262,46 @@ fun Modifier.tvGlassFocusable(
     // Hover uses a slightly gentler pop than full TV D-Pad focus so mouse & remote feel distinct yet cohesive
     val targetHoverScale = (1.0f + (targetFocusedScale - 1.0f) * 0.68f).coerceAtLeast(1.018f)
 
-    // Smooth spring scale animation on D-Pad focus or pointer hover
+    // Smooth critically-damped spring scale animation on D-Pad focus or pointer hover (zero wobble/jitter)
     val scale by animateFloatAsState(
         targetValue = when {
             isFocused -> targetFocusedScale
             isHovered -> targetHoverScale
             else -> tokens.idleScaleCard
         },
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
         label = "tvCardScale"
     )
     // Subtle vertical float-lift so active/hovered cards visually separate from the background grid
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -3.8f
-            isHovered -> -2.4f
+            isFocused -> -3.5f
+            isHovered -> -2.2f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
         label = "tvCardLift"
     )
-    // Dynamic ambient + spot accent glow elevation on focus, hover, or active selection
+    // GPU-composited elevation animated directly inside graphicsLayer (avoids Modifier.shadow node thrashing!)
     val glowElevation by animateDpAsState(
         targetValue = when {
-            isFocused -> 16.dp
-            isHovered -> 10.dp
-            isSelected -> 4.dp
+            isFocused -> 14.dp
+            isHovered -> 9.dp
+            isSelected -> 3.dp
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
         label = "tvCardElevation"
-    )
-    // Smooth border stroke animation between idle, selected, hover, and focus states
-    val animatedBorderWidth by animateDpAsState(
-        targetValue = when {
-            isFocused -> tokens.focusBorderWidth
-            isHovered -> (tokens.focusBorderWidth * 0.86f).coerceAtLeast(1.35.dp)
-            isSelected -> tokens.selectedBorderWidth
-            !borderlessWhenIdle -> tokens.idleBorderWidth
-            else -> 0.dp
-        },
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-        label = "tvCardBorderWidth"
     )
 
     val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
+    val borderWidth = when {
+        isFocused -> tokens.focusBorderWidth
+        isHovered -> (tokens.focusBorderWidth * 0.86f).coerceAtLeast(1.35.dp)
+        isSelected -> tokens.selectedBorderWidth
+        !borderlessWhenIdle -> tokens.idleBorderWidth
+        else -> 0.dp
+    }
 
     val baseModifier = this
         .zIndex(if (isFocused) 7f else if (isHovered) 5f else if (isSelected) 1f else 0f)
@@ -314,20 +309,12 @@ fun Modifier.tvGlassFocusable(
             scaleX = scale
             scaleY = scale
             translationY = liftY
+            shadowElevation = glowElevation.toPx()
+            this.shape = shape
+            clip = true
+            ambientShadowColor = palette.accent
+            spotShadowColor = palette.accent
         }
-        .then(
-            if (glowElevation > 0.dp) {
-                Modifier.shadow(
-                    elevation = glowElevation,
-                    shape = shape,
-                    ambientColor = palette.accent,
-                    spotColor = palette.accent
-                )
-            } else {
-                Modifier
-            }
-        )
-        .clip(shape)
 
     val surfaceModifier = if (showSurface) {
         baseModifier.background(
@@ -338,9 +325,9 @@ fun Modifier.tvGlassFocusable(
         baseModifier
     }
 
-    val bordered = if (animatedBorderWidth > 0.dp) {
+    val bordered = if (borderWidth > 0.dp) {
         surfaceModifier.border(
-            width = animatedBorderWidth,
+            width = borderWidth,
             brush = palette.glossyBorderBrush(focused = isHighlighted, selected = isSelected),
             shape = shape
         )
@@ -362,7 +349,7 @@ fun Modifier.tvGlassFocusable(
 
 /**
  * Lightweight circular/pill playback control modifier for Video Player & Live TV OSD.
- * Supports smooth spring scale, lift, and glow on both TV D-Pad focus and mouse/air-mouse hover.
+ * Uses pure GPU graphicsLayer shadow + critically damped spring for zero playback jitter.
  */
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
@@ -384,25 +371,25 @@ fun Modifier.cinemaCircleFocusable(
             isActive -> 1.02f
             else -> tokens.idleScaleCircle
         },
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
         label = "cinemaControlScale"
     )
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -3.5f
-            isHovered -> -2.2f
+            isFocused -> -3.0f
+            isHovered -> -2.0f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
         label = "cinemaControlLift"
     )
     val glowElevation by animateDpAsState(
         targetValue = when {
-            isFocused -> 12.dp
-            isHovered -> 8.dp
+            isFocused -> 11.dp
+            isHovered -> 7.dp
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
         label = "cinemaControlElevation"
     )
 
@@ -428,20 +415,12 @@ fun Modifier.cinemaCircleFocusable(
             scaleX = scale
             scaleY = scale
             translationY = liftY
+            shadowElevation = glowElevation.toPx()
+            shape = CircleShape
+            clip = true
+            ambientShadowColor = accentColor
+            spotShadowColor = accentColor
         }
-        .then(
-            if (glowElevation > 0.dp) {
-                Modifier.shadow(
-                    elevation = glowElevation,
-                    shape = CircleShape,
-                    ambientColor = accentColor,
-                    spotColor = accentColor
-                )
-            } else {
-                Modifier
-            }
-        )
-        .clip(CircleShape)
         .background(bgColor, CircleShape)
         .border(borderWidth, borderColor, CircleShape)
         .hoverable(interactionSource = hoverInteractionSource)

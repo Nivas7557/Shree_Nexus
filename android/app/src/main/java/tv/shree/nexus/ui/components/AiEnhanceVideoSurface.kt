@@ -132,6 +132,16 @@ object StreamQualityController {
     }
 }
 
+// Resolve AI Auto dynamically based on the active video stream's vertical resolution so SD/HD/FHD each get the ideal GPU shader
+fun resolveAdaptiveAiEnhanceMode(mode: AiEnhanceMode, videoHeight: Int): AiEnhanceMode {
+    if (mode != AiEnhanceMode.AI_AUTO) return mode
+    return when {
+        videoHeight in 1..699 -> AiEnhanceMode.CRISP_4K
+        videoHeight in 700..1040 -> AiEnhanceMode.VIVID_OLED
+        else -> AiEnhanceMode.CINEMA_HDR
+    }
+}
+
 /**
  * Rebuilt Hybrid Zero-Copy & Low-Latency GPU Video Surface:
  * - Accepts [initialMode] at construction so ExoPlayer binds ONCE directly to the target surface
@@ -349,6 +359,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     private var uStrengthLoc = -1
     private var uUpscaleFactorLoc = -1
     private var uSplitCompareLoc = -1
+    private var uWarmthLoc = -1
 
     private var videoSurfaceTexture: SurfaceTexture? = null
     private var videoSurface: Surface? = null
@@ -370,7 +381,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     private var boundPlayer: ExoPlayer? = null
 
     @Volatile
-    private var currentMode: AiEnhanceMode = AiEnhanceMode.CINEMA_CLARITY
+    private var currentMode: AiEnhanceMode = AiEnhanceMode.AI_AUTO
 
     @Volatile
     private var currentStrength: Float = 1.0f
@@ -639,6 +650,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             uStrengthLoc = GLES20.glGetUniformLocation(program, "uStrength")
             uUpscaleFactorLoc = GLES20.glGetUniformLocation(program, "uUpscaleFactor")
             uSplitCompareLoc = GLES20.glGetUniformLocation(program, "uSplitCompare")
+            uWarmthLoc = GLES20.glGetUniformLocation(program, "uWarmth")
 
             val texIds = IntArray(1)
             GLES20.glGenTextures(1, texIds, 0)
@@ -716,11 +728,12 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                 GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId)
 
-                val mode = currentMode
+                // Resolve AI Auto dynamically per active video resolution before binding GPU shader uniforms
+                val mode = resolveAdaptiveAiEnhanceMode(currentMode, videoH)
                 val safeW = videoW.coerceIn(320, 3840).toFloat()
                 val safeH = videoH.coerceIn(180, 2160).toFloat()
                 val upscaleRatio = (viewportW.toFloat() / safeW).coerceIn(1.0f, 2.2f)
-                val adaptiveUpscale = 1.0f + (upscaleRatio - 1.0f) * 0.35f * mode.upscaleBoost
+                val adaptiveUpscale = 1.0f + (upscaleRatio - 1.0f) * 0.42f * mode.upscaleBoost
 
                 GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0)
                 GLES20.glUniform2f(uTexelSizeLoc, 1f / safeW, 1f / safeH)
@@ -735,6 +748,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 GLES20.glUniform1f(uStrengthLoc, currentStrength)
                 GLES20.glUniform1f(uUpscaleFactorLoc, adaptiveUpscale)
                 GLES20.glUniform1f(uSplitCompareLoc, if (splitCompareEnabled) 1.0f else 0.0f)
+                GLES20.glUniform1f(uWarmthLoc, mode.warmth)
 
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
@@ -882,6 +896,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             uniform float uStrength;
             uniform float uUpscaleFactor;
             uniform float uSplitCompare;
+            uniform float uWarmth;
 
             float calcLuma(vec3 c) {
                 return dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -903,7 +918,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 }
 
                 vec3 color = origColor;
-                float isActive = uSharpness + uShadowLift + uVibrance + uClarity + uDenoise;
+                float isActive = uSharpness + uShadowLift + uVibrance + uClarity + uDenoise + abs(uWarmth);
 
                 if (isActive > 0.001) {
                     vec2 dx = vec2(uTexelSize.x, 0.0);
@@ -916,10 +931,10 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
                     vec3 cardAvg = (n + s + e + w) * 0.25;
 
-                    // 1. Edge-preserving denoise
+                    // 1. Edge-preserving denoise to smooth low-bitrate compression blocks
                     float localDiff = abs(calcLuma(color) - calcLuma(cardAvg));
-                    float flatMask = 1.0 - smoothstep(0.008, 0.036, localDiff);
-                    color = mix(color, cardAvg, flatMask * clamp(uDenoise * uStrength, 0.0, 0.50));
+                    float flatMask = 1.0 - smoothstep(0.008, 0.040, localDiff);
+                    color = mix(color, cardAvg, flatMask * clamp(uDenoise * uStrength, 0.0, 0.58));
 
                     // 2. 5-Tap Contrast-Adaptive Super-Resolution (CAS) with anti-halo clamp
                     vec3 minC = min(color, min(min(n, s), min(e, w)));
@@ -928,32 +943,32 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                     float casWeight = sqrt(clamp(calcLuma(amp), 0.0, 1.0));
 
                     vec3 highFreq = color - cardAvg;
-                    float edgeGate = smoothstep(0.009, 0.038, abs(calcLuma(highFreq)));
-                    float effSharp = uSharpness * uStrength * uUpscaleFactor * mix(0.65, 1.22, casWeight);
-                    color = clamp(color + highFreq * (effSharp * edgeGate), minC - 0.035, maxC + 0.035);
+                    float edgeGate = smoothstep(0.006, 0.032, abs(calcLuma(highFreq)));
+                    float effSharp = uSharpness * uStrength * uUpscaleFactor * mix(0.75, 1.38, casWeight);
+                    color = clamp(color + highFreq * (effSharp * edgeGate), minC - 0.055, maxC + 0.055);
                     color = clamp(color, 0.0, 1.0);
 
-                    // 3. Filmic Pseudo-HDR Tone Mapping + Deep Black Anchor + Soft Highlight Knee
+                    // 3. Filmic Pseudo-HDR Tone Mapping + Deep Black Anchor + Distinct Midtone S-Curve + Highlight Roll-off
                     float y = calcLuma(color);
                     float targetY = y;
 
-                    float shadowMask = pow(1.0 - y, 2.2) * smoothstep(0.018, 0.15, y);
-                    targetY += uShadowLift * uStrength * shadowMask * 0.52;
+                    float shadowMask = pow(1.0 - y, 2.0) * smoothstep(0.012, 0.14, y);
+                    targetY += uShadowLift * uStrength * shadowMask * 0.68;
 
-                    float deepMask = smoothstep(0.015, 0.09, y) * (1.0 - smoothstep(0.12, 0.30, y));
-                    targetY -= uBlackDepth * uStrength * deepMask * 0.24;
+                    float deepMask = smoothstep(0.012, 0.09, y) * (1.0 - smoothstep(0.14, 0.34, y));
+                    targetY -= uBlackDepth * uStrength * deepMask * 0.36;
 
                     float midBell = 4.0 * y * (1.0 - y);
-                    targetY += uClarity * uStrength * (y - 0.44) * midBell * 0.28;
+                    targetY += uClarity * uStrength * (y - 0.45) * midBell * 0.44;
 
-                    if (targetY > 0.72) {
-                        float excess = targetY - 0.72;
-                        targetY = 0.72 + (excess / (1.0 + excess * uHighlightRoll * uStrength * 2.3));
+                    if (targetY > 0.68) {
+                        float excess = targetY - 0.68;
+                        targetY = 0.68 + (excess / (1.0 + excess * uHighlightRoll * uStrength * 2.6));
                     }
 
                     targetY = clamp(targetY, 0.0, 1.0);
                     float gain = targetY / max(y, 0.001);
-                    gain = mix(1.0, clamp(gain, 0.78, 1.48), smoothstep(0.012, 0.08, y));
+                    gain = mix(1.0, clamp(gain, 0.72, 1.65), smoothstep(0.010, 0.075, y));
                     color = clamp(color * gain, 0.0, 1.0);
 
                     // 4. Perceptual Smart Vibrance with Warm Skin-Tone Protection
@@ -963,10 +978,16 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                     float skinSignal = smoothstep(0.04, 0.16, color.r - color.g) *
                         smoothstep(0.02, 0.14, color.g - color.b) *
                         smoothstep(0.18, 0.45, color.r);
-                    float skinDamp = 1.0 - skinSignal * uSkinProtect * 0.72;
-                    float vibWeight = (1.0 - sat) * (1.0 - smoothstep(0.76, 1.0, maxCh)) * skinDamp;
+                    float skinDamp = 1.0 - skinSignal * uSkinProtect * 0.68;
+                    float vibWeight = (1.0 - sat * 0.82) * (1.0 - smoothstep(0.80, 1.0, maxCh)) * skinDamp;
                     float newY = calcLuma(color);
                     color = mix(vec3(newY), color, 1.0 + uVibrance * uStrength * vibWeight);
+
+                    // 5. Filmic Color Temperature Balance (warm golden cinema vs crisp cool OLED)
+                    float warmShift = uWarmth * uStrength;
+                    color.r = clamp(color.r + warmShift * 0.14 * (1.0 - color.r * 0.45), 0.0, 1.0);
+                    color.g = clamp(color.g + warmShift * 0.04 * (1.0 - color.g * 0.45), 0.0, 1.0);
+                    color.b = clamp(color.b - warmShift * 0.15 * (1.0 - color.b * 0.45), 0.0, 1.0);
                 }
 
                 gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);

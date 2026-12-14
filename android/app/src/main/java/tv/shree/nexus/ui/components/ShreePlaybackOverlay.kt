@@ -65,6 +65,7 @@ import tv.shree.nexus.engine.ActiveDownloadProgress
 import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.BufferProfile
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
@@ -84,7 +85,18 @@ private enum class OverlayPanelMode {
     PLAYER_SETTINGS,
     DOWNLOAD,
     BRIGHTNESS,
-    AI_ENHANCE
+    AI_ENHANCE,
+    AUDIO_ENHANCE
+}
+
+// Secondary cascading side-by-side sub-panel opened directly next to Playback Tools
+private enum class ToolsSubPanel {
+    NONE,
+    SPEED,
+    ASPECT,
+    BRIGHTNESS,
+    DOWNLOAD,
+    PLAYER_SETTINGS
 }
 
 // Represents one selectable audio or subtitle track reported by ExoPlayer
@@ -134,6 +146,8 @@ fun ShreePlaybackOverlay(
     onDeleteDownload: (String) -> Unit,
     onCycleAspect: () -> Unit,
     onCycleSpeed: () -> Unit,
+    onSelectAspect: ((String) -> Unit)? = null,
+    onSelectSpeed: ((Float) -> Unit)? = null,
     onToggleFullscreen: () -> Unit,
     onStopAndExit: () -> Unit,
     onBackToLibrary: () -> Unit,
@@ -160,6 +174,7 @@ fun ShreePlaybackOverlay(
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var hudToast by remember { mutableStateOf<String?>(null) }
     var panelMode by remember { mutableStateOf(OverlayPanelMode.NONE) }
+    var activeToolsSubPanel by remember { mutableStateOf(ToolsSubPanel.NONE) }
     var selectedValidity by remember { mutableStateOf(DownloadValidity.ONE_WEEK) }
     // Keep latest settings/callback refs so long-lived pointerInput gestures never overwrite newer speed/AI/quality changes
     val latestSettings by rememberUpdatedState(settings)
@@ -193,10 +208,12 @@ fun ShreePlaybackOverlay(
     val anchorRegistry = rememberPopoverAnchorRegistry()
     val toolsPillRequester = remember { FocusRequester() }
     val enhancePillRequester = remember { FocusRequester() }
+    val audioEnhancePillRequester = remember { FocusRequester() }
     val downloadPillRequester = remember { FocusRequester() }
     val qualityPillRequester = remember { FocusRequester() }
     val audioPillRequester = remember { FocusRequester() }
     val subtitlePillRequester = remember { FocusRequester() }
+    val playerSettingsPillRequester = remember { FocusRequester() }
     val miniQualityRequester = remember { FocusRequester() }
     val miniDownloadRequester = remember { FocusRequester() }
     val miniSettingsRequester = remember { FocusRequester() }
@@ -252,6 +269,7 @@ fun ShreePlaybackOverlay(
     // Open or toggle an anchored roll-up panel while recording its trigger button for anchor & focus return
     fun toggleAnchoredPanel(target: OverlayPanelMode, anchorKey: String, trigger: FocusRequester) {
         touchOsd()
+        activeToolsSubPanel = ToolsSubPanel.NONE
         if (panelMode == target) {
             panelMode = OverlayPanelMode.NONE
         } else {
@@ -261,10 +279,20 @@ fun ShreePlaybackOverlay(
         }
     }
 
+    // Step back cleanly: first pop any open side-by-side Tools sub-panel, then dismiss the primary popover
+    fun stepBackPanel() {
+        if (panelMode == OverlayPanelMode.MORE_TOOLS && activeToolsSubPanel != ToolsSubPanel.NONE) {
+            activeToolsSubPanel = ToolsSubPanel.NONE
+        } else {
+            activeToolsSubPanel = ToolsSubPanel.NONE
+            panelMode = OverlayPanelMode.NONE
+        }
+        touchOsd()
+    }
+
     // Intercept hardware Back whenever an in-player sheet/drawer is open (both Fullscreen and Mini-Mode)
     BackHandler(enabled = panelMode != OverlayPanelMode.NONE) {
-        panelMode = OverlayPanelMode.NONE
-        touchOsd()
+        stepBackPanel()
     }
 
     // Return D-Pad focus smoothly back to the exact trigger pill that opened the submenu (fallback to Play/Pause)
@@ -524,8 +552,7 @@ fun ShreePlaybackOverlay(
             .onPreviewKeyEvent { event ->
                 // Hardware Back is handled strictly via BackHandler/tvModalSurface to prevent KeyDown/KeyUp double-dismiss leaks
                 if (panelMode != OverlayPanelMode.NONE && event.key == Key.Escape && event.type == KeyEventType.KeyUp) {
-                    panelMode = OverlayPanelMode.NONE
-                    touchOsd()
+                    stepBackPanel()
                     return@onPreviewKeyEvent true
                 }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -1139,14 +1166,14 @@ fun ShreePlaybackOverlay(
                                 }
                             }
 
-                            // Row 2: Responsive Full-Width Cinema Bar (spreads evenly on TV/wide displays, scrolls smoothly on compact screens)
+                            // Row 2: Responsive Full-Width Cinema Bar with floating mode badges above Video Enhancement & Audio Enhancer
                             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                val useScrollCinemaBar = maxWidth < 740.dp
+                                val useScrollCinemaBar = maxWidth < 940.dp
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .then(if (useScrollCinemaBar) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalAlignment = Alignment.Bottom,
                                     horizontalArrangement = if (useScrollCinemaBar) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween
                                 ) {
                                     // 1. Left-most: Lock
@@ -1157,18 +1184,18 @@ fun ShreePlaybackOverlay(
                                         isActive = false
                                     ) {
                                         isLocked = true
+                                        activeToolsSubPanel = ToolsSubPanel.NONE
                                         panelMode = OverlayPanelMode.NONE
                                         touchOsd()
                                     }
 
-                                    // 2. Tools (Speed, Aspect, Brightness, Settings, Stop) -> rolls up directly above Tools pill
+                                    // 2. Tools (opens cascading side-by-side Speed, Aspect, Brightness, Download & Settings sub-panels)
                                     val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
                                     CinemaActionPill(
-                                        icon = "GEAR",
+                                        icon = "SLIDERS",
                                         label = toolsLabel,
                                         accentColor = palette.accent,
                                         isActive = panelMode == OverlayPanelMode.MORE_TOOLS ||
-                                            panelMode == OverlayPanelMode.PLAYER_SETTINGS ||
                                             panelMode == OverlayPanelMode.BRIGHTNESS,
                                         modifier = Modifier
                                             .focusRequester(toolsPillRequester)
@@ -1177,12 +1204,14 @@ fun ShreePlaybackOverlay(
                                         toggleAnchoredPanel(OverlayPanelMode.MORE_TOOLS, "tools", toolsPillRequester)
                                     }
 
-                                    // 3. Enhance Video (AI+ presets, strength, split compare, voice boost) -> rolls up above Enhance pill
+                                    // 3. Video Enhancement with glowing floating badge above showing the currently selected mode
                                     val aiMode = settings.effectiveAiEnhanceMode
                                     val isAiOn = aiMode != AiEnhanceMode.OFF
-                                    CinemaActionPill(
+                                    FloatingBadgeCinemaPill(
+                                        badgeText = aiMode.shortLabel,
+                                        badgeActive = isAiOn,
                                         icon = "SPARKLE",
-                                        label = if (isAiOn) "AI+ ${aiMode.shortLabel}" else "Enhance",
+                                        label = "Video Enhancement",
                                         accentColor = palette.accent,
                                         isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE,
                                         modifier = Modifier
@@ -1192,7 +1221,31 @@ fun ShreePlaybackOverlay(
                                         toggleAnchoredPanel(OverlayPanelMode.AI_ENHANCE, "enhance", enhancePillRequester)
                                     }
 
-                                    // 4. Center: Download (for streams / saved offline copies) -> rolls up above Download pill
+                                    // 4. Dedicated Audio Enhancer right next to Video Enhancement with floating DSP mode badge
+                                    val audioMode = settings.audioEnhanceMode
+                                    val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
+                                    val audioBadgeText = when {
+                                        audioMode != AudioEnhanceMode.OFF && settings.audioBoostDb > 0 ->
+                                            "${audioMode.shortLabel} +${settings.audioBoostDb}"
+                                        audioMode != AudioEnhanceMode.OFF -> audioMode.shortLabel
+                                        settings.audioBoostDb > 0 -> "+${settings.audioBoostDb} dB"
+                                        else -> "Off"
+                                    }
+                                    FloatingBadgeCinemaPill(
+                                        badgeText = audioBadgeText,
+                                        badgeActive = isAudioDspOn,
+                                        icon = "VOLUME",
+                                        label = "Audio Enhancer",
+                                        accentColor = palette.accent,
+                                        isActive = isAudioDspOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
+                                        modifier = Modifier
+                                            .focusRequester(audioEnhancePillRequester)
+                                            .popoverAnchorTarget(anchorRegistry, "audio_enhance")
+                                    ) {
+                                        toggleAnchoredPanel(OverlayPanelMode.AUDIO_ENHANCE, "audio_enhance", audioEnhancePillRequester)
+                                    }
+
+                                    // 5. Download (for streams / saved offline copies) -> rolls up above Download pill
                                     if (isDownloadableStream || downloadedRecord != null) {
                                         val isDownloading = activeDownload != null && activeDownload.errorMessage == null
                                         val dlLabel = when {
@@ -1213,11 +1266,11 @@ fun ShreePlaybackOverlay(
                                         }
                                     }
 
-                                    // 5. Quality (for network streams) -> rolls up directly above Quality pill
+                                    // 6. Quality (for network streams) -> rolls up directly above Quality pill
                                     if (isNetworkStream) {
                                         val qLabel = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
                                         CinemaActionPill(
-                                            icon = "SLIDERS",
+                                            icon = "VIDEO",
                                             label = qLabel,
                                             accentColor = palette.accent,
                                             isActive = panelMode == OverlayPanelMode.QUALITY || settings.streamQualityCap != StreamQualityCap.AUTO,
@@ -1229,10 +1282,10 @@ fun ShreePlaybackOverlay(
                                         }
                                     }
 
-                                    // 6. Audio -> rolls up directly above Audio pill
+                                    // 7. Audio Tracks (explicitly named so it never confuses with Audio Enhancer)
                                     CinemaActionPill(
                                         icon = "AUDIO_TRACK",
-                                        label = "Audio",
+                                        label = "Audio Tracks",
                                         accentColor = palette.accent,
                                         isActive = panelMode == OverlayPanelMode.AUDIO,
                                         modifier = Modifier
@@ -1242,7 +1295,7 @@ fun ShreePlaybackOverlay(
                                         toggleAnchoredPanel(OverlayPanelMode.AUDIO, "audio", audioPillRequester)
                                     }
 
-                                    // 7. Subtitles -> rolls up directly above Subtitles pill
+                                    // 8. Subtitles -> rolls up directly above Subtitles pill
                                     CinemaActionPill(
                                         icon = "SUBTITLES",
                                         label = "Subtitles",
@@ -1255,13 +1308,27 @@ fun ShreePlaybackOverlay(
                                         toggleAnchoredPanel(OverlayPanelMode.SUBTITLE, "subtitle", subtitlePillRequester)
                                     }
 
-                                    // 8. Right-most: Exit Fullscreen
+                                    // 9. Dedicated Player Settings Gear Icon Button right on the bottom bar
+                                    CircleIconControl(
+                                        icon = "GEAR",
+                                        accentColor = palette.accent,
+                                        isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
+                                        sizeDp = 38,
+                                        modifier = Modifier
+                                            .focusRequester(playerSettingsPillRequester)
+                                            .popoverAnchorTarget(anchorRegistry, "player_settings")
+                                    ) {
+                                        toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
+                                    }
+
+                                    // 10. Right-most: Exit Fullscreen
                                     CinemaActionPill(
                                         icon = "EXIT_FULLSCREEN",
                                         label = "Exit",
                                         accentColor = palette.accent,
                                         isActive = false
                                     ) {
+                                        activeToolsSubPanel = ToolsSubPanel.NONE
                                         panelMode = OverlayPanelMode.NONE
                                         onToggleFullscreen()
                                     }
@@ -1280,78 +1347,284 @@ fun ShreePlaybackOverlay(
                     .fillMaxSize()
                     .background(Color(0x4D020706))
                     .tvScrimDismiss {
+                        activeToolsSubPanel = ToolsSubPanel.NONE
                         panelMode = OverlayPanelMode.NONE
                         touchOsd()
                     }
             )
         }
 
-        // ANCHORED ROLL-UP QUICK TOOLS MENU (Rolls up smoothly directly above the clicked Tools pill)
+        // ANCHORED ROLL-UP QUICK TOOLS MENU with CASCADING SIDE-BY-SIDE SUB-PANELS (uses open right-hand canvas cleanly!)
         val toolsMetrics = LocalNexusMetrics.current
+        val subPanelWidth = when (activeToolsSubPanel) {
+            ToolsSubPanel.SPEED, ToolsSubPanel.ASPECT -> 228.dp
+            else -> 312.dp
+        }
         AnchoredRollUpPopover(
             visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.MORE_TOOLS,
             registry = anchorRegistry,
             anchorKey = "tools",
             width = toolsMetrics.drawerWidthMedium,
             palette = palette,
-            defaultHorizontalBias = 0.20f,
-            onDismiss = {
-                panelMode = OverlayPanelMode.NONE
-                touchOsd()
+            defaultHorizontalBias = 0.18f,
+            onDismiss = { stepBackPanel() },
+            secondaryVisible = activeToolsSubPanel != ToolsSubPanel.NONE,
+            secondaryWidth = subPanelWidth,
+            secondaryContent = {
+                val closeAll: () -> Unit = {
+                    activeToolsSubPanel = ToolsSubPanel.NONE
+                    panelMode = OverlayPanelMode.NONE
+                    touchOsd()
+                }
+                val backToTools: () -> Unit = {
+                    activeToolsSubPanel = ToolsSubPanel.NONE
+                    touchOsd()
+                }
+                when (activeToolsSubPanel) {
+                    ToolsSubPanel.SPEED -> {
+                        val speedFocus = remember { FocusRequester() }
+                        TvModalFocusAnchor(focusRequester = speedFocus, enabled = true, keys = arrayOf("toolsSpeed"))
+                        val speedOptions = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
+                        SheetHeader(
+                            title = "Playback Speed",
+                            palette = palette,
+                            closeFocusRequester = speedFocus,
+                            onBack = backToTools,
+                            onClose = closeAll
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            speedOptions.forEach { spd ->
+                                val label = "${spd}x"
+                                val selected = speedLabel.equals(label, ignoreCase = true) ||
+                                    (spd == 1.0f && speedLabel == "1x")
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 9.dp) {
+                                            touchOsd()
+                                            if (onSelectSpeed != null) {
+                                                onSelectSpeed(spd)
+                                            } else {
+                                                runCatching { player.setPlaybackSpeed(spd) }
+                                                onCycleSpeed()
+                                            }
+                                            hudToast = "Playback Speed: $label"
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (spd == 1.0f) "1.0x (Normal)" else label,
+                                        color = if (selected) palette.accent else Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    if (selected) {
+                                        VectorIcon("CHECK", palette.accent, Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ToolsSubPanel.ASPECT -> {
+                        val aspectFocus = remember { FocusRequester() }
+                        TvModalFocusAnchor(focusRequester = aspectFocus, enabled = true, keys = arrayOf("toolsAspect"))
+                        val aspectOptions = remember {
+                            listOf(
+                                "Fit" to "Original aspect ratio with zero cropping",
+                                "Fill" to "Stretch video to fill full display",
+                                "Zoom" to "Cinema zoom crop to remove black bars"
+                            )
+                        }
+                        SheetHeader(
+                            title = "Aspect Ratio",
+                            palette = palette,
+                            closeFocusRequester = aspectFocus,
+                            onBack = backToTools,
+                            onClose = closeAll
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            aspectOptions.forEach { (label, desc) ->
+                                val selected = aspectLabel.equals(label, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 10.dp) {
+                                            touchOsd()
+                                            if (onSelectAspect != null) {
+                                                onSelectAspect(label)
+                                            } else {
+                                                onCycleAspect()
+                                            }
+                                            hudToast = "Aspect Ratio: $label"
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = label,
+                                            color = if (selected) palette.accent else Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = desc,
+                                            color = palette.textMuted,
+                                            fontSize = 9.5.sp,
+                                            maxLines = 2
+                                        )
+                                    }
+                                    if (selected) {
+                                        VectorIcon("CHECK", palette.accent, Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ToolsSubPanel.BRIGHTNESS -> {
+                        BrightnessControlContent(
+                            currentBrightness = manualBrightness,
+                            palette = palette,
+                            onSelectBrightness = { next ->
+                                touchOsd()
+                                applyManualBrightness(next)
+                                hudToast = when {
+                                    next < 0f -> "Brightness: System Auto"
+                                    next >= 0.99f -> "Brightness: MAX 100%"
+                                    else -> "Brightness: ${(next * 100f).roundToInt()}%"
+                                }
+                            },
+                            onBack = backToTools,
+                            onClose = closeAll
+                        )
+                    }
+
+                    ToolsSubPanel.DOWNLOAD -> {
+                        StreamDownloadValidityContent(
+                            title = title,
+                            palette = palette,
+                            activeDownload = activeDownload,
+                            downloadedRecord = downloadedRecord,
+                            selectedValidity = selectedValidity,
+                            onSelectValidity = { selectedValidity = it },
+                            onStartDownload = {
+                                onStartDownload(selectedValidity)
+                                hudToast = "Downloading (${selectedValidity.label})"
+                            },
+                            onCancelDownload = {
+                                onCancelDownload()
+                                hudToast = "Download Cancelled"
+                            },
+                            onUpdateValidity = { recId, next ->
+                                onUpdateDownloadValidity(recId, next)
+                                hudToast = "Validity Updated: ${next.label}"
+                            },
+                            onDeleteDownload = { recId ->
+                                onDeleteDownload(recId)
+                                hudToast = "Offline Copy Deleted"
+                            },
+                            onBack = backToTools,
+                            onClose = closeAll
+                        )
+                    }
+
+                    ToolsSubPanel.PLAYER_SETTINGS -> {
+                        PlayerSettingsContent(
+                            settings = settings,
+                            palette = palette,
+                            onUpdateSettings = { updated ->
+                                touchOsd()
+                                latestOnUpdateSettings(updated)
+                                hudToast = "Player Settings Applied"
+                            },
+                            onBack = backToTools,
+                            onClose = closeAll
+                        )
+                    }
+
+                    ToolsSubPanel.NONE -> Unit
+                }
             }
         ) {
             val toolsFocusRequester = remember { FocusRequester() }
-            TvModalFocusAnchor(focusRequester = toolsFocusRequester, enabled = true, keys = arrayOf("moreTools"))
+            TvModalFocusAnchor(
+                focusRequester = toolsFocusRequester,
+                enabled = activeToolsSubPanel == ToolsSubPanel.NONE,
+                keys = arrayOf("moreTools", activeToolsSubPanel)
+            )
             val brightnessTag = when {
                 manualBrightness < 0f -> "Auto"
                 manualBrightness >= 0.99f -> "MAX 100%"
                 else -> "${(manualBrightness * 100f).roundToInt()}%"
             }
+            // Keep SheetHeader fixed at top while tool rows scroll cleanly underneath
+            SheetHeader(
+                title = "Playback Tools",
+                palette = palette,
+                closeFocusRequester = toolsFocusRequester,
+                onClose = {
+                    activeToolsSubPanel = ToolsSubPanel.NONE
+                    panelMode = OverlayPanelMode.NONE
+                }
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(toolsMetrics.gapSm)
             ) {
-                SheetHeader(
-                    title = "Playback Tools",
-                    palette = palette,
-                    closeFocusRequester = toolsFocusRequester,
-                    onClose = { panelMode = OverlayPanelMode.NONE }
-                )
-
                 QuickToolRow(
                     icon = "PLAY",
                     title = "Playback Speed",
-                    value = speedLabel,
+                    value = "$speedLabel ›",
                     accentColor = palette.accent,
-                    palette = palette
+                    palette = palette,
+                    isSelected = activeToolsSubPanel == ToolsSubPanel.SPEED
                 ) {
                     touchOsd()
-                    onCycleSpeed()
+                    activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.SPEED) ToolsSubPanel.NONE else ToolsSubPanel.SPEED
                 }
 
                 QuickToolRow(
                     icon = "FULLSCREEN",
                     title = "Aspect Ratio",
-                    value = aspectLabel,
+                    value = "$aspectLabel ›",
                     accentColor = palette.accent,
-                    palette = palette
+                    palette = palette,
+                    isSelected = activeToolsSubPanel == ToolsSubPanel.ASPECT
                 ) {
                     touchOsd()
-                    onCycleAspect()
+                    activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.ASPECT) ToolsSubPanel.NONE else ToolsSubPanel.ASPECT
                 }
 
                 QuickToolRow(
                     icon = "BRIGHTNESS",
                     title = "Screen Brightness",
-                    value = brightnessTag,
+                    value = "$brightnessTag ›",
                     accentColor = if (manualBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
-                    palette = palette
+                    palette = palette,
+                    isSelected = activeToolsSubPanel == ToolsSubPanel.BRIGHTNESS
                 ) {
                     touchOsd()
-                    activeAnchorKey = "tools"
-                    panelMode = OverlayPanelMode.BRIGHTNESS
+                    activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.BRIGHTNESS) ToolsSubPanel.NONE else ToolsSubPanel.BRIGHTNESS
                 }
 
                 if (isDownloadableStream || downloadedRecord != null) {
@@ -1363,13 +1636,13 @@ fun ShreePlaybackOverlay(
                     QuickToolRow(
                         icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
                         title = "Offline Download",
-                        value = dlStatus,
+                        value = "$dlStatus ›",
                         accentColor = palette.accent,
-                        palette = palette
+                        palette = palette,
+                        isSelected = activeToolsSubPanel == ToolsSubPanel.DOWNLOAD
                     ) {
                         touchOsd()
-                        activeAnchorKey = "tools"
-                        panelMode = OverlayPanelMode.DOWNLOAD
+                        activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.DOWNLOAD) ToolsSubPanel.NONE else ToolsSubPanel.DOWNLOAD
                     }
                 }
 
@@ -1381,6 +1654,7 @@ fun ShreePlaybackOverlay(
                     palette = palette
                 ) {
                     isLocked = true
+                    activeToolsSubPanel = ToolsSubPanel.NONE
                     panelMode = OverlayPanelMode.NONE
                     touchOsd()
                 }
@@ -1388,13 +1662,13 @@ fun ShreePlaybackOverlay(
                 QuickToolRow(
                     icon = "GEAR",
                     title = "Player Settings",
-                    value = "Decoder • Buffer",
+                    value = "Decoder • Buffer ›",
                     accentColor = palette.accent,
-                    palette = palette
+                    palette = palette,
+                    isSelected = activeToolsSubPanel == ToolsSubPanel.PLAYER_SETTINGS
                 ) {
                     touchOsd()
-                    activeAnchorKey = "tools"
-                    panelMode = OverlayPanelMode.PLAYER_SETTINGS
+                    activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.PLAYER_SETTINGS) ToolsSubPanel.NONE else ToolsSubPanel.PLAYER_SETTINGS
                 }
 
                 QuickToolRow(
@@ -1405,20 +1679,21 @@ fun ShreePlaybackOverlay(
                     palette = palette,
                     isDanger = true
                 ) {
+                    activeToolsSubPanel = ToolsSubPanel.NONE
                     panelMode = OverlayPanelMode.NONE
                     onStopAndExit()
                 }
             }
         }
 
-        // ANCHORED ROLL-UP AI+ SUPER-RES STUDIO MENU (Rolls up directly above the clicked Enhance pill)
+        // ANCHORED ROLL-UP VIDEO ENHANCEMENT MENU (Rolls up directly above Video Enhancement pill)
         AnchoredRollUpPopover(
             visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.AI_ENHANCE,
             registry = anchorRegistry,
             anchorKey = "enhance",
-            width = toolsMetrics.drawerWidthMedium.coerceAtLeast(320.dp),
+            width = toolsMetrics.drawerWidthMedium.coerceAtLeast(324.dp),
             palette = palette,
-            defaultHorizontalBias = 0.34f,
+            defaultHorizontalBias = 0.30f,
             onDismiss = {
                 panelMode = OverlayPanelMode.NONE
                 touchOsd()
@@ -1429,7 +1704,7 @@ fun ShreePlaybackOverlay(
                 activeMode = settings.effectiveAiEnhanceMode,
                 strength = settings.aiEnhanceStrength,
                 splitCompareEnabled = splitCompareEnabled,
-                dialogueBoostEnabled = settings.dialogueBoostEnabled,
+                videoHeight = videoHeightState,
                 palette = palette,
                 embeddedInPopover = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -1441,7 +1716,7 @@ fun ShreePlaybackOverlay(
                             aiEnhanceModeId = mode.id
                         )
                     )
-                    hudToast = "AI+: ${mode.label}"
+                    hudToast = "Video Enhancement: ${mode.label}"
                 },
                 onSelectStrength = { lvl ->
                     touchOsd()
@@ -1451,11 +1726,47 @@ fun ShreePlaybackOverlay(
                     touchOsd()
                     onToggleSplitCompare()
                 },
-                onToggleDialogueBoost = {
+                onDismiss = {
+                    panelMode = OverlayPanelMode.NONE
                     touchOsd()
-                    val next = !latestSettings.dialogueBoostEnabled
-                    latestOnUpdateSettings(latestSettings.copy(dialogueBoostEnabled = next))
-                    hudToast = if (next) "Voice Clarity Boost ON" else "Voice Clarity Boost OFF"
+                }
+            )
+        }
+
+        // ANCHORED ROLL-UP AUDIO ENHANCER DSP MENU (Rolls up directly above Audio Enhancer pill)
+        AnchoredRollUpPopover(
+            visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.AUDIO_ENHANCE,
+            registry = anchorRegistry,
+            anchorKey = "audio_enhance",
+            width = toolsMetrics.drawerWidthMedium.coerceAtLeast(324.dp),
+            palette = palette,
+            defaultHorizontalBias = 0.44f,
+            onDismiss = {
+                panelMode = OverlayPanelMode.NONE
+                touchOsd()
+            }
+        ) {
+            AudioEnhancerDropUpMenu(
+                visible = true,
+                activeMode = settings.audioEnhanceMode,
+                boostDb = settings.audioBoostDb,
+                palette = palette,
+                embeddedInPopover = true,
+                modifier = Modifier.fillMaxWidth(),
+                onSelectMode = { mode ->
+                    touchOsd()
+                    latestOnUpdateSettings(
+                        latestSettings.copy(
+                            audioEnhanceModeId = mode.id,
+                            dialogueBoostEnabled = mode == AudioEnhanceMode.VOICE_CLARITY
+                        )
+                    )
+                    hudToast = "Audio Enhancer: ${mode.label}"
+                },
+                onSelectBoostDb = { db ->
+                    touchOsd()
+                    latestOnUpdateSettings(latestSettings.copy(audioBoostDb = db))
+                    hudToast = if (db == 0) "Volume Boost: 0 dB" else "Volume Boost: +${db} dB"
                 },
                 onDismiss = {
                     panelMode = OverlayPanelMode.NONE
@@ -1464,7 +1775,7 @@ fun ShreePlaybackOverlay(
             )
         }
 
-        // ANCHORED ROLL-UP BRIGHTNESS POPOVER (Rolls up directly above the Tools trigger)
+        // ANCHORED ROLL-UP BRIGHTNESS POPOVER (Fallback standalone sheet if opened directly)
         BrightnessControlSheet(
             visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.BRIGHTNESS,
             anchorRegistry = anchorRegistry,
@@ -1728,14 +2039,6 @@ private fun BoxScope.BrightnessControlSheet(
     onSelectBrightness: (Float) -> Unit,
     onClose: () -> Unit
 ) {
-    val pct = if (currentBrightness < 0f) -1 else (currentBrightness * 100f).roundToInt()
-    val levels = listOf(
-        -1f to "Auto",
-        0.25f to "25%",
-        0.50f to "50%",
-        0.75f to "75%",
-        1.0f to "MAX 100%"
-    )
     val metrics = LocalNexusMetrics.current
     AnchoredRollUpPopover(
         visible = visible,
@@ -1746,85 +2049,113 @@ private fun BoxScope.BrightnessControlSheet(
         defaultHorizontalBias = 0.22f,
         onDismiss = onClose
     ) {
-        val brightnessFocusRequester = remember { FocusRequester() }
-        TvModalFocusAnchor(focusRequester = brightnessFocusRequester, enabled = true, keys = arrayOf("brightnessSheet"))
-        Column(
+        BrightnessControlContent(
+            currentBrightness = currentBrightness,
+            palette = palette,
+            onSelectBrightness = onSelectBrightness,
+            onBack = null,
+            onClose = onClose
+        )
+    }
+}
+
+// Reusable Brightness control body shared by standalone popover and Tools cascading side-panel
+@Composable
+private fun ColumnScope.BrightnessControlContent(
+    currentBrightness: Float,
+    palette: NexusPalette,
+    onSelectBrightness: (Float) -> Unit,
+    onBack: (() -> Unit)? = null,
+    onClose: () -> Unit
+) {
+    val pct = if (currentBrightness < 0f) -1 else (currentBrightness * 100f).roundToInt()
+    val levels = listOf(
+        -1f to "Auto",
+        0.25f to "25%",
+        0.50f to "50%",
+        0.75f to "75%",
+        1.0f to "MAX 100%"
+    )
+    val metrics = LocalNexusMetrics.current
+    val brightnessFocusRequester = remember { FocusRequester() }
+    TvModalFocusAnchor(focusRequester = brightnessFocusRequester, enabled = true, keys = arrayOf("brightnessSheet"))
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+    ) {
+        SheetHeader(
+            title = if (pct < 0) "Screen Brightness • Auto" else "Screen Brightness • $pct%",
+            palette = palette,
+            closeFocusRequester = brightnessFocusRequester,
+            onBack = onBack,
+            onClose = onClose
+        )
+        Text(
+            text = "Tip: Swipe up/down on the left side of the video anytime to adjust brightness smoothly.",
+            color = palette.textMuted,
+            fontSize = 10.sp
+        )
+        // Fine step adjustment bar (-10% / Progress / +10%)
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SheetHeader(
-                title = if (pct < 0) "Screen Brightness • Auto" else "Screen Brightness • $pct%",
-                palette = palette,
-                closeFocusRequester = brightnessFocusRequester,
-                onClose = onClose
-            )
-            Text(
-                text = "Tip: Swipe up/down on the left side of the video anytime to adjust brightness smoothly.",
-                color = palette.textMuted,
-                fontSize = 10.sp
-            )
-            // Fine step adjustment bar (-10% / Progress / +10%)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                        val base = if (currentBrightness < 0f) 0.5f else currentBrightness
+                        onSelectBrightness((base - 0.1f).coerceAtLeast(0.05f))
+                    },
+                contentAlignment = Alignment.Center
             ) {
+                Text("-", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            LinearProgressIndicator(
+                progress = { if (currentBrightness < 0f) 0.5f else currentBrightness.coerceIn(0.03f, 1f) },
+                color = if (currentBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
+                trackColor = Color(0x28FFFFFF),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+            )
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                        val base = if (currentBrightness < 0f) 0.5f else currentBrightness
+                        onSelectBrightness((base + 0.1f).coerceAtMost(1.0f))
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        // Quick presets including 1-tap MAX 100%
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            levels.forEach { (value, label) ->
+                val isSelected = if (value < 0f) currentBrightness < 0f else kotlin.math.abs(currentBrightness - value) < 0.04f
                 Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
-                            val base = if (currentBrightness < 0f) 0.5f else currentBrightness
-                            onSelectBrightness((base - 0.1f).coerceAtLeast(0.05f))
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("-", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                }
-                LinearProgressIndicator(
-                    progress = { if (currentBrightness < 0f) 0.5f else currentBrightness.coerceIn(0.03f, 1f) },
-                    color = if (currentBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
-                    trackColor = Color(0x28FFFFFF),
                     modifier = Modifier
                         .weight(1f)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                )
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
-                            val base = if (currentBrightness < 0f) 0.5f else currentBrightness
-                            onSelectBrightness((base + 0.1f).coerceAtMost(1.0f))
-                        },
+                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 8.dp) {
+                            onSelectBrightness(value)
+                        }
+                        .padding(vertical = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("+", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            // Quick presets including 1-tap MAX 100%
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                levels.forEach { (value, label) ->
-                    val isSelected = if (value < 0f) currentBrightness < 0f else kotlin.math.abs(currentBrightness - value) < 0.04f
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 8.dp) {
-                                onSelectBrightness(value)
-                            }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (isSelected) palette.accent else Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
+                    Text(
+                        text = label,
+                        color = if (isSelected) palette.accent else Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -1849,179 +2180,173 @@ private fun BoxScope.PlayerSettingsDrawer(
         anchorKey = anchorKey,
         width = metrics.drawerWidthMedium,
         palette = palette,
-        defaultHorizontalBias = 0.25f,
+        defaultHorizontalBias = 0.84f,
         onDismiss = onClose
     ) {
-        val settingsFocusRequester = remember { FocusRequester() }
-        TvModalFocusAnchor(focusRequester = settingsFocusRequester, enabled = true, keys = arrayOf("playerSettingsDrawer"))
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+        PlayerSettingsContent(
+            settings = settings,
+            palette = palette,
+            onUpdateSettings = onUpdateSettings,
+            onBack = null,
+            onClose = onClose
+        )
+    }
+}
+
+// Reusable In-Player Settings body shared by dedicated Settings gear popover & Tools cascading side-panel
+@Composable
+private fun ColumnScope.PlayerSettingsContent(
+    settings: NexusSettingsState,
+    palette: NexusPalette,
+    onUpdateSettings: (NexusSettingsState) -> Unit,
+    onBack: (() -> Unit)? = null,
+    onClose: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    val settingsFocusRequester = remember { FocusRequester() }
+    TvModalFocusAnchor(focusRequester = settingsFocusRequester, enabled = true, keys = arrayOf("playerSettingsDrawer"))
+    SheetHeader(
+        title = "Player Settings",
+        palette = palette,
+        closeFocusRequester = settingsFocusRequester,
+        onBack = onBack,
+        onClose = onClose
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f, fill = false)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Buffer Profile Presets
+        SettingSectionLabel("Buffer Preset (Stream Stability)", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            BufferProfile.entries.forEach { preset ->
+                val active = settings.minBufferSec == preset.minBufferSec &&
+                    settings.maxBufferSec == preset.maxBufferSec &&
+                    settings.bufferSizeMb == preset.bufferSizeMb
+                OptionChip(
+                    label = preset.label,
+                    isSelected = active,
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUpdateSettings(
+                        settings.copy(
+                            minBufferSec = preset.minBufferSec,
+                            maxBufferSec = preset.maxBufferSec,
+                            startBufferMs = preset.startBufferMs,
+                            rebufferMs = preset.rebufferMs,
+                            bufferSizeMb = preset.bufferSizeMb
+                        )
+                    )
+                }
+            }
+        }
+
+        // 2. Min Buffer Duration
+        SettingSectionLabel("Min Buffer Time (${settings.minBufferSec}s)", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(10, 15, 30, 60).forEach { sec ->
+                OptionChip("${sec}s", settings.minBufferSec == sec, palette, Modifier.weight(1f)) {
+                    val safeMax = settings.maxBufferSec.coerceAtLeast(sec + 15)
+                    onUpdateSettings(settings.copy(minBufferSec = sec, maxBufferSec = safeMax))
+                }
+            }
+        }
+
+        // 3. Max Buffer Duration
+        SettingSectionLabel("Max Buffer Time (${settings.maxBufferSec}s)", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(30, 50, 120, 240).forEach { sec ->
+                OptionChip("${sec}s", settings.maxBufferSec == sec, palette, Modifier.weight(1f)) {
+                    val safeMin = settings.minBufferSec.coerceAtMost(sec - 5).coerceAtLeast(5)
+                    onUpdateSettings(settings.copy(minBufferSec = safeMin, maxBufferSec = sec))
+                }
+            }
+        }
+
+        // 4. Target Buffer Memory Size
+        val sizeLabel = if (settings.bufferSizeMb <= 0) "Auto" else "${settings.bufferSizeMb} MB"
+        SettingSectionLabel("Buffer Memory Size ($sizeLabel)", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0 to "Auto", 64 to "64 MB", 128 to "128 MB", 256 to "256 MB").forEach { (mb, label) ->
+                OptionChip(label, settings.bufferSizeMb == mb, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(bufferSizeMb = mb))
+                }
+            }
+        }
+
+        // 5. Playback Start / Rebuffer Threshold
+        SettingSectionLabel("Start / Rebuffer Threshold", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                Triple(800, 1500, "0.8s"),
+                Triple(1200, 2200, "1.2s"),
+                Triple(2500, 4000, "2.5s"),
+                Triple(4000, 6000, "4.0s")
+            ).forEach { (startMs, rebufMs, label) ->
+                OptionChip(label, settings.startBufferMs == startMs, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(startBufferMs = startMs, rebufferMs = rebufMs))
+                }
+            }
+        }
+
+        // 6. Seek Step Interval
+        SettingSectionLabel("Seek Skip Step (${settings.seekStepSec}s)", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(5, 10, 15, 30).forEach { sec ->
+                OptionChip("${sec}s", settings.seekStepSec == sec, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(seekStepSec = sec))
+                }
+            }
+        }
+
+        // 7. Decoder Priority
+        SettingSectionLabel("Video Decoder Mode", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DecoderPriority.entries.forEach { mode ->
+                OptionChip(mode.label.substringBefore(" "), settings.decoderPriority == mode, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(decoderPriorityId = mode.id))
+                }
+            }
+        }
+
+        // 8. Subtitle Size
+        SettingSectionLabel("Subtitle Text Size", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0.85f to "Small", 1.05f to "Medium", 1.28f to "Large", 1.50f to "XL").forEach { (scale, label) ->
+                OptionChip(label, kotlin.math.abs(settings.subtitleScale - scale) < 0.05f, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(subtitleScale = scale))
+                }
+            }
+        }
+
+        // 9. Auto-Resume Toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvGlassFocusable(palette = palette, isSelected = settings.autoResumeEnabled, cornerRadius = 10.dp) {
+                    onUpdateSettings(settings.copy(autoResumeEnabled = !settings.autoResumeEnabled))
+                }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            SheetHeader(
-                title = "Player Settings",
-                palette = palette,
-                closeFocusRequester = settingsFocusRequester,
-                onClose = onClose
+            Text("Auto-Resume Last Position", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text = if (settings.autoResumeEnabled) "ON" else "OFF",
+                color = if (settings.autoResumeEnabled) palette.accent else palette.textMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
             )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-            // 0. Real GPU GLSL AI+ Picture Enhance Mode
-            SettingSectionLabel("AI+ GPU Video Enhancement", palette)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                AiEnhanceMode.entries.forEach { mode ->
-                    val active = settings.effectiveAiEnhanceMode == mode
-                    OptionChip(
-                        label = mode.shortLabel.replace("AI+ ", ""),
-                        isSelected = active,
-                        palette = palette,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onUpdateSettings(
-                            settings.copy(
-                                aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
-                                aiEnhanceModeId = mode.id
-                            )
-                        )
-                    }
-                }
-            }
-
-            // 1. Buffer Profile Presets
-            SettingSectionLabel("Buffer Preset (Stream Stability)", palette)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                BufferProfile.entries.forEach { preset ->
-                    val active = settings.minBufferSec == preset.minBufferSec &&
-                        settings.maxBufferSec == preset.maxBufferSec &&
-                        settings.bufferSizeMb == preset.bufferSizeMb
-                    OptionChip(
-                        label = preset.label,
-                        isSelected = active,
-                        palette = palette,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onUpdateSettings(
-                            settings.copy(
-                                minBufferSec = preset.minBufferSec,
-                                maxBufferSec = preset.maxBufferSec,
-                                startBufferMs = preset.startBufferMs,
-                                rebufferMs = preset.rebufferMs,
-                                bufferSizeMb = preset.bufferSizeMb
-                            )
-                        )
-                    }
-                }
-            }
-
-            // 2. Min Buffer Duration
-            SettingSectionLabel("Min Buffer Time (${settings.minBufferSec}s)", palette)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(10, 15, 30, 60).forEach { sec ->
-                    OptionChip("${sec}s", settings.minBufferSec == sec, palette, Modifier.weight(1f)) {
-                        val safeMax = settings.maxBufferSec.coerceAtLeast(sec + 15)
-                        onUpdateSettings(settings.copy(minBufferSec = sec, maxBufferSec = safeMax))
-                    }
-                }
-            }
-
-            // 3. Max Buffer Duration
-            SettingSectionLabel("Max Buffer Time (${settings.maxBufferSec}s)", palette)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(30, 50, 120, 240).forEach { sec ->
-                    OptionChip("${sec}s", settings.maxBufferSec == sec, palette, Modifier.weight(1f)) {
-                        val safeMin = settings.minBufferSec.coerceAtMost(sec - 5).coerceAtLeast(5)
-                        onUpdateSettings(settings.copy(minBufferSec = safeMin, maxBufferSec = sec))
-                    }
-                }
-            }
-
-            // 4. Target Buffer Memory Size
-            val sizeLabel = if (settings.bufferSizeMb <= 0) "Auto" else "${settings.bufferSizeMb} MB"
-            SettingSectionLabel("Buffer Memory Size ($sizeLabel)", palette)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0 to "Auto", 64 to "64 MB", 128 to "128 MB", 256 to "256 MB").forEach { (mb, label) ->
-                    OptionChip(label, settings.bufferSizeMb == mb, palette, Modifier.weight(1f)) {
-                        onUpdateSettings(settings.copy(bufferSizeMb = mb))
-                    }
-                }
-            }
-
-            // 5. Playback Start / Rebuffer Threshold
-            SettingSectionLabel("Start / Rebuffer Threshold", palette)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    Triple(800, 1500, "0.8s"),
-                    Triple(1200, 2200, "1.2s"),
-                    Triple(2500, 4000, "2.5s"),
-                    Triple(4000, 6000, "4.0s")
-                ).forEach { (startMs, rebufMs, label) ->
-                    OptionChip(label, settings.startBufferMs == startMs, palette, Modifier.weight(1f)) {
-                        onUpdateSettings(settings.copy(startBufferMs = startMs, rebufferMs = rebufMs))
-                    }
-                }
-            }
-
-            // 6. Seek Step Interval
-            SettingSectionLabel("Seek Skip Step (${settings.seekStepSec}s)", palette)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(5, 10, 15, 30).forEach { sec ->
-                    OptionChip("${sec}s", settings.seekStepSec == sec, palette, Modifier.weight(1f)) {
-                        onUpdateSettings(settings.copy(seekStepSec = sec))
-                    }
-                }
-            }
-
-            // 7. Decoder Priority
-            SettingSectionLabel("Video Decoder Mode", palette)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DecoderPriority.entries.forEach { mode ->
-                    OptionChip(mode.label.substringBefore(" "), settings.decoderPriority == mode, palette, Modifier.weight(1f)) {
-                        onUpdateSettings(settings.copy(decoderPriorityId = mode.id))
-                    }
-                }
-            }
-
-            // 8. Subtitle Size
-            SettingSectionLabel("Subtitle Text Size", palette)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0.85f to "Small", 1.05f to "Medium", 1.28f to "Large", 1.50f to "XL").forEach { (scale, label) ->
-                    OptionChip(label, kotlin.math.abs(settings.subtitleScale - scale) < 0.05f, palette, Modifier.weight(1f)) {
-                        onUpdateSettings(settings.copy(subtitleScale = scale))
-                    }
-                }
-            }
-
-            // 9. Auto-Resume Toggle
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tvGlassFocusable(palette = palette, isSelected = settings.autoResumeEnabled, cornerRadius = 10.dp) {
-                        onUpdateSettings(settings.copy(autoResumeEnabled = !settings.autoResumeEnabled))
-                    }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Auto-Resume Last Position", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    text = if (settings.autoResumeEnabled) "ON" else "OFF",
-                    color = if (settings.autoResumeEnabled) palette.accent else palette.textMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            }
         }
     }
 }
 
-// Floating/Anchored Stream Download + Validity Retention Sheet (rolls up above trigger in player, centered modal in library)
+// Floating/Anchored Stream Download + Validity Retention Sheet (fixed header & CTA, single smooth scroll, zero clipping!)
 @Composable
 fun BoxScope.StreamDownloadValiditySheet(
     title: String,
@@ -2039,137 +2364,6 @@ fun BoxScope.StreamDownloadValiditySheet(
     anchorKey: String = "download"
 ) {
     val metrics = LocalNexusMetrics.current
-    val downloadFocusRequester = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = downloadFocusRequester, enabled = true, keys = arrayOf("downloadSheet", title))
-    val bodyContent: @Composable ColumnScope.() -> Unit = {
-        SheetHeader(
-            title = if (downloadedRecord != null) "Offline Copy • ${downloadedRecord.remainingLabel()}" else "Download Stream Offline",
-            palette = palette,
-            closeFocusRequester = downloadFocusRequester,
-            onClose = onClose
-        )
-
-        Text(
-            text = title,
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        when {
-            activeDownload != null && activeDownload.errorMessage == null -> {
-                // Live Download Progress View
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(activeDownload.statusNote, color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "${(activeDownload.fraction * 100f).roundToInt()}%  •  ${StreamDownloadManager.formatBytes(activeDownload.speedBytesPerSec)}/s",
-                            color = Color.White,
-                            fontSize = 11.sp
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { activeDownload.fraction.coerceIn(0f, 1f) },
-                        color = palette.accent,
-                        trackColor = Color(0x28FFFFFF),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                    )
-                    val downloadedText = StreamDownloadManager.formatBytes(activeDownload.downloadedBytes)
-                    val totalText = if (activeDownload.totalBytes > 0L) " / ${StreamDownloadManager.formatBytes(activeDownload.totalBytes)}" else ""
-                    Text(
-                        text = "$downloadedText$totalText  •  Validity: ${activeDownload.validity.label}",
-                        color = palette.textSecondary,
-                        fontSize = 11.sp
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
-                                onCancelDownload()
-                            }
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Cancel Download", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            downloadedRecord != null -> {
-                // Already Saved Offline: Manage Validity or Delete
-                Text(
-                    text = "Saved locally (${StreamDownloadManager.formatBytes(downloadedRecord.fileSizeBytes)}) • Change retention validity anytime:",
-                    color = palette.textSecondary,
-                    fontSize = 11.sp
-                )
-                ValidityOptionList(
-                    selected = downloadedRecord.validity,
-                    palette = palette,
-                    onSelect = { next -> onUpdateValidity(downloadedRecord.id, next) }
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
-                            onDeleteDownload(downloadedRecord.id)
-                            onClose()
-                        }
-                        .padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Delete Offline Copy", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            else -> {
-                // Choose Validity & Start Download
-                if (activeDownload?.errorMessage != null) {
-                    Text(
-                        text = "Last attempt failed: ${activeDownload.errorMessage}",
-                        color = palette.danger,
-                        fontSize = 11.sp
-                    )
-                }
-                Text(
-                    text = "Select how long to keep this file on device (auto-cleans when expired):",
-                    color = palette.textSecondary,
-                    fontSize = 11.sp
-                )
-                ValidityOptionList(
-                    selected = selectedValidity,
-                    palette = palette,
-                    onSelect = onSelectValidity
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 11.dp) {
-                            onStartDownload()
-                        }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    VectorIcon("DOWNLOAD", palette.accent, Modifier.size(15.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Download Now  •  ${selectedValidity.label}",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-    }
     if (anchorRegistry != null) {
         AnchoredRollUpPopover(
             visible = true,
@@ -2180,12 +2374,19 @@ fun BoxScope.StreamDownloadValiditySheet(
             defaultHorizontalBias = 0.48f,
             onDismiss = onClose
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
-                content = bodyContent
+            StreamDownloadValidityContent(
+                title = title,
+                palette = palette,
+                activeDownload = activeDownload,
+                downloadedRecord = downloadedRecord,
+                selectedValidity = selectedValidity,
+                onSelectValidity = onSelectValidity,
+                onStartDownload = onStartDownload,
+                onCancelDownload = onCancelDownload,
+                onUpdateValidity = onUpdateValidity,
+                onDeleteDownload = onDeleteDownload,
+                onBack = null,
+                onClose = onClose
             )
         }
     } else {
@@ -2193,19 +2394,200 @@ fun BoxScope.StreamDownloadValiditySheet(
             modifier = Modifier
                 .align(Alignment.Center)
                 .width(metrics.modalWidth)
+                .heightIn(max = 460.dp)
                 .padding(horizontal = metrics.padH, vertical = metrics.padV)
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xF5071412))
                 .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
                 .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
                 .padding(metrics.gapMd),
-            verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
-            content = bodyContent
-        )
+            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+        ) {
+            StreamDownloadValidityContent(
+                title = title,
+                palette = palette,
+                activeDownload = activeDownload,
+                downloadedRecord = downloadedRecord,
+                selectedValidity = selectedValidity,
+                onSelectValidity = onSelectValidity,
+                onStartDownload = onStartDownload,
+                onCancelDownload = onCancelDownload,
+                onUpdateValidity = onUpdateValidity,
+                onDeleteDownload = onDeleteDownload,
+                onBack = null,
+                onClose = onClose
+            )
+        }
     }
 }
 
-// Reusable compact validity retention selector list (Permanent, 1/2 Full Watches, 1d, 3d, 1w, 1m)
+// Reusable Offline Download & Validity body with fixed top Header + fixed bottom CTA and single scrollable option list
+@Composable
+private fun ColumnScope.StreamDownloadValidityContent(
+    title: String,
+    palette: NexusPalette,
+    activeDownload: ActiveDownloadProgress?,
+    downloadedRecord: DownloadedStreamRecord?,
+    selectedValidity: DownloadValidity,
+    onSelectValidity: (DownloadValidity) -> Unit,
+    onStartDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onUpdateValidity: (String, DownloadValidity) -> Unit,
+    onDeleteDownload: (String) -> Unit,
+    onBack: (() -> Unit)? = null,
+    onClose: () -> Unit
+) {
+    val downloadFocusRequester = remember { FocusRequester() }
+    TvModalFocusAnchor(focusRequester = downloadFocusRequester, enabled = true, keys = arrayOf("downloadSheet", title))
+
+    // Fixed Header (never clips or scrolls away!)
+    SheetHeader(
+        title = if (downloadedRecord != null) "Offline Copy • ${downloadedRecord.remainingLabel()}" else "Download Stream Offline",
+        palette = palette,
+        closeFocusRequester = downloadFocusRequester,
+        onBack = onBack,
+        onClose = onClose
+    )
+
+    Text(
+        text = title,
+        color = Color.White,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+
+    when {
+        activeDownload != null && activeDownload.errorMessage == null -> {
+            // Live Download Progress View
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(activeDownload.statusNote, color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "${(activeDownload.fraction * 100f).roundToInt()}%  •  ${StreamDownloadManager.formatBytes(activeDownload.speedBytesPerSec)}/s",
+                        color = Color.White,
+                        fontSize = 11.sp
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { activeDownload.fraction.coerceIn(0f, 1f) },
+                    color = palette.accent,
+                    trackColor = Color(0x28FFFFFF),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                )
+                val downloadedText = StreamDownloadManager.formatBytes(activeDownload.downloadedBytes)
+                val totalText = if (activeDownload.totalBytes > 0L) " / ${StreamDownloadManager.formatBytes(activeDownload.totalBytes)}" else ""
+                Text(
+                    text = "$downloadedText$totalText  •  Validity: ${activeDownload.validity.label}",
+                    color = palette.textSecondary,
+                    fontSize = 11.sp
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                            onCancelDownload()
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Cancel Download", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        downloadedRecord != null -> {
+            // Already Saved Offline: Manage Validity or Delete
+            Text(
+                text = "Saved locally (${StreamDownloadManager.formatBytes(downloadedRecord.fileSizeBytes)}) • Change retention validity:",
+                color = palette.textSecondary,
+                fontSize = 10.5.sp
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ValidityOptionList(
+                    selected = downloadedRecord.validity,
+                    palette = palette,
+                    onSelect = { next -> onUpdateValidity(downloadedRecord.id, next) }
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                        onDeleteDownload(downloadedRecord.id)
+                        onClose()
+                    }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Delete Offline Copy", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        else -> {
+            // Choose Validity & Start Download (single scrollable middle list, fixed top header & fixed bottom button)
+            if (activeDownload?.errorMessage != null) {
+                Text(
+                    text = "Last attempt failed: ${activeDownload.errorMessage}",
+                    color = palette.danger,
+                    fontSize = 10.5.sp
+                )
+            }
+            Text(
+                text = "Select how long to keep on device (auto-cleans when expired):",
+                color = palette.textSecondary,
+                fontSize = 10.5.sp
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ValidityOptionList(
+                    selected = selectedValidity,
+                    palette = palette,
+                    onSelect = onSelectValidity
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 11.dp) {
+                        onStartDownload()
+                    }
+                    .padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VectorIcon("DOWNLOAD", palette.accent, Modifier.size(15.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Download Now  •  ${selectedValidity.label}",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+// Reusable compact validity retention selector list (non-nested scroll so parent owns single scroll smoothly)
 @Composable
 private fun ValidityOptionList(
     selected: DownloadValidity,
@@ -2213,10 +2595,7 @@ private fun ValidityOptionList(
     onSelect: (DownloadValidity) -> Unit
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 210.dp)
-            .verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         DownloadValidity.entries.forEach { option ->
@@ -2252,18 +2631,31 @@ private fun ValidityOptionList(
     }
 }
 
+// Fixed sheet/sub-panel header with optional Back navigation arrow on the left and Close button on the right
 @Composable
 private fun SheetHeader(
     title: String,
     palette: NexusPalette,
     closeFocusRequester: FocusRequester? = null,
+    onBack: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onBack != null) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .then(if (closeFocusRequester != null) Modifier.focusRequester(closeFocusRequester) else Modifier)
+                    .cinemaCircleFocusable(palette.accent) { onBack() },
+                contentAlignment = Alignment.Center
+            ) {
+                VectorIcon("BACK", Color.White, Modifier.size(13.dp))
+            }
+        }
         Text(
             text = title,
             color = palette.accent,
@@ -2276,7 +2668,7 @@ private fun SheetHeader(
         Box(
             modifier = Modifier
                 .size(28.dp)
-                .then(if (closeFocusRequester != null) Modifier.focusRequester(closeFocusRequester) else Modifier)
+                .then(if (onBack == null && closeFocusRequester != null) Modifier.focusRequester(closeFocusRequester) else Modifier)
                 .cinemaCircleFocusable(palette.accent) { onClose() },
             contentAlignment = Alignment.Center
         ) {
@@ -2415,6 +2807,69 @@ private fun NormalControlPill(
     }
 }
 
+// Spacious labeled pill with a glowing floating active-mode badge directly above it (used for Video Enhancement & Audio Enhancer)
+@Composable
+fun FloatingBadgeCinemaPill(
+    badgeText: String,
+    badgeActive: Boolean,
+    icon: String,
+    label: String,
+    accentColor: Color,
+    isActive: Boolean,
+    modifier: Modifier = Modifier,
+    pillHeightDp: Int = 38,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        // Floating active-mode tag hovering cleanly right above the pill button
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (badgeActive) accentColor.copy(alpha = 0.22f) else Color(0x99060E0D))
+                .border(
+                    width = 0.85.dp,
+                    color = if (badgeActive) accentColor.copy(alpha = 0.82f) else Color(0x45FFFFFF),
+                    shape = RoundedCornerShape(999.dp)
+                )
+                .padding(horizontal = 7.dp, vertical = 1.5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = badgeText,
+                color = if (badgeActive) accentColor else Color(0xCCFFFFFF),
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
+        }
+        // Main focusable & anchor-tracked cinema pill button
+        Row(
+            modifier = modifier
+                .height(pillHeightDp.dp)
+                .cinemaCircleFocusable(accentColor, isActive = isActive, onClick = onClick)
+                .padding(horizontal = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            VectorIcon(
+                type = icon,
+                tint = if (isActive) accentColor else Color.White,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                color = if (isActive) accentColor else Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
 // Spacious labeled pill for the fullscreen cinema bottom bar (supports external FocusRequester & popover anchor tracking)
 @Composable
 private fun CinemaActionPill(
@@ -2448,7 +2903,7 @@ private fun CinemaActionPill(
     }
 }
 
-// Clean full-width labeled action row inside the fullscreen Quick Tools drawer
+// Clean full-width labeled action row inside the fullscreen Quick Tools drawer (highlights active cascading sub-panel)
 @Composable
 private fun QuickToolRow(
     icon: String,
@@ -2457,12 +2912,13 @@ private fun QuickToolRow(
     accentColor: Color,
     palette: NexusPalette,
     isDanger: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .tvGlassFocusable(palette = palette, cornerRadius = 11.dp, onClick = onClick)
+            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 11.dp, onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -2479,7 +2935,7 @@ private fun QuickToolRow(
             )
             Text(
                 text = title,
-                color = if (isDanger) palette.danger else Color.White,
+                color = if (isDanger) palette.danger else if (isSelected) palette.accent else Color.White,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1

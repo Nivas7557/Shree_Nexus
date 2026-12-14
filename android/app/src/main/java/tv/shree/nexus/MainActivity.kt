@@ -862,9 +862,10 @@ fun ShreeNexusApp() {
                 showSidebar &&
                 currentDestination != NavDestination.BROWSER &&
                 !(currentDestination == NavDestination.VIDEO && activeSession != null)
+            // Show Live Connection & Stream Status Badge exclusively on Live TV (non-fullscreen) so other screens stay uncluttered
             val showLiveStatusBadge = showSidebar &&
-                !(currentDestination == NavDestination.VIDEO && activeSession != null && isVideoFullscreen) &&
-                !(currentDestination == NavDestination.LIVE_TV && isLiveTvFullscreen)
+                currentDestination == NavDestination.LIVE_TV &&
+                !isLiveTvFullscreen
             if (showLiveStatusBadge || showRemoteHints) {
                 Row(
                     modifier = Modifier

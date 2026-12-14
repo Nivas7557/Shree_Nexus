@@ -8,6 +8,7 @@ import android.util.JsonToken
 import org.json.JSONArray
 import org.json.JSONObject
 import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserHistoryItem
 import tv.shree.nexus.model.BrowserTab
@@ -78,6 +79,20 @@ class NexusStore(context: Context) {
                 .putBoolean("browser_vpn_v3_migrated", true)
                 .apply()
         }
+        // One-time safe migration: enable Video Enhancement AI Auto by default so playback looks crisp immediately
+        if (!prefs.getBoolean("ai_enhance_auto_v2_migrated", false)) {
+            val prevEnabled = prefs.getBoolean("ai_enhance_enabled", false)
+            val prevMode = prefs.getString("ai_enhance_mode", null)
+            val editor = prefs.edit().putBoolean("ai_enhance_auto_v2_migrated", true)
+            if (!prevEnabled || prevMode.isNullOrBlank() || prevMode == AiEnhanceMode.OFF.id) {
+                editor.putBoolean("ai_enhance_enabled", true)
+                editor.putString("ai_enhance_mode", AiEnhanceMode.AI_AUTO.id)
+            }
+            editor.apply()
+        }
+        val savedDialogueBoost = prefs.getBoolean("dialogue_boost_enabled", false)
+        val savedAudioEnhanceMode = prefs.getString("audio_enhance_mode", null)
+            ?: if (savedDialogueBoost) AudioEnhanceMode.VOICE_CLARITY.id else AudioEnhanceMode.OFF.id
         return NexusSettingsState(
             sidebarRatio = prefs.getFloat("sidebar_ratio", 0.21f).coerceIn(0.18f, 0.30f),
             autoHideSidebarInFullscreen = prefs.getBoolean("auto_hide_sidebar", true),
@@ -93,11 +108,13 @@ class NexusStore(context: Context) {
             elementBlockMode = prefs.getBoolean("element_block", false),
             virtualCursorEnabled = prefs.getBoolean("virtual_cursor", true),
             cursorSpeed = prefs.getFloat("cursor_speed", 18f).coerceIn(10f, 32f),
-            aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", false),
-            aiEnhanceModeId = prefs.getString("ai_enhance_mode", AiEnhanceMode.OFF.id)
-                ?: AiEnhanceMode.OFF.id,
+            aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", true),
+            aiEnhanceModeId = prefs.getString("ai_enhance_mode", AiEnhanceMode.AI_AUTO.id)
+                ?: AiEnhanceMode.AI_AUTO.id,
             aiEnhanceStrength = prefs.getFloat("ai_enhance_strength", 1.0f).coerceIn(0.55f, 1.45f),
-            dialogueBoostEnabled = prefs.getBoolean("dialogue_boost_enabled", false),
+            dialogueBoostEnabled = savedDialogueBoost,
+            audioEnhanceModeId = savedAudioEnhanceMode,
+            audioBoostDb = prefs.getInt("audio_boost_db", 0).coerceIn(0, 12),
             streamQualityCapId = prefs.getString("stream_quality_cap", StreamQualityCap.AUTO.id)
                 ?: StreamQualityCap.AUTO.id,
             desktopUserAgent = prefs.getBoolean("desktop_user_agent", true),
@@ -223,6 +240,8 @@ class NexusStore(context: Context) {
                 .putString("ai_enhance_mode", state.aiEnhanceModeId)
                 .putFloat("ai_enhance_strength", state.aiEnhanceStrength)
                 .putBoolean("dialogue_boost_enabled", state.dialogueBoostEnabled)
+                .putString("audio_enhance_mode", state.audioEnhanceModeId)
+                .putInt("audio_boost_db", state.audioBoostDb.coerceIn(0, 12))
                 .putString("stream_quality_cap", state.streamQualityCapId)
                 .putBoolean("desktop_user_agent", state.desktopUserAgent)
                 .putInt("player_min_buffer_sec", state.minBufferSec)

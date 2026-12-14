@@ -72,20 +72,20 @@ class PopoverAnchorRegistry {
 
     private val anchors = mutableStateMapOf<String, PopoverAnchorPoint>()
 
-    // Record the overlay host container's window position and dimensions
+    // Record the overlay host container's window position and dimensions with jitter-free threshold
     fun updateHost(left: Float, top: Float, width: Float, height: Float) {
-        if (hostLeftInWindow != left) hostLeftInWindow = left
-        if (hostTopInWindow != top) hostTopInWindow = top
-        if (hostWidthPx != width) hostWidthPx = width
-        if (hostHeightPx != height) hostHeightPx = height
+        if (kotlin.math.abs(hostLeftInWindow - left) > 2f) hostLeftInWindow = left
+        if (kotlin.math.abs(hostTopInWindow - top) > 2f) hostTopInWindow = top
+        if (kotlin.math.abs(hostWidthPx - width) > 2f) hostWidthPx = width
+        if (kotlin.math.abs(hostHeightPx - height) > 2f) hostHeightPx = height
     }
 
-    // Record a trigger button's horizontal center and top edge in window coordinates
+    // Record a trigger button's horizontal center and top edge in window coordinates (4px deadzone avoids animation jitter)
     fun updateAnchor(key: String, centerXInWindow: Float, topYInWindow: Float) {
         val prev = anchors[key]
         if (prev == null ||
-            kotlin.math.abs(prev.centerXInWindow - centerXInWindow) > 1.5f ||
-            kotlin.math.abs(prev.topYInWindow - topYInWindow) > 1.5f
+            kotlin.math.abs(prev.centerXInWindow - centerXInWindow) > 4f ||
+            kotlin.math.abs(prev.topYInWindow - topYInWindow) > 4f
         ) {
             anchors[key] = PopoverAnchorPoint(centerXInWindow, topYInWindow)
         }
@@ -123,7 +123,9 @@ fun Modifier.popoverAnchorTarget(registry: PopoverAnchorRegistry, key: String): 
 
 /**
  * Anchored bottom-up Roll-Up Popover container with a glowing downward pointer caret connected
- * to the clicked trigger button. Clamps cleanly within screen bounds on phones, tablets, and TVs.
+ * to the clicked trigger button. Optionally supports a sleek side-by-side cascading sub-panel
+ * that slides open right next to the primary popover on landscape/TV screens (falling back cleanly
+ * on compact widths), eliminating dead empty screen space while keeping Back navigation intuitive.
  */
 @Composable
 fun BoxScope.AnchoredRollUpPopover(
@@ -139,28 +141,54 @@ fun BoxScope.AnchoredRollUpPopover(
     cornerRadius: Dp = 16.dp,
     containerColor: Color = Color(0xF5071312),
     zIndexOrder: Float = 26f,
+    secondaryVisible: Boolean = false,
+    secondaryWidth: Dp = 280.dp,
+    secondaryContent: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val density = LocalDensity.current
     val edgeMarginPx = with(density) { 14.dp.toPx() }
-    val widthPx = with(density) { width.toPx() }
+    val primaryWidthPx = with(density) { width.toPx() }
+    val secondaryGapDp = 10.dp
+    val secondaryGapPx = with(density) { secondaryGapDp.toPx() }
+    val secondaryWidthPx = with(density) { secondaryWidth.toPx() }
     val anchorGapPx = with(density) { 8.dp.toPx() }
     val caretHeightDp = 9.dp
     val caretWidthDp = 18.dp
-    val topSafeMarginPx = with(density) { 54.dp.toPx() }
+    val topSafeMarginPx = with(density) { 52.dp.toPx() }
 
     val hostW = registry.hostWidthPx
     val hostH = registry.hostHeightPx
     val relative = registry.resolveRelative(anchorKey)
 
-    // Compute exact horizontal X and bottom offset above the clicked trigger button
-    val resolvedWidthPx = if (hostW > 0f) widthPx.coerceAtMost((hostW - edgeMarginPx * 2f).coerceAtLeast(180f)) else widthPx
-    val resolvedWidthDp = with(density) { resolvedWidthPx.toDp() }
+    val canShowSideBySide = secondaryContent != null &&
+        secondaryVisible &&
+        (hostW <= 0f || hostW >= (primaryWidthPx + secondaryWidthPx + secondaryGapPx + edgeMarginPx * 2f))
 
-    val targetCenterX = relative?.first ?: if (hostW > 0f) hostW * defaultHorizontalBias else resolvedWidthPx * 0.5f
+    // Compute exact horizontal X and bottom offset above the clicked trigger button
+    val resolvedPrimaryWidthPx = if (hostW > 0f) {
+        primaryWidthPx.coerceAtMost((hostW - edgeMarginPx * 2f).coerceAtLeast(180f))
+    } else {
+        primaryWidthPx
+    }
+    val resolvedPrimaryWidthDp = with(density) { resolvedPrimaryWidthPx.toDp() }
+    val resolvedSecondaryWidthDp = with(density) {
+        if (hostW > 0f) {
+            secondaryWidthPx.coerceAtMost((hostW - resolvedPrimaryWidthPx - secondaryGapPx - edgeMarginPx * 2f).coerceAtLeast(210f)).toDp()
+        } else {
+            secondaryWidth
+        }
+    }
+    val totalOccupiedWidthPx = if (canShowSideBySide) {
+        resolvedPrimaryWidthPx + secondaryGapPx + with(density) { resolvedSecondaryWidthDp.toPx() }
+    } else {
+        resolvedPrimaryWidthPx
+    }
+
+    val targetCenterX = relative?.first ?: if (hostW > 0f) hostW * defaultHorizontalBias else resolvedPrimaryWidthPx * 0.5f
     val clampedLeftPx = if (hostW > 0f) {
-        (targetCenterX - resolvedWidthPx * 0.5f)
-            .coerceIn(edgeMarginPx, (hostW - resolvedWidthPx - edgeMarginPx).coerceAtLeast(edgeMarginPx))
+        (targetCenterX - resolvedPrimaryWidthPx * 0.5f)
+            .coerceIn(edgeMarginPx, (hostW - totalOccupiedWidthPx - edgeMarginPx).coerceAtLeast(edgeMarginPx))
     } else {
         edgeMarginPx
     }
@@ -172,10 +200,10 @@ fun BoxScope.AnchoredRollUpPopover(
         defaultBottomPx
     }
     // Guarantee enough vertical room for the popover card so it never overflows top of viewport
-    val maxBottomPx = if (hostH > 0f) (hostH * 0.42f).coerceAtLeast(defaultBottomPx) else defaultBottomPx
+    val maxBottomPx = if (hostH > 0f) (hostH * 0.38f).coerceAtLeast(defaultBottomPx) else defaultBottomPx
     val bottomOffsetPx = rawBottomPx.coerceAtMost(maxBottomPx)
     val maxCardHeightDp = if (hostH > 0f) {
-        with(density) { (hostH - bottomOffsetPx - topSafeMarginPx - caretHeightDp.toPx()).coerceAtLeast(160f).toDp() }
+        with(density) { (hostH - bottomOffsetPx - topSafeMarginPx - caretHeightDp.toPx()).coerceAtLeast(170f).toDp() }
     } else {
         380.dp
     }
@@ -183,22 +211,18 @@ fun BoxScope.AnchoredRollUpPopover(
     // Position the downward pointer triangle directly above the clicked button's horizontal center
     val caretInsetPx = with(density) { 22.dp.toPx() }
     val caretCenterInCardPx = (targetCenterX - clampedLeftPx)
-        .coerceIn(caretInsetPx, (resolvedWidthPx - caretInsetPx).coerceAtLeast(caretInsetPx))
+        .coerceIn(caretInsetPx, (resolvedPrimaryWidthPx - caretInsetPx).coerceAtLeast(caretInsetPx))
 
     AnimatedVisibility(
         visible = visible,
         enter = expandVertically(
-            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
             expandFrom = Alignment.Bottom
-        ) + slideInVertically(
-            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
-        ) { fullHeight -> fullHeight / 4 } + fadeIn(tween(150)),
+        ) + fadeIn(tween(130)),
         exit = shrinkVertically(
-            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
             shrinkTowards = Alignment.Bottom
-        ) + slideOutVertically(
-            animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
-        ) { fullHeight -> fullHeight / 4 } + fadeOut(tween(110)),
+        ) + fadeOut(tween(100)),
         modifier = Modifier
             .align(Alignment.BottomStart)
             .offset {
@@ -210,50 +234,75 @@ fun BoxScope.AnchoredRollUpPopover(
             .zIndex(zIndexOrder)
             .then(modifier)
     ) {
-        Column(
-            modifier = Modifier.width(resolvedWidthDp),
-            horizontalAlignment = Alignment.Start
+        androidx.compose.foundation.layout.Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(secondaryGapDp)
         ) {
-            // Main rolled-up popover card with locked modal focus trap & Back dismissal
+            // Primary rolled-up popover column + anchored downward pointer caret
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = maxCardHeightDp)
-                    .clip(RoundedCornerShape(cornerRadius))
-                    .background(containerColor)
-                    .border(0.95.dp, palette.accent.copy(alpha = 0.48f), RoundedCornerShape(cornerRadius))
-                    .tvModalSurface(onDismiss = onDismiss, lockFocusExit = true)
-                    .padding(LocalNexusMetrics.current.gapMd),
-                content = content
-            )
-
-            // Crisp glowing downward pointer triangle linking the rolled-up menu to the exact trigger button
-            val borderStrokeColor = palette.accent.copy(alpha = 0.55f)
-            val fillPath = remember { Path() }
-            val edgePath = remember { Path() }
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(caretHeightDp)
+                modifier = Modifier.width(resolvedPrimaryWidthDp),
+                horizontalAlignment = Alignment.Start
             ) {
-                val halfW = caretWidthDp.toPx() * 0.5f
-                val tipY = size.height
-                val cx = caretCenterInCardPx.coerceIn(halfW + 4f, (size.width - halfW - 4f).coerceAtLeast(halfW + 4f))
-                fillPath.reset()
-                fillPath.moveTo(cx - halfW, 0f)
-                fillPath.lineTo(cx + halfW, 0f)
-                fillPath.lineTo(cx, tipY)
-                fillPath.close()
-                drawPath(path = fillPath, color = containerColor)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxCardHeightDp)
+                        .clip(RoundedCornerShape(cornerRadius))
+                        .background(containerColor)
+                        .border(0.95.dp, palette.accent.copy(alpha = 0.48f), RoundedCornerShape(cornerRadius))
+                        .tvModalSurface(onDismiss = onDismiss, lockFocusExit = !canShowSideBySide)
+                        .padding(LocalNexusMetrics.current.gapMd),
+                    content = if (secondaryContent != null && secondaryVisible && !canShowSideBySide) {
+                        secondaryContent
+                    } else {
+                        content
+                    }
+                )
 
-                edgePath.reset()
-                edgePath.moveTo(cx - halfW, 0f)
-                edgePath.lineTo(cx, tipY)
-                edgePath.lineTo(cx + halfW, 0f)
-                drawPath(
-                    path = edgePath,
-                    color = borderStrokeColor,
-                    style = Stroke(width = 1.dp.toPx())
+                // Crisp glowing downward pointer triangle linking the rolled-up menu to the exact trigger button
+                val borderStrokeColor = palette.accent.copy(alpha = 0.55f)
+                val fillPath = remember { Path() }
+                val edgePath = remember { Path() }
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(caretHeightDp)
+                ) {
+                    val halfW = caretWidthDp.toPx() * 0.5f
+                    val tipY = size.height
+                    val cx = caretCenterInCardPx.coerceIn(halfW + 4f, (size.width - halfW - 4f).coerceAtLeast(halfW + 4f))
+                    fillPath.reset()
+                    fillPath.moveTo(cx - halfW, 0f)
+                    fillPath.lineTo(cx + halfW, 0f)
+                    fillPath.lineTo(cx, tipY)
+                    fillPath.close()
+                    drawPath(path = fillPath, color = containerColor)
+
+                    edgePath.reset()
+                    edgePath.moveTo(cx - halfW, 0f)
+                    edgePath.lineTo(cx, tipY)
+                    edgePath.lineTo(cx + halfW, 0f)
+                    drawPath(
+                        path = edgePath,
+                        color = borderStrokeColor,
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                }
+            }
+
+            // Optional Side-by-Side Cascading Sub-Panel using the open canvas right beside the primary popover
+            if (secondaryContent != null && canShowSideBySide) {
+                Column(
+                    modifier = Modifier
+                        .padding(bottom = caretHeightDp)
+                        .width(resolvedSecondaryWidthDp)
+                        .heightIn(max = maxCardHeightDp)
+                        .clip(RoundedCornerShape(cornerRadius))
+                        .background(containerColor)
+                        .border(1.0.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(cornerRadius))
+                        .tvModalSurface(onDismiss = onDismiss, lockFocusExit = false)
+                        .padding(LocalNexusMetrics.current.gapMd),
+                    content = secondaryContent
                 )
             }
         }

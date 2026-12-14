@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.AudioEnhanceMode
 import java.util.Locale
 
 // Walks the ContextWrapper chain to reliably resolve the host Activity Window even inside themed/dialog wrappers.
@@ -620,28 +621,50 @@ fun Media3SeekBar(
 }
 
 /**
- * Instant Drop-Up `AI+` Picture & Voice Enhancement Menu anchored cleanly above the bottom player HUD.
- * Works identically in both Video Player and Live TV — zero extra network data (100% local GPU + AudioFX).
+ * Instant Drop-Up Video Enhancement Menu anchored cleanly above the bottom player HUD.
+ * Top row highlights Off & AI Auto (adaptive per stream resolution), followed by 4 distinct GPU profiles.
  */
-// Renders the GPU AI+ picture enhancement & Voice Clarity controls, either standalone or embedded inside AnchoredRollUpPopover.
 @Composable
 fun AiEnhanceDropUpMenu(
     visible: Boolean,
     activeMode: AiEnhanceMode,
     strength: Float,
     splitCompareEnabled: Boolean,
-    dialogueBoostEnabled: Boolean,
     palette: NexusPalette,
     modifier: Modifier = Modifier,
+    videoHeight: Int = 0,
+    dialogueBoostEnabled: Boolean = false,
     embeddedInPopover: Boolean = false,
     onSelectMode: (AiEnhanceMode) -> Unit,
     onSelectStrength: (Float) -> Unit,
     onToggleSplitCompare: () -> Unit,
-    onToggleDialogueBoost: () -> Unit,
+    onToggleDialogueBoost: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val firstPresetFocus = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = firstPresetFocus, enabled = visible)
+    val resolvedAutoMode = remember(activeMode, videoHeight) {
+        resolveAdaptiveAiEnhanceMode(activeMode, videoHeight)
+    }
+    val headerSubtitle = when {
+        activeMode == AiEnhanceMode.AI_AUTO && videoHeight > 0 ->
+            "Auto (${videoHeight}p) • Using ${resolvedAutoMode.label}"
+        activeMode == AiEnhanceMode.AI_AUTO ->
+            "Auto • Active: ${resolvedAutoMode.label}"
+        activeMode == AiEnhanceMode.OFF ->
+            "Original native video • Tap a mode to enhance"
+        else ->
+            "On-device GPU • Zero extra data"
+    }
+    val topRowModes = remember { listOf(AiEnhanceMode.OFF, AiEnhanceMode.AI_AUTO) }
+    val coreModes = remember {
+        listOf(
+            AiEnhanceMode.CINEMA_HDR,
+            AiEnhanceMode.VIVID_OLED,
+            AiEnhanceMode.CRISP_4K,
+            AiEnhanceMode.NIGHT_CLARITY
+        )
+    }
 
     // Reusable inner content so embedded AnchoredRollUpPopover mode avoids double borders and duplicate focus traps.
     val menuBody: @Composable () -> Unit = {
@@ -652,8 +675,8 @@ fun AiEnhanceDropUpMenu(
                     .padding(12.dp)
             } else {
                 Modifier
-                    .widthIn(min = 285.dp, max = 335.dp)
-                    .heightIn(max = 365.dp)
+                    .widthIn(min = 295.dp, max = 345.dp)
+                    .heightIn(max = 390.dp)
                     .tvModalSurface(onDismiss = onDismiss)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xEE091418))
@@ -666,15 +689,16 @@ fun AiEnhanceDropUpMenu(
             },
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Header
+            // Fixed Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     VectorIcon(
                         type = "SPARKLE",
@@ -683,21 +707,23 @@ fun AiEnhanceDropUpMenu(
                     )
                     Column {
                         Text(
-                            text = "Enhance Video • AI+",
+                            text = "Video Enhancement",
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "On-device GPU • Zero extra data",
-                            color = palette.textMuted,
-                            fontSize = 9.5.sp
+                            text = headerSubtitle,
+                            color = if (activeMode == AiEnhanceMode.AI_AUTO) palette.accent else palette.textMuted,
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(28.dp)
                         .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
@@ -705,7 +731,52 @@ fun AiEnhanceDropUpMenu(
                 }
             }
 
-            // Preset List (Instant 1-click switch!)
+            // Top Primary Switch Row: Off + AI Auto prominently side-by-side at the top
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                topRowModes.forEachIndexed { idx, mode ->
+                    val selected = activeMode == mode
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(if (idx == 1) Modifier.focusRequester(firstPresetFocus) else Modifier)
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = selected,
+                                cornerRadius = 10.dp,
+                                scaleOnFocus = 1.02f,
+                                onClick = { onSelectMode(mode) }
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (mode == AiEnhanceMode.AI_AUTO) {
+                            VectorIcon(
+                                type = "SPARKLE",
+                                tint = if (selected) palette.accent else Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                        }
+                        Text(
+                            text = mode.label,
+                            color = if (selected) palette.accent else Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        if (selected) {
+                            Spacer(modifier = Modifier.width(5.dp))
+                            VectorIcon("CHECK", palette.accent, Modifier.size(12.dp))
+                        }
+                    }
+                }
+            }
+
+            // 4 Distinct Curated GPU Profiles
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -713,12 +784,290 @@ fun AiEnhanceDropUpMenu(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                AiEnhanceMode.entries.forEachIndexed { idx, mode ->
+                coreModes.forEach { mode ->
+                    val selected = activeMode == mode
+                    val autoPicked = activeMode == AiEnhanceMode.AI_AUTO && resolvedAutoMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = selected,
+                                cornerRadius = 10.dp,
+                                scaleOnFocus = 1.02f,
+                                onClick = { onSelectMode(mode) }
+                            )
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    color = if (selected) palette.accent else Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (autoPicked) {
+                                    Text(
+                                        text = "AUTO",
+                                        color = palette.accent,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(palette.accent.copy(alpha = 0.16f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = mode.subtitle,
+                                color = palette.textMuted,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (selected) {
+                            VectorIcon(
+                                type = "CHECK",
+                                tint = palette.accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Strength Selector Row (Low / Med / High) + Live Before | After Compare Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    "Low" to 0.65f,
+                    "Med" to 1.0f,
+                    "High" to 1.35f
+                ).forEach { (label, level) ->
+                    val isCurrent = kotlin.math.abs(strength - level) < 0.12f
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = isCurrent,
+                                cornerRadius = 8.dp,
+                                onClick = { onSelectStrength(level) }
+                            )
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (isCurrent) palette.accent else Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1.45f)
+                        .tvGlassFocusable(
+                            palette = palette,
+                            isSelected = splitCompareEnabled,
+                            cornerRadius = 8.dp,
+                            onClick = onToggleSplitCompare
+                        )
+                        .padding(horizontal = 7.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    VectorIcon(
+                        type = "SLIDERS",
+                        tint = if (splitCompareEnabled) palette.accent else Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (splitCompareEnabled) "Split ON" else "Compare",
+                        color = if (splitCompareEnabled) palette.accent else Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+
+    if (embeddedInPopover) {
+        if (visible) menuBody()
+    } else {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn() + scaleIn(initialScale = 0.94f),
+            exit = fadeOut() + scaleOut(targetScale = 0.94f),
+            modifier = modifier
+        ) {
+            menuBody()
+        }
+    }
+}
+
+/**
+ * Dedicated Audio Enhancer Drop-Up Menu powered by native Android AudioEffect DSP
+ * (Dolby Digital+ spatial virtualizer, Voice Boost, Cinema Bass, Night Loudness + 0..+12 dB Boost).
+ */
+@Composable
+fun AudioEnhancerDropUpMenu(
+    visible: Boolean,
+    activeMode: AudioEnhanceMode,
+    boostDb: Int,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier,
+    embeddedInPopover: Boolean = false,
+    onSelectMode: (AudioEnhanceMode) -> Unit,
+    onSelectBoostDb: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val firstPresetFocus = remember { FocusRequester() }
+    TvModalFocusAnchor(focusRequester = firstPresetFocus, enabled = visible)
+    val topRowModes = remember { listOf(AudioEnhanceMode.OFF, AudioEnhanceMode.AUTO) }
+    val coreModes = remember {
+        listOf(
+            AudioEnhanceMode.DOLBY_PLUS,
+            AudioEnhanceMode.VOICE_CLARITY,
+            AudioEnhanceMode.CINEMA_BASS,
+            AudioEnhanceMode.NIGHT_LOUDNESS
+        )
+    }
+    val boostLevels = remember { listOf(0, 3, 6, 9, 12) }
+
+    val menuBody: @Composable () -> Unit = {
+        Column(
+            modifier = if (embeddedInPopover) {
+                modifier
+                    .fillMaxWidth()
+                    .padding(12.dp)
+            } else {
+                Modifier
+                    .widthIn(min = 295.dp, max = 345.dp)
+                    .heightIn(max = 395.dp)
+                    .tvModalSurface(onDismiss = onDismiss)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xEE091418))
+                    .border(
+                        width = 1.25.dp,
+                        brush = palette.glossyBorderBrush(focused = true, selected = true),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .padding(12.dp)
+            },
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Fixed Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    VectorIcon(
+                        type = "VOLUME",
+                        tint = palette.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Audio Enhancer",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (boostDb > 0) "Native DSP • ${activeMode.shortLabel} +${boostDb} dB"
+                            else "Native DSP • Dolby+, EQ, Bass & Boost",
+                            color = if (activeMode != AudioEnhanceMode.OFF || boostDb > 0) palette.accent else palette.textMuted,
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                }
+            }
+
+            // Top Primary Switch Row: Off + Auto Smart
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                topRowModes.forEachIndexed { idx, mode ->
+                    val selected = activeMode == mode
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(if (idx == 1) Modifier.focusRequester(firstPresetFocus) else Modifier)
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = selected,
+                                cornerRadius = 10.dp,
+                                scaleOnFocus = 1.02f,
+                                onClick = { onSelectMode(mode) }
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = mode.label,
+                            color = if (selected) palette.accent else Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        if (selected) {
+                            Spacer(modifier = Modifier.width(5.dp))
+                            VectorIcon("CHECK", palette.accent, Modifier.size(12.dp))
+                        }
+                    }
+                }
+            }
+
+            // 4 Distinct Audio DSP Modes (Dolby Digital+, Voice Boost, Cinema Bass, Night Loudness)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                coreModes.forEach { mode ->
                     val selected = activeMode == mode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(if (idx == 0) Modifier.focusRequester(firstPresetFocus) else Modifier)
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = selected,
@@ -758,106 +1107,41 @@ fun AiEnhanceDropUpMenu(
                 }
             }
 
-            // Strength Selector Row (Low / Balanced / High)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // Volume Boost Gain Selector (0 dB .. +12 dB)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Strength",
+                    text = "Volume Boost Gain",
                     color = palette.textSecondary,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                Spacer(modifier = Modifier.width(2.dp))
-                listOf(
-                    "Low" to 0.65f,
-                    "Med" to 1.0f,
-                    "High" to 1.35f
-                ).forEach { (label, level) ->
-                    val isCurrent = kotlin.math.abs(strength - level) < 0.12f
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .tvGlassFocusable(
-                                palette = palette,
-                                isSelected = isCurrent,
-                                cornerRadius = 8.dp,
-                                onClick = { onSelectStrength(level) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    boostLevels.forEach { db ->
+                        val isCurrent = boostDb == db
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = isCurrent,
+                                    cornerRadius = 8.dp,
+                                    onClick = { onSelectBoostDb(db) }
+                                )
+                                .padding(vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (db == 0) "0 dB" else "+${db}",
+                                color = if (isCurrent) palette.accent else Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
-                            .padding(vertical = 5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (isCurrent) palette.accent else Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        }
                     }
-                }
-            }
-
-            // Quick Feature Toggles: Live Before | After Split Compare + Voice/Dialogue Boost
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .tvGlassFocusable(
-                            palette = palette,
-                            isSelected = splitCompareEnabled,
-                            cornerRadius = 9.dp,
-                            onClick = onToggleSplitCompare
-                        )
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    VectorIcon(
-                        type = "SLIDERS",
-                        tint = if (splitCompareEnabled) palette.accent else Color.White,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (splitCompareEnabled) "Split: ON" else "Before | After",
-                        color = if (splitCompareEnabled) palette.accent else Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .tvGlassFocusable(
-                            palette = palette,
-                            isSelected = dialogueBoostEnabled,
-                            cornerRadius = 9.dp,
-                            onClick = onToggleDialogueBoost
-                        )
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    VectorIcon(
-                        type = "VOLUME",
-                        tint = if (dialogueBoostEnabled) palette.accent else Color.White,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (dialogueBoostEnabled) "Voice: ON" else "Voice Boost",
-                        color = if (dialogueBoostEnabled) palette.accent else Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
                 }
             }
         }

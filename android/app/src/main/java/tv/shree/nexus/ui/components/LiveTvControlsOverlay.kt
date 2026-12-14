@@ -41,6 +41,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.delay
 import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.EpgProgram
 import tv.shree.nexus.model.LiveTvChannel
 import tv.shree.nexus.model.NexusSettingsState
@@ -74,6 +75,7 @@ fun LiveTvFullscreenControlsOverlay(
     showFullscreenDrawer: Boolean,
     showAudioSubSheet: Boolean,
     showAiMenu: Boolean,
+    showAudioEnhanceMenu: Boolean = false,
     showQualitySheet: Boolean,
     showLiveSettingsSheet: Boolean,
     splitCompareEnabled: Boolean,
@@ -84,6 +86,7 @@ fun LiveTvFullscreenControlsOverlay(
     channelsButtonFocus: FocusRequester,
     audioSubButtonFocus: FocusRequester,
     aiButtonFocus: FocusRequester,
+    audioEnhanceButtonFocus: FocusRequester = remember { FocusRequester() },
     qualityButtonFocus: FocusRequester,
     settingsButtonFocus: FocusRequester,
     onTouchOsd: () -> Unit,
@@ -100,6 +103,7 @@ fun LiveTvFullscreenControlsOverlay(
     onToggleMute: () -> Unit,
     onToggleAudioSub: () -> Unit,
     onToggleAiMenu: () -> Unit,
+    onToggleAudioEnhanceMenu: () -> Unit = {},
     onToggleQualitySheet: () -> Unit,
     onCycleAspect: () -> Unit,
     onToggleLiveSettings: () -> Unit,
@@ -107,7 +111,10 @@ fun LiveTvFullscreenControlsOverlay(
     onSelectAiStrength: (Float) -> Unit,
     onToggleSplitCompare: () -> Unit,
     onToggleDialogueBoost: () -> Unit,
-    onDismissAiMenu: () -> Unit
+    onSelectAudioEnhanceMode: (AudioEnhanceMode) -> Unit = {},
+    onSelectAudioBoostDb: (Int) -> Unit = {},
+    onDismissAiMenu: () -> Unit,
+    onDismissAudioEnhanceMenu: () -> Unit = {}
 ) {
     if (!visible) return
 
@@ -158,7 +165,7 @@ fun LiveTvFullscreenControlsOverlay(
         }
     }
 
-    val hasOpenSubOverlay = showFullscreenDrawer || showLiveSettingsSheet || showQualitySheet || showAudioSubSheet || showAiMenu
+    val hasOpenSubOverlay = showFullscreenDrawer || showLiveSettingsSheet || showQualitySheet || showAudioSubSheet || showAiMenu || showAudioEnhanceMenu
 
     Box(
         modifier = Modifier
@@ -344,7 +351,7 @@ fun LiveTvFullscreenControlsOverlay(
                 trailingControls = {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         // Channels quick-drawer trigger pill with anchor + focus return support.
@@ -389,7 +396,7 @@ fun LiveTvFullscreenControlsOverlay(
                             VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(15.dp))
                         }
 
-                        // Audio / Closed Captions trigger pill anchored so its submenu rolls up directly above it.
+                        // Audio Tracks / Closed Captions trigger pill anchored directly beneath its roll-up popover.
                         Box(
                             modifier = Modifier
                                 .height(35.dp)
@@ -402,27 +409,52 @@ fun LiveTvFullscreenControlsOverlay(
                                 .padding(horizontal = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Audio/CC", color = if (showAudioSubSheet) palette.accent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("Audio Tracks", color = if (showAudioSubSheet) palette.accent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
 
-                        // AI+ picture enhancement trigger pill anchored directly beneath its roll-up popover.
+                        // Video Enhancement trigger pill with floating active-mode badge above it.
                         val aiMode = settings.effectiveAiEnhanceMode
                         val isAiOn = aiMode != AiEnhanceMode.OFF
-                        Row(
+                        FloatingBadgeCinemaPill(
+                            badgeText = aiMode.shortLabel,
+                            badgeActive = isAiOn,
+                            icon = "SPARKLE",
+                            label = "Video Enhancement",
+                            accentColor = palette.accent,
+                            isActive = isAiOn || showAiMenu,
+                            pillHeightDp = 35,
                             modifier = Modifier
-                                .height(35.dp)
                                 .focusRequester(aiButtonFocus)
                                 .popoverAnchorTarget(anchorRegistry, "live_ai")
-                                .cinemaCircleFocusable(palette.accent, isActive = isAiOn || showAiMenu) {
-                                    onTouchOsd()
-                                    onToggleAiMenu()
-                                }
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            VectorIcon("SPARKLE", if (isAiOn) palette.accent else Color.White, Modifier.size(13.dp))
-                            Text(aiMode.shortLabel, color = if (isAiOn) palette.accent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            onTouchOsd()
+                            onToggleAiMenu()
+                        }
+
+                        // Dedicated Audio Enhancer trigger pill right beside Video Enhancement with floating DSP mode badge.
+                        val audioMode = settings.audioEnhanceMode
+                        val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
+                        val audioBadge = when {
+                            audioMode != AudioEnhanceMode.OFF && settings.audioBoostDb > 0 ->
+                                "${audioMode.shortLabel} +${settings.audioBoostDb}"
+                            audioMode != AudioEnhanceMode.OFF -> audioMode.shortLabel
+                            settings.audioBoostDb > 0 -> "+${settings.audioBoostDb} dB"
+                            else -> "Off"
+                        }
+                        FloatingBadgeCinemaPill(
+                            badgeText = audioBadge,
+                            badgeActive = isAudioDspOn,
+                            icon = "VOLUME",
+                            label = "Audio Enhancer",
+                            accentColor = palette.accent,
+                            isActive = isAudioDspOn || showAudioEnhanceMenu,
+                            pillHeightDp = 35,
+                            modifier = Modifier
+                                .focusRequester(audioEnhanceButtonFocus)
+                                .popoverAnchorTarget(anchorRegistry, "live_audio_enhance")
+                        ) {
+                            onTouchOsd()
+                            onToggleAudioEnhanceMenu()
                         }
 
                         // Stream quality cap / resolution selector pill anchored directly beneath its roll-up popover.
@@ -497,14 +529,15 @@ fun LiveTvFullscreenControlsOverlay(
             )
         }
 
-        // Roll-Up AI+ Super-Res Popover anchored directly above the clicked AI+ pill with a visual pointer caret.
+        // Roll-Up Video Enhancement Popover anchored directly above the Video Enhancement pill
+        val liveVideoHeight = runCatching { player?.videoFormat?.height ?: 0 }.getOrDefault(0)
         AnchoredRollUpPopover(
             visible = showAiMenu,
             registry = anchorRegistry,
             anchorKey = "live_ai",
             width = 324.dp,
             palette = palette,
-            defaultHorizontalBias = 0.72f,
+            defaultHorizontalBias = 0.65f,
             onDismiss = onDismissAiMenu,
             modifier = Modifier.zIndex(25f)
         ) {
@@ -513,15 +546,38 @@ fun LiveTvFullscreenControlsOverlay(
                 activeMode = settings.effectiveAiEnhanceMode,
                 strength = settings.aiEnhanceStrength,
                 splitCompareEnabled = splitCompareEnabled,
-                dialogueBoostEnabled = settings.dialogueBoostEnabled,
+                videoHeight = liveVideoHeight,
                 palette = palette,
                 embeddedInPopover = true,
                 modifier = Modifier.fillMaxWidth(),
                 onSelectMode = onSelectAiMode,
                 onSelectStrength = onSelectAiStrength,
                 onToggleSplitCompare = onToggleSplitCompare,
-                onToggleDialogueBoost = onToggleDialogueBoost,
                 onDismiss = onDismissAiMenu
+            )
+        }
+
+        // Roll-Up Audio Enhancer DSP Popover anchored directly above the Audio Enhancer pill
+        AnchoredRollUpPopover(
+            visible = showAudioEnhanceMenu,
+            registry = anchorRegistry,
+            anchorKey = "live_audio_enhance",
+            width = 324.dp,
+            palette = palette,
+            defaultHorizontalBias = 0.74f,
+            onDismiss = onDismissAudioEnhanceMenu,
+            modifier = Modifier.zIndex(25f)
+        ) {
+            AudioEnhancerDropUpMenu(
+                visible = true,
+                activeMode = settings.audioEnhanceMode,
+                boostDb = settings.audioBoostDb,
+                palette = palette,
+                embeddedInPopover = true,
+                modifier = Modifier.fillMaxWidth(),
+                onSelectMode = onSelectAudioEnhanceMode,
+                onSelectBoostDb = onSelectAudioBoostDb,
+                onDismiss = onDismissAudioEnhanceMenu
             )
         }
     }

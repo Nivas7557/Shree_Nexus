@@ -198,7 +198,7 @@ enum class DecoderPriority(val id: String, val label: String) {
     }
 }
 
-// Real-time on-device OpenGL ES 2.0 Super-Resolution, denoise & filmic HDR profiles (zero extra data usage)
+// Real-time on-device OpenGL ES 2.0 Video Enhancement profiles with genuinely distinct look & feel (zero extra data usage)
 enum class AiEnhanceMode(
     val id: String,
     val label: String,
@@ -212,12 +212,13 @@ enum class AiEnhanceMode(
     val denoise: Float = 0f,
     val blackDepth: Float = 0f,
     val skinProtect: Float = 0.85f,
-    val upscaleBoost: Float = 0.85f
+    val upscaleBoost: Float = 0.85f,
+    val warmth: Float = 0f
 ) {
     OFF(
         id = "off",
-        label = "Original (Off)",
-        shortLabel = "AI+ OFF",
+        label = "Off",
+        shortLabel = "Off",
         subtitle = "Unprocessed native source video",
         sharpness = 0f,
         shadowLift = 0f,
@@ -227,82 +228,88 @@ enum class AiEnhanceMode(
         denoise = 0f,
         blackDepth = 0f,
         skinProtect = 0f,
-        upscaleBoost = 0f
+        upscaleBoost = 0f,
+        warmth = 0f
     ),
-    SUPER_RES(
-        id = "super_res",
-        label = "Super-Res 4K",
-        shortLabel = "Super-Res",
-        subtitle = "8-tap CAS edge upscaling + compression denoise for low-res/HD streams",
+    AI_AUTO(
+        id = "ai_auto",
+        label = "AI Auto",
+        shortLabel = "AI Auto",
+        subtitle = "Auto-selects Crisp 4K (<720p), Vivid OLED (720p) or Cinema HDR (1080p+)",
+        sharpness = 0.56f,
+        shadowLift = 0.16f,
+        highlightRoll = 0.34f,
+        vibrance = 0.28f,
+        clarity = 0.34f,
+        denoise = 0.22f,
+        blackDepth = 0.24f,
+        skinProtect = 0.90f,
+        upscaleBoost = 1.05f,
+        warmth = 0.03f
+    ),
+    CINEMA_HDR(
+        id = "cinema_hdr",
+        label = "Cinema HDR",
+        shortLabel = "Cinema HDR",
+        subtitle = "Warm theatrical tone curve, deep blacks & natural skin tones",
+        sharpness = 0.36f,
+        shadowLift = 0.14f,
+        highlightRoll = 0.52f,
+        vibrance = 0.24f,
+        clarity = 0.48f,
+        denoise = 0.16f,
+        blackDepth = 0.38f,
+        skinProtect = 0.94f,
+        upscaleBoost = 0.85f,
+        warmth = 0.12f
+    ),
+    VIVID_OLED(
+        id = "vivid_oled",
+        label = "Vivid OLED",
+        shortLabel = "Vivid OLED",
+        subtitle = "Punchy wide-gamut color pop, deep OLED contrast & cool clarity",
         sharpness = 0.62f,
         shadowLift = 0.16f,
         highlightRoll = 0.24f,
-        vibrance = 0.16f,
-        clarity = 0.18f,
-        denoise = 0.30f,
-        blackDepth = 0.08f,
-        skinProtect = 0.88f,
-        upscaleBoost = 1.0f
+        vibrance = 0.78f,
+        clarity = 0.58f,
+        denoise = 0.16f,
+        blackDepth = 0.40f,
+        skinProtect = 0.80f,
+        upscaleBoost = 1.05f,
+        warmth = -0.07f
     ),
-    CINEMA_CLARITY(
-        id = "cinema_clarity",
-        label = "Cinema HDR",
-        shortLabel = "Cinema HDR",
-        subtitle = "Filmic ACES tone mapping, rich blacks & natural skin tones",
-        sharpness = 0.44f,
-        shadowLift = 0.24f,
-        highlightRoll = 0.30f,
-        vibrance = 0.20f,
-        clarity = 0.14f,
-        denoise = 0.22f,
-        blackDepth = 0.11f,
-        skinProtect = 0.92f,
-        upscaleBoost = 0.85f
-    ),
-    LIVE_SPORTS(
-        id = "live_sports",
-        label = "Sports Crisp",
-        shortLabel = "Sports",
-        subtitle = "High micro-detail clarity & clean de-blocking for fast live broadcasts",
-        sharpness = 0.56f,
-        shadowLift = 0.18f,
-        highlightRoll = 0.24f,
-        vibrance = 0.26f,
-        clarity = 0.17f,
-        denoise = 0.20f,
-        blackDepth = 0.06f,
-        skinProtect = 0.82f,
-        upscaleBoost = 0.92f
-    ),
-    VIVID_HD(
-        id = "vivid_hd",
-        label = "Vivid Pop",
-        shortLabel = "Vivid Pop",
-        subtitle = "Punchy dynamic range, crisp contours & lively colors for TV/HDR feel",
-        sharpness = 0.58f,
-        shadowLift = 0.20f,
-        highlightRoll = 0.26f,
-        vibrance = 0.32f,
-        clarity = 0.18f,
-        denoise = 0.22f,
-        blackDepth = 0.10f,
-        skinProtect = 0.86f,
-        upscaleBoost = 0.90f
-    ),
-    NIGHT_SHADOW(
-        id = "night_shadow",
-        label = "Night Comfort",
-        shortLabel = "Night",
-        subtitle = "Soft glare-free highlights with deep shadow reveal for dark rooms",
-        sharpness = 0.34f,
-        shadowLift = 0.38f,
-        highlightRoll = 0.42f,
+    CRISP_4K(
+        id = "crisp_4k",
+        label = "Crisp 4K",
+        shortLabel = "Crisp 4K",
+        subtitle = "Strong CAS edge upscaling & compression denoise for SD/HD streams",
+        sharpness = 1.12f,
+        shadowLift = 0.10f,
+        highlightRoll = 0.22f,
         vibrance = 0.12f,
+        clarity = 0.26f,
+        denoise = 0.44f,
+        blackDepth = 0.14f,
+        skinProtect = 0.90f,
+        upscaleBoost = 1.45f,
+        warmth = -0.02f
+    ),
+    NIGHT_CLARITY(
+        id = "night_clarity",
+        label = "Night Clarity",
+        shortLabel = "Night",
+        subtitle = "Strong dark-scene shadow reveal & warm eye-comfort highlights",
+        sharpness = 0.32f,
+        shadowLift = 0.78f,
+        highlightRoll = 0.68f,
+        vibrance = 0.10f,
         clarity = 0.08f,
-        denoise = 0.26f,
-        blackDepth = 0.04f,
+        denoise = 0.34f,
+        blackDepth = 0.0f,
         skinProtect = 0.92f,
-        upscaleBoost = 0.72f
+        upscaleBoost = 0.72f,
+        warmth = 0.10f
     );
 
     // Cycle smoothly through enhancement modes if triggered via shortcut
@@ -312,12 +319,122 @@ enum class AiEnhanceMode(
     }
 
     companion object {
+        // Resolve current and legacy persisted mode IDs cleanly to the active 6-mode hierarchy
         fun fromId(id: String?): AiEnhanceMode = when (id) {
-            "vivid_hdr" -> VIVID_HD
-            "ultra_crisp" -> SUPER_RES
-            "night_soft" -> NIGHT_SHADOW
-            else -> entries.find { it.id == id } ?: CINEMA_CLARITY
+            "off" -> OFF
+            "ai_auto" -> AI_AUTO
+            "cinema_hdr", "cinema_clarity" -> CINEMA_HDR
+            "vivid_oled", "vivid_hd", "vivid_hdr" -> VIVID_OLED
+            "crisp_4k", "super_res", "ultra_crisp", "live_sports" -> CRISP_4K
+            "night_clarity", "night_shadow", "night_soft" -> NIGHT_CLARITY
+            else -> entries.find { it.id == id } ?: AI_AUTO
         }
+    }
+}
+
+// Native Android AudioEffect DSP profiles (LoudnessEnhancer + Equalizer + BassBoost + Virtualizer)
+enum class AudioEnhanceMode(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val baseGainMb: Int,
+    val bassStrength: Short,
+    val virtualizerStrength: Short,
+    val eqLowMb: Short,
+    val eqMidLowMb: Short,
+    val eqMidMb: Short,
+    val eqMidHighMb: Short,
+    val eqHighMb: Short
+) {
+    OFF(
+        id = "off",
+        label = "Off",
+        shortLabel = "Off",
+        subtitle = "Original untouched native audio track",
+        baseGainMb = 0,
+        bassStrength = 0,
+        virtualizerStrength = 0,
+        eqLowMb = 0,
+        eqMidLowMb = 0,
+        eqMidMb = 0,
+        eqMidHighMb = 0,
+        eqHighMb = 0
+    ),
+    AUTO(
+        id = "auto",
+        label = "Auto Smart",
+        shortLabel = "Auto",
+        subtitle = "Adaptive clarity, balanced stereo width & clean volume leveling",
+        baseGainMb = 250,
+        bassStrength = 240,
+        virtualizerStrength = 260,
+        eqLowMb = 120,
+        eqMidLowMb = 60,
+        eqMidMb = 220,
+        eqMidHighMb = 260,
+        eqHighMb = 180
+    ),
+    DOLBY_PLUS(
+        id = "dolby_plus",
+        label = "Dolby Digital+",
+        shortLabel = "Dolby+",
+        subtitle = "Spatial cinema surround stage, crisp highs & warm theater depth",
+        baseGainMb = 350,
+        bassStrength = 520,
+        virtualizerStrength = 780,
+        eqLowMb = 340,
+        eqMidLowMb = 100,
+        eqMidMb = 200,
+        eqMidHighMb = 420,
+        eqHighMb = 460
+    ),
+    VOICE_CLARITY(
+        id = "voice_clarity",
+        label = "Voice Boost",
+        shortLabel = "Voice",
+        subtitle = "Lifts spoken dialogue frequencies while taming background rumble",
+        baseGainMb = 450,
+        bassStrength = 0,
+        virtualizerStrength = 120,
+        eqLowMb = -260,
+        eqMidLowMb = -60,
+        eqMidMb = 500,
+        eqMidHighMb = 580,
+        eqHighMb = 220
+    ),
+    CINEMA_BASS(
+        id = "cinema_bass",
+        label = "Cinema Bass",
+        shortLabel = "Bass+",
+        subtitle = "Deep sub-bass punch & rich action-movie low-end impact",
+        baseGainMb = 300,
+        bassStrength = 840,
+        virtualizerStrength = 400,
+        eqLowMb = 640,
+        eqMidLowMb = 380,
+        eqMidMb = 40,
+        eqMidHighMb = 140,
+        eqHighMb = 220
+    ),
+    NIGHT_LOUDNESS(
+        id = "night_loudness",
+        label = "Night Loudness",
+        shortLabel = "Night",
+        subtitle = "Smooth dynamic boost so soft whispers stay clear at low volume",
+        baseGainMb = 550,
+        bassStrength = 120,
+        virtualizerStrength = 160,
+        eqLowMb = -180,
+        eqMidLowMb = 140,
+        eqMidMb = 380,
+        eqMidHighMb = 360,
+        eqHighMb = 80
+    );
+
+    companion object {
+        // Resolve persisted audio DSP preset safely with OFF fallback
+        fun fromId(id: String?): AudioEnhanceMode = entries.find { it.id == id } ?: OFF
     }
 }
 
@@ -563,10 +680,12 @@ data class NexusSettingsState(
     val elementBlockMode: Boolean = false,
     val virtualCursorEnabled: Boolean = true,
     val cursorSpeed: Float = 18f,
-    val aiEnhanceEnabled: Boolean = false,
-    val aiEnhanceModeId: String = AiEnhanceMode.OFF.id,
+    val aiEnhanceEnabled: Boolean = true,
+    val aiEnhanceModeId: String = AiEnhanceMode.AI_AUTO.id,
     val aiEnhanceStrength: Float = 1.0f,
     val dialogueBoostEnabled: Boolean = false,
+    val audioEnhanceModeId: String = AudioEnhanceMode.OFF.id,
+    val audioBoostDb: Int = 0,
     val streamQualityCapId: String = StreamQualityCap.AUTO.id,
     val desktopUserAgent: Boolean = true,
     // In-player ExoPlayer buffer, decoder, seek, subtitle & fullscreen brightness preferences
@@ -644,6 +763,8 @@ data class NexusSettingsState(
     val decoderPriority: DecoderPriority get() = DecoderPriority.fromId(decoderPriorityId)
     val effectiveAiEnhanceMode: AiEnhanceMode
         get() = if (!aiEnhanceEnabled) AiEnhanceMode.OFF else AiEnhanceMode.fromId(aiEnhanceModeId)
+    val audioEnhanceMode: AudioEnhanceMode
+        get() = AudioEnhanceMode.fromId(audioEnhanceModeId)
     val streamQualityCap: StreamQualityCap get() = StreamQualityCap.fromId(streamQualityCapId)
     val liveTvBufferProfile: LiveTvBufferProfile get() = LiveTvBufferProfile.fromId(liveTvBufferProfileId)
     val liveTvAspectPreset: LiveTvAspectPreset get() = LiveTvAspectPreset.fromId(liveTvAspectPresetId)

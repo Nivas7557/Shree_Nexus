@@ -1689,24 +1689,24 @@ private fun Modifier.settingsInteractiveSurface(
     val isHighlighted = isFocused || isHovered
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
-    // Smooth spring scale on both Android TV D-Pad focus and pointer hover
+    // Smooth critically-damped spring scale on both Android TV D-Pad focus and pointer hover (zero wobble/jitter)
     val scale by animateFloatAsState(
         targetValue = when {
-            isFocused -> 1.036f
-            isHovered -> 1.022f
+            isFocused -> 1.034f
+            isHovered -> 1.020f
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
         label = "settingsTileScale"
     )
     // Gentle upward float lift on focus/hover
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -3.2f
-            isHovered -> -2.0f
+            isFocused -> -3.0f
+            isHovered -> -1.8f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
         label = "settingsTileLift"
     )
     val slideX by animateDpAsState(
@@ -1717,18 +1717,18 @@ private fun Modifier.settingsInteractiveSurface(
             isSelected -> slideOnFocusDp * 0.45f
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
         label = "settingsTileSlideX"
     )
-    // Dynamic ambient + spot accent shadow elevation on focus/hover/selection
+    // GPU-composited shadow elevation inside graphicsLayer (avoids Modifier.shadow node thrashing)
     val shadowElev by animateDpAsState(
         targetValue = when {
-            isFocused -> 14.dp
-            isHovered -> 9.dp
+            isFocused -> 13.dp
+            isHovered -> 8.dp
             isSelected -> 3.dp
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
         label = "settingsTileElevation"
     )
     val bgBrush = when {
@@ -1759,20 +1759,12 @@ private fun Modifier.settingsInteractiveSurface(
             scaleY = scale
             translationX = slideX.toPx()
             translationY = liftY
+            shadowElevation = shadowElev.toPx()
+            this.shape = shape
+            clip = true
+            ambientShadowColor = palette.accent
+            spotShadowColor = palette.accent
         }
-        .then(
-            if (shadowElev > 0.dp) {
-                Modifier.shadow(
-                    elevation = shadowElev,
-                    shape = shape,
-                    ambientColor = palette.accent,
-                    spotColor = palette.accent
-                )
-            } else {
-                Modifier
-            }
-        )
-        .clip(shape)
         .background(bgBrush, shape)
 
     val styled = when {

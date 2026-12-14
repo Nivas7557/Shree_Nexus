@@ -103,7 +103,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
-import tv.shree.nexus.ui.components.DialogueBoostEffect
+import tv.shree.nexus.engine.AudioEnhancerEffect
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
@@ -322,8 +322,8 @@ fun VideoPlayerScreen(
     // 1. UNIFIED HARDWARE-ACCELERATED CINEMA PLAYBACK WITH REAL-TIME GLSL AI+, STREAM QUALITY, PLAYER SETTINGS & DOWNLOADS
     if (activeSession != null) {
         var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
-        var speedIdx by remember { mutableIntStateOf(0) }
-        val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+        val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+        var speedIdx by remember { mutableIntStateOf(2) }
 
         // Streaming quality controls apply STRICTLY to active network streams (never local/offline files!)
         val isNetworkStream = activeSession.uri.startsWith("http", ignoreCase = true)
@@ -517,7 +517,12 @@ fun VideoPlayerScreen(
         var videoAudioSessionId by remember { mutableIntStateOf(0) }
 
         KeepScreenOnEffect(keepOn = videoIsPlaying)
-        DialogueBoostEffect(audioSessionId = videoAudioSessionId, enabled = settings.dialogueBoostEnabled)
+        // Attach native Android AudioEffect DSP (Dolby Digital+, Voice Boost, Cinema Bass, Night Loudness + Boost dB)
+        AudioEnhancerEffect(
+            audioSessionId = videoAudioSessionId,
+            mode = settings.audioEnhanceMode,
+            boostDb = settings.audioBoostDb
+        )
 
         var liveAutoRetries by remember(playerConfigKey) { mutableIntStateOf(0) }
 
@@ -736,6 +741,18 @@ fun VideoPlayerScreen(
                 onCycleSpeed = {
                     speedIdx = (speedIdx + 1) % speeds.size
                     exoPlayer.setPlaybackSpeed(speeds[speedIdx])
+                },
+                onSelectAspect = { label ->
+                    resizeMode = when (label.lowercase()) {
+                        "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        "zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
+                onSelectSpeed = { targetSpeed ->
+                    val found = speeds.indexOfFirst { kotlin.math.abs(it - targetSpeed) < 0.01f }
+                    if (found >= 0) speedIdx = found
+                    exoPlayer.setPlaybackSpeed(targetSpeed)
                 },
                 onToggleFullscreen = onToggleFullscreen,
                 onStopAndExit = {
