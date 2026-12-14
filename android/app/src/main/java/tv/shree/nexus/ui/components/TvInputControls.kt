@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -231,6 +232,28 @@ fun TvGlassTextField(
                     SystemClock.uptimeMillis() < suppressBackUpUntilMs
                 ) {
                     true
+                } else if (!isEditing && isDisplayFocused && event.type == KeyEventType.KeyDown) {
+                    val unicodeChar = event.nativeKeyEvent.unicodeChar
+                    // Auto-wake into edit mode when typing printable characters on an external/air-mouse keyboard
+                    if (unicodeChar > 31 && unicodeChar != 127 &&
+                        event.key != Key.Enter && event.key != Key.NumPadEnter &&
+                        event.key != Key.DirectionCenter &&
+                        event.key != Key.DirectionUp && event.key != Key.DirectionDown &&
+                        event.key != Key.DirectionLeft && event.key != Key.DirectionRight &&
+                        event.key != Key.Back && event.key != Key.Escape &&
+                        event.key != Key.Tab && event.key != Key.VolumeUp &&
+                        event.key != Key.VolumeDown && event.key != Key.VolumeMute
+                    ) {
+                        val charStr = unicodeChar.toChar().toString()
+                        val next = latestValue + charStr
+                        textFieldValueState = TextFieldValue(next, selection = TextRange(next.length))
+                        onValueChange(next)
+                        editorHasGainedFocus = false
+                        isEditing = true
+                        true
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 }
@@ -272,15 +295,46 @@ fun TvGlassTextField(
                 contentAlignment = Alignment.CenterStart
             ) {
             if (!isEditing) {
-                val hasValue = displayText.isNotEmpty()
-                Text(
-                    text = if (hasValue) displayText else placeholder,
-                    color = if (hasValue) Color.White else palette.textMuted,
-                    fontSize = fontSize,
-                    fontWeight = if (hasValue) FontWeight.Medium else FontWeight.Normal,
-                    maxLines = if (singleLine) 1 else 3,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val hasValue = displayText.isNotEmpty()
+                    Text(
+                        text = if (hasValue) displayText else placeholder,
+                        color = if (hasValue) Color.White else palette.textMuted,
+                        fontSize = fontSize,
+                        fontWeight = if (hasValue) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = if (singleLine) 1 else 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isDisplayFocused) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(palette.accent.copy(alpha = 0.22f))
+                                .border(0.7.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.accent)
+                            )
+                            Text(
+                                text = "Press OK to type",
+                                color = palette.accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
             } else {
                 BasicTextField(
                     value = syncedTextFieldValue,

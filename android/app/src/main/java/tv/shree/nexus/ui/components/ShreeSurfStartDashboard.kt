@@ -405,8 +405,9 @@ fun ShreeSurfStartDashboard(
                 LazyVerticalGrid(
                     state = speedDialGridState,
                     columns = GridCells.Fixed(dialCols),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .tvLazyFocusMemory()
@@ -515,7 +516,8 @@ fun ShreeSurfStartDashboard(
 
                 LazyRow(
                     state = historyRowState,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .tvLazyFocusMemory()

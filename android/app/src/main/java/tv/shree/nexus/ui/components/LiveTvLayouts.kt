@@ -698,6 +698,7 @@ fun LiveTvCinemaStageLayout(
                     modifier = Modifier
                         .fillMaxSize()
                         .tvLazyFocusMemory(),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(ribbonMetrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

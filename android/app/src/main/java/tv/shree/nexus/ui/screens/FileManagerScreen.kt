@@ -415,7 +415,8 @@ fun FileManagerScreen(
                     modifier = Modifier
                         .weight(1f)
                         .tvLazyFocusMemory(),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     itemsIndexed(storageRoots, key = { _, (_, f) -> f.absolutePath }) { driveIdx, (label, rootFile) ->
@@ -642,9 +643,9 @@ fun FileManagerScreen(
                                 LazyVerticalGrid(
                                     state = fileGridState,
                                     columns = GridCells.Fixed(gridCols),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    contentPadding = PaddingValues(bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 18.dp),
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .tvLazyFocusMemory()
@@ -665,8 +666,8 @@ fun FileManagerScreen(
                             } else {
                                 LazyColumn(
                                     state = fileListState,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    contentPadding = PaddingValues(bottom = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 18.dp),
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .tvLazyFocusMemory()

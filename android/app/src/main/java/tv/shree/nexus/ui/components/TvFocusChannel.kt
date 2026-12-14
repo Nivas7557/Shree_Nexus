@@ -1,6 +1,7 @@
 package tv.shree.nexus.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -9,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -20,6 +22,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -28,6 +31,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -91,6 +95,29 @@ class TvChannelController(
     private var verticalScrollHook: (suspend (targetRowId: Int, targetCol: Int) -> Unit)? = null
     private var pendingMoveJob: Job? = null
 
+    // Reactive focused coordinates for SmartTube-style elastic sibling displacement
+    internal var focusedRowId by mutableIntStateOf(Int.MIN_VALUE)
+        private set
+    internal var focusedColIndex by mutableIntStateOf(Int.MIN_VALUE)
+        private set
+
+    // Notify channel when a registered tile gains focus so neighbors gently breathe outward
+    internal fun onNodeFocusChanged(rowId: Int, colIndex: Int, focused: Boolean) {
+        if (focused) {
+            focusedRowId = rowId
+            focusedColIndex = colIndex
+        } else if (focusedRowId == rowId && focusedColIndex == colIndex) {
+            focusedRowId = Int.MIN_VALUE
+            focusedColIndex = Int.MIN_VALUE
+        }
+    }
+
+    // Check whether two rows belong to the same grid/shelf section for vertical neighbor breathing
+    internal fun isSameSectionGroup(rowA: Int, rowB: Int): Boolean {
+        if (rowA == Int.MIN_VALUE || rowB == Int.MIN_VALUE) return false
+        return sectionGroupForRow(rowA) == sectionGroupForRow(rowB)
+    }
+
     // Register a mounted focusable node at (rowId, colIndex)
     internal fun registerNode(
         rowId: Int,
@@ -110,6 +137,10 @@ class TvChannelController(
             if (colMap.isEmpty()) {
                 rows.remove(rowId)
             }
+        }
+        if (focusedRowId == rowId && focusedColIndex == colIndex) {
+            focusedRowId = Int.MIN_VALUE
+            focusedColIndex = Int.MIN_VALUE
         }
     }
 
@@ -379,13 +410,15 @@ fun TvWorkspaceEntryFocusEffect(
 }
 
 /**
- * Locks directional D-Pad exits on a top-level workspace container so pressing Left/Right/Up/Down
- * NEVER leaks focus back to the Main Sidebar rail. Only Back returns to the Sidebar.
+ * TV workspace container focus boundaries:
+ * Constrains Up and Down exits inside the workspace while allowing Left exit
+ * from the leftmost item to move naturally into the left navigation sidebar.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvWorkspaceFocusLock(enabled: Boolean = true): Modifier = this.focusProperties {
     if (enabled) {
-        exit = { FocusRequester.Cancel }
+        up = FocusRequester.Cancel
+        down = FocusRequester.Cancel
     }
 }
 
@@ -408,12 +441,54 @@ fun Modifier.tvChannelNode(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val bumpPx = remember(density) { with(density) { 7.dp.toPx() } }
+    val siblingPushXPx = remember(density) { with(density) { 5.dp.toPx() } }
+    val siblingPushYPx = remember(density) { with(density) { 4.dp.toPx() } }
 
     // Dormant GPU translation animatables (0f while idle -> zero per-frame work until an edge hit)
     val elasticX = remember { Animatable(0f) }
     val elasticY = remember { Animatable(0f) }
-    var bumpJob by remember { androidx.compose.runtime.mutableStateOf<Job?>(null) }
+    var bumpJob by remember { mutableStateOf<Job?>(null) }
     val latestEdgeOverride by rememberUpdatedState(onEdgeOverride)
+
+    // Compute SmartTube-style elastic sibling displacement purely in GPU layer around the focused tile
+    val fRow = controller.focusedRowId
+    val fCol = controller.focusedColIndex
+    val isSelfFocused = enabled && fRow == rowId && fCol == colIndex
+    val targetSiblingX = if (!enabled || fRow != rowId || fCol == Int.MIN_VALUE) {
+        0f
+    } else {
+        when (colIndex - fCol) {
+            -1 -> -siblingPushXPx
+            1 -> siblingPushXPx
+            -2 -> -siblingPushXPx * 0.36f
+            2 -> siblingPushXPx * 0.36f
+            else -> 0f
+        }
+    }
+    val targetSiblingY = if (!enabled || fRow == Int.MIN_VALUE || fRow == rowId || !controller.isSameSectionGroup(fRow, rowId)) {
+        0f
+    } else {
+        val dRow = rowId - fRow
+        val dColAbs = kotlin.math.abs(colIndex - fCol)
+        when {
+            dRow == -1 && dColAbs == 0 -> -siblingPushYPx
+            dRow == 1 && dColAbs == 0 -> siblingPushYPx
+            dRow == -1 && dColAbs == 1 -> -siblingPushYPx * 0.40f
+            dRow == 1 && dColAbs == 1 -> siblingPushYPx * 0.40f
+            else -> 0f
+        }
+    }
+
+    val siblingShiftX by animateFloatAsState(
+        targetValue = targetSiblingX,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "tvSiblingElasticX"
+    )
+    val siblingShiftY by animateFloatAsState(
+        targetValue = targetSiblingY,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "tvSiblingElasticY"
+    )
 
     fun triggerElasticBump(dx: Float, dy: Float) {
         bumpJob?.cancel()
@@ -440,9 +515,15 @@ fun Modifier.tvChannelNode(
     }
 
     this
+        .zIndex(if (isSelfFocused) 12f else 0f)
         .graphicsLayer {
-            translationX = elasticX.value
-            translationY = elasticY.value
+            translationX = elasticX.value + siblingShiftX
+            translationY = elasticY.value + siblingShiftY
+        }
+        .onFocusChanged { state ->
+            if (enabled) {
+                controller.onNodeFocusChanged(rowId, colIndex, state.hasFocus)
+            }
         }
         .focusRequester(requester)
         .onPreviewKeyEvent { event ->
@@ -455,15 +536,13 @@ fun Modifier.tvChannelNode(
 
             when (event.type) {
                 KeyEventType.KeyDown -> {
-                    controller.handleDirectionalKey(
-                        fromRow = rowId,
-                        fromCol = colIndex,
-                        key = event.key,
-                        onBoundaryBump = ::triggerElasticBump,
-                        onEdgeOverride = latestEdgeOverride
-                    )
+                    // Honor custom component edge overrides (such as browser toolbar -> cursor/speed dial)
+                    if (latestEdgeOverride?.invoke(event.key) == true) {
+                        return@onPreviewKeyEvent true
+                    }
+                    // Let Jetpack Compose native 2D spatial focus move naturally across cards and shelves
+                    false
                 }
-                KeyEventType.KeyUp -> true
                 else -> false
             }
         }

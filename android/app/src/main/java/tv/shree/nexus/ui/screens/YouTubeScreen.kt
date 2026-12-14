@@ -854,8 +854,9 @@ fun YouTubeScreen(
 
         LazyRow(
             state = pillsRowState,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.CenterVertically,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             if (hasClearSearchChip) {
@@ -976,8 +977,9 @@ fun YouTubeScreen(
         if (showRecentStrip) {
             LazyRow(
                 state = recentRowState,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 item(key = "recent_label") {
@@ -1125,9 +1127,9 @@ fun YouTubeScreen(
                         LazyVerticalGrid(
                             state = cwOnlyGridState,
                             columns = GridCells.Fixed(3),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(bottom = 26.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 28.dp),
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         ) {
                             gridItemsIndexed(cwPreviewList, key = { _, v -> "rw_${v.videoId}" }) { idx, video ->
@@ -1233,9 +1235,9 @@ fun YouTubeScreen(
                     LazyVerticalGrid(
                         state = resultsGridState,
                         columns = GridCells.Fixed(3),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(top = 2.dp, bottom = 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 32.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         if (isHomeStartPage && cwPreviewList.isNotEmpty()) {
@@ -1511,8 +1513,9 @@ private fun YourTubeShimmerLoadingGrid(
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 24.dp),
             userScrollEnabled = false,
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {

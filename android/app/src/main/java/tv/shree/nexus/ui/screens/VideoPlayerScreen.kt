@@ -1182,6 +1182,7 @@ fun VideoPlayerScreen(
                                 columns = GridCells.Fixed(folderCols),
                                 horizontalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
                                 verticalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
+                                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 24.dp),
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .tvLazyFocusMemory()
@@ -1253,6 +1254,7 @@ fun VideoPlayerScreen(
                                 columns = GridCells.Fixed(videoCols),
                                 horizontalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
                                 verticalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
+                                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 24.dp),
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .tvLazyFocusMemory()
@@ -2671,7 +2673,8 @@ private fun LeanbackVideoLibraryHub(
                     LazyRow(
                         state = continueRowState,
                         modifier = Modifier.tvLazyFocusMemory(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         itemsIndexed(watchHistory, key = { _, item -> "lb_hist_${item.uri}" }) { histIdx, item ->
                             val frac = if (item.durationMs > 0L) {
@@ -2769,7 +2772,8 @@ private fun LeanbackVideoLibraryHub(
                     LazyRow(
                         state = savedRowState,
                         modifier = Modifier.tvLazyFocusMemory(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         itemsIndexed(savedStreams, key = { _, stream -> "lb_saved_${stream.id}" }) { streamIdx, stream ->
                             val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
@@ -2902,7 +2906,8 @@ private fun LeanbackVideoLibraryHub(
                         LazyRow(
                             state = folderRowState,
                             modifier = Modifier.tvLazyFocusMemory(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             itemsIndexed(list, key = { _, video -> "lb_local_${video.id}" }) { videoIdx, video ->
                                 val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L

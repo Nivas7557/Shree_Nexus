@@ -96,6 +96,7 @@ import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
 import tv.shree.nexus.model.YouTubeMode
 import tv.shree.nexus.ui.components.AppUpdateDialog
+import tv.shree.nexus.ui.components.CalligraphicSAmbientShimmer
 import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
 import tv.shree.nexus.ui.components.LiveConnectionStatusBadge
 import tv.shree.nexus.ui.components.LocalNexusTokens
@@ -116,8 +117,6 @@ import tv.shree.nexus.ui.screens.SettingsScreen
 import tv.shree.nexus.ui.screens.VideoPlayerScreen
 import tv.shree.nexus.ui.screens.VideoThumbCache
 import tv.shree.nexus.ui.screens.YouTubeScreen
-import kotlin.math.PI
-import kotlin.math.sin
 
 // Main entry Activity for ShreeNexus TV Suite
 class MainActivity : ComponentActivity() {
@@ -1043,279 +1042,146 @@ fun ShreeNexusApp() {
 }
 
 // GPU-cached feel-good ambient wallpaper: flowing layered silk aurora waves, fine luminous contour ribbons,
-// diagonal prism light veil, and an ultra-subtle airbrushed calligraphy "S" mist watermark (zero hard strokes!)
+// diagonal prism light veil, and the animated twin-edge calligraphic "S" rim shimmer watermark
 @Composable
 private fun FeelGoodAuroraVectorBackground(
     palette: tv.shree.nexus.ui.components.NexusPalette,
     showAmbientMonogram: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier.drawWithCache {
-            val w = size.width
-            val h = size.height
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
 
-            // Flowing upper-sky silk ribbon sweeping gracefully from left to right
-            val upperWaveRibbon = Path().apply {
-                moveTo(0f, h * 0.24f)
-                cubicTo(w * 0.26f, h * 0.06f, w * 0.56f, h * 0.34f, w, h * 0.14f)
-            }
-            val upperWaveFill = Path().apply {
-                moveTo(0f, 0f)
-                lineTo(w, 0f)
-                lineTo(w, h * 0.28f)
-                cubicTo(w * 0.68f, h * 0.42f, w * 0.34f, h * 0.14f, 0f, h * 0.32f)
-                close()
-            }
-
-            // Serene rolling mid-horizon mountain/aurora silk wave
-            val midWaveRibbon = Path().apply {
-                moveTo(0f, h * 0.70f)
-                cubicTo(w * 0.28f, h * 0.48f, w * 0.64f, h * 0.80f, w, h * 0.56f)
-            }
-            val midWaveFill = Path().apply {
-                moveTo(0f, h * 0.70f)
-                cubicTo(w * 0.28f, h * 0.48f, w * 0.64f, h * 0.80f, w, h * 0.56f)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-
-            // Deep foreground velvet wave horizon for rich multi-plane depth
-            val lowerWaveRibbon = Path().apply {
-                moveTo(0f, h * 0.84f)
-                cubicTo(w * 0.35f, h * 0.94f, w * 0.66f, h * 0.66f, w, h * 0.78f)
-            }
-            val lowerWaveFill = Path().apply {
-                moveTo(0f, h * 0.84f)
-                cubicTo(w * 0.35f, h * 0.94f, w * 0.66f, h * 0.66f, w, h * 0.78f)
-                lineTo(w, h)
-                lineTo(0f, h)
-                close()
-            }
-
-            // Soft diagonal architectural prism light beam from top-right
-            val prismBeam = Path().apply {
-                moveTo(w * 0.52f, 0f)
-                lineTo(w * 0.88f, 0f)
-                lineTo(w * 0.56f, h)
-                lineTo(w * 0.22f, h)
-                close()
-            }
-
-            // Pre-compute feathered airbrush mist clouds along a graceful calligraphic "S" spine
-            // Pure multi-layered radial mist puffs — zero sharp edges, zero hard pen lines
-            data class AirbrushPuff(
-                val center: Offset,
-                val radius: Float,
-                val brush: Brush
-            )
-
-            val airbrushPuffs: List<AirbrushPuff> = if (showAmbientMonogram && w > 0f && h > 0f) {
-                val sHeight = minOf(h * 0.68f, w * 0.42f)
-                val sWidth = sHeight * 0.66f
-                val originX = w * 0.66f - sWidth * 0.5f
-                val originY = h * 0.50f - sHeight * 0.5f
-
-                // Evaluate a cubic Bezier in normalized [0..1] calligraphic S coordinates
-                fun evalCubic(
-                    t: Float,
-                    p0x: Float, p0y: Float,
-                    p1x: Float, p1y: Float,
-                    p2x: Float, p2y: Float,
-                    p3x: Float, p3y: Float
-                ): Offset {
-                    val u = 1f - t
-                    val tt = t * t
-                    val uu = u * u
-                    val uuu = uu * u
-                    val ttt = tt * t
-                    val nx = uuu * p0x + 3f * uu * t * p1x + 3f * u * tt * p2x + ttt * p3x
-                    val ny = uuu * p0y + 3f * uu * t * p1y + 3f * u * tt * p2y + ttt * p3y
-                    return Offset(originX + nx * sWidth, originY + ny * sHeight)
-                }
-
-                // Flowing Spencerian-style calligraphic "S" built from 3 smooth C1-continuous cubic segments:
-                // Seg 0: Delicate upper-right entry curl sweeping into upper crest
-                // Seg 1: Expressive calligraphic S-belly sweeping down-right across the center
-                // Seg 2: Generous lower bowl curving gracefully into a wispy lower-left tail
-                val totalSamples = 54
-                val puffs = ArrayList<AirbrushPuff>(totalSamples * 3)
-                for (i in 0..totalSamples) {
-                    val uGlobal = i.toFloat() / totalSamples.toFloat()
-                    val center = when {
-                        uGlobal < 0.34f -> {
-                            val t = uGlobal / 0.34f
-                            evalCubic(
-                                t,
-                                0.86f, 0.21f,
-                                0.90f, 0.04f,
-                                0.48f, -0.02f,
-                                0.28f, 0.16f
-                            )
-                        }
-                        uGlobal < 0.68f -> {
-                            val t = (uGlobal - 0.34f) / 0.34f
-                            evalCubic(
-                                t,
-                                0.28f, 0.16f,
-                                0.08f, 0.34f,
-                                0.88f, 0.54f,
-                                0.76f, 0.78f
-                            )
-                        }
-                        else -> {
-                            val t = (uGlobal - 0.68f) / 0.32f
-                            evalCubic(
-                                t,
-                                0.76f, 0.78f,
-                                0.64f, 1.00f,
-                                0.16f, 0.98f,
-                                0.08f, 0.77f
-                            )
-                        }
+                    // Flowing upper-sky silk ribbon sweeping gracefully from left to right
+                    val upperWaveRibbon = Path().apply {
+                        moveTo(0f, h * 0.24f)
+                        cubicTo(w * 0.26f, h * 0.06f, w * 0.56f, h * 0.34f, w, h * 0.14f)
+                    }
+                    val upperWaveFill = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(w, 0f)
+                        lineTo(w, h * 0.28f)
+                        cubicTo(w * 0.68f, h * 0.42f, w * 0.34f, h * 0.14f, 0f, h * 0.32f)
+                        close()
                     }
 
-                    // Calligraphic pressure envelope: wispy thin at entry/exit terminals, lush & airy across curves
-                    val terminalFade = sin(uGlobal * PI).toFloat().coerceIn(0f, 1f)
-                    val swell = 0.48f + 0.52f * terminalFade
-                    val baseR = (sHeight * 0.052f * swell).coerceAtLeast(10f)
+                    // Serene rolling mid-horizon mountain/aurora silk wave
+                    val midWaveRibbon = Path().apply {
+                        moveTo(0f, h * 0.70f)
+                        cubicTo(w * 0.28f, h * 0.48f, w * 0.64f, h * 0.80f, w, h * 0.56f)
+                    }
+                    val midWaveFill = Path().apply {
+                        moveTo(0f, h * 0.70f)
+                        cubicTo(w * 0.28f, h * 0.48f, w * 0.64f, h * 0.80f, w, h * 0.56f)
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+                    }
 
-                    // Smoothly blend accent -> secondary along the S-flow
-                    val mistTint = if (uGlobal < 0.5f) palette.accent else palette.secondary
-                    val alphaBoost = if (palette.isMultiGradient) 1.0f else 0.78f
+                    // Deep foreground velvet wave horizon for rich multi-plane depth
+                    val lowerWaveRibbon = Path().apply {
+                        moveTo(0f, h * 0.84f)
+                        cubicTo(w * 0.35f, h * 0.94f, w * 0.66f, h * 0.66f, w, h * 0.78f)
+                    }
+                    val lowerWaveFill = Path().apply {
+                        moveTo(0f, h * 0.84f)
+                        cubicTo(w * 0.35f, h * 0.94f, w * 0.66f, h * 0.66f, w, h * 0.78f)
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+                    }
 
-                    // Layer 1: Wide atmospheric airbrush mist halo (completely feathered into background)
-                    val outerR = baseR * 2.45f
-                    puffs.add(
-                        AirbrushPuff(
-                            center = center,
-                            radius = outerR,
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.0f to mistTint.copy(alpha = 0.0085f * terminalFade * alphaBoost),
-                                    0.45f to mistTint.copy(alpha = 0.0040f * terminalFade * alphaBoost),
-                                    1.0f to Color.Transparent
-                                ),
-                                center = center,
-                                radius = outerR
-                            )
+                    // Soft diagonal architectural prism light beam from top-right
+                    val prismBeam = Path().apply {
+                        moveTo(w * 0.52f, 0f)
+                        lineTo(w * 0.88f, 0f)
+                        lineTo(w * 0.56f, h)
+                        lineTo(w * 0.22f, h)
+                        close()
+                    }
+
+                    val upperFillBrush = Brush.linearGradient(
+                        colors = listOf(
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.065f else 0.02f),
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.045f else 0.01f),
+                            Color.Transparent
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(w, h * 0.42f)
+                    )
+                    val midFillBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.065f else 0.02f),
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.03f else 0.01f),
+                            Color.Transparent
+                        ),
+                        startY = h * 0.48f,
+                        endY = h
+                    )
+                    val lowerFillBrush = Brush.linearGradient(
+                        colors = listOf(
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.055f else 0.018f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.025f else 0.008f),
+                            Color.Transparent
+                        ),
+                        start = Offset(w * 0.1f, h * 0.72f),
+                        end = Offset(w * 0.9f, h)
+                    )
+                    val prismBrush = Brush.linearGradient(
+                        colors = listOf(
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.035f else 0.01f),
+                            Color.Transparent
+                        ),
+                        start = Offset(w * 0.70f, 0f),
+                        end = Offset(w * 0.38f, h * 0.85f)
+                    )
+                    val contourBrushA = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.05f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.04f),
+                            Color.Transparent
                         )
                     )
-
-                    // Layer 2: Soft vaporous airbrush body shaping the calligraphic S silhouette
-                    val midR = baseR * 1.32f
-                    puffs.add(
-                        AirbrushPuff(
-                            center = center,
-                            radius = midR,
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.0f to mistTint.copy(alpha = 0.0155f * terminalFade * alphaBoost),
-                                    0.55f to mistTint.copy(alpha = 0.0065f * terminalFade * alphaBoost),
-                                    1.0f to Color.Transparent
-                                ),
-                                center = center,
-                                radius = midR
-                            )
+                    val contourBrushB = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.12f else 0.04f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.15f else 0.05f),
+                            Color.Transparent
                         )
                     )
+                    val ribbonStroke = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
+                    val fineStroke = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round)
 
-                    // Layer 3: Gossamer luminous mist core (no hard stroke, purely soft airbrush glow)
-                    val innerR = baseR * 0.68f
-                    puffs.add(
-                        AirbrushPuff(
-                            center = center,
-                            radius = innerR,
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.White.copy(alpha = 0.0110f * terminalFade * alphaBoost),
-                                    0.60f to mistTint.copy(alpha = 0.0045f * terminalFade * alphaBoost),
-                                    1.0f to Color.Transparent
-                                ),
-                                center = center,
-                                radius = innerR
-                            )
-                        )
-                    )
+                    onDrawBehind {
+                        // Soft architectural prism light veil
+                        drawPath(prismBeam, brush = prismBrush)
+                        // Layered feel-good aurora silk wave planes
+                        drawPath(upperWaveFill, brush = upperFillBrush)
+                        drawPath(midWaveFill, brush = midFillBrush)
+                        drawPath(lowerWaveFill, brush = lowerFillBrush)
+                        // Fine glowing vector contour threads along the wave ridges
+                        drawPath(upperWaveRibbon, brush = contourBrushA, style = fineStroke)
+                        drawPath(midWaveRibbon, brush = contourBrushB, style = ribbonStroke)
+                        drawPath(lowerWaveRibbon, brush = contourBrushA, style = fineStroke)
+                    }
                 }
-                puffs
-            } else {
-                emptyList()
-            }
+        )
 
-            val upperFillBrush = Brush.linearGradient(
-                colors = listOf(
-                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.065f else 0.02f),
-                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.045f else 0.01f),
-                    Color.Transparent
-                ),
-                start = Offset(0f, 0f),
-                end = Offset(w, h * 0.42f)
+        // Animated twin-edge calligraphic "S" rim shimmer (auto-unmounted during fullscreen video & live webpages)
+        if (showAmbientMonogram) {
+            CalligraphicSAmbientShimmer(
+                palette = palette,
+                modifier = Modifier.fillMaxSize()
             )
-            val midFillBrush = Brush.verticalGradient(
-                colors = listOf(
-                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.065f else 0.02f),
-                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.03f else 0.01f),
-                    Color.Transparent
-                ),
-                startY = h * 0.48f,
-                endY = h
-            )
-            val lowerFillBrush = Brush.linearGradient(
-                colors = listOf(
-                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.055f else 0.018f),
-                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.025f else 0.008f),
-                    Color.Transparent
-                ),
-                start = Offset(w * 0.1f, h * 0.72f),
-                end = Offset(w * 0.9f, h)
-            )
-            val prismBrush = Brush.linearGradient(
-                colors = listOf(
-                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.035f else 0.01f),
-                    Color.Transparent
-                ),
-                start = Offset(w * 0.70f, 0f),
-                end = Offset(w * 0.38f, h * 0.85f)
-            )
-            val contourBrushA = Brush.horizontalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.05f),
-                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.04f),
-                    Color.Transparent
-                )
-            )
-            val contourBrushB = Brush.horizontalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.12f else 0.04f),
-                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.15f else 0.05f),
-                    Color.Transparent
-                )
-            )
-            val ribbonStroke = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
-            val fineStroke = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round)
-
-            onDrawBehind {
-                // Soft architectural prism light veil
-                drawPath(prismBeam, brush = prismBrush)
-                // Layered feel-good aurora silk wave planes
-                drawPath(upperWaveFill, brush = upperFillBrush)
-                drawPath(midWaveFill, brush = midFillBrush)
-                drawPath(lowerWaveFill, brush = lowerFillBrush)
-                // Fine glowing vector contour threads along the wave ridges
-                drawPath(upperWaveRibbon, brush = contourBrushA, style = fineStroke)
-                drawPath(midWaveRibbon, brush = contourBrushB, style = ribbonStroke)
-                drawPath(lowerWaveRibbon, brush = contourBrushA, style = fineStroke)
-                // Ultra-subtle airbrushed calligraphy "S" ambient watermark (pure feathered mist, zero hard lines)
-                for (puff in airbrushPuffs) {
-                    drawCircle(brush = puff.brush, radius = puff.radius, center = puff.center)
-                }
-            }
         }
-    )
+    }
 }
 
 private fun hasAllFilesStorageAccess(): Boolean {
