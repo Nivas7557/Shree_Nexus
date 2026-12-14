@@ -444,25 +444,31 @@ jobs:
       - name: Publish to separate companion repository (Option B)
         if: ${{ inputs.publish_to_external }}
         env:
-          GH_TOKEN: ${{ secrets.PLUGIN_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.PLUGIN_REPO_TOKEN || secrets.TESTER_REPO_TOKEN }}
           TARGET_REPO: ${{ inputs.target_plugin_repo }}
           EXTRACTOR_TAG: ${{ steps.upstream.outputs.tag }}
         run: |
           set -euo pipefail
-          if [ -z "${GH_TOKEN}" ]; then
-            echo "PLUGIN_REPO_TOKEN not set — skipping external repo upload. Download from workflow artifacts above."
+          CLEAN_TOKEN="$(printf '%s' "${GH_TOKEN:-}" | tr -d '[:space:]')"
+          if [ -z "${CLEAN_TOKEN}" ]; then
+            echo "::warning::Neither PLUGIN_REPO_TOKEN nor TESTER_REPO_TOKEN is set. Skipping companion repo upload. You can download the .jar from the workflow artifacts above."
             exit 0
           fi
+          export GH_TOKEN="${CLEAN_TOKEN}"
+
+          echo "Attempting to publish to ${TARGET_REPO}..."
           if gh release view media-plugin-latest --repo "${TARGET_REPO}" >/dev/null 2>&1; then
             gh release upload media-plugin-latest ./shree-media-plugin.jar ./media-plugin-manifest.json \
               --repo "${TARGET_REPO}" --clobber
             gh release edit media-plugin-latest --repo "${TARGET_REPO}" \
               --title "Media Extractor Extension (${EXTRACTOR_TAG})" \
               --notes "Standalone NewPipeExtractor ${EXTRACTOR_TAG} (GPL-3.0) clean-room extension bundle."
+            echo "::notice::Successfully updated release media-plugin-latest in ${TARGET_REPO}"
           else
             gh release create media-plugin-latest ./shree-media-plugin.jar ./media-plugin-manifest.json \
               --repo "${TARGET_REPO}" \
               --title "Media Extractor Extension (${EXTRACTOR_TAG})" \
               --notes "Standalone NewPipeExtractor ${EXTRACTOR_TAG} (GPL-3.0) clean-room extension bundle." \
               --prerelease
+            echo "::notice::Successfully created release media-plugin-latest in ${TARGET_REPO}"
           fi
