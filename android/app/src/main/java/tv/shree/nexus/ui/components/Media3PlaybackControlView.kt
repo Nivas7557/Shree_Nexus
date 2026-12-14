@@ -855,7 +855,7 @@ fun AiEnhanceDropUpMenu(
                 listOf(
                     "Low" to 0.65f,
                     "Med" to 1.0f,
-                    "High" to 1.35f
+                    "High" to 1.22f
                 ).forEach { (label, level) ->
                     val isCurrent = kotlin.math.abs(strength - level) < 0.12f
                     Box(
@@ -951,7 +951,8 @@ fun AudioEnhancerDropUpMenu(
             AudioEnhanceMode.NIGHT_LOUDNESS
         )
     }
-    val boostLevels = remember { listOf(0, 3, 6, 9, 12) }
+    // Speaker-safe boost increments protected by DynamicsProcessing peak limiter (max +6 dB)
+    val boostLevels = remember { listOf(0, 2, 4, 6) }
 
     val menuBody: @Composable () -> Unit = {
         Column(
@@ -999,8 +1000,8 @@ fun AudioEnhancerDropUpMenu(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (boostDb > 0) "Native DSP • ${activeMode.shortLabel} +${boostDb} dB"
-                            else "Native DSP • Dolby+, EQ, Bass & Boost",
+                            text = if (boostDb > 0) "Safe Limiter • ${activeMode.shortLabel} +${boostDb} dB"
+                            else "Speaker-Safe DSP • Zero Clipping Limiter",
                             color = if (activeMode != AudioEnhanceMode.OFF || boostDb > 0) palette.accent else palette.textMuted,
                             fontSize = 9.5.sp,
                             maxLines = 1,
@@ -1107,10 +1108,10 @@ fun AudioEnhancerDropUpMenu(
                 }
             }
 
-            // Volume Boost Gain Selector (0 dB .. +12 dB)
+            // Speaker-Safe Volume Boost Gain Selector (0 dB .. +6 dB, protected by peak limiter)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Volume Boost Gain",
+                    text = "Safe Volume Boost (Limiter Protected)",
                     color = palette.textSecondary,
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.SemiBold

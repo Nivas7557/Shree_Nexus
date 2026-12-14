@@ -782,6 +782,12 @@ fun LiveTvScreen(
                 refreshLiveTechBadge(player)
             }
 
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (audioSessionId > 0) {
+                    liveAudioSessionId = audioSessionId
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {

@@ -112,10 +112,7 @@ class MainActivity : ComponentActivity() {
         // Install offline uncaught exception logger before Compose starts so boot-time crashes are captured too
         CrashLogger.install(applicationContext)
 
-        // Enable wide color gamut rendering for vivid HDR/rich color playback on supported TVs
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
-        }
+        // Preserve native OS/hardware display color calibration (never force wide-gamut or HDR display overrides)
 
         // Enable edge-to-edge full-screen immersive mode by hiding system status & navigation bars
         WindowCompat.setDecorFitsSystemWindows(window, false)

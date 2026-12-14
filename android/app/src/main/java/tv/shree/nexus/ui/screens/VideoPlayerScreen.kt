@@ -551,6 +551,12 @@ fun VideoPlayerScreen(
                     subtitleViewRef?.setCues(cueGroup.cues)
                 }
 
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    if (audioSessionId > 0) {
+                        videoAudioSessionId = audioSessionId
+                    }
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_READY) {
                         playbackErrorMessage = null

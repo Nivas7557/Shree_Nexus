@@ -111,10 +111,10 @@ class NexusStore(context: Context) {
             aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", true),
             aiEnhanceModeId = prefs.getString("ai_enhance_mode", AiEnhanceMode.AI_AUTO.id)
                 ?: AiEnhanceMode.AI_AUTO.id,
-            aiEnhanceStrength = prefs.getFloat("ai_enhance_strength", 1.0f).coerceIn(0.55f, 1.45f),
+            aiEnhanceStrength = prefs.getFloat("ai_enhance_strength", 1.0f).coerceIn(0.55f, 1.25f),
             dialogueBoostEnabled = savedDialogueBoost,
             audioEnhanceModeId = savedAudioEnhanceMode,
-            audioBoostDb = prefs.getInt("audio_boost_db", 0).coerceIn(0, 12),
+            audioBoostDb = prefs.getInt("audio_boost_db", 0).coerceIn(0, 6),
             streamQualityCapId = prefs.getString("stream_quality_cap", StreamQualityCap.AUTO.id)
                 ?: StreamQualityCap.AUTO.id,
             desktopUserAgent = prefs.getBoolean("desktop_user_agent", true),
@@ -238,10 +238,10 @@ class NexusStore(context: Context) {
                 .putFloat("cursor_speed", state.cursorSpeed)
                 .putBoolean("ai_enhance_enabled", state.aiEnhanceEnabled)
                 .putString("ai_enhance_mode", state.aiEnhanceModeId)
-                .putFloat("ai_enhance_strength", state.aiEnhanceStrength)
+                .putFloat("ai_enhance_strength", state.aiEnhanceStrength.coerceIn(0.55f, 1.25f))
                 .putBoolean("dialogue_boost_enabled", state.dialogueBoostEnabled)
                 .putString("audio_enhance_mode", state.audioEnhanceModeId)
-                .putInt("audio_boost_db", state.audioBoostDb.coerceIn(0, 12))
+                .putInt("audio_boost_db", state.audioBoostDb.coerceIn(0, 6))
                 .putString("stream_quality_cap", state.streamQualityCapId)
                 .putBoolean("desktop_user_agent", state.desktopUserAgent)
                 .putInt("player_min_buffer_sec", state.minBufferSec)

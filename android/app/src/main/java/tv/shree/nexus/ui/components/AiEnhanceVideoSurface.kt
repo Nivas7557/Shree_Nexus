@@ -263,7 +263,7 @@ class AiEnhanceVideoView @JvmOverloads constructor(
     }
 
     fun setEnhanceStrength(strength: Float) {
-        val clamped = strength.coerceIn(0.55f, 1.45f)
+        val clamped = strength.coerceIn(0.55f, 1.25f)
         if (currentStrength != clamped) {
             currentStrength = clamped
             glShaderView?.setEnhanceStrength(clamped)
@@ -456,7 +456,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     }
 
     fun setEnhanceStrength(strength: Float) {
-        val clamped = strength.coerceIn(0.55f, 1.45f)
+        val clamped = strength.coerceIn(0.55f, 1.25f)
         if (currentStrength != clamped) {
             currentStrength = clamped
             requestRedraw()
@@ -875,8 +875,9 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             }
         """
 
-        // High-efficiency 5-Tap FidelityFX CAS Super-Resolution + Filmic HDR Shader
-        // Nearly 2x faster on 32-bit Android TV Mali GPUs so video frame pacing always stays locked to audio.
+        // Hardware-Safe Cinema GLSL Shader with Dark-Adaptive Bilateral & Chroma Noise Reduction,
+        // Shadow-Protected CAS Super-Resolution, Filmic Highlight Protection, and 8-Bit De-Banding Dither.
+        // Strictly operates inside [0.0, 1.0] SDR video pixel space without touching hardware display backlight/gamut.
         private const val FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
@@ -898,8 +899,23 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             uniform float uSplitCompare;
             uniform float uWarmth;
 
+            // Rec.709 perceptual luminance helper
             float calcLuma(vec3 c) {
                 return dot(c, vec3(0.2126, 0.7152, 0.0722));
+            }
+
+            // Edge-preserving bilateral weight: high similarity -> smooth; strong real edge -> preserve sharp
+            float bilateralWeight(vec3 center, vec3 sampleC, float invSigmaSq) {
+                vec3 d = center - sampleC;
+                float distSq = dot(d, d);
+                return 1.0 / (1.0 + distSq * invSigmaSq);
+            }
+
+            // Fast screen-space triangular dither to eliminate 8-bit dark-scene contour banding
+            float triDither(vec2 uv) {
+                float r1 = fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453);
+                float r2 = fract(sin(dot(uv + vec2(0.37, 0.71), vec2(39.346, 11.135))) * 24634.6345);
+                return (r1 + r2) - 1.0;
             }
 
             void main() {
@@ -923,71 +939,126 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 if (isActive > 0.001) {
                     vec2 dx = vec2(uTexelSize.x, 0.0);
                     vec2 dy = vec2(0.0, uTexelSize.y);
+                    // Wide diagonal stride (1.55x texel) spans 4:2:0 chroma blocks & 8x8 dark macroblock seams cleanly
+                    vec2 dDiag1 = vec2(uTexelSize.x * 1.55, uTexelSize.y * 1.55);
+                    vec2 dDiag2 = vec2(uTexelSize.x * 1.55, -uTexelSize.y * 1.55);
 
                     vec3 n = texture2D(uTexture, clamp(vTexCoord - dy, 0.0, 1.0)).rgb;
                     vec3 s = texture2D(uTexture, clamp(vTexCoord + dy, 0.0, 1.0)).rgb;
                     vec3 e = texture2D(uTexture, clamp(vTexCoord + dx, 0.0, 1.0)).rgb;
                     vec3 w = texture2D(uTexture, clamp(vTexCoord - dx, 0.0, 1.0)).rgb;
 
+                    vec3 nw = texture2D(uTexture, clamp(vTexCoord - dDiag1, 0.0, 1.0)).rgb;
+                    vec3 se = texture2D(uTexture, clamp(vTexCoord + dDiag1, 0.0, 1.0)).rgb;
+                    vec3 ne = texture2D(uTexture, clamp(vTexCoord + dDiag2, 0.0, 1.0)).rgb;
+                    vec3 sw = texture2D(uTexture, clamp(vTexCoord - dDiag2, 0.0, 1.0)).rgb;
+
+                    float origLuma = calcLuma(origColor);
+                    // Dark-scene & shadow region detector (1.0 in deep shadows/night scenes, 0.0 in bright areas)
+                    float darkRegion = 1.0 - smoothstep(0.04, 0.38, origLuma);
+                    float effDenoise = clamp(uDenoise * uStrength, 0.0, 0.92);
+
+                    // 1. Edge-Preserving 9-Tap Dark-Adaptive Bilateral Denoise (smooths dark blocks, grain & banding)
+                    float sigma = mix(0.036, 0.088 + 0.052 * effDenoise, darkRegion);
+                    float invSigmaSq = 1.0 / max(sigma * sigma, 0.0004);
+
+                    float wN = bilateralWeight(origColor, n, invSigmaSq);
+                    float wS = bilateralWeight(origColor, s, invSigmaSq);
+                    float wE = bilateralWeight(origColor, e, invSigmaSq);
+                    float wW = bilateralWeight(origColor, w, invSigmaSq);
+                    float diagBase = mix(0.45, 0.85, darkRegion);
+                    float wNW = bilateralWeight(origColor, nw, invSigmaSq) * diagBase;
+                    float wSE = bilateralWeight(origColor, se, invSigmaSq) * diagBase;
+                    float wNE = bilateralWeight(origColor, ne, invSigmaSq) * diagBase;
+                    float wSW = bilateralWeight(origColor, sw, invSigmaSq) * diagBase;
+
+                    float centerW = mix(1.35, 0.85, darkRegion);
+                    float wSum = centerW + wN + wS + wE + wW + wNW + wSE + wNE + wSW;
+                    vec3 bilatColor = (
+                        origColor * centerW +
+                        n * wN + s * wS + e * wE + w * wW +
+                        nw * wNW + se * wSE + ne * wNE + sw * wSW
+                    ) / max(wSum, 0.001);
+
+                    // Apply stronger bilateral luma smoothing in dark shadows and gentle cleanup in midtones
+                    float lumaDenoiseMix = clamp(effDenoise * mix(0.32, 0.94, darkRegion), 0.0, 0.92);
+                    float smoothLuma = mix(origLuma, calcLuma(bilatColor), lumaDenoiseMix);
+
+                    // Dedicated Dark-Scene Chroma Denoise: removes green/purple 4:2:0 shadow blotches without blurring luma
+                    vec3 origChroma = origColor - vec3(origLuma);
+                    vec3 bilatChroma = bilatColor - vec3(calcLuma(bilatColor));
+                    float chromaDenoiseMix = clamp(mix(effDenoise * 0.45, 0.42 + effDenoise * 0.52, darkRegion), 0.0, 0.88);
+                    vec3 cleanChroma = mix(origChroma, bilatChroma, chromaDenoiseMix);
+                    color = clamp(vec3(smoothLuma) + cleanChroma, 0.0, 1.0);
+
+                    // 2. Shadow-Protected, Coring-Gated CAS Super-Resolution (never sharpens dark noise or macroblocks!)
                     vec3 cardAvg = (n + s + e + w) * 0.25;
-
-                    // 1. Edge-preserving denoise to smooth low-bitrate compression blocks
-                    float localDiff = abs(calcLuma(color) - calcLuma(cardAvg));
-                    float flatMask = 1.0 - smoothstep(0.008, 0.040, localDiff);
-                    color = mix(color, cardAvg, flatMask * clamp(uDenoise * uStrength, 0.0, 0.58));
-
-                    // 2. 5-Tap Contrast-Adaptive Super-Resolution (CAS) with anti-halo clamp
                     vec3 minC = min(color, min(min(n, s), min(e, w)));
                     vec3 maxC = max(color, max(max(n, s), max(e, w)));
                     vec3 amp = clamp(min(minC, 1.0 - maxC) / max(maxC, vec3(0.001)), 0.0, 1.0);
                     float casWeight = sqrt(clamp(calcLuma(amp), 0.0, 1.0));
 
+                    float denoisedY = calcLuma(color);
+                    // Suppress sharpening in shadows & near-blacks so dark scenes remain silky smooth
+                    float shadowSharpSuppress = smoothstep(0.10, 0.32, denoisedY);
                     vec3 highFreq = color - cardAvg;
-                    float edgeGate = smoothstep(0.006, 0.032, abs(calcLuma(highFreq)));
-                    float effSharp = uSharpness * uStrength * uUpscaleFactor * mix(0.75, 1.38, casWeight);
-                    color = clamp(color + highFreq * (effSharp * edgeGate), minC - 0.055, maxC + 0.055);
+                    float detailMag = abs(calcLuma(highFreq));
+                    float coringFloor = mix(0.022, 0.007, shadowSharpSuppress);
+                    float edgeGate = smoothstep(coringFloor, coringFloor + 0.028, detailMag);
+                    float effSharp = uSharpness * uStrength * uUpscaleFactor * mix(0.70, 1.28, casWeight) * shadowSharpSuppress;
+                    color = clamp(color + highFreq * (effSharp * edgeGate), minC - 0.045, maxC + 0.045);
                     color = clamp(color, 0.0, 1.0);
 
-                    // 3. Filmic Pseudo-HDR Tone Mapping + Deep Black Anchor + Distinct Midtone S-Curve + Highlight Roll-off
+                    // 3. Noise-Safe Filmic Tone Mapping + Clean Near-Black Floor + Display-Safe Highlight Shoulder
                     float y = calcLuma(color);
                     float targetY = y;
 
-                    float shadowMask = pow(1.0 - y, 2.0) * smoothstep(0.012, 0.14, y);
-                    targetY += uShadowLift * uStrength * shadowMask * 0.68;
+                    // Lift shadow detail gently ONLY above the near-black compression-noise floor (keeps blacks ink-clean)
+                    float shadowMask = pow(1.0 - y, 2.15) * smoothstep(0.032, 0.17, y);
+                    targetY += uShadowLift * uStrength * shadowMask * 0.58;
 
-                    float deepMask = smoothstep(0.012, 0.09, y) * (1.0 - smoothstep(0.14, 0.34, y));
-                    targetY -= uBlackDepth * uStrength * deepMask * 0.36;
+                    // Gentle black-depth anchor for cinema contrast without crushing shadow gradations
+                    float deepMask = smoothstep(0.015, 0.095, y) * (1.0 - smoothstep(0.14, 0.34, y));
+                    targetY -= uBlackDepth * uStrength * deepMask * 0.30;
 
+                    // Balanced midtone S-curve clarity
                     float midBell = 4.0 * y * (1.0 - y);
-                    targetY += uClarity * uStrength * (y - 0.45) * midBell * 0.44;
+                    targetY += uClarity * uStrength * (y - 0.46) * midBell * 0.40;
 
-                    if (targetY > 0.68) {
-                        float excess = targetY - 0.68;
-                        targetY = 0.68 + (excess / (1.0 + excess * uHighlightRoll * uStrength * 2.6));
+                    // Display-safe soft-knee highlight shoulder prevents harsh 100% white OLED/LCD clipping
+                    if (targetY > 0.70) {
+                        float excess = targetY - 0.70;
+                        targetY = 0.70 + (excess / (1.0 + excess * (0.35 + uHighlightRoll * uStrength * 2.4)));
                     }
 
                     targetY = clamp(targetY, 0.0, 1.0);
                     float gain = targetY / max(y, 0.001);
-                    gain = mix(1.0, clamp(gain, 0.72, 1.65), smoothstep(0.010, 0.075, y));
+                    gain = mix(1.0, clamp(gain, 0.78, 1.42), smoothstep(0.022, 0.095, y));
                     color = clamp(color * gain, 0.0, 1.0);
 
-                    // 4. Perceptual Smart Vibrance with Warm Skin-Tone Protection
+                    // 4. Perceptual Smart Vibrance with Shadow Desat-Noise Protection & Warm Skin Protection
                     float maxCh = max(color.r, max(color.g, color.b));
                     float minCh = min(color.r, min(color.g, color.b));
                     float sat = maxCh - minCh;
                     float skinSignal = smoothstep(0.04, 0.16, color.r - color.g) *
                         smoothstep(0.02, 0.14, color.g - color.b) *
                         smoothstep(0.18, 0.45, color.r);
-                    float skinDamp = 1.0 - skinSignal * uSkinProtect * 0.68;
-                    float vibWeight = (1.0 - sat * 0.82) * (1.0 - smoothstep(0.80, 1.0, maxCh)) * skinDamp;
+                    float skinDamp = 1.0 - skinSignal * uSkinProtect * 0.70;
+                    // Dampen vibrance inside deep shadows so shadow chroma noise is never re-amplified
+                    float shadowVibProtect = smoothstep(0.04, 0.22, calcLuma(color));
+                    float vibWeight = (1.0 - sat * 0.84) * (1.0 - smoothstep(0.80, 1.0, maxCh)) * skinDamp * shadowVibProtect;
                     float newY = calcLuma(color);
                     color = mix(vec3(newY), color, 1.0 + uVibrance * uStrength * vibWeight);
 
-                    // 5. Filmic Color Temperature Balance (warm golden cinema vs crisp cool OLED)
-                    float warmShift = uWarmth * uStrength;
-                    color.r = clamp(color.r + warmShift * 0.14 * (1.0 - color.r * 0.45), 0.0, 1.0);
-                    color.g = clamp(color.g + warmShift * 0.04 * (1.0 - color.g * 0.45), 0.0, 1.0);
-                    color.b = clamp(color.b - warmShift * 0.15 * (1.0 - color.b * 0.45), 0.0, 1.0);
+                    // 5. Subtle Filmic Color Temperature Balance (protected in deep blacks so blacks stay neutral)
+                    float warmShift = uWarmth * uStrength * smoothstep(0.03, 0.18, newY);
+                    color.r = clamp(color.r + warmShift * 0.12 * (1.0 - color.r * 0.45), 0.0, 1.0);
+                    color.g = clamp(color.g + warmShift * 0.035 * (1.0 - color.g * 0.45), 0.0, 1.0);
+                    color.b = clamp(color.b - warmShift * 0.13 * (1.0 - color.b * 0.45), 0.0, 1.0);
+
+                    // 6. Subtle Triangular De-Banding Dither in Shadows (erases 8-bit dark contour rings seamlessly)
+                    float ditherAmp = mix(0.0014, 0.0032, darkRegion);
+                    color = clamp(color + vec3(triDither(vScreenUv * 1024.0) * ditherAmp), 0.0, 1.0);
                 }
 
                 gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
