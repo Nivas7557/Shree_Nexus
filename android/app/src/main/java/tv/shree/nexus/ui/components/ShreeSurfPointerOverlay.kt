@@ -5,14 +5,27 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -26,7 +39,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -56,6 +72,7 @@ fun ShreeSurfPointerOverlay(
     onExitTop: () -> Unit,
     onExitRight: () -> Unit,
     onExitLeft: () -> Unit,
+    onFocusStateChanged: (Boolean) -> Unit = {},
     onLongPressAt: (x: Float, y: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
@@ -64,6 +81,7 @@ fun ShreeSurfPointerOverlay(
     var cursorX by remember { mutableFloatStateOf(420f) }
     var cursorY by remember { mutableFloatStateOf(240f) }
     var hasOverlayFocus by remember { mutableStateOf(false) }
+    var showCursorHintPill by remember { mutableStateOf(false) }
     var activeInputFocusLock by remember { mutableStateOf(false) }
     var heldDirectionKey by remember { mutableStateOf<Key?>(null) }
     var isHoldingOk by remember { mutableStateOf(false) }
@@ -71,6 +89,17 @@ fun ShreeSurfPointerOverlay(
     var isHoveringClickable by remember { mutableStateOf(false) }
     var lastUpScrollMs by remember { mutableLongStateOf(0L) }
     var canScrollInnerUp by remember { mutableStateOf(false) }
+
+    // Show a brief high-contrast hint pill whenever the TV Virtual Cursor activates on a webpage
+    LaunchedEffect(enabled, hasOverlayFocus) {
+        if (enabled && hasOverlayFocus) {
+            showCursorHintPill = true
+            delay(2400L)
+            showCursorHintPill = false
+        } else {
+            showCursorHintPill = false
+        }
+    }
 
     LaunchedEffect(boxSize) {
         if (boxSize.width > 0 && boxSize.height > 0) {
@@ -340,6 +369,7 @@ fun ShreeSurfPointerOverlay(
             .focusRequester(focusRequester)
             .onFocusChanged { state ->
                 hasOverlayFocus = state.hasFocus
+                onFocusStateChanged(state.hasFocus)
                 if (!state.hasFocus) {
                     heldDirectionKey = null
                     isHoldingOk = false
@@ -471,6 +501,38 @@ fun ShreeSurfPointerOverlay(
                     drawWindowsArrowCursor(arrowPath, x, y, accentColor)
                 }
             }
+
+            // Brief non-intrusive HUD pill so user immediately sees Virtual Cursor is active on the webpage
+            AnimatedVisibility(
+                visible = showCursorHintPill,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xD80A1018))
+                        .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                    )
+                    Text(
+                        text = "  Cursor Active  •  OK Click  •  Back for Toolbar",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
     }
 }
@@ -491,14 +553,21 @@ private fun DrawScope.drawWindowsArrowCursor(arrowPath: Path, x: Float, y: Float
         lineTo(x, y + 23.5f)
         close()
     }
+    // High-visibility luminous halo + crisp ring so pointer stands out immediately on bright or dark webpages
     drawCircle(
-        color = accentColor.copy(alpha = 0.22f),
-        radius = 17f,
-        center = Offset(x + 4f, y + 5f)
+        color = accentColor.copy(alpha = 0.28f),
+        radius = 22f,
+        center = Offset(x + 4f, y + 6f)
+    )
+    drawCircle(
+        color = accentColor.copy(alpha = 0.62f),
+        radius = 22f,
+        center = Offset(x + 4f, y + 6f),
+        style = Stroke(width = 1.6f)
     )
     drawPath(
         path = arrowPath,
-        color = Color.Black.copy(alpha = 0.85f),
+        color = Color.Black.copy(alpha = 0.88f),
         style = CURSOR_OUTLINE_STROKE
     )
     drawPath(
@@ -507,7 +576,7 @@ private fun DrawScope.drawWindowsArrowCursor(arrowPath: Path, x: Float, y: Float
     )
     drawCircle(
         color = accentColor,
-        radius = 2.8f,
+        radius = 3.2f,
         center = Offset(x + 0.8f, y + 0.8f)
     )
 }
@@ -517,11 +586,17 @@ private fun DrawScope.drawWindowsArrowCursor(arrowPath: Path, x: Float, y: Float
  * Reuses the provided [handPath] to keep 60fps hover transitions allocation-free.
  */
 private fun DrawScope.drawWindowsHandCursor(handPath: Path, x: Float, y: Float, accentColor: Color) {
-    // Subtle luminous halo at fingertip so links feel responsive on 10-foot TV screens
+    // High-visibility luminous halo + ring at fingertip so links feel unmistakable on 10-foot TV screens
     drawCircle(
-        color = accentColor.copy(alpha = 0.34f),
-        radius = 16f,
+        color = accentColor.copy(alpha = 0.36f),
+        radius = 20f,
         center = Offset(x, y + 2f)
+    )
+    drawCircle(
+        color = accentColor.copy(alpha = 0.72f),
+        radius = 20f,
+        center = Offset(x, y + 2f),
+        style = Stroke(width = 1.8f)
     )
 
     handPath.reset()

@@ -63,12 +63,14 @@ fun SrinivasSignatureLogo(
             ) {
                 if (animate) {
                     AnimatedSignatureCanvases(
+                        palette = palette,
                         logoBitmap = logoBitmap,
                         edgeMaskBitmap = edgeMaskBitmap
                     )
                 } else {
                     // Zero-recomposition static render (no infinite animation clock ticking in background)
                     SignatureCanvases(
+                        palette = palette,
                         logoBitmap = logoBitmap,
                         edgeMaskBitmap = edgeMaskBitmap,
                         spectrumShift = 0.28f,
@@ -77,7 +79,7 @@ fun SrinivasSignatureLogo(
                 }
             }
 
-            // Ultra-delicate prismatic reflection hairline beneath the floating signature
+            // Ultra-delicate prismatic reflection hairline harmonized to the active Nexus palette
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.72f)
@@ -86,10 +88,10 @@ fun SrinivasSignatureLogo(
                         Brush.horizontalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color(0xFF4285F4).copy(alpha = 0.55f),
-                                Color(0xFFEA4335).copy(alpha = 0.48f),
-                                Color(0xFFFBBC05).copy(alpha = 0.60f),
-                                Color(0xFF34A853).copy(alpha = 0.55f),
+                                palette.accent.copy(alpha = 0.52f),
+                                palette.textPrimary.copy(alpha = 0.45f),
+                                palette.secondary.copy(alpha = 0.56f),
+                                palette.accent.copy(alpha = 0.42f),
                                 Color.Transparent
                             )
                         )
@@ -112,6 +114,7 @@ fun SrinivasSignatureLogo(
 // Isolates infinite animation state so static mode allocates zero frame-driven transitions
 @Composable
 private fun AnimatedSignatureCanvases(
+    palette: NexusPalette,
     logoBitmap: ImageBitmap,
     edgeMaskBitmap: ImageBitmap
 ) {
@@ -138,6 +141,7 @@ private fun AnimatedSignatureCanvases(
     )
 
     SignatureCanvases(
+        palette = palette,
         logoBitmap = logoBitmap,
         edgeMaskBitmap = edgeMaskBitmap,
         spectrumShift = spectrumShift,
@@ -148,19 +152,19 @@ private fun AnimatedSignatureCanvases(
 // Shared two-layer offscreen canvas renderer for prismatic edge-light + crisp calligraphy strokes
 @Composable
 private fun SignatureCanvases(
+    palette: NexusPalette,
     logoBitmap: ImageBitmap,
     edgeMaskBitmap: ImageBitmap,
     spectrumShift: Float,
     sheenProgress: Float?
 ) {
     val prismColors = listOf(
-        Color(0xFF4285F4), // Electric Blue
-        Color(0xFF00F5D4), // Neon Cyan
-        Color(0xFF34A853), // Emerald Green
-        Color(0xFFFBBC05), // Luminous Gold
-        Color(0xFFEA4335), // Crimson Red
-        Color(0xFFD946EF), // Radiant Magenta
-        Color(0xFF4285F4)  // Seamless Loop
+        palette.accent,
+        palette.textPrimary.copy(alpha = 0.92f),
+        palette.secondary,
+        palette.accent.copy(alpha = 0.85f),
+        palette.secondary.copy(alpha = 0.90f),
+        palette.accent
     )
 
     // LAYER 1: Crisp Prismatic Edge-Lighting tightly clipped to the letter rim alpha

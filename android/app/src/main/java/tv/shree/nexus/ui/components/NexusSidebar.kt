@@ -39,9 +39,10 @@ import tv.shree.nexus.model.NavDestination
 /**
  * Zero-Rebuild Cinema Left Navigation Rail:
  * - Uses ONE permanent stable Row focus node per nav item across expanded/collapsed states.
- * - Routes ANY D-Pad Left entry from workspace content straight onto the CURRENTLY ACTIVE tab
- *   (`focusProperties { enter = { activeRequester } }`) so users never land on the wrong module.
- * - Pressing Right on any focused tab activates it if needed and glides focus into the workspace.
+ * - Pressing OK or Right on ANY sidebar tab activates that tab (if not active) and immediately
+ *   moves focus to Item 0 of the active workspace screen.
+ * - Keeps a sleek 1.0f non-zooming horizontal glide indicator (reserved 1.04x zoom for workspace tiles).
+ * - Focus only returns here from a screen via Back (workspace directional exits are locked).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -54,13 +55,14 @@ fun NexusSidebar(
     animateLogo: Boolean = false,
     externalFocusRequester: FocusRequester? = null,
     onFocusWithinChanged: (Boolean) -> Unit = {},
-    onSelect: (NavDestination) -> Unit
+    onSelect: (NavDestination) -> Unit,
+    onEnterWorkspace: (NavDestination) -> Unit = onSelect
 ) {
     val tokens = LocalNexusTokens.current
     val navRequesters = remember {
         NavDestination.entries.associateWith { FocusRequester() }
     }
-    // Always resolve the active destination's FocusRequester for deterministic Left-from-content entry
+    // Always resolve the active destination's FocusRequester for deterministic Back-to-Sidebar return
     val activeItemRequester = externalFocusRequester ?: navRequesters.getValue(currentDestination)
 
     BoxWithConstraints(
@@ -84,9 +86,10 @@ fun NexusSidebar(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    // Deterministic TV entry: pressing Left from ANY row lands cleanly on the active tab
+                    // Deterministic TV entry: Back from workspace lands cleanly on the active tab
                     .focusProperties {
                         enter = { activeItemRequester }
+                        left = FocusRequester.Cancel
                     }
                     .tvFocusMemory()
                     .padding(horizontal = padH, vertical = padV),
@@ -154,7 +157,7 @@ fun NexusSidebar(
                             itemSpacing = itemSpacing,
                             labelSp = labelSp,
                             focusRequester = itemRequester,
-                            onClick = { onSelect(dest) }
+                            onEnterWorkspace = { onEnterWorkspace(dest) }
                         )
                     }
                 }
@@ -183,7 +186,7 @@ fun NexusSidebar(
                         itemSpacing = itemSpacing,
                         labelSp = labelSp,
                         focusRequester = settingsRequester,
-                        onClick = { onSelect(NavDestination.SETTINGS) }
+                        onEnterWorkspace = { onEnterWorkspace(NavDestination.SETTINGS) }
                     )
                     if (!compactRail) {
                         Text(
@@ -222,8 +225,8 @@ fun NexusSidebar(
 
 /**
  * Single permanent Row focus node — NEVER swaps between Box and Row on collapse/expand.
- * Pressing Right on an unselected sidebar tab switches to it cleanly; pressing Right on
- * the active tab glides focus directly into workspace content.
+ * Pressing OK or Right on any tab activates that destination and sends focus straight
+ * to Row 0, Item 0 of the active screen.
  */
 @Composable
 private fun SidebarNavItem(
@@ -238,10 +241,9 @@ private fun SidebarNavItem(
     itemSpacing: Dp,
     labelSp: TextUnit,
     focusRequester: FocusRequester,
-    onClick: () -> Unit
+    onEnterWorkspace: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
-    val focusManager = LocalFocusManager.current
     var isFocused by remember { mutableStateOf(false) }
 
     val slideX by animateDpAsState(
@@ -264,9 +266,6 @@ private fun SidebarNavItem(
         label = "sidebarBarHeight"
     )
 
-    // Move D-Pad focus cleanly into the active workspace pane
-    fun enterActiveContent(): Boolean = focusManager.moveFocus(FocusDirection.Right)
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -275,9 +274,11 @@ private fun SidebarNavItem(
                 translationX = slideX.toPx()
             }
             .onPreviewKeyEvent { event ->
-                // Pressing Right on a non-active focused tab activates it cleanly instead of jumping into the old screen
-                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight && !isSelected) {
-                    onClick()
+                // Pressing Right on ANY focused sidebar tab activates it and enters its first focusable child
+                if (event.key == Key.DirectionRight) {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        onEnterWorkspace()
+                    }
                     true
                 } else {
                     false
@@ -288,17 +289,10 @@ private fun SidebarNavItem(
                 palette = palette,
                 isSelected = isSelected,
                 cornerRadius = tokens.radiusLg,
+                scaleOnFocus = 1.0f,
                 borderlessWhenIdle = !isSelected,
                 onFocusStateChanged = { isFocused = it },
-                onClick = {
-                    if (isSelected) {
-                        if (!enterActiveContent()) {
-                            onClick()
-                        }
-                    } else {
-                        onClick()
-                    }
-                }
+                onClick = { onEnterWorkspace() }
             )
             .padding(horizontal = padH),
         verticalAlignment = Alignment.CenterVertically,

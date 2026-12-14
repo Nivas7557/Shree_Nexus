@@ -301,6 +301,25 @@ object TelegramStreamProxy {
         }
     }
 
+    // Clear in-memory 512 KB range block caches under TV memory pressure without interrupting active playback
+    fun trimBlockCaches(evictIdleEntries: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val (_, entry) = iterator.next()
+            synchronized(entry.blockCacheLock) {
+                entry.blockCache.clear()
+            }
+            val isStaleIdle = evictIdleEntries &&
+                (entry.webViewRef.get() == null || (now - entry.lastAccessMs) > PROGRESSIVE_IDLE_TIMEOUT_MS)
+            if (isStaleIdle) {
+                entry.releaseResources(deleteTempFile = true)
+                urlToId.remove(entry.sourceUrl)
+                iterator.remove()
+            }
+        }
+    }
+
     fun registerTelegramMedia(
         context: Context,
         webView: WebView,

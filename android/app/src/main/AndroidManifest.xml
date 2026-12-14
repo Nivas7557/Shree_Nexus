@@ -26,6 +26,7 @@
     </queries>
 
     <application
+        android:name=".ShreeNexusApplication"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:label="ShreeNexus"

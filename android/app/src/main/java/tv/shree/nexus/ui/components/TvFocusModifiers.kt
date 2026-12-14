@@ -234,7 +234,7 @@ fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
     isSelected: Boolean = false,
     cornerRadius: Dp = 14.dp,
-    scaleOnFocus: Float = 1.0f,
+    scaleOnFocus: Float? = null,
     borderlessWhenIdle: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onFocusStateChanged: ((Boolean) -> Unit)? = null,
@@ -247,12 +247,12 @@ fun Modifier.tvGlassFocusable(
     val isHighlighted = isFocused || isHovered
 
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val targetFocusedScale = if (scaleOnFocus > 1.0f) {
-        scaleOnFocus.coerceIn(1.0f, 1.055f)
+    val targetFocusedScale = (scaleOnFocus ?: tokens.focusScaleCard).coerceIn(1.0f, 1.055f)
+    val targetHoverScale = if (targetFocusedScale > 1.0f) {
+        (1.0f + (targetFocusedScale - 1.0f) * 0.65f).coerceAtLeast(1.015f)
     } else {
-        tokens.focusScaleCard
+        1.0f
     }
-    val targetHoverScale = (1.0f + (targetFocusedScale - 1.0f) * 0.65f).coerceAtLeast(1.015f)
 
     // Snappy single-pass GPU scale + lift spring (zero wobble, zero HWUI shadow-map thrashing)
     val scale by animateFloatAsState(

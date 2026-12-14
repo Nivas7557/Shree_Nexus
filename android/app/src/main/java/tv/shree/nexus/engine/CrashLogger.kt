@@ -43,6 +43,8 @@ object CrashLogger {
     private const val MAX_BREADCRUMBS = 20
     private const val PREFS_NAME = "shree_crash_logger_meta"
     private const val KEY_LAST_EXIT_TS = "last_recorded_exit_ts"
+    private const val KEY_LAST_SCREEN = "last_active_screen"
+    private const val KEY_LAST_EVENT = "last_active_event"
 
     private val installed = AtomicBoolean(false)
     private val breadcrumbLock = Any()
@@ -75,13 +77,17 @@ object CrashLogger {
         }
     }
 
-    // Record active workspace screen name for crash context breadcrumbs
+    // Record active workspace screen name for crash context breadcrumbs (persisted for sudden SIGKILL diagnostics)
     fun recordScreen(screenName: String) {
         currentScreenName = screenName
+        appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString(KEY_LAST_SCREEN, screenName)
+            ?.apply()
         recordEvent("SCREEN", screenName)
     }
 
-    // Append lightweight bounded diagnostic breadcrumb (thread-safe, zero disk I/O)
+    // Append lightweight bounded diagnostic breadcrumb (thread-safe, persists critical breadcrumbs asynchronously)
     fun recordEvent(tag: String, detail: String) {
         val stamp = breadcrumbStampFmt.get()?.format(Date()).orEmpty()
         val entry = "[$stamp] $tag: ${detail.take(120)}"
@@ -90,6 +96,12 @@ object CrashLogger {
                 breadcrumbs.removeFirst()
             }
             breadcrumbs.addLast(entry)
+        }
+        if (tag == "SCREEN" || tag == "MEMORY" || tag == "LIFECYCLE" || tag == "PLAYBACK" || tag == "ERROR") {
+            appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                ?.edit()
+                ?.putString(KEY_LAST_EVENT, entry)
+                ?.apply()
         }
     }
 
@@ -115,16 +127,30 @@ object CrashLogger {
 
             val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val lastRecordedTs = prefs.getLong(KEY_LAST_EXIT_TS, 0L)
+            val persistedScreen = prefs.getString(KEY_LAST_SCREEN, null).orEmpty().ifBlank { "UNKNOWN" }
+            val persistedEvent = prefs.getString(KEY_LAST_EVENT, null).orEmpty()
             var newestRecordedTs = lastRecordedTs
+            var wroteAnyReport = false
 
             // Process oldest-to-newest so timestamps advance monotonically
             exits.sortedBy { it.timestamp }.forEach { info ->
                 if (info.timestamp <= lastRecordedTs) return@forEach
+                if (info.timestamp > newestRecordedTs) {
+                    newestRecordedTs = info.timestamp
+                }
                 val tag = mapAbnormalExitTag(info.reason) ?: return@forEach
+
+                // Benign OS background/cached SIGKILL (e.g. Android TV idle reap or APK update) is not a user crash
+                if (info.reason == ApplicationExitInfo.REASON_SIGNALED &&
+                    info.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+                ) {
+                    return@forEach
+                }
 
                 val tsDate = Date(info.timestamp)
                 val stampFile = fileStampFmt.get()?.format(tsDate).orEmpty()
                 val stampHuman = humanStampFmt.get()?.format(tsDate).orEmpty()
+                val importanceLabel = mapImportanceLabel(info.importance)
                 val traceText = readBoundedTrace(info)
 
                 val report = buildString {
@@ -134,6 +160,11 @@ object CrashLogger {
                     appendLine("App        : v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.VERSION_CODE})")
                     appendLine("Device     : ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT})")
                     appendLine("Process    : ${info.processName} (PID ${info.pid})")
+                    appendLine("Importance : $importanceLabel (${info.importance})")
+                    appendLine("Last Screen: $persistedScreen")
+                    if (persistedEvent.isNotBlank()) {
+                        appendLine("Last Event : $persistedEvent")
+                    }
                     appendLine("Status/PSS : status=${info.status}, pss=${info.pss / 1024} MB, rss=${info.rss / 1024} MB")
                     appendLine("Description: ${info.description.orEmpty().ifBlank { "OS terminated process ($tag)" }}")
                     appendLine()
@@ -147,14 +178,14 @@ object CrashLogger {
 
                 val outFile = File(getLogDirectory(appCtx), "exit_${stampFile}_${tag.lowercase(Locale.US)}.txt")
                 outFile.writeText(report, Charsets.UTF_8)
-                if (info.timestamp > newestRecordedTs) {
-                    newestRecordedTs = info.timestamp
-                }
+                wroteAnyReport = true
             }
 
             if (newestRecordedTs > lastRecordedTs) {
                 prefs.edit().putLong(KEY_LAST_EXIT_TS, newestRecordedTs).apply()
-                pruneOldLogs(getLogDirectory(appCtx))
+                if (wroteAnyReport) {
+                    pruneOldLogs(getLogDirectory(appCtx))
+                }
             }
         }
     }
@@ -278,6 +309,18 @@ object CrashLogger {
             ApplicationExitInfo.REASON_SIGNALED -> "SIGNAL_KILL"
             else -> null
         }
+    }
+
+    // Translate Android ActivityManager importance bucket into human-readable foreground/background state
+    private fun mapImportanceLabel(importance: Int): String = when {
+        importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "FOREGROUND"
+        importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE -> "FOREGROUND_SERVICE"
+        importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE -> "VISIBLE"
+        importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE -> "PERCEPTIBLE"
+        importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE -> "SERVICE"
+        importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_TOP_SLEEPING -> "TOP_SLEEPING"
+        importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED -> "CACHED"
+        else -> "GONE"
     }
 
     private fun readBoundedTrace(info: ApplicationExitInfo): String {

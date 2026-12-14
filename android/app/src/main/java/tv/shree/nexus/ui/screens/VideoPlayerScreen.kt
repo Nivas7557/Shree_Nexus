@@ -27,19 +27,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,7 +127,11 @@ import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvRenameItemDialog
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.ShreePlaybackOverlay
+import tv.shree.nexus.ui.components.TvChannelRowSpec
+import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
 import tv.shree.nexus.ui.components.formatTime
+import tv.shree.nexus.ui.components.rememberTvChannelController
+import tv.shree.nexus.ui.components.tvChannelNode
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
@@ -158,6 +166,16 @@ internal object VideoThumbCache {
 
     fun formatModifiedDate(epochMs: Long): String =
         infoDateFormatter.get()?.format(Date(epochMs)).orEmpty()
+
+    // Cap local video thumbnail cache tighter on low-RAM Android TV boxes (12 vs 24 bitmaps)
+    fun configureForLowRam(isLowRam: Boolean) {
+        cache.resize(if (isLowRam) 12 else 24)
+    }
+
+    // Soft-trim half of cached video thumbnails under moderate memory pressure
+    fun trimHalf() {
+        cache.trimToSize((cache.size() / 2).coerceAtLeast(0))
+    }
 
     fun clear() {
         cache.evictAll()
@@ -938,6 +956,7 @@ fun VideoPlayerScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         if (isLeanbackMode) {
             LeanbackVideoLibraryHub(
+                isScreenActive = isScreenActive && !hasAnyHubDialog,
                 folderVideos = folderVideos,
                 savedStreams = savedStreams,
                 watchHistory = watchHistory,
@@ -956,7 +975,119 @@ fun VideoPlayerScreen(
                 onOpenHistoryMenu = { menuHistoryItem = it }
             )
         } else {
-            // 2B. CLASSIC VIDEO LIBRARY HUB — FLOATING ROLLING SUB-MENU (Zero Right-Side Resizing!)
+            // 2B. CLASSIC VIDEO LIBRARY HUB — FLOATING ROLLING SUB-MENU + UNIFIED ROW-MAJOR CHANNEL
+            val classicChannel = rememberTvChannelController()
+            val classicFolderGridState = rememberLazyGridState()
+            val classicVideoGridState = rememberLazyGridState()
+            val classicSavedListState = rememberLazyListState()
+            val classicHistoryListState = rememberLazyListState()
+            var classicFolderCols by remember { mutableIntStateOf(3) }
+            var classicVideoCols by remember { mutableIntStateOf(3) }
+            val folderKeyList = remember(folderVideos) { folderVideos.keys.toList() }
+            val activeFolderList = remember(folderVideos, selectedFolder) {
+                selectedFolder?.let { folderVideos[it].orEmpty() }.orEmpty()
+            }
+
+            TvWorkspaceEntryFocusEffect(
+                controller = classicChannel,
+                isScreenActive = isScreenActive,
+                enabled = !hasAnyHubDialog
+            )
+
+            SideEffect {
+                val specs = mutableListOf<TvChannelRowSpec>()
+                // Row 0: Sub-section switcher icons (4 entries)
+                specs += TvChannelRowSpec(rowId = 0, itemCount = VideoSubSection.entries.size, sectionGroup = 0)
+                // Row 5: Header action button (All Folders or Clear All)
+                val hasHeaderAction = (activeSubSection == VideoSubSection.LOCAL_VIDEOS && selectedFolder != null) ||
+                    (activeSubSection == VideoSubSection.RECENT && watchHistory.isNotEmpty())
+                if (hasHeaderAction) {
+                    specs += TvChannelRowSpec(rowId = 5, itemCount = 1, sectionGroup = 5)
+                }
+                when (activeSubSection) {
+                    VideoSubSection.LOCAL_VIDEOS -> {
+                        if (!isScanning && folderVideos.isEmpty() && !hasStoragePermission) {
+                            specs += TvChannelRowSpec(rowId = 10, itemCount = 1, sectionGroup = 10)
+                        } else if (!isScanning && selectedFolder == null && folderKeyList.isNotEmpty()) {
+                            val cols = classicFolderCols.coerceAtLeast(1)
+                            val rowCount = (folderKeyList.size + cols - 1) / cols
+                            for (r in 0 until rowCount) {
+                                val itemsInRow = minOf(cols, folderKeyList.size - r * cols)
+                                specs += TvChannelRowSpec(rowId = 100 + r, itemCount = itemsInRow, sectionGroup = 100)
+                            }
+                        } else if (!isScanning && selectedFolder != null && activeFolderList.isNotEmpty()) {
+                            val cols = classicVideoCols.coerceAtLeast(1)
+                            val rowCount = (activeFolderList.size + cols - 1) / cols
+                            for (r in 0 until rowCount) {
+                                val itemsInRow = minOf(cols, activeFolderList.size - r * cols)
+                                specs += TvChannelRowSpec(rowId = 200 + r, itemCount = itemsInRow, sectionGroup = 200)
+                            }
+                        }
+                    }
+                    VideoSubSection.SAVED_STREAMS -> {
+                        savedStreams.forEachIndexed { idx, stream ->
+                            val offlineRec = downloadManager.findOfflineRecord(stream.url)
+                            val canRefresh = offlineRec == null && (
+                                stream.originPageUrl.isNotBlank() || TelegramStreamProxy.isLocalTelegramProxyUrl(stream.url)
+                            )
+                            specs += TvChannelRowSpec(
+                                rowId = 300 + idx,
+                                itemCount = if (canRefresh) 4 else 3,
+                                sectionGroup = 300 + idx
+                            )
+                        }
+                    }
+                    VideoSubSection.RECENT -> {
+                        watchHistory.forEachIndexed { idx, item ->
+                            val isExpiredLocal = TelegramStreamProxy.isDeadLocalProxyUrl(item.uri)
+                            val hasRefresh = isExpiredLocal || item.originPageUrl.isNotBlank()
+                            specs += TvChannelRowSpec(
+                                rowId = 400 + idx,
+                                itemCount = if (hasRefresh) 3 else 2,
+                                sectionGroup = 400 + idx
+                            )
+                        }
+                    }
+                    VideoSubSection.CAST_URL -> {
+                        specs += TvChannelRowSpec(rowId = 500, itemCount = 2, sectionGroup = 500)
+                        specs += TvChannelRowSpec(rowId = 501, itemCount = 1, sectionGroup = 501)
+                    }
+                }
+                classicChannel.setRowSpecs(
+                    specs = specs,
+                    onScrollToRow = { targetRowId, targetCol ->
+                        when {
+                            targetRowId in 100..199 -> {
+                                val idx = ((targetRowId - 100) * classicFolderCols.coerceAtLeast(1) + targetCol)
+                                    .coerceIn(0, (folderKeyList.size - 1).coerceAtLeast(0))
+                                if (classicFolderGridState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
+                                    classicFolderGridState.scrollToItem(idx)
+                                }
+                            }
+                            targetRowId in 200..299 -> {
+                                val idx = ((targetRowId - 200) * classicVideoCols.coerceAtLeast(1) + targetCol)
+                                    .coerceIn(0, (activeFolderList.size - 1).coerceAtLeast(0))
+                                if (classicVideoGridState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
+                                    classicVideoGridState.scrollToItem(idx)
+                                }
+                            }
+                            targetRowId in 300..399 -> {
+                                val idx = (targetRowId - 300).coerceIn(0, (savedStreams.size - 1).coerceAtLeast(0))
+                                if (classicSavedListState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
+                                    classicSavedListState.scrollToItem(idx)
+                                }
+                            }
+                            targetRowId in 400..499 -> {
+                                val idx = (targetRowId - 400).coerceIn(0, (watchHistory.size - 1).coerceAtLeast(0))
+                                if (classicHistoryListState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
+                                    classicHistoryListState.scrollToItem(idx)
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+
             Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -996,6 +1127,7 @@ fun VideoPlayerScreen(
                 if (activeSubSection == VideoSubSection.LOCAL_VIDEOS && selectedFolder != null) {
                     Row(
                         modifier = Modifier
+                            .tvChannelNode(classicChannel, rowId = 5, colIndex = 0)
                             .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
                                 selectedFolder = null
                             }
@@ -1009,6 +1141,7 @@ fun VideoPlayerScreen(
                 } else if (activeSubSection == VideoSubSection.RECENT && watchHistory.isNotEmpty()) {
                     Row(
                         modifier = Modifier
+                            .tvChannelNode(classicChannel, rowId = 5, colIndex = 0)
                             .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
                                 onClearWatchHistory()
                             }
@@ -1036,13 +1169,16 @@ fun VideoPlayerScreen(
                                 "Copy movies to storage, download from ShreeSurf, or plug in a USB drive."
                             },
                             actionLabel = if (!hasStoragePermission) "Allow Video Access" else null,
+                            actionModifier = if (!hasStoragePermission) Modifier.tvChannelNode(classicChannel, rowId = 10, colIndex = 0) else Modifier,
                             onAction = if (!hasStoragePermission) onRequestStoragePermission else null
                         )
                     } else if (selectedFolder == null) {
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val gridMetrics = LocalNexusMetrics.current
                             val folderCols = gridMetrics.gridColumnsFor(maxWidth, targetCardWidth = 200.dp, minCols = 2, maxCols = 4)
+                            SideEffect { classicFolderCols = folderCols }
                             LazyVerticalGrid(
+                                state = classicFolderGridState,
                                 columns = GridCells.Fixed(folderCols),
                                 horizontalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
                                 verticalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
@@ -1050,12 +1186,15 @@ fun VideoPlayerScreen(
                                     .fillMaxSize()
                                     .tvLazyFocusMemory()
                             ) {
-                                items(folderVideos.keys.toList()) { folder ->
+                                itemsIndexed(folderKeyList, key = { _, folder -> "classic_folder_$folder" }) { folderIdx, folder ->
                                     val list = folderVideos[folder].orEmpty()
                                     val firstVideo = list.firstOrNull()
+                                    val r = folderIdx / folderCols.coerceAtLeast(1)
+                                    val c = folderIdx % folderCols.coerceAtLeast(1)
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .tvChannelNode(classicChannel, rowId = 100 + r, colIndex = c)
                                             .tvGlassFocusable(palette = palette, cornerRadius = 14.dp) {
                                                 selectedFolder = folder
                                             }
@@ -1105,11 +1244,12 @@ fun VideoPlayerScreen(
                             }
                         }
                     } else {
-                        val list = folderVideos[selectedFolder].orEmpty()
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val gridMetrics = LocalNexusMetrics.current
                             val videoCols = gridMetrics.gridColumnsFor(maxWidth, targetCardWidth = 205.dp, minCols = 2, maxCols = 4)
+                            SideEffect { classicVideoCols = videoCols }
                             LazyVerticalGrid(
+                                state = classicVideoGridState,
                                 columns = GridCells.Fixed(videoCols),
                                 horizontalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
                                 verticalArrangement = Arrangement.spacedBy(gridMetrics.gapMd),
@@ -1117,11 +1257,16 @@ fun VideoPlayerScreen(
                                     .fillMaxSize()
                                     .tvLazyFocusMemory()
                             ) {
-                                itemsIndexed(list, key = { _, video -> "local_${video.id}" }) { _, video ->
+                                itemsIndexed(activeFolderList, key = { _, video -> "local_${video.id}" }) { vidIdx, video ->
                                     val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
+                                    val r = vidIdx / videoCols.coerceAtLeast(1)
+                                    val c = vidIdx % videoCols.coerceAtLeast(1)
                                     VideoThumbnailCard(
                                         video = video,
                                         palette = palette,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .tvChannelNode(classicChannel, rowId = 200 + r, colIndex = c),
                                         onLongClick = { menuLocalVideo = video },
                                         onClick = {
                                             onPlaySession(
@@ -1149,10 +1294,11 @@ fun VideoPlayerScreen(
                         )
                     } else {
                         LazyColumn(
+                            state = classicSavedListState,
                             modifier = Modifier.tvLazyFocusMemory(),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            itemsIndexed(savedStreams, key = { _, stream -> "saved_${stream.id}" }) { _, stream ->
+                            itemsIndexed(savedStreams, key = { _, stream -> "saved_${stream.id}" }) { streamIdx, stream ->
                                 val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                                 val offlineRec = downloadManager.findOfflineRecord(stream.url)
                                 val dlTask = activeDownloads[stream.url]
@@ -1160,6 +1306,7 @@ fun VideoPlayerScreen(
                                 val canRefresh = offlineRec == null && (
                                     stream.originPageUrl.isNotBlank() || TelegramStreamProxy.isLocalTelegramProxyUrl(stream.url)
                                 )
+                                val rowId = 300 + streamIdx
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1177,6 +1324,7 @@ fun VideoPlayerScreen(
                                         Row(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .tvChannelNode(classicChannel, rowId = rowId, colIndex = 0)
                                                 .tvGlassFocusable(
                                                     palette = palette,
                                                     cornerRadius = 10.dp,
@@ -1275,6 +1423,7 @@ fun VideoPlayerScreen(
                                         if (canRefresh) {
                                             Box(
                                                 modifier = Modifier
+                                                    .tvChannelNode(classicChannel, rowId = rowId, colIndex = 1)
                                                     .tvGlassFocusable(
                                                         palette = palette,
                                                         isSelected = isExpiredLocal,
@@ -1302,8 +1451,10 @@ fun VideoPlayerScreen(
                                             }
                                         }
                                         // Download / Manage Offline Validity Button
+                                        val dlCol = if (canRefresh) 2 else 1
                                         Box(
                                             modifier = Modifier
+                                                .tvChannelNode(classicChannel, rowId = rowId, colIndex = dlCol)
                                                 .tvGlassFocusable(
                                                     palette = palette,
                                                     isSelected = offlineRec != null || (dlTask != null && dlTask.errorMessage == null),
@@ -1322,6 +1473,7 @@ fun VideoPlayerScreen(
                                         }
                                         Box(
                                             modifier = Modifier
+                                                .tvChannelNode(classicChannel, rowId = rowId, colIndex = dlCol + 1)
                                                 .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                                     onDeleteSavedStream(stream.id)
                                                 }
@@ -1370,14 +1522,16 @@ fun VideoPlayerScreen(
                         )
                     } else {
                         LazyColumn(
+                            state = classicHistoryListState,
                             modifier = Modifier.tvLazyFocusMemory(),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            itemsIndexed(watchHistory, key = { _, item -> "hist_${item.uri}" }) { _, item ->
+                            itemsIndexed(watchHistory, key = { _, item -> "hist_${item.uri}" }) { histIdx, item ->
                                 val progress = if (item.durationMs > 0L) {
                                     (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
                                 } else 0f
                                 val isExpiredLocal = TelegramStreamProxy.isDeadLocalProxyUrl(item.uri)
+                                val histRowId = 400 + histIdx
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1391,6 +1545,7 @@ fun VideoPlayerScreen(
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
+                                            .tvChannelNode(classicChannel, rowId = histRowId, colIndex = 0)
                                             .tvGlassFocusable(
                                                 palette = palette,
                                                 cornerRadius = 10.dp,
@@ -1458,9 +1613,11 @@ fun VideoPlayerScreen(
                                             modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
                                         )
                                     }
-                                    if (isExpiredLocal || item.originPageUrl.isNotBlank()) {
+                                    val hasHistRefresh = isExpiredLocal || item.originPageUrl.isNotBlank()
+                                    if (hasHistRefresh) {
                                         Box(
                                             modifier = Modifier
+                                                .tvChannelNode(classicChannel, rowId = histRowId, colIndex = 1)
                                                 .tvGlassFocusable(
                                                     palette = palette,
                                                     isSelected = isExpiredLocal,
@@ -1489,6 +1646,7 @@ fun VideoPlayerScreen(
                                     }
                                     Box(
                                         modifier = Modifier
+                                            .tvChannelNode(classicChannel, rowId = histRowId, colIndex = if (hasHistRefresh) 2 else 1)
                                             .tvGlassFocusable(
                                                 palette = palette,
                                                 cornerRadius = 8.dp,
@@ -1548,10 +1706,12 @@ fun VideoPlayerScreen(
                                         )
                                     }
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                focusModifier = Modifier.tvChannelNode(classicChannel, rowId = 500, colIndex = 0)
                             )
                             Row(
                                 modifier = Modifier
+                                    .tvChannelNode(classicChannel, rowId = 500, colIndex = 1)
                                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
                                         if (customStreamUrl.isNotBlank()) {
                                             onPlaySession(
@@ -1590,6 +1750,7 @@ fun VideoPlayerScreen(
                             }
                             Row(
                                 modifier = Modifier
+                                    .tvChannelNode(classicChannel, rowId = 501, colIndex = 0)
                                     .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
                                         runCatching { context.startActivity(Intent("android.settings.CAST_SETTINGS")) }
                                     }
@@ -1621,7 +1782,7 @@ fun VideoPlayerScreen(
                 .padding(start = 8.dp, top = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            VideoSubSection.entries.forEach { section ->
+            VideoSubSection.entries.forEachIndexed { secIdx, section ->
                 val badgeCount = when (section) {
                     VideoSubSection.LOCAL_VIDEOS -> folderVideos.values.sumOf { it.size }
                     VideoSubSection.SAVED_STREAMS -> savedStreams.size
@@ -1633,7 +1794,7 @@ fun VideoPlayerScreen(
                     isSelected = activeSubSection == section,
                     count = badgeCount,
                     palette = palette,
-                    modifier = Modifier,
+                    modifier = Modifier.tvChannelNode(classicChannel, rowId = 0, colIndex = secIdx),
                     onSelect = {
                         onSelectSubSection(section)
                         if (section == VideoSubSection.LOCAL_VIDEOS) selectedFolder = null
@@ -2202,6 +2363,7 @@ private fun GlassEmptyState(
     subtitle: String,
     actionLabel: String? = null,
     actionFocusRequester: FocusRequester? = null,
+    actionModifier: Modifier = Modifier,
     onAction: (() -> Unit)? = null
 ) {
     Column(
@@ -2218,7 +2380,7 @@ private fun GlassEmptyState(
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(2.dp))
             Row(
-                modifier = Modifier
+                modifier = actionModifier
                     .then(if (actionFocusRequester != null) Modifier.focusRequester(actionFocusRequester) else Modifier)
                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp, onClick = onAction)
                     .padding(horizontal = 16.dp, vertical = 9.dp),
@@ -2248,6 +2410,7 @@ private data class LeanbackSpotlightItem(
 // - Full D-Pad Left/Right/Up/Down traversal with focus restoration per row + Hold OK for Offline Download!
 @Composable
 private fun LeanbackVideoLibraryHub(
+    isScreenActive: Boolean,
     folderVideos: Map<String, List<LocalVideoEntry>>,
     savedStreams: List<SavedStream>,
     watchHistory: List<WatchHistoryItem>,
@@ -2265,6 +2428,93 @@ private fun LeanbackVideoLibraryHub(
     onOpenSavedStreamMenu: (SavedStream) -> Unit,
     onOpenHistoryMenu: (WatchHistoryItem) -> Unit
 ) {
+    val channel = rememberTvChannelController()
+    val columnState = rememberLazyListState()
+    val continueRowState = rememberLazyListState()
+    val savedRowState = rememberLazyListState()
+    val folderEntries = remember(folderVideos) { folderVideos.entries.toList() }
+    val folderRowStates = remember { mutableMapOf<String, LazyListState>() }
+
+    TvWorkspaceEntryFocusEffect(
+        controller = channel,
+        isScreenActive = isScreenActive
+    )
+
+    // Register every Leanback swimlane with vertical + horizontal lazy scroll-ahead so 1 single Down/Right ALWAYS moves on click 1
+    SideEffect {
+        val specs = mutableListOf<TvChannelRowSpec>()
+        val rowToColumnIndex = mutableMapOf<Int, Int>()
+        var nextLazyIndex = 1 // index 0 = leanback_hero
+
+        if (watchHistory.isNotEmpty()) {
+            val lazyIdx = nextLazyIndex++
+            rowToColumnIndex[10] = lazyIdx
+            specs += TvChannelRowSpec(
+                rowId = 10,
+                itemCount = watchHistory.size + 1, // cards 0..size-1 + Clear All button at index size
+                sectionGroup = 10,
+                scrollToItem = { col ->
+                    if (col < watchHistory.size && continueRowState.layoutInfo.visibleItemsInfo.none { it.index == col }) {
+                        continueRowState.scrollToItem(col)
+                    }
+                }
+            )
+        }
+        if (savedStreams.isNotEmpty()) {
+            val lazyIdx = nextLazyIndex++
+            rowToColumnIndex[20] = lazyIdx
+            specs += TvChannelRowSpec(
+                rowId = 20,
+                itemCount = savedStreams.size,
+                sectionGroup = 20,
+                scrollToItem = { col ->
+                    if (savedRowState.layoutInfo.visibleItemsInfo.none { it.index == col }) {
+                        savedRowState.scrollToItem(col)
+                    }
+                }
+            )
+        }
+        if (isScanning) {
+            nextLazyIndex++ // scanning_state (non-focusable)
+        } else if (folderEntries.isEmpty()) {
+            val lazyIdx = nextLazyIndex++
+            if (!hasStoragePermission) {
+                rowToColumnIndex[800] = lazyIdx
+                specs += TvChannelRowSpec(rowId = 800, itemCount = 1, sectionGroup = 800)
+            }
+        } else {
+            folderEntries.forEachIndexed { folderIdx, (folderName, list) ->
+                val lazyIdx = nextLazyIndex++
+                val rowId = 100 + folderIdx
+                rowToColumnIndex[rowId] = lazyIdx
+                val rowState = folderRowStates.getOrPut(folderName) { LazyListState() }
+                specs += TvChannelRowSpec(
+                    rowId = rowId,
+                    itemCount = list.size,
+                    sectionGroup = rowId,
+                    scrollToItem = { col ->
+                        if (rowState.layoutInfo.visibleItemsInfo.none { it.index == col }) {
+                            rowState.scrollToItem(col)
+                        }
+                    }
+                )
+            }
+        }
+        val directUrlLazyIdx = nextLazyIndex
+        rowToColumnIndex[900] = directUrlLazyIdx
+        specs += TvChannelRowSpec(rowId = 900, itemCount = 2, sectionGroup = 900)
+
+        channel.setRowSpecs(
+            specs = specs,
+            onScrollToRow = { targetRowId, _ ->
+                val colIdx = rowToColumnIndex[targetRowId] ?: return@setRowSpecs
+                if (columnState.layoutInfo.visibleItemsInfo.none { it.index == colIdx }) {
+                    columnState.scrollToItem(colIdx)
+                }
+            }
+        )
+    }
+
     val defaultSpotlight = remember(watchHistory.size, savedStreams.size, folderVideos.size) {
         val firstRecent = watchHistory.firstOrNull()
         val firstSaved = savedStreams.firstOrNull()
@@ -2293,7 +2543,7 @@ private fun LeanbackVideoLibraryHub(
                 title = "ShreeNexus Cinema Hub",
                 badge = "LEANBACK TV",
                 subtitle = "Browse device/USB videos, captured ShreeSurf streams, or paste a direct stream URL below.",
-                hint = "◄ Left for Sidebar  •  OK to select"
+                hint = "Back for Sidebar  •  OK to select"
             )
         }
     }
@@ -2302,6 +2552,7 @@ private fun LeanbackVideoLibraryHub(
     val hubMetrics = LocalNexusMetrics.current
 
     LazyColumn(
+        state = columnState,
         modifier = Modifier
             .fillMaxSize()
             .tvLazyFocusMemory(),
@@ -2404,6 +2655,7 @@ private fun LeanbackVideoLibraryHub(
                     headerAction = {
                         Row(
                             modifier = Modifier
+                                .tvChannelNode(channel, rowId = 10, colIndex = watchHistory.size)
                                 .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                     onClearWatchHistory()
                                 }
@@ -2417,16 +2669,18 @@ private fun LeanbackVideoLibraryHub(
                     }
                 ) {
                     LazyRow(
+                        state = continueRowState,
                         modifier = Modifier.tvLazyFocusMemory(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        itemsIndexed(watchHistory, key = { _, item -> "lb_hist_${item.uri}" }) { _, item ->
+                        itemsIndexed(watchHistory, key = { _, item -> "lb_hist_${item.uri}" }) { histIdx, item ->
                             val frac = if (item.durationMs > 0L) {
                                 (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
                             } else 0f
                             Column(
                                 modifier = Modifier
                                     .width(hubMetrics.shelfCardWidth)
+                                    .tvChannelNode(channel, rowId = 10, colIndex = histIdx)
                                     .tvGlassFocusable(
                                         palette = palette,
                                         cornerRadius = 14.dp,
@@ -2513,16 +2767,18 @@ private fun LeanbackVideoLibraryHub(
                     palette = palette
                 ) {
                     LazyRow(
+                        state = savedRowState,
                         modifier = Modifier.tvLazyFocusMemory(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        itemsIndexed(savedStreams, key = { _, stream -> "lb_saved_${stream.id}" }) { _, stream ->
+                        itemsIndexed(savedStreams, key = { _, stream -> "lb_saved_${stream.id}" }) { streamIdx, stream ->
                             val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                             val offlineRec = downloadManager.findOfflineRecord(stream.url)
                             val dlTask = activeDownloads[stream.url]
                             Column(
                                 modifier = Modifier
                                     .width(hubMetrics.shelfCardWidth)
+                                    .tvChannelNode(channel, rowId = 20, colIndex = streamIdx)
                                     .tvGlassFocusable(
                                         palette = palette,
                                         isSelected = offlineRec != null,
@@ -2629,11 +2885,14 @@ private fun LeanbackVideoLibraryHub(
                         "Copy videos to storage, download from ShreeSurf, or plug in a USB drive."
                     },
                     actionLabel = if (!hasStoragePermission) "Allow Video Access" else null,
+                    actionModifier = if (!hasStoragePermission) Modifier.tvChannelNode(channel, rowId = 800, colIndex = 0) else Modifier,
                     onAction = if (!hasStoragePermission) onRequestStoragePermission else null
                 )
             }
         } else {
-            folderVideos.forEach { (folderName, list) ->
+            folderEntries.forEachIndexed { folderIdx, (folderName, list) ->
+                val folderRowState = folderRowStates.getOrPut(folderName) { LazyListState() }
+                val folderRowId = 100 + folderIdx
                 item(key = "shelf_folder_$folderName") {
                     LeanbackShelfSection(
                         title = folderName,
@@ -2641,15 +2900,18 @@ private fun LeanbackVideoLibraryHub(
                         palette = palette
                     ) {
                         LazyRow(
+                            state = folderRowState,
                             modifier = Modifier.tvLazyFocusMemory(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            itemsIndexed(list, key = { _, video -> "lb_local_${video.id}" }) { _, video ->
+                            itemsIndexed(list, key = { _, video -> "lb_local_${video.id}" }) { videoIdx, video ->
                                 val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
                                 VideoThumbnailCard(
                                     video = video,
                                     palette = palette,
-                                    modifier = Modifier.width(hubMetrics.shelfCardWidth),
+                                    modifier = Modifier
+                                        .width(hubMetrics.shelfCardWidth)
+                                        .tvChannelNode(channel, rowId = folderRowId, colIndex = videoIdx),
                                     onFocused = {
                                         userFocusedSpotlight = LeanbackSpotlightItem(
                                             title = video.title,
@@ -2712,10 +2974,12 @@ private fun LeanbackVideoLibraryHub(
                                 )
                             }
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        focusModifier = Modifier.tvChannelNode(channel, rowId = 900, colIndex = 0)
                     )
                     Row(
                         modifier = Modifier
+                            .tvChannelNode(channel, rowId = 900, colIndex = 1)
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
                                 if (customStreamUrl.isNotBlank()) {
                                     onPlaySession(

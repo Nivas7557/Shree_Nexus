@@ -2,7 +2,6 @@ package tv.shree.nexus
 
 import android.Manifest
 import android.app.Activity
-import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -31,11 +30,15 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -54,7 +57,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -70,12 +75,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.shree.nexus.data.NexusStore
-import tv.shree.nexus.data.WorkspaceSessionCache
 import tv.shree.nexus.engine.AppUpdateUiState
 import tv.shree.nexus.engine.AppUpdaterEngine
 import tv.shree.nexus.engine.BackgroundSyncEngine
 import tv.shree.nexus.engine.CrashLogger
 import tv.shree.nexus.engine.ExoPlayerPool
+import tv.shree.nexus.engine.MemoryGuardEngine
 import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.engine.TelegramStreamProxy
@@ -94,13 +99,16 @@ import tv.shree.nexus.ui.components.AppUpdateDialog
 import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
 import tv.shree.nexus.ui.components.LiveConnectionStatusBadge
 import tv.shree.nexus.ui.components.LocalNexusTokens
+import tv.shree.nexus.ui.components.LocalReturnToSidebar
 import tv.shree.nexus.ui.components.LocalUiIconStyle
+import tv.shree.nexus.ui.components.LocalWorkspaceEntryNonce
 import tv.shree.nexus.ui.components.NexusSidebar
 import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
 import tv.shree.nexus.ui.components.WarmBrowserHost
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
 import tv.shree.nexus.ui.components.tvFocusMemory
+import tv.shree.nexus.ui.components.tvWorkspaceFocusLock
 import tv.shree.nexus.ui.screens.BrowserScreen
 import tv.shree.nexus.ui.screens.FileManagerScreen
 import tv.shree.nexus.ui.screens.LiveTvScreen
@@ -108,6 +116,8 @@ import tv.shree.nexus.ui.screens.SettingsScreen
 import tv.shree.nexus.ui.screens.VideoPlayerScreen
 import tv.shree.nexus.ui.screens.VideoThumbCache
 import tv.shree.nexus.ui.screens.YouTubeScreen
+import kotlin.math.PI
+import kotlin.math.sin
 
 // Main entry Activity for ShreeNexus TV Suite
 class MainActivity : ComponentActivity() {
@@ -141,21 +151,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Reclaim idle ExoPlayer pool slots, thumbnail bitmaps, and non-essential caches under TV memory pressure
+    // Delegate OS memory trim signals to MemoryGuardEngine for graduated LMKD protection
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
-            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
-            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
-        ) {
-            ExoPlayerPool.evictIdle()
-            VideoThumbCache.clear()
-            YouTubeHubEngine.clearThumbCache()
-            WorkspaceSessionCache.evictOnLowMemory(
-                keepActiveLiveChannels = level < ComponentCallbacks2.TRIM_MEMORY_COMPLETE
-            )
-        }
+        MemoryGuardEngine.handleTrimMemory(applicationContext, level, source = "ACTIVITY")
+    }
+
+    // Handle emergency OS low-memory callback before lmkd terminates the TV process
+    override fun onLowMemory() {
+        super.onLowMemory()
+        MemoryGuardEngine.handleLowMemory(applicationContext, source = "ACTIVITY")
     }
 }
 
@@ -230,20 +236,45 @@ fun ShreeNexusApp() {
         hasStoragePermission = allFilesGranted || result.values.all { it }
     }
 
-    // Automatically resume APK installs and refresh storage permissions when returning from Android Settings
+    val memoryTrimEpoch by MemoryGuardEngine.trimEpoch.collectAsStateWithLifecycle()
+    val memoryWarningBanner by MemoryGuardEngine.warningBanner.collectAsStateWithLifecycle()
+
+    // Release idle hidden WebView renderer when OS or LMKD watchdog reports memory pressure while another tab is active
+    LaunchedEffect(memoryTrimEpoch) {
+        if (memoryTrimEpoch > 0 && hasMountedBrowser && currentDestination != NavDestination.BROWSER) {
+            hasMountedBrowser = false
+        }
+    }
+
+    // Automatically resume APK installs, refresh storage permissions, and run foreground-only LMKD memory guard
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                AppUpdaterEngine.resumeInstallIfPermitted(context)
-                val allFilesGranted = hasAllFilesStorageAccess()
-                hasAllFilesAccess = allFilesGranted
-                hasStoragePermission = allFilesGranted || requiredPermissions.all {
-                    ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    CrashLogger.recordEvent("LIFECYCLE", "ON_RESUME")
+                    MemoryGuardEngine.startAutoMonitor(context)
+                    AppUpdaterEngine.resumeInstallIfPermitted(context)
+                    val allFilesGranted = hasAllFilesStorageAccess()
+                    hasAllFilesAccess = allFilesGranted
+                    hasStoragePermission = allFilesGranted || requiredPermissions.all {
+                        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+                    }
                 }
+                Lifecycle.Event.ON_STOP -> {
+                    // Stop foreground polling and proactively trim idle TV RAM so 2K Google TV lmkd doesn't SIGKILL us
+                    CrashLogger.recordEvent("LIFECYCLE", "ON_STOP")
+                    MemoryGuardEngine.stopAutoMonitor()
+                    MemoryGuardEngine.handleUiHidden(context)
+                    if (currentDestination != NavDestination.BROWSER && hasMountedBrowser) {
+                        hasMountedBrowser = false
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            MemoryGuardEngine.stopAutoMonitor()
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -315,6 +346,7 @@ fun ShreeNexusApp() {
     }
     // Initialize sidebar focus flag to match Leanback TV mode so touch phones never start with a stale focused rail
     var isSidebarFocused by remember(isLeanbackMode) { mutableStateOf(isLeanbackMode) }
+    var workspaceEntryNonce by remember { mutableIntStateOf(0) }
     val sidebarFocusRequester = remember { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
 
@@ -343,6 +375,12 @@ fun ShreeNexusApp() {
         }
         if (dest == NavDestination.BROWSER) hasMountedBrowser = true
         currentDestination = dest
+    }
+
+    // Activate tab and dispatch one-shot focus entry straight to Row 0, Item 0 of the active screen
+    fun enterWorkspaceFromSidebar(dest: NavDestination) {
+        selectDestination(dest)
+        workspaceEntryNonce++
     }
 
     // Ensure TV launch starts in Keyboard/D-Pad input mode and highlights the Sidebar rail once on boot
@@ -511,8 +549,21 @@ fun ShreeNexusApp() {
         if (!showSidebar) isSidebarFocused = false
     }
 
+    // Show ambient airbrushed calligraphy "S" softly on main workspace screens (hidden during fullscreen playback or active webpages)
+    val showAmbientMonogram = showSidebar &&
+        currentDestination != NavDestination.BROWSER &&
+        !(currentDestination == NavDestination.VIDEO && activeSession != null)
+
     ProvideNexusDesignTokens(isLeanbackMode = isLeanbackMode) {
-    CompositionLocalProvider(LocalUiIconStyle provides settings.uiIconStyle) {
+    CompositionLocalProvider(
+        LocalUiIconStyle provides settings.uiIconStyle,
+        LocalWorkspaceEntryNonce provides workspaceEntryNonce,
+        LocalReturnToSidebar provides {
+            if (showSidebar) {
+                runCatching { sidebarFocusRequester.requestFocus() }
+            }
+        }
+    ) {
     val tokens = LocalNexusTokens.current
     Box(
         modifier = Modifier
@@ -533,9 +584,10 @@ fun ShreeNexusApp() {
                 }
             }
     ) {
-        // Feel-good architectural silk aurora wave & fine contour vector background (zero circles, GPU-cached paths)
+        // Feel-good architectural silk aurora wave + ultra-subtle airbrushed calligraphy "S" ambient watermark (GPU-cached)
         FeelGoodAuroraVectorBackground(
             palette = palette,
+            showAmbientMonogram = showAmbientMonogram,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -564,11 +616,12 @@ fun ShreeNexusApp() {
                 else -> expandedSidebarWidth
             }
             Box(modifier = Modifier.fillMaxSize()) {
-                // Pure Single-Active-Screen Workspace with constant bounds (zero sidebar-resize thrashing!)
+                // Pure Single-Active-Screen Workspace with constant bounds & locked directional exits (Back-only Sidebar return)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(start = workspaceStartPad)
+                        .tvWorkspaceFocusLock(enabled = showSidebar)
                 ) {
                     if (currentDestination != NavDestination.BROWSER) {
                         // Smooth 60fps GPU crossfade + subtle slide transition between top-level TV workspaces
@@ -863,7 +916,8 @@ fun ShreeNexusApp() {
                         animateLogo = settings.sidebarAnimateLogo,
                         externalFocusRequester = sidebarFocusRequester,
                         onFocusWithinChanged = { hasFocus -> isSidebarFocused = hasFocus },
-                        onSelect = { dest -> selectDestination(dest) }
+                        onSelect = { dest -> selectDestination(dest) },
+                        onEnterWorkspace = { dest -> enterWorkspaceFromSidebar(dest) }
                     )
                 }
             }
@@ -901,18 +955,54 @@ fun ShreeNexusApp() {
                     }
                     if (showRemoteHints) {
                         val contextHints = when (currentDestination) {
-                            NavDestination.LIVE_TV -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Favorite", "Back" to "Menu")
-                            NavDestination.VIDEO -> listOf("◄" to "Sidebar", "OK" to "Play", "Hold OK" to "Rename / Info / Del", "Back" to "Menu")
-                            NavDestination.YOUTUBE -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Channel Menu", "Back" to "Menu")
-                            NavDestination.FILES -> listOf("◄" to "Sidebar", "OK" to "Open", "Hold OK" to "Rename / Info / Del", "Back" to "Up")
-                            NavDestination.BROWSER -> listOf("D-Pad" to "Pointer", "OK" to "Click", "Hold OK" to "Link Menu", "Ch±" to "Scroll")
-                            else -> listOf("◄" to "Sidebar", "OK" to "Select", "Back" to "Back")
+                            NavDestination.LIVE_TV -> listOf("Back" to "Sidebar", "OK" to "Watch", "Hold OK" to "Favorite")
+                            NavDestination.VIDEO -> listOf("Back" to "Sidebar", "OK" to "Play", "Hold OK" to "Rename / Info / Del")
+                            NavDestination.YOUTUBE -> listOf("Back" to "Sidebar", "OK" to "Watch", "Hold OK" to "Channel Menu")
+                            NavDestination.FILES -> listOf("Back" to "Up / Sidebar", "OK" to "Open", "Hold OK" to "Rename / Info / Del")
+                            NavDestination.BROWSER -> listOf("D-Pad" to "Pointer", "OK" to "Click", "Hold OK" to "Link Menu", "Back" to "Toolbar")
+                            else -> listOf("Back" to "Sidebar", "OK" to "Select")
                         }
                         LeanbackRemoteHintsBar(
                             palette = palette,
                             hints = contextHints
                         )
                     }
+                }
+            }
+
+            // Subtle non-focusable LMKD low-RAM protection notice (appears briefly only when critical auto-trim runs)
+            AnimatedVisibility(
+                visible = memoryWarningBanner != null,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(240)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+                    .zIndex(55f)
+            ) {
+                val notice = memoryWarningBanner.orEmpty()
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.solidBg.copy(alpha = 0.92f))
+                        .border(1.dp, palette.accent.copy(alpha = 0.48f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.accent)
+                    )
+                    Text(
+                        text = notice,
+                        color = palette.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -952,11 +1042,12 @@ fun ShreeNexusApp() {
     }
 }
 
-// GPU-cached feel-good vector wallpaper: flowing layered silk aurora waves, fine luminous contour ribbons,
-// diagonal prism light veil, and tiny 4-point starlight diamonds (zero harsh circles, ultra-low eye strain)
+// GPU-cached feel-good ambient wallpaper: flowing layered silk aurora waves, fine luminous contour ribbons,
+// diagonal prism light veil, and an ultra-subtle airbrushed calligraphy "S" mist watermark (zero hard strokes!)
 @Composable
 private fun FeelGoodAuroraVectorBackground(
     palette: tv.shree.nexus.ui.components.NexusPalette,
+    showAmbientMonogram: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -1012,24 +1103,146 @@ private fun FeelGoodAuroraVectorBackground(
                 close()
             }
 
-            // Helper to build a crisp 4-point starlight micro-diamond (no circles!)
-            fun starDiamond(cx: Float, cy: Float, r: Float): Path = Path().apply {
-                moveTo(cx, cy - r)
-                quadraticTo(cx + r * 0.16f, cy - r * 0.16f, cx + r, cy)
-                quadraticTo(cx + r * 0.16f, cy + r * 0.16f, cx, cy + r)
-                quadraticTo(cx - r * 0.16f, cy + r * 0.16f, cx - r, cy)
-                quadraticTo(cx - r * 0.16f, cy - r * 0.16f, cx, cy - r)
-                close()
-            }
-
-            val starPaths = listOf(
-                starDiamond(w * 0.18f, h * 0.14f, 6.dp.toPx()),
-                starDiamond(w * 0.44f, h * 0.22f, 4.dp.toPx()),
-                starDiamond(w * 0.74f, h * 0.13f, 7.dp.toPx()),
-                starDiamond(w * 0.88f, h * 0.32f, 4.5.dp.toPx()),
-                starDiamond(w * 0.62f, h * 0.38f, 3.8.dp.toPx()),
-                starDiamond(w * 0.28f, h * 0.44f, 4.2.dp.toPx())
+            // Pre-compute feathered airbrush mist clouds along a graceful calligraphic "S" spine
+            // Pure multi-layered radial mist puffs — zero sharp edges, zero hard pen lines
+            data class AirbrushPuff(
+                val center: Offset,
+                val radius: Float,
+                val brush: Brush
             )
+
+            val airbrushPuffs: List<AirbrushPuff> = if (showAmbientMonogram && w > 0f && h > 0f) {
+                val sHeight = minOf(h * 0.68f, w * 0.42f)
+                val sWidth = sHeight * 0.66f
+                val originX = w * 0.66f - sWidth * 0.5f
+                val originY = h * 0.50f - sHeight * 0.5f
+
+                // Evaluate a cubic Bezier in normalized [0..1] calligraphic S coordinates
+                fun evalCubic(
+                    t: Float,
+                    p0x: Float, p0y: Float,
+                    p1x: Float, p1y: Float,
+                    p2x: Float, p2y: Float,
+                    p3x: Float, p3y: Float
+                ): Offset {
+                    val u = 1f - t
+                    val tt = t * t
+                    val uu = u * u
+                    val uuu = uu * u
+                    val ttt = tt * t
+                    val nx = uuu * p0x + 3f * uu * t * p1x + 3f * u * tt * p2x + ttt * p3x
+                    val ny = uuu * p0y + 3f * uu * t * p1y + 3f * u * tt * p2y + ttt * p3y
+                    return Offset(originX + nx * sWidth, originY + ny * sHeight)
+                }
+
+                // Flowing Spencerian-style calligraphic "S" built from 3 smooth C1-continuous cubic segments:
+                // Seg 0: Delicate upper-right entry curl sweeping into upper crest
+                // Seg 1: Expressive calligraphic S-belly sweeping down-right across the center
+                // Seg 2: Generous lower bowl curving gracefully into a wispy lower-left tail
+                val totalSamples = 54
+                val puffs = ArrayList<AirbrushPuff>(totalSamples * 3)
+                for (i in 0..totalSamples) {
+                    val uGlobal = i.toFloat() / totalSamples.toFloat()
+                    val center = when {
+                        uGlobal < 0.34f -> {
+                            val t = uGlobal / 0.34f
+                            evalCubic(
+                                t,
+                                0.86f, 0.21f,
+                                0.90f, 0.04f,
+                                0.48f, -0.02f,
+                                0.28f, 0.16f
+                            )
+                        }
+                        uGlobal < 0.68f -> {
+                            val t = (uGlobal - 0.34f) / 0.34f
+                            evalCubic(
+                                t,
+                                0.28f, 0.16f,
+                                0.08f, 0.34f,
+                                0.88f, 0.54f,
+                                0.76f, 0.78f
+                            )
+                        }
+                        else -> {
+                            val t = (uGlobal - 0.68f) / 0.32f
+                            evalCubic(
+                                t,
+                                0.76f, 0.78f,
+                                0.64f, 1.00f,
+                                0.16f, 0.98f,
+                                0.08f, 0.77f
+                            )
+                        }
+                    }
+
+                    // Calligraphic pressure envelope: wispy thin at entry/exit terminals, lush & airy across curves
+                    val terminalFade = sin(uGlobal * PI).toFloat().coerceIn(0f, 1f)
+                    val swell = 0.48f + 0.52f * terminalFade
+                    val baseR = (sHeight * 0.052f * swell).coerceAtLeast(10f)
+
+                    // Smoothly blend accent -> secondary along the S-flow
+                    val mistTint = if (uGlobal < 0.5f) palette.accent else palette.secondary
+                    val alphaBoost = if (palette.isMultiGradient) 1.0f else 0.78f
+
+                    // Layer 1: Wide atmospheric airbrush mist halo (completely feathered into background)
+                    val outerR = baseR * 2.45f
+                    puffs.add(
+                        AirbrushPuff(
+                            center = center,
+                            radius = outerR,
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to mistTint.copy(alpha = 0.0085f * terminalFade * alphaBoost),
+                                    0.45f to mistTint.copy(alpha = 0.0040f * terminalFade * alphaBoost),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = center,
+                                radius = outerR
+                            )
+                        )
+                    )
+
+                    // Layer 2: Soft vaporous airbrush body shaping the calligraphic S silhouette
+                    val midR = baseR * 1.32f
+                    puffs.add(
+                        AirbrushPuff(
+                            center = center,
+                            radius = midR,
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to mistTint.copy(alpha = 0.0155f * terminalFade * alphaBoost),
+                                    0.55f to mistTint.copy(alpha = 0.0065f * terminalFade * alphaBoost),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = center,
+                                radius = midR
+                            )
+                        )
+                    )
+
+                    // Layer 3: Gossamer luminous mist core (no hard stroke, purely soft airbrush glow)
+                    val innerR = baseR * 0.68f
+                    puffs.add(
+                        AirbrushPuff(
+                            center = center,
+                            radius = innerR,
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = 0.0110f * terminalFade * alphaBoost),
+                                    0.60f to mistTint.copy(alpha = 0.0045f * terminalFade * alphaBoost),
+                                    1.0f to Color.Transparent
+                                ),
+                                center = center,
+                                radius = innerR
+                            )
+                        )
+                    )
+                }
+                puffs
+            } else {
+                emptyList()
+            }
 
             val upperFillBrush = Brush.linearGradient(
                 colors = listOf(
@@ -1096,12 +1309,9 @@ private fun FeelGoodAuroraVectorBackground(
                 drawPath(upperWaveRibbon, brush = contourBrushA, style = fineStroke)
                 drawPath(midWaveRibbon, brush = contourBrushB, style = ribbonStroke)
                 drawPath(lowerWaveRibbon, brush = contourBrushA, style = fineStroke)
-                // Subtle starlight micro-diamonds in Multi-Tone Aurora mode
-                if (palette.isMultiGradient) {
-                    starPaths.forEachIndexed { idx, star ->
-                        val starColor = if (idx % 2 == 0) palette.accent else palette.secondary
-                        drawPath(star, color = starColor.copy(alpha = 0.18f))
-                    }
+                // Ultra-subtle airbrushed calligraphy "S" ambient watermark (pure feathered mist, zero hard lines)
+                for (puff in airbrushPuffs) {
+                    drawCircle(brush = puff.brush, radius = puff.radius, center = puff.center)
                 }
             }
         }

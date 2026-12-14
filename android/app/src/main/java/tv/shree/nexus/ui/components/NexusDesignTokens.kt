@@ -35,9 +35,9 @@ data class NexusDesignTokens(
     val sidebarCollapsedWidth: Dp = 66.dp,
     val sidebarItemHeight: Dp = 42.dp,
 
-    // Pixel-sharp 1.0f idle scale with subtle GPU pop on focus (zero downscale blur!)
+    // Pixel-sharp 1.0f idle scale with crisp 1.04x GPU pop on focus (zero downscale blur!)
     val idleScaleCard: Float = 1.0f,
-    val focusScaleCard: Float = 1.02f,
+    val focusScaleCard: Float = 1.04f,
     val idleScaleCircle: Float = 1.0f,
     val focusScaleCircle: Float = 1.06f,
     val focusBorderWidth: Dp = 1.8.dp,
@@ -78,9 +78,9 @@ fun ProvideNexusDesignTokens(
             sidebarCollapsedWidth = metrics.pctW(0.064f, 60.dp, 72.dp),
             sidebarItemHeight = metrics.pctH(0.074f, 38.dp, 46.dp),
             idleScaleCard = 1.0f,
-            focusScaleCard = if (isLeanbackMode) 1.042f else 1.028f,
+            focusScaleCard = 1.04f,
             idleScaleCircle = 1.0f,
-            focusScaleCircle = if (isLeanbackMode) 1.11f else 1.08f,
+            focusScaleCircle = if (isLeanbackMode) 1.10f else 1.07f,
             focusBorderWidth = if (isLeanbackMode) 2.0.dp else 1.7.dp,
             focusHaloWidth = if (isLeanbackMode) 3.0.dp else 2.5.dp,
             qrDisplaySize = metrics.qrBoxSize,

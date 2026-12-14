@@ -169,12 +169,4 @@
             </gradient>
         </aapt:attr>
     </path>
-
-    <!-- Crisp Starlight Glints -->
-    <path
-        android:pathData="M286,44 L288,50 L294,52 L288,54 L286,60 L284,54 L278,52 L284,50 Z"
-        android:fillColor="#E6FFFFFF" />
-    <path
-        android:pathData="M148,136 L149.2,139.2 L152.4,140.4 L149.2,141.6 L148,144.8 L146.8,141.6 L143.6,140.4 L146.8,139.2 Z"
-        android:fillColor="#D9FFD166" />
 </vector>

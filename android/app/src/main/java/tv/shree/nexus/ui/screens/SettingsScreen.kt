@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -78,8 +79,12 @@ import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.PluginRepositoryListSection
+import tv.shree.nexus.ui.components.TvChannelRowSpec
 import tv.shree.nexus.ui.components.TvGlassTextField
+import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
 import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.rememberTvChannelController
+import tv.shree.nexus.ui.components.tvChannelNode
 import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.components.tvInteractive
 import tv.shree.nexus.ui.components.tvSkipFocus
@@ -173,11 +178,32 @@ fun SettingsScreen(
 
     val isCompactDetail = metrics.viewportWidth < 700.dp
     val focusManager = LocalFocusManager.current
+    val railChannel = rememberTvChannelController()
     // Track right-pane focus & per-category requesters so pressing Back from any setting returns cleanly to the category rail
     var isRightDetailFocused by remember { mutableStateOf(false) }
     var focusedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     val categoryFocusRequesters = remember {
         SettingsCategory.entries.associateWith { FocusRequester() }
+    }
+
+    TvWorkspaceEntryFocusEffect(
+        controller = railChannel,
+        isScreenActive = isScreenActive,
+        enabled = !showCrashLogsDialog,
+        onEnterOverride = {
+            runCatching {
+                categoryFocusRequesters[selectedCategory]?.requestFocus()
+                true
+            }.getOrDefault(false)
+        }
+    )
+
+    SideEffect {
+        railChannel.setRowSpecs(
+            specs = SettingsCategory.entries.indices.map { idx ->
+                TvChannelRowSpec(rowId = idx, itemCount = 1, sectionGroup = 0)
+            }
+        )
     }
 
     // Smooth Google TV style focus-dwell auto-switch (85ms debounce prevents rapid D-Pad flicks from thrashing layouts)
@@ -263,7 +289,7 @@ fun SettingsScreen(
                     .padding(vertical = 2.dp, horizontal = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                SettingsCategory.entries.forEach { category ->
+                SettingsCategory.entries.forEachIndexed { catIdx, category ->
                     val isSelected = selectedCategory == category
                     val badgeText = when (category) {
                         SettingsCategory.APPEARANCE -> settings.theme.label.substringBefore(" ")
@@ -279,7 +305,24 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .focusRequester(categoryFocusRequesters.getValue(category))
+                            .tvChannelNode(
+                                controller = railChannel,
+                                rowId = catIdx,
+                                colIndex = 0,
+                                externalRequester = categoryFocusRequesters.getValue(category),
+                                onEdgeOverride = { key ->
+                                    if (key == Key.DirectionRight) {
+                                        selectedCategory = category
+                                        scope.launch {
+                                            delay(30L)
+                                            focusManager.moveFocus(FocusDirection.Right)
+                                        }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                            )
                             .settingsInteractiveSurface(
                                 palette = palette,
                                 isSelected = isSelected,
@@ -290,11 +333,10 @@ fun SettingsScreen(
                                     if (focused) focusedCategory = category
                                 }
                             ) {
-                                if (selectedCategory == category) {
-                                    // Pressing OK on an already-active category jumps directly into its detail controls
+                                selectedCategory = category
+                                scope.launch {
+                                    delay(30L)
                                     focusManager.moveFocus(FocusDirection.Right)
-                                } else {
-                                    selectedCategory = category
                                 }
                             }
                             .padding(horizontal = 13.dp, vertical = 10.dp),
@@ -1757,11 +1799,11 @@ private fun Modifier.settingsInteractiveSurface(
         )
     }
 
-    // Tight critically-damped 60fps spring scale on Android TV D-Pad focus and pointer hover
+    // Tight critically-damped 60fps spring scale on Android TV D-Pad focus and pointer hover (unified 1.04x outside Sidebar)
     val scale by animateFloatAsState(
         targetValue = when {
-            isFocused -> 1.028f
-            isHovered -> 1.016f
+            isFocused -> 1.04f
+            isHovered -> 1.02f
             else -> 1.0f
         },
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),

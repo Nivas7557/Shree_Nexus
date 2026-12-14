@@ -19,12 +19,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,12 +80,16 @@ import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusDialogProperties
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
+import tv.shree.nexus.ui.components.TvChannelRowSpec
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
+import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
 import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
+import tv.shree.nexus.ui.components.rememberTvChannelController
+import tv.shree.nexus.ui.components.tvChannelNode
 import tv.shree.nexus.ui.components.tvFocusTrap
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvLazyFocusMemory
@@ -157,6 +164,17 @@ fun YouTubeScreen(
     val resultsGridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = WorkspaceSessionCache.yourTubeScrollIndex,
         initialFirstVisibleItemScrollOffset = WorkspaceSessionCache.yourTubeScrollOffset
+    )
+    val cwOnlyGridState = rememberLazyGridState()
+    val pillsRowState = rememberLazyListState()
+    val recentRowState = rememberLazyListState()
+    val channelController = rememberTvChannelController()
+
+    // Focus Row 0, Item 0 (Search Bar) immediately whenever user enters YourTube from the Main Sidebar
+    TvWorkspaceEntryFocusEffect(
+        controller = channelController,
+        isScreenActive = isScreenActive,
+        enabled = !showQrDialog && selectedChannelForMenu == null && !isResolvingStream
     )
 
     // Scroll safely to top AFTER isLoadingFeed clears and LazyVerticalGrid is mounted (prevents scrollToItem deadlock!)
@@ -490,13 +508,113 @@ fun YouTubeScreen(
         }
     }
 
+    // Keep logical row-major table synchronized for lazy scroll-ahead across pills, recent searches & 3-col grids
+    val isHomeStartPage = activeSearchLabel.isBlank() && selectedChannelId == null
+    val hasClearSearchChip = activeSearchLabel.isNotBlank()
+    val hasOpenStChip = hasClearSearchChip && isSmartTubeMode && installInfo.installed && searchQuery.isNotBlank()
+    val pillCount = (if (hasClearSearchChip) 1 else 0) +
+        (if (hasOpenStChip) 1 else 0) +
+        (if (pinnedChannels.isNotEmpty()) 1 + pinnedChannels.size else 0) +
+        YOURTUBE_DISCOVERY_PILLS.size
+    val showRecentStrip = recentSearches.isNotEmpty() && activeSearchLabel.isBlank()
+    val cwPreviewList = remember(recentWatches) { recentWatches.take(6) }
+
+    SideEffect {
+        val specs = mutableListOf<TvChannelRowSpec>()
+        // Row 0: Search Bar (0) -> [Go] -> QR -> Pin -> Mode -> Engine
+        val row0Count = 5 + if (searchQuery.isNotBlank()) 1 else 0
+        specs.add(TvChannelRowSpec(rowId = 0, itemCount = row0Count, sectionGroup = 0))
+        if (showPinBar) {
+            specs.add(TvChannelRowSpec(rowId = 5, itemCount = 2, sectionGroup = 5))
+        }
+        if (pillCount > 0) {
+            specs.add(
+                TvChannelRowSpec(
+                    rowId = 10,
+                    itemCount = pillCount,
+                    sectionGroup = 10,
+                    scrollToItem = { col -> pillsRowState.scrollToItem(col.coerceIn(0, (pillCount - 1).coerceAtLeast(0))) }
+                )
+            )
+        }
+        if (showRecentStrip) {
+            val recentFocusCount = recentSearches.size + 1 // chips + Clear
+            specs.add(
+                TvChannelRowSpec(
+                    rowId = 20,
+                    itemCount = recentFocusCount,
+                    sectionGroup = 20,
+                    scrollToItem = { col -> recentRowState.scrollToItem((col + 1).coerceAtLeast(0)) }
+                )
+            )
+        }
+        if (errorBanner != null) {
+            specs.add(TvChannelRowSpec(rowId = 25, itemCount = 1, sectionGroup = 25))
+        }
+        if (!isLoadingFeed) {
+            when {
+                videos.isEmpty() && cwPreviewList.isNotEmpty() && isHomeStartPage -> {
+                    specs.add(TvChannelRowSpec(rowId = 30, itemCount = 1, sectionGroup = 30))
+                    val cwRows = (cwPreviewList.size + 2) / 3
+                    for (r in 0 until cwRows) {
+                        val colsInRow = minOf(3, cwPreviewList.size - r * 3)
+                        specs.add(TvChannelRowSpec(rowId = 100 + r, itemCount = colsInRow, sectionGroup = 100))
+                    }
+                }
+                videos.isEmpty() -> {
+                    specs.add(TvChannelRowSpec(rowId = 30, itemCount = 3, sectionGroup = 30))
+                }
+                else -> {
+                    if (isHomeStartPage && cwPreviewList.isNotEmpty()) {
+                        specs.add(TvChannelRowSpec(rowId = 30, itemCount = 1, sectionGroup = 30))
+                        val cwRows = (cwPreviewList.size + 2) / 3
+                        for (r in 0 until cwRows) {
+                            val colsInRow = minOf(3, cwPreviewList.size - r * 3)
+                            specs.add(TvChannelRowSpec(rowId = 100 + r, itemCount = colsInRow, sectionGroup = 100))
+                        }
+                    }
+                    val vidRows = (videos.size + 2) / 3
+                    for (r in 0 until vidRows) {
+                        val colsInRow = minOf(3, videos.size - r * 3)
+                        specs.add(TvChannelRowSpec(rowId = 200 + r, itemCount = colsInRow, sectionGroup = 200))
+                    }
+                }
+            }
+        }
+        channelController.setRowSpecs(
+            specs = specs,
+            onScrollToRow = { targetRowId, targetCol ->
+                if (!isLoadingFeed) {
+                    if (videos.isEmpty() && cwPreviewList.isNotEmpty() && isHomeStartPage && targetRowId >= 100) {
+                        val idx = ((targetRowId - 100) * 3 + targetCol).coerceIn(0, (cwPreviewList.size - 1).coerceAtLeast(0))
+                        cwOnlyGridState.scrollToItem(idx)
+                    } else if (videos.isNotEmpty()) {
+                        val hasCwBlock = isHomeStartPage && cwPreviewList.isNotEmpty()
+                        when {
+                            targetRowId == 30 && hasCwBlock -> resultsGridState.scrollToItem(0)
+                            targetRowId in 100..199 && hasCwBlock -> {
+                                val cwIdx = ((targetRowId - 100) * 3 + targetCol).coerceIn(0, cwPreviewList.size - 1)
+                                resultsGridState.scrollToItem(1 + cwIdx)
+                            }
+                            targetRowId >= 200 -> {
+                                val offset = if (hasCwBlock) 2 + cwPreviewList.size else 0
+                                val vidIdx = ((targetRowId - 200) * 3 + targetCol).coerceIn(0, (videos.size - 1).coerceAtLeast(0))
+                                resultsGridState.scrollToItem(offset + vidIdx)
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = metrics.padH, vertical = metrics.padV),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Unified Streamlined Top Command Strip (Brand + Mode Switch + Wide Search + Compact Utilities)
+        // 1. Unified Streamlined Top Command Strip (Search Bar leads as Row 0 Item 0 for instant TV focus!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -507,50 +625,26 @@ fun YouTubeScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            // Compact Brand + Interactive Mode Badge (1-click toggle between SmartTube & In-App .dex)
-            Row(
+            // Non-focusable YourTube brand crest so Search Bar is deterministically Row 0, Item 0
+            Box(
                 modifier = Modifier
-                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 11.dp) {
-                        val nextMode = if (isSmartTubeMode) YouTubeMode.IN_APP_DEX else YouTubeMode.SMARTTUBE_HYBRID
-                        onUpdateSettings(settings.copy(youtubeModeId = nextMode.id))
-                        Toast.makeText(context, "YourTube Engine: ${nextMode.label}", Toast.LENGTH_SHORT).show()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(palette.accent.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(palette.accent.copy(alpha = 0.22f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    VectorIcon("YOUTUBE", palette.accent, Modifier.size(14.dp))
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = "YourTube",
-                        color = palette.textPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = if (isSmartTubeMode) {
-                            if (installInfo.installed) "SmartTube" else "SmartTube (Setup)"
-                        } else {
-                            if (pluginStatus.isInstalled) "In-App Cinema" else "In-App (.dex)"
-                        },
-                        color = palette.accent,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
+                VectorIcon("YOUTUBE", palette.accent, Modifier.size(16.dp))
             }
 
-            // Wide Cinema Search Input
+            // Wide Cinema Search Input (Row 0, Col 0)
+            var row0Col = 0
+            val searchCol = row0Col++
+            val goCol = if (searchQuery.isNotBlank()) row0Col++ else -1
+            val qrCol = row0Col++
+            val pinCol = row0Col++
+            val modeCol = row0Col++
+            val engineCol = row0Col
+
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -573,63 +667,90 @@ fun YouTubeScreen(
                     verticalPadding = 4.dp,
                     backgroundColor = Color.Transparent,
                     imeAction = ImeAction.Search,
+                    focusModifier = Modifier.tvChannelNode(channelController, rowId = 0, colIndex = searchCol),
                     onSubmitText = { runSearch(it) },
                     modifier = Modifier.weight(1f)
                 )
-                if (searchQuery.isNotBlank()) {
+                if (searchQuery.isNotBlank() && goCol >= 0) {
                     YouTubeActionChip(
                         label = "Go",
                         icon = "SEARCH",
                         palette = palette,
-                        highlighted = true
+                        highlighted = true,
+                        modifier = Modifier.tvChannelNode(channelController, rowId = 0, colIndex = goCol)
                     ) {
                         runSearch(searchQuery)
                     }
                 }
             }
 
-            // Compact Utility Controls (Phone QR, +Pin, and Primary Engine Action)
-            YouTubeActionChip(label = "QR", icon = "QR_CODE", palette = palette, highlighted = false) {
+            // Compact Utility Controls (Phone QR, +Pin, Mode Toggle, and Primary Engine Action)
+            YouTubeActionChip(
+                label = "QR",
+                icon = "QR_CODE",
+                palette = palette,
+                highlighted = false,
+                modifier = Modifier.tvChannelNode(channelController, rowId = 0, colIndex = qrCol)
+            ) {
                 showQrDialog = true
             }
             YouTubeActionChip(
                 label = if (showPinBar) "Close" else "Pin",
                 icon = if (showPinBar) "CLOSE" else "PLUS",
                 palette = palette,
-                highlighted = showPinBar
+                highlighted = showPinBar,
+                modifier = Modifier.tvChannelNode(channelController, rowId = 0, colIndex = pinCol)
             ) {
                 showPinBar = !showPinBar
             }
 
-            // Single contextual Engine / Update pill (replaces 3 redundant header buttons!)
+            // Compact Mode Switch Pill (1-click toggle between SmartTube & In-App .dex)
+            YouTubeActionChip(
+                label = if (isSmartTubeMode) {
+                    if (installInfo.installed) "SmartTube" else "ST Mode"
+                } else {
+                    if (pluginStatus.isInstalled) "In-App" else ".dex Mode"
+                },
+                icon = "YOUTUBE",
+                palette = palette,
+                highlighted = true,
+                modifier = Modifier.tvChannelNode(channelController, rowId = 0, colIndex = modeCol)
+            ) {
+                val nextMode = if (isSmartTubeMode) YouTubeMode.IN_APP_DEX else YouTubeMode.SMARTTUBE_HYBRID
+                onUpdateSettings(settings.copy(youtubeModeId = nextMode.id))
+                Toast.makeText(context, "YourTube Engine: ${nextMode.label}", Toast.LENGTH_SHORT).show()
+            }
+
+            // Single contextual Engine / Update pill
+            val engineNodeMod = Modifier.tvChannelNode(channelController, rowId = 0, colIndex = engineCol)
             if (isSmartTubeMode) {
                 when (val st = smartTubeUpdateState) {
                     is SmartTubeUpdateUiState.Checking -> {
-                        YouTubeActionChip("Checking...", "REFRESH", palette, false) {}
+                        YouTubeActionChip("Checking...", "REFRESH", palette, false, engineNodeMod) {}
                     }
                     is SmartTubeUpdateUiState.Downloading -> {
                         val pct = (st.progress * 100).toInt()
-                        YouTubeActionChip("Cancel $pct%", "CLOSE", palette, true) {
+                        YouTubeActionChip("Cancel $pct%", "CLOSE", palette, true, engineNodeMod) {
                             SmartTubeBridge.cancelDownload()
                         }
                     }
                     is SmartTubeUpdateUiState.UpdateAvailable -> {
-                        YouTubeActionChip("Update", "DOWNLOAD", palette, true) {
+                        YouTubeActionChip("Update", "DOWNLOAD", palette, true, engineNodeMod) {
                             SmartTubeBridge.startDownloadAndInstall(context, st.release)
                         }
                     }
                     is SmartTubeUpdateUiState.PermissionRequired -> {
-                        YouTubeActionChip("Allow", "SETTINGS", palette, true) {
+                        YouTubeActionChip("Allow", "SETTINGS", palette, true, engineNodeMod) {
                             AppUpdaterEngine.openUnknownSourcesSettings(context)
                         }
                     }
                     else -> {
                         if (installInfo.installed) {
-                            YouTubeActionChip("SmartTube", "PLAY", palette, true) {
+                            YouTubeActionChip("Launch ST", "PLAY", palette, true, engineNodeMod) {
                                 SmartTubeBridge.launchHome(context, settings.smartTubeChannel)
                             }
                         } else {
-                            YouTubeActionChip("Install ST", "DOWNLOAD", palette, true) {
+                            YouTubeActionChip("Install ST", "DOWNLOAD", palette, true, engineNodeMod) {
                                 scope.launch {
                                     val res = SmartTubeBridge.checkLatestRelease(context, settings.smartTubeChannel)
                                     if (res is SmartTubeUpdateUiState.UpdateAvailable) {
@@ -649,7 +770,8 @@ fun YouTubeScreen(
                     },
                     icon = if (pluginStatus.isInstalled) "REFRESH" else "DOWNLOAD",
                     palette = palette,
-                    highlighted = !pluginStatus.isInstalled
+                    highlighted = !pluginStatus.isInstalled,
+                    modifier = engineNodeMod
                 ) {
                     if (!pluginStatus.isSyncing) {
                         scope.launch {
@@ -681,7 +803,7 @@ fun YouTubeScreen(
             )
         }
 
-        // Expandable Inline Channel Pin Drawer
+        // Expandable Inline Channel Pin Drawer (Row 5)
         AnimatedVisibility(
             visible = showPinBar,
             enter = fadeIn(tween(150)) + expandVertically(tween(180)),
@@ -708,25 +830,39 @@ fun YouTubeScreen(
                     verticalPadding = 6.dp,
                     backgroundColor = Color(0x4A000000),
                     imeAction = ImeAction.Done,
+                    focusModifier = Modifier.tvChannelNode(channelController, rowId = 5, colIndex = 0),
                     onSubmitText = { raw -> pinChannelByInput(raw, closePinBar = true) },
                     modifier = Modifier.weight(1f)
                 )
-                YouTubeActionChip(if (isPinning) "Pinning..." else "Pin Channel", "CHECK", palette, true) {
+                YouTubeActionChip(
+                    label = if (isPinning) "Pinning..." else "Pin Channel",
+                    icon = "CHECK",
+                    palette = palette,
+                    highlighted = true,
+                    modifier = Modifier.tvChannelNode(channelController, rowId = 5, colIndex = 1)
+                ) {
                     pinChannelByInput(pinInput, closePinBar = true)
                 }
             }
         }
 
-        // 2. Discovery Topics, Active Search Filter & Pinned Channels Ribbon
+        // 2. Discovery Topics, Active Search Filter & Pinned Channels Ribbon (Row 10)
+        val clearSearchCol = if (hasClearSearchChip) 0 else -1
+        val openStCol = if (hasOpenStChip) 1 else -1
+        val subsBaseCol = (if (hasClearSearchChip) 1 else 0) + (if (hasOpenStChip) 1 else 0)
+        val discBaseCol = subsBaseCol + if (pinnedChannels.isNotEmpty()) 1 + pinnedChannels.size else 0
+
         LazyRow(
+            state = pillsRowState,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().tvLazyFocusMemory()
+            modifier = Modifier.fillMaxWidth()
         ) {
-            if (activeSearchLabel.isNotBlank()) {
+            if (hasClearSearchChip) {
                 item(key = "clear_search_chip") {
                     Row(
                         modifier = Modifier
+                            .tvChannelNode(channelController, rowId = 10, colIndex = clearSearchCol)
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 99.dp) {
                                 activeSearchLabel = ""
                                 searchQuery = ""
@@ -748,9 +884,15 @@ fun YouTubeScreen(
                         )
                     }
                 }
-                if (isSmartTubeMode && installInfo.installed && searchQuery.isNotBlank()) {
+                if (hasOpenStChip) {
                     item(key = "open_in_st_chip") {
-                        YouTubeActionChip("Open in SmartTube", "PLAY", palette, false) {
+                        YouTubeActionChip(
+                            label = "Open in SmartTube",
+                            icon = "PLAY",
+                            palette = palette,
+                            highlighted = false,
+                            modifier = Modifier.tvChannelNode(channelController, rowId = 10, colIndex = openStCol)
+                        ) {
                             SmartTubeBridge.openSearch(context, searchQuery, settings.smartTubeChannel)
                         }
                     }
@@ -762,6 +904,7 @@ fun YouTubeScreen(
                     val allSelected = selectedChannelId == null && activeSearchLabel.isBlank()
                     Box(
                         modifier = Modifier
+                            .tvChannelNode(channelController, rowId = 10, colIndex = subsBaseCol)
                             .tvGlassFocusable(palette = palette, isSelected = allSelected, cornerRadius = 99.dp) {
                                 activeSearchLabel = ""
                                 selectedChannelId = null
@@ -778,10 +921,11 @@ fun YouTubeScreen(
                         )
                     }
                 }
-                items(pinnedChannels, key = { "pin_${it.channelId}" }) { ch ->
+                itemsIndexed(pinnedChannels, key = { _, ch -> "pin_${ch.channelId}" }) { idx, ch ->
                     val active = selectedChannelId == ch.channelId && activeSearchLabel.isBlank()
                     Box(
                         modifier = Modifier
+                            .tvChannelNode(channelController, rowId = 10, colIndex = subsBaseCol + 1 + idx)
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = active,
@@ -806,10 +950,11 @@ fun YouTubeScreen(
             }
 
             // Curated 1-tap TV Discovery Chips (always available for instant browsing!)
-            items(YOURTUBE_DISCOVERY_PILLS, key = { "disc_${it.first}" }) { (label, query) ->
+            itemsIndexed(YOURTUBE_DISCOVERY_PILLS, key = { _, pair -> "disc_${pair.first}" }) { idx, (label, query) ->
                 val isSelected = activeSearchLabel == label
                 Box(
                     modifier = Modifier
+                        .tvChannelNode(channelController, rowId = 10, colIndex = discBaseCol + idx)
                         .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 99.dp) {
                             searchQuery = query
                             runSearch(rawInput = query, displayChipLabel = label, saveToHistory = false)
@@ -827,12 +972,13 @@ fun YouTubeScreen(
             }
         }
 
-        // 3. Compact Recent Searches Strip (visible on Home when history exists)
-        if (recentSearches.isNotEmpty() && activeSearchLabel.isBlank()) {
+        // 3. Compact Recent Searches Strip (Row 20)
+        if (showRecentStrip) {
             LazyRow(
+                state = recentRowState,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().tvLazyFocusMemory()
+                modifier = Modifier.fillMaxWidth()
             ) {
                 item(key = "recent_label") {
                     Row(
@@ -849,9 +995,10 @@ fun YouTubeScreen(
                         )
                     }
                 }
-                items(recentSearches, key = { "rs_$it" }) { queryItem ->
+                itemsIndexed(recentSearches, key = { _, q -> "rs_$q" }) { idx, queryItem ->
                     Row(
                         modifier = Modifier
+                            .tvChannelNode(channelController, rowId = 20, colIndex = idx)
                             .tvGlassFocusable(
                                 palette = palette,
                                 cornerRadius = 9.dp,
@@ -879,6 +1026,7 @@ fun YouTubeScreen(
                 item(key = "clear_recent_searches") {
                     Box(
                         modifier = Modifier
+                            .tvChannelNode(channelController, rowId = 20, colIndex = recentSearches.size)
                             .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                 clearAllRecentSearches()
                             }
@@ -890,7 +1038,7 @@ fun YouTubeScreen(
             }
         }
 
-        // Error Banner (dismissible)
+        // Error Banner (Row 25, dismissible)
         if (errorBanner != null) {
             Row(
                 modifier = Modifier
@@ -910,13 +1058,18 @@ fun YouTubeScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
-                YouTubeActionChip("Dismiss", "CLOSE", palette, false) { errorBanner = null }
+                YouTubeActionChip(
+                    label = "Dismiss",
+                    icon = "CLOSE",
+                    palette = palette,
+                    highlighted = false,
+                    modifier = Modifier.tvChannelNode(channelController, rowId = 25, colIndex = 0)
+                ) { errorBanner = null }
             }
         }
 
         // 4. Main Cinema Feed Canvas (Shimmer Loading / Continue Watching / Search & Subscription Grid)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val isHomeStartPage = activeSearchLabel.isBlank() && selectedChannelId == null
             when {
                 isLoadingFeed -> {
                     YourTubeShimmerLoadingGrid(
@@ -925,7 +1078,7 @@ fun YouTubeScreen(
                     )
                 }
 
-                videos.isEmpty() && recentWatches.isNotEmpty() && isHomeStartPage -> {
+                videos.isEmpty() && cwPreviewList.isNotEmpty() && isHomeStartPage -> {
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(9.dp)
@@ -959,6 +1112,7 @@ fun YouTubeScreen(
                             }
                             Box(
                                 modifier = Modifier
+                                    .tvChannelNode(channelController, rowId = 30, colIndex = 0)
                                     .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                         clearAllRecentWatches()
                                     }
@@ -969,16 +1123,22 @@ fun YouTubeScreen(
                         }
 
                         LazyVerticalGrid(
+                            state = cwOnlyGridState,
                             columns = GridCells.Fixed(3),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(bottom = 26.dp),
-                            modifier = Modifier.weight(1f).fillMaxWidth().tvLazyFocusMemory()
+                            modifier = Modifier.weight(1f).fillMaxWidth()
                         ) {
-                            gridItems(recentWatches.take(6), key = { "rw_${it.videoId}" }) { video ->
+                            gridItemsIndexed(cwPreviewList, key = { _, v -> "rw_${v.videoId}" }) { idx, video ->
                                 YouTubeVideoCard(
                                     video = video,
                                     palette = palette,
+                                    modifier = Modifier.tvChannelNode(
+                                        controller = channelController,
+                                        rowId = 100 + idx / 3,
+                                        colIndex = idx % 3
+                                    ),
                                     onClick = { playVideoItem(video) },
                                     onLongClick = { removeRecentWatch(video.videoId) }
                                 )
@@ -988,7 +1148,7 @@ fun YouTubeScreen(
                 }
 
                 videos.isEmpty() -> {
-                    // Clean, Inviting Cinema Welcome Card with 1-Click Discovery Launch
+                    // Clean, Inviting Cinema Welcome Card with 1-Click Discovery Launch (Row 30)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1036,15 +1196,33 @@ fun YouTubeScreen(
                         )
                         Spacer(Modifier.height(16.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            YouTubeActionChip("Browse Trending", "PLAY", palette, true) {
+                            YouTubeActionChip(
+                                label = "Browse Trending",
+                                icon = "PLAY",
+                                palette = palette,
+                                highlighted = true,
+                                modifier = Modifier.tvChannelNode(channelController, rowId = 30, colIndex = 0)
+                            ) {
                                 val first = YOURTUBE_DISCOVERY_PILLS.first()
                                 searchQuery = first.second
                                 runSearch(rawInput = first.second, displayChipLabel = first.first, saveToHistory = false)
                             }
-                            YouTubeActionChip("Pin a Channel", "PLUS", palette, false) {
+                            YouTubeActionChip(
+                                label = "Pin a Channel",
+                                icon = "PLUS",
+                                palette = palette,
+                                highlighted = false,
+                                modifier = Modifier.tvChannelNode(channelController, rowId = 30, colIndex = 1)
+                            ) {
                                 showPinBar = true
                             }
-                            YouTubeActionChip("Engine Settings", "SETTINGS", palette, false) {
+                            YouTubeActionChip(
+                                label = "Engine Settings",
+                                icon = "SETTINGS",
+                                palette = palette,
+                                highlighted = false,
+                                modifier = Modifier.tvChannelNode(channelController, rowId = 30, colIndex = 2)
+                            ) {
                                 onOpenSettings()
                             }
                         }
@@ -1058,9 +1236,9 @@ fun YouTubeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(top = 2.dp, bottom = 32.dp),
-                        modifier = Modifier.fillMaxSize().tvLazyFocusMemory()
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        if (isHomeStartPage && recentWatches.isNotEmpty()) {
+                        if (isHomeStartPage && cwPreviewList.isNotEmpty()) {
                             item(key = "home_cw_header", span = { GridItemSpan(3) }) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
@@ -1081,6 +1259,7 @@ fun YouTubeScreen(
                                     }
                                     Box(
                                         modifier = Modifier
+                                            .tvChannelNode(channelController, rowId = 30, colIndex = 0)
                                             .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                                 clearAllRecentWatches()
                                             }
@@ -1090,10 +1269,15 @@ fun YouTubeScreen(
                                     }
                                 }
                             }
-                            gridItems(recentWatches.take(6), key = { "home_rw_${it.videoId}" }) { video ->
+                            gridItemsIndexed(cwPreviewList, key = { _, v -> "home_rw_${v.videoId}" }) { idx, video ->
                                 YouTubeVideoCard(
                                     video = video,
                                     palette = palette,
+                                    modifier = Modifier.tvChannelNode(
+                                        controller = channelController,
+                                        rowId = 100 + idx / 3,
+                                        colIndex = idx % 3
+                                    ),
                                     onClick = { playVideoItem(video) },
                                     onLongClick = { removeRecentWatch(video.videoId) }
                                 )
@@ -1109,10 +1293,15 @@ fun YouTubeScreen(
                             }
                         }
 
-                        gridItems(videos, key = { it.videoId }) { video ->
+                        gridItemsIndexed(videos, key = { _, v -> v.videoId }) { idx, video ->
                             YouTubeVideoCard(
                                 video = video,
                                 palette = palette,
+                                modifier = Modifier.tvChannelNode(
+                                    controller = channelController,
+                                    rowId = 200 + idx / 3,
+                                    colIndex = idx % 3
+                                ),
                                 onClick = { playVideoItem(video) }
                             )
                         }
@@ -1364,11 +1553,12 @@ private fun YourTubeShimmerLoadingGrid(
     }
 }
 
-// Crisp single-focus-node 16:9 Cinema YourTube Video Card (zero nested double-borders)
+// Crisp single-focus-node 16:9 Cinema YourTube Video Card (unified 1.04x focus zoom + elastic edge support)
 @Composable
 private fun YouTubeVideoCard(
     video: YouTubeVideoItem,
     palette: NexusPalette,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
@@ -1380,12 +1570,11 @@ private fun YouTubeVideoCard(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .tvGlassFocusable(
                 palette = palette,
                 cornerRadius = 13.dp,
-                scaleOnFocus = 1.035f,
                 onLongClick = onLongClick,
                 onFocusStateChanged = { isFocused = it },
                 onClick = onClick
@@ -1535,10 +1724,11 @@ private fun YouTubeActionChip(
     icon: String,
     palette: NexusPalette,
     highlighted: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .tvGlassFocusable(palette = palette, isSelected = highlighted, cornerRadius = 10.dp, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

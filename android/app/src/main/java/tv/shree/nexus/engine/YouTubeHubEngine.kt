@@ -38,6 +38,16 @@ object YouTubeHubEngine {
     // Deduplicates concurrent network fetches for the same thumbnail URL during rapid grid scrolling
     private val inFlightThumbs = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
 
+    // Resize thumbnail cache conservatively on low-RAM Android TV boxes (4 MB vs 8 MB)
+    fun configureForLowRam(isLowRam: Boolean) {
+        thumbCache.resize(if (isLowRam) 4 * 1024 else 8 * 1024)
+    }
+
+    // Soft-trim half of the thumbnail cache under moderate TV memory pressure
+    fun trimThumbCacheHalf() {
+        thumbCache.trimToSize((thumbCache.size() / 2).coerceAtLeast(0))
+    }
+
     fun clearThumbCache() {
         thumbCache.evictAll()
     }

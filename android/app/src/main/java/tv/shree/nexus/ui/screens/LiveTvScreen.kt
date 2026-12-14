@@ -122,8 +122,10 @@ import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.StreamQualitySheet
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
+import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
+import tv.shree.nexus.ui.components.rememberTvChannelController
 import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvLazyFocusMemory
@@ -1497,11 +1499,19 @@ fun LiveTvScreen(
         selectedCategory = if (cat == "Favorites") "All" else cat
     }
 
+    val isLiveWorkspaceActive = isScreenActive &&
+        !isFullscreen &&
+        !showSourcesSheet &&
+        !showLiveSettingsSheet &&
+        !showQualitySheet &&
+        !showAudioSubSheet
+
     Box(modifier = Modifier.fillMaxSize()) {
         if (sources.isNotEmpty() && settings.liveTvUiMode != LiveTvUiMode.CLASSIC_SPLIT) {
             when (settings.liveTvUiMode) {
                 LiveTvUiMode.CINEMA_STAGE -> {
                     LiveTvCinemaStageLayout(
+                        isScreenActive = isLiveWorkspaceActive,
                         activeSource = activeSource,
                         sources = sources,
                         allChannels = allChannels,
@@ -1541,6 +1551,7 @@ fun LiveTvScreen(
                 }
                 LiveTvUiMode.GLASS_CURTAIN -> {
                     LiveTvAmbientCurtainLayout(
+                        isScreenActive = isLiveWorkspaceActive,
                         activeSource = activeSource,
                         allChannels = allChannels,
                         filteredChannels = filteredChannels,
@@ -1576,6 +1587,7 @@ fun LiveTvScreen(
                 }
                 LiveTvUiMode.ZEN_TWO_PANE -> {
                     LiveTvZenTwoPaneLayout(
+                        isScreenActive = isLiveWorkspaceActive,
                         activeSource = activeSource,
                         sources = sources,
                         allChannels = allChannels,
@@ -1645,6 +1657,18 @@ fun LiveTvScreen(
                 }
             }
         } else {
+            val classicEntryFocus = remember { FocusRequester() }
+            val classicLiveChannel = rememberTvChannelController()
+            TvWorkspaceEntryFocusEffect(
+                controller = classicLiveChannel,
+                isScreenActive = isLiveWorkspaceActive,
+                onEnterOverride = {
+                    runCatching {
+                        classicEntryFocus.requestFocus()
+                        true
+                    }.getOrDefault(false)
+                }
+            )
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1682,10 +1706,11 @@ fun LiveTvScreen(
                             .tvLazyFocusMemory(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        itemsIndexed(sources, key = { idx, src -> "classic_src_${src.id}_$idx" }) { _, src ->
+                        itemsIndexed(sources, key = { idx, src -> "classic_src_${src.id}_$idx" }) { idx, src ->
                             val selected = src.id == activeSource?.id
                             Box(
                                 modifier = Modifier
+                                    .then(if (idx == 0) Modifier.focusRequester(classicEntryFocus) else Modifier)
                                     .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 9.dp) {
                                         activeSourceId = src.id
                                     }
@@ -1709,6 +1734,7 @@ fun LiveTvScreen(
                 if (activeSource != null) {
                     Box(
                         modifier = Modifier
+                            .then(if (sources.size <= 1) Modifier.focusRequester(classicEntryFocus) else Modifier)
                             .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
                                 loadActiveSource(activeSource, forceNetworkBanner = true)
                             }
@@ -1721,6 +1747,7 @@ fun LiveTvScreen(
                 // Live TV Custom Settings Button (Crisp Vector Gear drawn in Canvas)
                 Box(
                     modifier = Modifier
+                        .then(if (sources.size <= 1 && activeSource == null) Modifier.focusRequester(classicEntryFocus) else Modifier)
                         .tvGlassFocusable(palette = palette, isSelected = showLiveSettingsSheet, cornerRadius = 10.dp) {
                             showLiveSettingsSheet = true
                         }
