@@ -16,3 +16,9 @@ android/local.properties
 # Lightweight TypeScript preview stub build/deps
 node_modules/
 dist/
+
+# Temporary AI Studio chat uploads / media attachments (prevents GitHub push payload errors)
+public/assets/aistudio/
+.aistudio/
+*.mp4
+

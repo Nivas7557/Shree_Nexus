@@ -10,7 +10,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -45,7 +44,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -207,16 +205,11 @@ fun LiveConnectionStatusBadge(
         label = "pulseAlpha"
     )
 
-    // Subtle pointer hover lift & elevation animation
+    // Subtle GPU-only pointer hover lift animation (no animated shadow elevation thrashing)
     val hoverScale by animateFloatAsState(
         targetValue = if (isHovered) 1.035f else 1.0f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
         label = "statusBadgeScale"
-    )
-    val hoverElevation by animateDpAsState(
-        targetValue = if (isHovered) 12.dp else if (isActivelyStreaming) 7.dp else 3.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
-        label = "statusBadgeElevation"
     )
 
     val pillShape = remember { RoundedCornerShape(99.dp) }
@@ -229,14 +222,8 @@ fun LiveConnectionStatusBadge(
                 scaleY = hoverScale
                 translationY = if (isHovered) -2f else 0f
             }
-            .shadow(
-                elevation = hoverElevation,
-                shape = pillShape,
-                ambientColor = dotColor,
-                spotColor = dotColor
-            )
             .clip(pillShape)
-            .background(Color(0xD9071211), pillShape)
+            .background(palette.cardSurfaceBase.copy(alpha = 0.92f), pillShape)
             .border(
                 width = if (isHovered || isActivelyStreaming) 1.15.dp else 0.8.dp,
                 color = dotColor.copy(alpha = if (isHovered || isActivelyStreaming) 0.62f else 0.35f),

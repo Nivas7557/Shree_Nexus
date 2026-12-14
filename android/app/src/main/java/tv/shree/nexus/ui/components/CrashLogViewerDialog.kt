@@ -108,9 +108,7 @@ fun CrashLogViewerDialog(
                 modifier = Modifier
                     .width(safeMetrics.pctW(0.90f, 340.dp, 880.dp).coerceAtMost((safeMetrics.viewportWidth - 24.dp).coerceAtLeast(300.dp)))
                     .height(safeMetrics.dialogMaxHeight)
-                    .clip(RoundedCornerShape(tokens.radiusXl))
-                    .background(Color(0xF6071512))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
                     .tvModalSurface(onDismiss = {
                         if (showQrTransfer) showQrTransfer = false else onDismiss()
                     })

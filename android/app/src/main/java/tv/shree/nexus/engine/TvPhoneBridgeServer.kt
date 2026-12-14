@@ -525,7 +525,7 @@ fun TvQrRemoteInputDialog(
                     .width(metrics.dialogWidthMedium)
                     .heightIn(max = metrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
-                    .background(Color(0xF5091614))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                     .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(22.dp),

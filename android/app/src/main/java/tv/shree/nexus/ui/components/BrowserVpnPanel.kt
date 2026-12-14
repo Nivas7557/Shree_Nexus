@@ -96,9 +96,7 @@ fun BrowserVpnPanel(
                     .width(safeMetrics.drawerWidthMedium)
                     .fillMaxHeight()
                     .padding(safeMetrics.gapSm)
-                    .clip(RoundedCornerShape(safeMetrics.radiusXl))
-                    .background(Color(0xF50A121C))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(safeMetrics.radiusXl))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = safeMetrics.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
                     .tvModalSurface(onDismiss = onClose)
                     .padding(safeMetrics.gapMd)
                     .verticalScroll(rememberScrollState()),

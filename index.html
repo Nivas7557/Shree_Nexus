@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ShreeNexus — Android TV &amp; Mobile Suite</title>
+    <title>ShreeNexus — Android TV &amp; Mobile Cinema Suite</title>
     <style>
       :root {
         color-scheme: dark;
@@ -14,8 +14,8 @@
       html, body {
         margin: 0;
         min-height: 100%;
-        background: radial-gradient(circle at 50% 0%, #0d2b20 0%, #05120d 55%, #020705 100%);
-        color: #ecfdf5;
+        background: radial-gradient(circle at 50% 0%, #10261f 0%, #070b0a 52%, #040606 100%);
+        color: #f4f7f6;
         font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       }
       body {
@@ -25,41 +25,57 @@
       }
       main {
         width: 100%;
-        max-width: 540px;
-        padding: 28px;
-        border-radius: 18px;
-        background: rgba(10, 26, 20, 0.9);
-        border: 1px solid rgba(52, 211, 153, 0.28);
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+        max-width: 600px;
+        padding: 30px;
+        border-radius: 20px;
+        background: rgba(12, 18, 17, 0.94);
+        border: 1px solid rgba(52, 211, 153, 0.24);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
       }
       .badge {
         display: inline-block;
-        padding: 4px 10px;
+        padding: 5px 12px;
         margin-bottom: 14px;
         border-radius: 999px;
         font-size: 11px;
-        font-weight: 600;
-        letter-spacing: 0.04em;
+        font-weight: 700;
+        letter-spacing: 0.06em;
         color: #6ee7b7;
         background: rgba(16, 185, 129, 0.14);
         border: 1px solid rgba(52, 211, 153, 0.3);
       }
       h1 {
         margin: 0 0 10px;
-        font-size: 26px;
-        font-weight: 700;
-        color: #f0fdf4;
+        font-size: 28px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: #ffffff;
       }
       p {
-        margin: 0 0 14px;
+        margin: 0 0 16px;
         font-size: 14.5px;
-        line-height: 1.6;
-        color: #b7ebd6;
+        line-height: 1.65;
+        color: #b8ccc4;
+      }
+      .pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 0 0 18px;
+      }
+      .pill {
+        padding: 5px 11px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #d7efe5;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.09);
       }
       .meta {
         margin: 0;
-        padding-top: 12px;
-        border-top: 1px solid rgba(52, 211, 153, 0.16);
+        padding-top: 14px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
         font-size: 12.5px;
         color: #6ee7b7;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -68,14 +84,23 @@
   </head>
   <body>
     <main>
-      <span class="badge">ANDROID TV &amp; MOBILE SUITE</span>
+      <span class="badge">ANDROID TV &amp; MOBILE CINEMA SUITE</span>
       <h1>ShreeNexus</h1>
       <p>
-        Native Kotlin &amp; Jetpack Compose media workspace featuring Live TV (IPTV &amp; EPG),
-        Media3 Video Player, ShreeSurf Browser with ShreeShield AdBlock &amp; StreamRadar,
-        File Manager, and Phone QR Companion.
+        Native Kotlin &amp; Jetpack Compose media hub engineered for 60fps Android TV D-pad
+        navigation and touch devices — featuring Live TV (IPTV &amp; EPG), Media3 Player with
+        hardware-safe AI Video &amp; Audio Enhancers, YourTube Hub, ShreeSurf Browser with
+        ShreeShield &amp; StreamRadar, File Manager, and Phone QR Companion.
       </p>
-      <p class="meta">Android project: android/ (package: shree.nexustv)</p>
+      <div class="pills">
+        <span class="pill">Live TV &amp; EPG</span>
+        <span class="pill">Media3 + AI Video/Audio</span>
+        <span class="pill">YourTube Hub</span>
+        <span class="pill">ShreeSurf + StreamRadar</span>
+        <span class="pill">File Manager</span>
+        <span class="pill">Phone QR Bridge</span>
+      </div>
+      <p class="meta">Android project: android/ (applicationId: shree.nexustv)</p>
     </main>
   </body>
 </html>

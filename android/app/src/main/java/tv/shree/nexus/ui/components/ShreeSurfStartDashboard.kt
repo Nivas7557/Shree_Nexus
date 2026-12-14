@@ -27,8 +27,13 @@ import tv.shree.nexus.engine.QrRemoteInputMode
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserHistoryItem
 
-// Fresh ShreeSurf Start Dashboard:
-// Privacy stats header, omnibox search + Phone QR, VPN-aware Speed Dial pins, and Recent History ribbon.
+/**
+ * Redesigned Cinema Obsidian ShreeSurf Start Dashboard:
+ * - Single-row header with live Privacy Telemetry pills (Ads Blocked, Bandwidth Saved, Streams) & VPN toggle
+ * - Wide obsidian omnibox with Search/URL input, Go, and Phone QR
+ * - Clean 1-stop Speed Dial Cinema Cards (OK opens site; Hold OK opens VPN / Delete action menu — zero micro-button focus clutter!)
+ * - Sleek Recent History shelf
+ */
 @Composable
 fun ShreeSurfStartDashboard(
     palette: NexusPalette,
@@ -53,10 +58,11 @@ fun ShreeSurfStartDashboard(
     var newPinTitle by remember { mutableStateOf("") }
     var newPinUrl by remember { mutableStateOf("") }
     var newPinUseVpn by remember { mutableStateOf(false) }
+    var menuBookmark by remember { mutableStateOf<BrowserBookmark?>(null) }
     val estimatedMbSaved = "%.1f MB".format(lifetimeBlocked * 0.14f)
 
-    BackHandler(enabled = showAddPin) {
-        showAddPin = false
+    BackHandler(enabled = showAddPin || menuBookmark != null) {
+        if (menuBookmark != null) menuBookmark = null else showAddPin = false
     }
 
     Column(
@@ -64,40 +70,98 @@ fun ShreeSurfStartDashboard(
             .fillMaxSize()
             .background(palette.rootGradient)
             .padding(horizontal = metrics.padH, vertical = metrics.padV),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Privacy & Media Stats Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StartStatTile(lifetimeBlocked.toString(), "Ads & Trackers Blocked", palette.accent, palette, Modifier.weight(1f))
-            StartStatTile(estimatedMbSaved, "Est. Bandwidth Saved", palette.secondary, palette, Modifier.weight(1f))
-            StartStatTile(lifetimeStreams.toString(), "Streams Captured", palette.textPrimary, palette, Modifier.weight(1f))
+        // 1. Sleek Cinema Brand + Live Privacy Telemetry Header
+        CinemaCommandBar(palette = palette) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("BROWSER", palette.accent, Modifier.size(16.dp))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Text(
+                        text = "ShreeSurf",
+                        color = palette.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "Shield Active",
+                        color = palette.accent,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CinemaTelemetryPill(
+                    label = "Blocked",
+                    value = lifetimeBlocked.toString(),
+                    accentColor = palette.accent,
+                    palette = palette,
+                    iconType = "SHIELD"
+                )
+                CinemaTelemetryPill(
+                    label = "Saved",
+                    value = estimatedMbSaved,
+                    accentColor = palette.secondary,
+                    palette = palette
+                )
+                CinemaTelemetryPill(
+                    label = "Streams",
+                    value = lifetimeStreams.toString(),
+                    accentColor = palette.textPrimary,
+                    palette = palette,
+                    iconType = "STREAM"
+                )
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = isVpnActive, cornerRadius = 10.dp) {
+                            onOpenVpnPanel()
+                        }
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    VectorIcon("VPN", if (isVpnActive) palette.accent else palette.textSecondary, Modifier.size(13.dp))
+                    Text(
+                        text = if (isVpnActive) "VPN Active" else "VPN Tunnel",
+                        color = if (isVpnActive) palette.accent else palette.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
 
-        // 2. Centered Search & URL Bar with Mobile QR Input
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.glossyCardBrush(false, false))
-                .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            VectorIcon("BROWSER", palette.accent, Modifier.size(17.dp))
+        // 2. Hero Obsidian Search & URL Bar with Mobile QR Input
+        CinemaCommandBar(palette = palette, cornerRadius = 14.dp, verticalPadding = 8.dp) {
+            VectorIcon("SEARCH", palette.accent, Modifier.size(16.dp))
             TvGlassTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = "Search $searchEngineLabel or enter website URL...",
                 palette = palette,
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 cornerRadius = 9.dp,
                 horizontalPadding = 8.dp,
-                verticalPadding = 4.dp,
+                verticalPadding = 5.dp,
                 backgroundColor = Color.Transparent,
                 imeAction = ImeAction.Search,
                 onSubmitText = { submitted ->
@@ -110,16 +174,16 @@ fun ShreeSurfStartDashboard(
                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
                         if (query.isNotBlank()) onSearchOrNavigate(query)
                     }
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
             ) {
-                Text("Go", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Go", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
             Row(
                 modifier = Modifier
                     .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                         onOpenQrDialog(QrRemoteInputMode.BROWSER_URL)
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -129,97 +193,68 @@ fun ShreeSurfStartDashboard(
         }
 
         // 3. Speed Dial Header & Quick Actions
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Speed Dial", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        CinemaSectionHeader(
+            title = "Speed Dial",
+            countBadge = if (bookmarks.isNotEmpty()) "${bookmarks.size} pinned • Hold OK for VPN / Remove" else null,
+            palette = palette,
+            trailingAction = {
                 Row(
-                    modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = isVpnActive, cornerRadius = 9.dp) {
-                            onOpenVpnPanel()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    VectorIcon("VPN", if (isVpnActive) palette.accent else palette.textSecondary, Modifier.size(13.dp))
-                    Text(
-                        text = if (isVpnActive) "VPN Active" else "VPN Tunnel",
-                        color = if (isVpnActive) palette.accent else palette.textPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
-                            onOpenHistory()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    VectorIcon("HISTORY", palette.secondary, Modifier.size(13.dp))
-                    Text(
-                        text = if (historyItems.isNotEmpty()) "History (${historyItems.size})" else "History",
-                        color = palette.textPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
-                            onOpenQrDialog(QrRemoteInputMode.BROWSER_QUICK_SITE)
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    VectorIcon("QR_CODE", palette.accent, Modifier.size(12.dp))
-                    Text("Phone QR Site", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Row(
-                    modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = showAddPin, cornerRadius = 9.dp) {
-                            showAddPin = !showAddPin
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    VectorIcon("PLUS", palette.accent, Modifier.size(12.dp))
-                    Text(
-                        text = if (showAddPin) "Cancel" else "Add Site",
-                        color = palette.textPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                onOpenHistory()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        VectorIcon("HISTORY", palette.secondary, Modifier.size(13.dp))
+                        Text(
+                            text = if (historyItems.isNotEmpty()) "History (${historyItems.size})" else "History",
+                            color = palette.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                onOpenQrDialog(QrRemoteInputMode.BROWSER_QUICK_SITE)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        VectorIcon("QR_CODE", palette.accent, Modifier.size(12.dp))
+                        Text("QR Pin", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, isSelected = showAddPin, cornerRadius = 9.dp) {
+                                showAddPin = !showAddPin
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        VectorIcon("PLUS", palette.accent, Modifier.size(12.dp))
+                        Text(
+                            text = if (showAddPin) "Cancel" else "Add Site",
+                            color = palette.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
-        }
+        )
 
         // Inline Add Quick Site Bar
         if (showAddPin) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.glossyCardBrush(false, false))
-                    .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(12.dp))
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            CinemaCommandBar(palette = palette, cornerRadius = 12.dp, verticalPadding = 8.dp) {
                 StartInlineField(newPinTitle, "Title (e.g. Movies)", palette, Modifier.weight(0.28f)) { newPinTitle = it }
                 StartInlineField(newPinUrl, "URL (e.g. example.com)", palette, Modifier.weight(0.46f)) { newPinUrl = it }
                 Row(
@@ -227,7 +262,7 @@ fun ShreeSurfStartDashboard(
                         .tvGlassFocusable(palette = palette, isSelected = newPinUseVpn, cornerRadius = 8.dp) {
                             newPinUseVpn = !newPinUseVpn
                         }
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -235,7 +270,7 @@ fun ShreeSurfStartDashboard(
                     Text(
                         text = if (newPinUseVpn) "VPN" else "Direct",
                         color = if (newPinUseVpn) palette.accent else palette.textMuted,
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -258,172 +293,137 @@ fun ShreeSurfStartDashboard(
                                 showAddPin = false
                             }
                         }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text("Pin", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Pin", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        // 4. Speed Dial Grid
+        // 4. Clean 1-Focus-Stop Speed Dial Grid
         if (bookmarks.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.glossyCardBrush(false, false))
-                    .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(14.dp))
-                    .padding(20.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Text(
-                    text = "Your Speed Dial is empty — tap '+ Add Site', 'Phone QR Site', or bookmark any open webpage from the address bar.",
-                    color = palette.textSecondary,
-                    fontSize = 12.sp
-                )
-            }
+            CinemaEmptyStateCard(
+                iconType = "BOOKMARK",
+                title = "Speed Dial Ready",
+                subtitle = "Tap '+ Add Site', 'QR Pin', or bookmark any website from the address bar.",
+                palette = palette,
+                modifier = Modifier.weight(1f)
+            )
         } else {
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                val dialCols = metrics.gridColumnsFor(maxWidth, targetCardWidth = 190.dp, minCols = 2, maxCols = 4)
+                val dialCols = metrics.gridColumnsFor(maxWidth, targetCardWidth = 195.dp, minCols = 2, maxCols = 4)
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(dialCols),
-                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
-                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .tvLazyFocusMemory()
                 ) {
-                gridItems(bookmarks, key = { bm -> bm.id }) { bm ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.glossyCardBrush(false, false))
-                            .border(0.8.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
+                    gridItems(bookmarks, key = { bm -> bm.id }) { bm ->
+                        val cleanDomain = remember(bm.url) {
+                            runCatching { Uri.parse(bm.url).host.orEmpty().removePrefix("www.") }
+                                .getOrDefault(bm.url.removePrefix("https://").removePrefix("http://"))
+                        }
                         Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .tvGlassFocusable(palette = palette, cornerRadius = 9.dp, borderlessWhenIdle = true) {
+                                .fillMaxWidth()
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = bm.useVpn,
+                                    cornerRadius = 13.dp,
+                                    onLongClick = { menuBookmark = bm }
+                                ) {
                                     onOpenBookmark(bm)
                                 }
-                                .padding(horizontal = 5.dp, vertical = 4.dp),
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(palette.accent.copy(alpha = 0.18f)),
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.accent.copy(alpha = 0.16f))
+                                    .border(0.8.dp, palette.accent.copy(alpha = 0.36f), RoundedCornerShape(10.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = bm.title.firstOrNull()?.uppercaseChar()?.toString() ?: "S",
                                     color = palette.accent,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = bm.title,
                                     color = palette.textPrimary,
-                                    fontSize = 12.sp,
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = bm.url.removePrefix("https://").removePrefix("http://"),
+                                    text = cleanDomain,
                                     color = palette.textMuted,
                                     fontSize = 10.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    isSelected = bm.useVpn,
-                                    cornerRadius = 7.dp,
-                                    borderlessWhenIdle = !bm.useVpn
-                                ) {
-                                    onToggleBookmarkVpn(bm.id)
-                                }
-                                .padding(5.dp)
-                        ) {
-                            VectorIcon(
-                                type = "VPN",
-                                tint = if (bm.useVpn) palette.accent else palette.textMuted,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
-                                    onRemoveBookmark(bm.id)
-                                }
-                                .padding(4.dp)
-                        ) {
-                            VectorIcon("CLOSE", palette.textMuted, Modifier.size(10.dp))
+                            if (bm.useVpn) {
+                                Text(
+                                    text = "VPN",
+                                    color = Color.Black,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(palette.accent)
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
-            }
             }
         }
 
-        // 5. Recent History Ribbon (quick 1-click reopen + Manage/Clear All shortcut)
+        // 5. Recent History Ribbon
         if (historyItems.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        VectorIcon("HISTORY", palette.secondary, Modifier.size(14.dp))
-                        Text(
-                            text = "Recent History",
-                            color = palette.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                CinemaSectionHeader(
+                    title = "Recent History",
+                    palette = palette,
+                    iconType = "HISTORY",
+                    trailingAction = {
+                        Box(
+                            modifier = Modifier
+                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                    onOpenHistory()
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "View All / Clear",
+                                color = palette.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-                    Box(
-                        modifier = Modifier
-                            .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
-                                onOpenHistory()
-                            }
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "View All / Clear",
-                            color = palette.accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+                )
 
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .tvLazyFocusMemory()
@@ -435,25 +435,25 @@ fun ShreeSurfStartDashboard(
                         val initial = host.firstOrNull()?.uppercaseChar()?.toString() ?: "W"
                         Row(
                             modifier = Modifier
-                                .width(metrics.pctW(0.20f, min = 136.dp, max = 210.dp))
-                                .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                .width(metrics.pctW(0.20f, min = 144.dp, max = 216.dp))
+                                .tvGlassFocusable(palette = palette, cornerRadius = 11.dp) {
                                     onSearchOrNavigate(item.url)
                                 }
-                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(24.dp)
                                     .clip(CircleShape)
-                                    .background(palette.secondary.copy(alpha = 0.2f)),
+                                    .background(palette.secondary.copy(alpha = 0.18f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = initial,
                                     color = palette.secondary,
-                                    fontSize = 10.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -480,26 +480,32 @@ fun ShreeSurfStartDashboard(
             }
         }
     }
-}
 
-@Composable
-private fun StartStatTile(
-    value: String,
-    label: String,
-    valueColor: Color,
-    palette: NexusPalette,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(13.dp))
-            .background(palette.glossyCardBrush(false, false))
-            .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(13.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(text = value, color = valueColor, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        Text(text = label, color = palette.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Hold OK Action Menu for Speed Dial Pins (Open, Toggle VPN, Remove)
+    menuBookmark?.let { bm ->
+        TvItemActionMenuDialog(
+            title = bm.title,
+            subtitle = bm.url,
+            palette = palette,
+            actions = listOf(
+                TvActionMenuItem(icon = "BROWSER", label = "Open Website", isHighlighted = true) {
+                    menuBookmark = null
+                    onOpenBookmark(bm)
+                },
+                TvActionMenuItem(
+                    icon = "VPN",
+                    label = if (bm.useVpn) "Disable VPN for Site" else "Always Open with VPN"
+                ) {
+                    menuBookmark = null
+                    onToggleBookmarkVpn(bm.id)
+                },
+                TvActionMenuItem(icon = "TRASH", label = "Remove from Speed Dial", isDanger = true) {
+                    menuBookmark = null
+                    onRemoveBookmark(bm.id)
+                }
+            ),
+            onDismiss = { menuBookmark = null }
+        )
     }
 }
 
@@ -520,7 +526,7 @@ private fun StartInlineField(
         cornerRadius = 8.dp,
         horizontalPadding = 10.dp,
         verticalPadding = 7.dp,
-        backgroundColor = Color(0x45000000),
+        backgroundColor = Color(0x52000000),
         modifier = modifier
     )
 }

@@ -87,9 +87,7 @@ fun BrowserHistoryDialog(
             modifier = Modifier
                 .width(safeMetrics.dialogWidthWide)
                 .heightIn(min = safeMetrics.pctH(0.55f, 260.dp, 400.dp), max = safeMetrics.dialogMaxHeight)
-                .clip(RoundedCornerShape(tokens.radiusXl))
-                .background(Color(0xF608141F))
-                .border(1.2.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(tokens.radiusXl))
+                .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                 .tvModalSurface(onDismiss = handleBackOrDismiss)
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)

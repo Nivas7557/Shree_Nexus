@@ -156,34 +156,45 @@ fun LiveTvCinemaStageLayout(
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Compact Cinema Top Bar (Title + Inline Search + Playlist Chips + Actions)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = "Live TV",
-                    color = palette.textPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = activeSource?.let { "${it.name} • ${allChannels.size} ch" } ?: "Cinema Stage",
-                    color = palette.textSecondary,
-                    fontSize = 10.5.sp
-                )
+        // Unified Cinema Obsidian Top Command Bar (Live Identity + Search + Playlist Chips + Actions)
+        CinemaCommandBar(palette = palette) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(16.dp))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Text(
+                        text = "Live TV",
+                        color = palette.textPrimary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = activeSource?.let { "${it.name} • ${allChannels.size} ch" } ?: "Cinema Stage",
+                        color = palette.textMuted,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
 
-            // Compact Frosted Search Bar
+            // Sleek Obsidian Search Bar
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(Color(0x45000000))
-                    .border(0.8.dp, palette.glassHairline, RoundedCornerShape(11.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x66000000))
+                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
@@ -266,7 +277,7 @@ fun LiveTvCinemaStageLayout(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 VectorIcon("PLUS", palette.accent, Modifier.size(13.dp))
-                Text("Playlists", color = palette.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text("Playlists", color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -1290,27 +1301,38 @@ fun LiveTvZenTwoPaneLayout(
             .padding(horizontal = 18.dp, vertical = 13.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Zen Header Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column {
-                Text("Live TV", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = activeSource?.let { "${it.name} • ${allChannels.size} channels" } ?: "Zen Theater",
-                    color = palette.textSecondary,
-                    fontSize = 11.sp
-                )
+        // Unified Cinema Command Bar for Zen Theater mode
+        CinemaCommandBar(palette = palette) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(16.dp))
+                }
+                Column {
+                    Text("Live TV", color = palette.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = activeSource?.let { "${it.name} • ${allChannels.size} ch" } ?: "Zen Theater",
+                        color = palette.textMuted,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(Color(0x45000000))
-                    .border(0.8.dp, palette.glassHairline, RoundedCornerShape(11.dp))
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x66000000))
+                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
@@ -1320,7 +1342,7 @@ fun LiveTvZenTwoPaneLayout(
                     onValueChange = onSearchChange,
                     placeholder = "Search channels...",
                     palette = palette,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     cornerRadius = 7.dp,
                     horizontalPadding = 4.dp,
                     verticalPadding = 2.dp,
@@ -1377,7 +1399,7 @@ fun LiveTvZenTwoPaneLayout(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 VectorIcon("PLUS", palette.accent, Modifier.size(13.dp))
-                Text("Playlists", color = palette.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text("Playlists", color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -1497,89 +1519,69 @@ fun LiveTvZenTwoPaneLayout(
                         val isFav = item.streamUrl in favorites
                         val isDead = item.streamUrl in deadChannelUrls
                         val (itemNow, _) = resolveNowNext(item)
+                        // Single clean 60fps D-Pad focus stop per channel row (OK tunes/fullscreen, Hold OK toggles Favorite)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(palette.glossyCardBrush(isCurrent, false))
-                                .border(
-                                    width = if (isCurrent) 1.dp else 0.7.dp,
-                                    color = if (isCurrent) palette.accent.copy(alpha = 0.65f) else palette.glassHairline,
-                                    shape = RoundedCornerShape(13.dp)
-                                )
-                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = isCurrent,
+                                    cornerRadius = 13.dp,
+                                    onLongClick = { onToggleFavorite(item) }
+                                ) {
+                                    onSelectChannel(item, isCurrent)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             // Glowing vertical accent bar for active channel
                             Box(
                                 modifier = Modifier
-                                    .width(3.5.dp)
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(2.dp))
+                                    .width(3.dp)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(99.dp))
                                     .background(if (isCurrent) palette.accent else Color.Transparent)
                             )
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .tvGlassFocusable(
-                                        palette = palette,
-                                        cornerRadius = 10.dp,
-                                        borderlessWhenIdle = true,
-                                        onLongClick = { onToggleFavorite(item) }
-                                    ) {
-                                        onSelectChannel(item, isCurrent)
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ChannelMonogramBadge(item.name, size = 32.dp, isActive = isCurrent, accent = palette.accent)
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (settings.liveTvShowChannelNumbers) {
-                                            Text(
-                                                text = item.channelNumber.toString().padStart(3, '0'),
-                                                color = if (isCurrent) palette.accent else palette.textMuted,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
+                            ChannelMonogramBadge(item.name, size = 32.dp, isActive = isCurrent, accent = palette.accent)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (settings.liveTvShowChannelNumbers) {
                                         Text(
-                                            text = item.name,
-                                            color = if (isCurrent) palette.accent else palette.textPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
+                                            text = item.channelNumber.toString().padStart(3, '0'),
+                                            color = if (isCurrent) palette.accent else palette.textMuted,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
                                         )
-                                        if (isDead) {
-                                            Text("OFF", color = Color(0xFFFF8A80), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
-                                        }
                                     }
                                     Text(
-                                        text = itemNow?.title ?: item.groupTitle,
-                                        color = palette.textMuted,
-                                        fontSize = 10.sp,
+                                        text = item.name,
+                                        color = if (isCurrent) palette.accent else palette.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
-                                        onToggleFavorite(item)
+                                    if (isDead) {
+                                        Text("OFF", color = Color(0xFFFF8A80), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
                                     }
-                                    .padding(7.dp)
-                            ) {
+                                }
+                                Text(
+                                    text = itemNow?.title ?: item.groupTitle,
+                                    color = palette.textMuted,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isFav) {
                                 VectorIcon(
-                                    type = if (isFav) "STAR_FILLED" else "STAR",
-                                    tint = if (isFav) Color(0xFFF5D687) else palette.textMuted,
+                                    type = "STAR_FILLED",
+                                    tint = Color(0xFFF5D687),
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -1588,26 +1590,16 @@ fun LiveTvZenTwoPaneLayout(
                 }
             }
 
-            // Right 58%: Ambient-Glow Floating Theater Preview + EPG Card
+            // Right 58%: Obsidian Ambient-Glow Floating Theater Preview + EPG Card
             Column(
                 modifier = Modifier
                     .weight(0.58f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                palette.accent.copy(alpha = 0.14f),
-                                palette.bgMid.copy(alpha = 0.88f),
-                                Color(0xCC060C10)
-                            )
-                        )
-                    )
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.94f))
                     .border(
                         width = 1.dp,
-                        brush = Brush.linearGradient(
-                            listOf(palette.accent.copy(alpha = 0.45f), palette.glassHairline, palette.secondary.copy(alpha = 0.3f))
-                        ),
+                        brush = palette.glossyBorderBrush(focused = false, selected = true),
                         shape = RoundedCornerShape(18.dp)
                     )
                     .padding(14.dp),

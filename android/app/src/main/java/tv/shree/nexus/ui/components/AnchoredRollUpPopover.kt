@@ -139,7 +139,7 @@ fun BoxScope.AnchoredRollUpPopover(
     defaultHorizontalBias: Float = 0.5f,
     defaultBottomOffsetDp: Dp = 96.dp,
     cornerRadius: Dp = 16.dp,
-    containerColor: Color = Color(0xF5071312),
+    containerColor: Color = palette.cardSurfaceBase.copy(alpha = 0.96f),
     zIndexOrder: Float = 26f,
     secondaryVisible: Boolean = false,
     secondaryWidth: Dp = 280.dp,

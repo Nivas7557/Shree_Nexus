@@ -959,6 +959,9 @@ object TelegramStreamProxy {
             )
             myDeferred.complete(verified)
             return verified
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            myDeferred.complete(null)
+            throw ce
         } catch (_: Throwable) {
             myDeferred.complete(null)
             return null

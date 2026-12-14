@@ -141,7 +141,7 @@ object BackgroundSyncEngine {
             // 1. Sync ShreeShield Pro AdBlock rules according to configured cadence
             val adBlockDue = force || (now - store.getLastAdBlockSyncAtMs()) >= cadenceMs ||
                 store.getLastAdBlockSyncAtMs() == 0L
-            runCatching {
+            try {
                 EasyListEngine.syncWithCadence(
                     context = appCtx,
                     maxAgeMs = cadenceMs,
@@ -150,6 +150,10 @@ object BackgroundSyncEngine {
                 if (adBlockDue || EasyListEngine.state.value.lastUpdatedMs > store.getLastAdBlockSyncAtMs()) {
                     store.setLastAdBlockSyncAtMs(System.currentTimeMillis())
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep previously compiled EasyList cache active on transient network errors
             }
             val filterCount = EasyListEngine.state.value.totalActiveFilters
 
@@ -173,7 +177,13 @@ object BackgroundSyncEngine {
                     statusText = "Syncing IPTV: ${src.name}..."
                 )
 
-                val parsedResult = runCatching { LiveTvEngine.loadChannels(src) }.getOrNull()
+                val parsedResult = try {
+                    LiveTvEngine.loadChannels(src)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
                 if (parsedResult != null && parsedResult.channels.isNotEmpty()) {
                     store.saveCachedChannels(src.id, parsedResult.channels)
                     val resolvedEpgUrl = src.epgUrl.ifBlank { parsedResult.discoveredEpgUrl }

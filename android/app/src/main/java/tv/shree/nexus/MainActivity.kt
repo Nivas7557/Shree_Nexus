@@ -18,13 +18,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -566,15 +571,26 @@ fun ShreeNexusApp() {
                         .padding(start = workspaceStartPad)
                 ) {
                     if (currentDestination != NavDestination.BROWSER) {
-                        Box(
+                        // Smooth 60fps GPU crossfade + subtle slide transition between top-level TV workspaces
+                        AnimatedContent(
+                            targetState = currentDestination,
+                            transitionSpec = {
+                                (fadeIn(animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(
+                                        animationSpec = tween(durationMillis = 195, easing = FastOutSlowInEasing),
+                                        initialOffsetX = { fullWidth -> fullWidth / 44 }
+                                    )) togetherWith fadeOut(animationSpec = tween(durationMillis = 105))
+                            },
+                            label = "workspaceScreenTransition",
                             modifier = Modifier
                                 .fillMaxSize()
                                 .tvFocusMemory()
-                        ) {
-                            when (currentDestination) {
+                        ) { screenDest ->
+                            val isActiveScreen = screenDest == currentDestination
+                            when (screenDest) {
                                     NavDestination.LIVE_TV -> {
                             LiveTvScreen(
-                                isScreenActive = true,
+                                isScreenActive = isActiveScreen,
                                 isFullscreen = isLiveTvFullscreen,
                                 settings = settings,
                                 palette = palette,
@@ -591,7 +607,7 @@ fun ShreeNexusApp() {
 
                         NavDestination.VIDEO -> {
                             VideoPlayerScreen(
-                                isScreenActive = true,
+                                isScreenActive = isActiveScreen,
                                 activeSession = activeSession,
                                 activeSubSection = activeVideoSubSection,
                                 onSelectSubSection = { section ->
@@ -671,7 +687,7 @@ fun ShreeNexusApp() {
 
                         NavDestination.YOUTUBE -> {
                             YouTubeScreen(
-                                isScreenActive = true,
+                                isScreenActive = isActiveScreen,
                                 settings = settings,
                                 palette = palette,
                                 store = store,
@@ -683,7 +699,7 @@ fun ShreeNexusApp() {
 
                         NavDestination.FILES -> {
                             FileManagerScreen(
-                                isScreenActive = true,
+                                isScreenActive = isActiveScreen,
                                 palette = palette,
                                 hasStoragePermission = hasStoragePermission,
                                 hasAllFilesAccess = hasAllFilesAccess,
@@ -703,7 +719,7 @@ fun ShreeNexusApp() {
 
                         NavDestination.SETTINGS -> {
                             SettingsScreen(
-                                isScreenActive = true,
+                                isScreenActive = isActiveScreen,
                                 settings = settings,
                                 palette = palette,
                                 store = store,
@@ -1017,8 +1033,8 @@ private fun FeelGoodAuroraVectorBackground(
 
             val upperFillBrush = Brush.linearGradient(
                 colors = listOf(
-                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.03f),
-                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.08f else 0.015f),
+                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.065f else 0.02f),
+                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.045f else 0.01f),
                     Color.Transparent
                 ),
                 start = Offset(0f, 0f),
@@ -1026,8 +1042,8 @@ private fun FeelGoodAuroraVectorBackground(
             )
             val midFillBrush = Brush.verticalGradient(
                 colors = listOf(
-                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.13f else 0.035f),
-                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.06f else 0.015f),
+                    palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.065f else 0.02f),
+                    palette.glow.copy(alpha = if (palette.isMultiGradient) 0.03f else 0.01f),
                     Color.Transparent
                 ),
                 startY = h * 0.48f,
@@ -1035,8 +1051,8 @@ private fun FeelGoodAuroraVectorBackground(
             )
             val lowerFillBrush = Brush.linearGradient(
                 colors = listOf(
-                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.03f),
-                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.05f else 0.01f),
+                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.055f else 0.018f),
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.025f else 0.008f),
                     Color.Transparent
                 ),
                 start = Offset(w * 0.1f, h * 0.72f),
@@ -1044,7 +1060,7 @@ private fun FeelGoodAuroraVectorBackground(
             )
             val prismBrush = Brush.linearGradient(
                 colors = listOf(
-                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.055f else 0.015f),
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.035f else 0.01f),
                     Color.Transparent
                 ),
                 start = Offset(w * 0.70f, 0f),
@@ -1053,16 +1069,16 @@ private fun FeelGoodAuroraVectorBackground(
             val contourBrushA = Brush.horizontalGradient(
                 colors = listOf(
                     Color.Transparent,
-                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.22f else 0.07f),
-                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.05f),
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.05f),
+                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.04f),
                     Color.Transparent
                 )
             )
             val contourBrushB = Brush.horizontalGradient(
                 colors = listOf(
                     Color.Transparent,
-                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.06f),
-                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.24f else 0.07f),
+                    palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.12f else 0.04f),
+                    palette.accent.copy(alpha = if (palette.isMultiGradient) 0.15f else 0.05f),
                     Color.Transparent
                 )
             )

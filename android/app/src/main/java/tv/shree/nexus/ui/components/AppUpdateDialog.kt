@@ -87,9 +87,7 @@ fun AppUpdateDialog(
                 modifier = Modifier
                     .width(safeMetrics.dialogWidthWide.coerceAtMost(safeMetrics.pctW(0.74f, 340.dp, 640.dp)))
                     .heightIn(max = safeMetrics.dialogMaxHeight)
-                    .clip(RoundedCornerShape(tokens.radiusXl))
-                    .background(Color(0xF6071512))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
                     .tvModalSurface(onDismiss = {
                         if (updateState !is AppUpdateUiState.Downloading) onDismiss()
                     })

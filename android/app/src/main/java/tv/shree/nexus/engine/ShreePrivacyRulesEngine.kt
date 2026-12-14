@@ -88,6 +88,8 @@ object ShreePrivacyRulesEngine {
                 parseDebounceJson(rawJson)
             }
             isSynced = true
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Throwable) {
             // Silently fall back to built-in rules
         }

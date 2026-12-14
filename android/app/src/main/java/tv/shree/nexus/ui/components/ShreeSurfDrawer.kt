@@ -58,7 +58,7 @@ fun StreamRadarDockHandle(
         modifier = modifier
             .padding(end = 6.dp)
             .clip(RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp, topEnd = 10.dp, bottomEnd = 10.dp))
-            .background(if (streamCount > 0) Color(0xF00B221D) else Color(0xD6081414))
+            .background(palette.cardSurfaceBase.copy(alpha = if (streamCount > 0) 0.96f else 0.88f))
             .border(
                 width = if (streamCount > 0) 1.3.dp else 0.8.dp,
                 color = if (streamCount > 0) palette.accent else palette.glassHairline,
@@ -191,9 +191,7 @@ fun ShreeSurfDrawerDialog(
                     .fillMaxHeight()
                     .width(safeMetrics.drawerWidthWide)
                     .padding(safeMetrics.gapSm)
-                    .clip(RoundedCornerShape(safeMetrics.radiusXl))
-                    .background(Color(0xF5081415))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(safeMetrics.radiusXl))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = safeMetrics.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
                     .tvModalSurface(onDismiss = onClose)
                     .padding(safeMetrics.gapMd),
                 verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)

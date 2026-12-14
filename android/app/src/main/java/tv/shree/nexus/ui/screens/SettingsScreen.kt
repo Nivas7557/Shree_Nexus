@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.data.NexusStore
@@ -69,6 +72,7 @@ import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.TvUiMode
 import tv.shree.nexus.model.UiIconStyle
 import tv.shree.nexus.model.YouTubeMode
+import tv.shree.nexus.ui.components.CinemaCommandBar
 import tv.shree.nexus.ui.components.CrashLogViewerDialog
 import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
 import tv.shree.nexus.ui.components.LocalNexusMetrics
@@ -168,10 +172,21 @@ fun SettingsScreen(
     }
 
     val isCompactDetail = metrics.viewportWidth < 700.dp
+    val focusManager = LocalFocusManager.current
     // Track right-pane focus & per-category requesters so pressing Back from any setting returns cleanly to the category rail
     var isRightDetailFocused by remember { mutableStateOf(false) }
+    var focusedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     val categoryFocusRequesters = remember {
         SettingsCategory.entries.associateWith { FocusRequester() }
+    }
+
+    // Smooth Google TV style focus-dwell auto-switch (85ms debounce prevents rapid D-Pad flicks from thrashing layouts)
+    LaunchedEffect(focusedCategory) {
+        val target = focusedCategory ?: return@LaunchedEffect
+        if (target != selectedCategory) {
+            delay(85L)
+            selectedCategory = target
+        }
     }
 
     BackHandler(enabled = isScreenActive && isRightDetailFocused && !showCrashLogsDialog) {
@@ -185,42 +200,50 @@ fun SettingsScreen(
             .padding(horizontal = metrics.padH, vertical = metrics.padV),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
-        // Compact Open Header + Subtle Build Pill (no rigid border box)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = metrics.gapMd),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+        // Unified Cinema Command Bar Header + Active Category Identity + Build Pill
+        CinemaCommandBar(palette = palette) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Text(
-                    text = "Settings",
-                    color = palette.textPrimary,
-                    fontSize = metrics.titleSp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = selectedCategory.description,
-                    color = palette.textSecondary,
-                    fontSize = metrics.labelSp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon(selectedCategory.iconKey, palette.accent, Modifier.size(16.dp))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Settings  •  ${selectedCategory.title}",
+                        color = palette.textPrimary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = selectedCategory.description,
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Text(
                 text = "v${BuildConfig.VERSION_NAME}  •  Build #${BuildConfig.VERSION_CODE}",
                 color = palette.accent,
-                fontSize = metrics.captionSp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     .background(palette.accent.copy(alpha = 0.14f))
-                    .padding(horizontal = 13.dp, vertical = 6.dp)
+                    .padding(horizontal = 11.dp, vertical = 6.dp)
             )
         }
 
@@ -261,10 +284,18 @@ fun SettingsScreen(
                                 palette = palette,
                                 isSelected = isSelected,
                                 cornerRadius = 16.dp,
-                                idleFill = Color(0x14FFFFFF),
-                                slideOnFocusDp = 6.dp
+                                idleFill = palette.cardSurfaceBase.copy(alpha = 0.72f),
+                                slideOnFocusDp = 5.dp,
+                                onFocusStateChanged = { focused ->
+                                    if (focused) focusedCategory = category
+                                }
                             ) {
-                                selectedCategory = category
+                                if (selectedCategory == category) {
+                                    // Pressing OK on an already-active category jumps directly into its detail controls
+                                    focusManager.moveFocus(FocusDirection.Right)
+                                } else {
+                                    selectedCategory = category
+                                }
                             }
                             .padding(horizontal = 13.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1672,41 +1703,78 @@ fun SettingsScreen(
 }
 
 // Fluid borderless interactive surface for Settings tiles, pills, and rows:
-// - Soft translucent ambient glass at rest (no wireframe box outlines)
-// - Gentle luminous accent wash when selected
-// - Spring float + zoom forward + accent shadow aura on D-Pad focus/hover
+// 60fps Android TV interactive tile surface for Settings:
+// - Pre-cached obsidian glass brushes (zero per-frame allocations)
+// - Pure GPU scale + lift + horizontal slide springs (zero animated GPU shadow blur thrashing)
+// - Luminous dual-tone focus rim for unmistakable 10-foot TV visibility
 private fun Modifier.settingsInteractiveSurface(
     palette: NexusPalette,
     isSelected: Boolean = false,
     cornerRadius: Dp = 16.dp,
-    idleFill: Color = Color(0x14FFFFFF),
+    idleFill: Color = Color(0xC80A1116),
     slideOnFocusDp: Dp = 0.dp,
+    onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
     val hoverSource = remember { MutableInteractionSource() }
     val isHovered by hoverSource.collectIsHoveredAsState()
-    val isHighlighted = isFocused || isHovered
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
-    // Smooth critically-damped spring scale on both Android TV D-Pad focus and pointer hover (zero wobble/jitter)
+    // Pre-cache gradient brushes so state transitions never allocate Brush objects on every frame
+    val focusedBrush = remember(palette) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.accent.copy(alpha = 0.28f),
+                palette.cardSurfaceBase.copy(alpha = 0.94f),
+                palette.secondary.copy(alpha = 0.16f)
+            )
+        )
+    }
+    val hoveredBrush = remember(palette) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.accent.copy(alpha = 0.22f),
+                palette.cardSurfaceBase.copy(alpha = 0.92f),
+                palette.secondary.copy(alpha = 0.12f)
+            )
+        )
+    }
+    val selectedBrush = remember(palette) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.accent.copy(alpha = 0.17f),
+                palette.cardSurfaceBase.copy(alpha = 0.88f)
+            )
+        )
+    }
+    val idleBrush = remember(idleFill, palette) {
+        Brush.verticalGradient(
+            listOf(
+                idleFill,
+                palette.cardSurfaceBase.copy(alpha = 0.68f)
+            )
+        )
+    }
+
+    // Tight critically-damped 60fps spring scale on Android TV D-Pad focus and pointer hover
     val scale by animateFloatAsState(
         targetValue = when {
-            isFocused -> 1.034f
-            isHovered -> 1.020f
+            isFocused -> 1.028f
+            isHovered -> 1.016f
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
         label = "settingsTileScale"
     )
     // Gentle upward float lift on focus/hover
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -3.0f
-            isHovered -> -1.8f
+            isFocused -> -2.2f
+            isHovered -> -1.2f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
         label = "settingsTileLift"
     )
     val slideX by animateDpAsState(
@@ -1717,39 +1785,14 @@ private fun Modifier.settingsInteractiveSurface(
             isSelected -> slideOnFocusDp * 0.45f
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
         label = "settingsTileSlideX"
     )
-    // GPU-composited shadow elevation inside graphicsLayer (avoids Modifier.shadow node thrashing)
-    val shadowElev by animateDpAsState(
-        targetValue = when {
-            isFocused -> 13.dp
-            isHovered -> 8.dp
-            isSelected -> 3.dp
-            else -> 0.dp
-        },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
-        label = "settingsTileElevation"
-    )
     val bgBrush = when {
-        isHighlighted -> Brush.horizontalGradient(
-            listOf(
-                palette.accent.copy(alpha = if (isFocused) 0.30f else 0.24f),
-                palette.secondary.copy(alpha = if (isFocused) 0.18f else 0.14f)
-            )
-        )
-        isSelected -> Brush.horizontalGradient(
-            listOf(
-                palette.accent.copy(alpha = 0.19f),
-                palette.secondary.copy(alpha = 0.09f)
-            )
-        )
-        else -> Brush.verticalGradient(
-            listOf(
-                idleFill,
-                idleFill.copy(alpha = (idleFill.alpha * 0.65f).coerceAtLeast(0.04f))
-            )
-        )
+        isFocused -> focusedBrush
+        isHovered -> hoveredBrush
+        isSelected -> selectedBrush
+        else -> idleBrush
     }
 
     val base = this
@@ -1759,11 +1802,8 @@ private fun Modifier.settingsInteractiveSurface(
             scaleY = scale
             translationX = slideX.toPx()
             translationY = liftY
-            shadowElevation = shadowElev.toPx()
             this.shape = shape
             clip = true
-            ambientShadowColor = palette.accent
-            spotShadowColor = palette.accent
         }
         .background(bgBrush, shape)
 
@@ -1783,13 +1823,20 @@ private fun Modifier.settingsInteractiveSurface(
             brush = palette.glossyBorderBrush(focused = false, selected = true),
             shape = shape
         )
-        else -> base
+        else -> base.border(
+            width = 0.75.dp,
+            brush = palette.glossyBorderBrush(focused = false, selected = false),
+            shape = shape
+        )
     }
 
     styled
         .hoverable(interactionSource = hoverSource)
         .tvInteractive(
-            onFocusStateChanged = { isFocused = it },
+            onFocusStateChanged = { focused ->
+                isFocused = focused
+                onFocusStateChanged?.invoke(focused)
+            },
             onClick = onClick
         )
 }

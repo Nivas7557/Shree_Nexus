@@ -15,11 +15,13 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.LinearProgressIndicator
@@ -40,7 +43,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -104,6 +106,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.engine.AudioEnhancerEffect
+import tv.shree.nexus.ui.components.CinemaCommandBar
+import tv.shree.nexus.ui.components.CinemaSectionHeader
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
@@ -1986,10 +1990,9 @@ private fun FloatingRollingSubIcon(
 
     Row(
         modifier = modifier
-            .then(if (isFocused) Modifier.shadow(12.dp, RoundedCornerShape(12.dp)) else Modifier)
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (isFocused) palette.bgMid.copy(alpha = 0.96f) else Color.Transparent,
+                if (isFocused) palette.cardSurfaceBase.copy(alpha = 0.96f) else Color.Transparent,
                 RoundedCornerShape(12.dp)
             )
             .tvGlassFocusable(
@@ -2041,7 +2044,7 @@ private fun FloatingRollingSubIcon(
     }
 }
 
-// Local video grid/swimlane card that loads and caches thumbnail bitmaps asynchronously on Dispatchers.IO
+// Cinema 16:9 Local Video Poster Card with async thumbnail decode, theater vignette, and focus Play badge
 @Composable
 private fun VideoThumbnailCard(
     video: LocalVideoEntry,
@@ -2053,6 +2056,7 @@ private fun VideoThumbnailCard(
 ) {
     val context = LocalContext.current
     var thumb by remember(video.id) { mutableStateOf(VideoThumbCache.cache.get(video.id)) }
+    var isFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(video.id) {
         if (thumb == null || thumb?.isRecycled == true) {
@@ -2087,29 +2091,35 @@ private fun VideoThumbnailCard(
         }
     }
 
+    val vignetteBrush = remember {
+        Brush.verticalGradient(listOf(Color.Transparent, Color(0x30000000), Color(0xCC04070A)))
+    }
+
     Column(
         modifier = modifier
             .tvGlassFocusable(
                 palette = palette,
-                cornerRadius = 14.dp,
-                onFocusStateChanged = { if (it) onFocused?.invoke() },
+                cornerRadius = 15.dp,
+                onFocusStateChanged = { focused ->
+                    isFocused = focused
+                    if (focused) onFocused?.invoke()
+                },
                 onLongClick = onLongClick,
                 onClick = onClick
             )
-            .padding(8.dp),
+            .padding(7.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Brush.linearGradient(listOf(Color(0x28FFFFFF), Color(0x10000000)))),
+                .clip(RoundedCornerShape(11.dp))
+                .background(palette.cardSurfaceBase),
             contentAlignment = Alignment.Center
         ) {
             val safeThumb = thumb
             if (safeThumb != null && !safeThumb.isRecycled) {
-                // Memoize ImageBitmap wrapper per Bitmap reference to avoid re-wrapping on focus recompositions
                 val cachedThumbBitmap = remember(safeThumb) { safeThumb.asImageBitmap() }
                 Image(
                     bitmap = cachedThumbBitmap,
@@ -2118,18 +2128,39 @@ private fun VideoThumbnailCard(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                VectorIcon("VIDEO", palette.accent.copy(alpha = 0.7f), Modifier.size(32.dp))
+                VectorIcon("VIDEO", palette.accent.copy(alpha = 0.65f), Modifier.size(30.dp))
+            }
+
+            // Bottom cinema vignette for crisp badge legibility
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(vignetteBrush)
+            )
+
+            // Focus Play medallion overlay
+            if (isFocused) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent.copy(alpha = 0.92f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("PLAY", Color.Black, Modifier.size(16.dp))
+                }
             }
 
             Text(
                 text = video.formatTag,
                 color = Color.White,
                 fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(6.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xB804080C))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             )
 
@@ -2137,12 +2168,13 @@ private fun VideoThumbnailCard(
                 Text(
                     text = formatTime(video.durationMs),
                     color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
-                        .background(Color(0xAA000000), RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xCC04080C))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
@@ -2150,12 +2182,15 @@ private fun VideoThumbnailCard(
 
         Text(
             text = video.title,
-            color = palette.textPrimary,
+            color = if (isFocused) Color.White else palette.textPrimary,
             fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
+            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 4.dp)
+            lineHeight = 15.sp,
+            modifier = Modifier
+                .heightIn(min = 30.dp)
+                .padding(horizontal = 4.dp)
         )
     }
 }
@@ -2172,14 +2207,14 @@ private fun GlassEmptyState(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.glossyCardBrush(false, false))
-            .border(0.75.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
-            .padding(22.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(palette.cardSurfaceBase.copy(alpha = 0.86f))
+            .border(0.85.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(18.dp))
+            .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Text(subtitle, color = palette.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+        Text(title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(subtitle, color = palette.textSecondary, fontSize = 12.5.sp, lineHeight = 18.sp)
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(2.dp))
             Row(
@@ -2191,7 +2226,7 @@ private fun GlassEmptyState(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 VectorIcon("FOLDER", palette.accent, Modifier.size(16.dp))
-                Text(actionLabel, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(actionLabel, color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -2273,73 +2308,88 @@ private fun LeanbackVideoLibraryHub(
         contentPadding = PaddingValues(start = hubMetrics.padH, end = hubMetrics.padH, top = hubMetrics.padV, bottom = 44.dp),
         verticalArrangement = Arrangement.spacedBy(hubMetrics.gapLg)
     ) {
-        // 1. Dynamic Leanback Hero Spotlight Banner
+        // 1. Dynamic Leanback Hero Spotlight Banner (fixed height prevents layout jump when focus moves between rows with/without resume progress)
         item(key = "leanback_hero") {
-            Column(
+            val heroBgBrush = remember(palette) {
+                Brush.linearGradient(
+                    listOf(
+                        palette.cardSurfaceBase.copy(alpha = 0.94f),
+                        palette.bgMid.copy(alpha = 0.92f),
+                        palette.accent.copy(alpha = 0.14f)
+                    )
+                )
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(122.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                palette.accent.copy(alpha = 0.16f),
-                                palette.bgMid.copy(alpha = 0.85f),
-                                palette.secondary.copy(alpha = 0.10f)
-                            )
-                        )
-                    )
-                    .border(0.9.dp, palette.glossyBorderBrush(focused = false, selected = true), RoundedCornerShape(18.dp))
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .background(heroBgBrush)
+                    .border(1.dp, palette.glossyBorderBrush(focused = false, selected = true), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = spotlight.badge,
-                        color = Color.Black,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(palette.accent)
-                            .padding(horizontal = 8.dp, vertical = 2.5.dp)
-                    )
-                    Text(
-                        text = spotlight.hint,
-                        color = palette.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Text(
-                    text = spotlight.title,
-                    color = palette.textPrimary,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = spotlight.subtitle,
-                    color = palette.textSecondary,
-                    fontSize = 12.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                spotlight.progress?.let { frac ->
-                    LinearProgressIndicator(
-                        progress = { frac },
-                        color = palette.accent,
-                        trackColor = Color(0x28FFFFFF),
-                        modifier = Modifier
-                            .fillMaxWidth(0.45f)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                    )
+                Crossfade(
+                    targetState = spotlight,
+                    animationSpec = tween(durationMillis = 135),
+                    label = "leanback_hero_crossfade"
+                ) { activeSpotlight ->
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = activeSpotlight.badge,
+                                    color = Color.Black,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(palette.accent)
+                                        .padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                )
+                                Text(
+                                    text = activeSpotlight.hint,
+                                    color = palette.accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = activeSpotlight.title,
+                                color = palette.textPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = activeSpotlight.subtitle,
+                                color = palette.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        // Permanently reserve 4.dp progress track slot so rows without resume state never shift page height
+                        val progressFraction = activeSpotlight.progress
+                        LinearProgressIndicator(
+                            progress = { progressFraction ?: 0f },
+                            color = palette.accent,
+                            trackColor = Color(0x28FFFFFF),
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(4.dp)
+                                .alpha(if (progressFraction != null) 1f else 0f)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
+                    }
                 }
             }
         }
@@ -2631,28 +2681,25 @@ private fun LeanbackVideoLibraryHub(
             }
         }
 
-        // 5. Compact Direct Stream URL / Cast Row at bottom for TV remote playback
+        // 5. Sleek Obsidian Direct Stream URL Command Bar at bottom for TV remote playback
         item(key = "shelf_direct_url") {
             LeanbackShelfSection(
                 title = "Play Direct Stream URL",
-                countLabel = "HLS / DASH / MKV / MP4",
+                countLabel = "HLS • DASH • MKV • MP4",
                 palette = palette
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                CinemaCommandBar(palette = palette, cornerRadius = 14.dp, verticalPadding = 8.dp) {
+                    VectorIcon("STREAM", palette.accent, Modifier.size(16.dp))
                     TvGlassTextField(
                         value = customStreamUrl,
                         onValueChange = onCustomUrlChange,
                         placeholder = "Paste .m3u8, .mpd, .mkv or .mp4 stream URL...",
                         palette = palette,
                         fontSize = 13.sp,
-                        cornerRadius = 10.dp,
-                        horizontalPadding = 14.dp,
-                        verticalPadding = 11.dp,
-                        backgroundColor = Color(0x45000000),
+                        cornerRadius = 9.dp,
+                        horizontalPadding = 10.dp,
+                        verticalPadding = 8.dp,
+                        backgroundColor = Color.Transparent,
                         imeAction = ImeAction.Go,
                         onSubmit = {
                             if (customStreamUrl.isNotBlank()) {
@@ -2680,12 +2727,12 @@ private fun LeanbackVideoLibraryHub(
                                     )
                                 }
                             }
-                            .padding(horizontal = 18.dp, vertical = 11.dp),
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         VectorIcon("PLAY", palette.accent, Modifier.size(14.dp))
-                        Text("Play", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Play", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -2703,36 +2750,14 @@ private fun LeanbackShelfSection(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = title,
-                    color = palette.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = countLabel,
-                    color = palette.accent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(palette.accent.copy(alpha = 0.14f))
-                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
-                )
-            }
-            headerAction?.invoke()
-        }
+        CinemaSectionHeader(
+            title = title,
+            countBadge = countLabel,
+            palette = palette,
+            trailingAction = headerAction
+        )
         content()
     }
 }

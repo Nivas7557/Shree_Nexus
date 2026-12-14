@@ -2397,7 +2397,7 @@ fun BoxScope.StreamDownloadValiditySheet(
                 .heightIn(max = 460.dp)
                 .padding(horizontal = metrics.padH, vertical = metrics.padV)
                 .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xF5071412))
+                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                 .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
                 .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
                 .padding(metrics.gapMd),
@@ -3157,7 +3157,7 @@ fun BoxScope.StreamQualitySheet(
                 .width(metrics.drawerWidthMedium)
                 .heightIn(max = 380.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xF2071312))
+                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                 .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                 .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
                 .padding(metrics.gapMd),

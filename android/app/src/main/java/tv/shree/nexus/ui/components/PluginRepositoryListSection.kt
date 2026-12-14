@@ -75,8 +75,8 @@ fun PluginRepositoryListSection(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x16FFFFFF))
-            .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+            .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
+            .border(0.8.dp, palette.glossyBorderBrush(focused = false, selected = false), RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -270,39 +270,29 @@ private fun PluginRepositoryListCard(
     val isHighlighted = isFocused || isHovered
     val cardShape = remember { RoundedCornerShape(13.dp) }
 
-    // Critically damped spring animations for silky Android TV D-Pad focus & hover (zero overshoot jitter)
+    // Tight critically-damped 60fps spring animations for Android TV D-Pad focus & hover (zero GPU shadow blur thrashing)
     val cardScale by animateFloatAsState(
         targetValue = when {
-            isFocused -> 1.042f
-            isHovered -> 1.020f
+            isFocused -> 1.032f
+            isHovered -> 1.018f
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
         label = "pluginRepoScale"
     )
     val cardLiftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -4.0f
-            isHovered -> -2.2f
+            isFocused -> -2.8f
+            isHovered -> -1.5f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
         label = "pluginRepoLift"
     )
-    val cardElevation by animateDpAsState(
-        targetValue = when {
-            isFocused -> 16.dp
-            isHovered -> 10.dp
-            isActive -> 4.dp
-            else -> 0.dp
-        },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
-        label = "pluginRepoElevation"
-    )
     val borderWidth = when {
-        isFocused -> 2.1.dp
-        isHovered -> 1.55.dp
-        isActive -> 1.25.dp
+        isFocused -> 2.0.dp
+        isHovered -> 1.5.dp
+        isActive -> 1.2.dp
         else -> 0.8.dp
     }
     val accentBarHeight by animateDpAsState(
@@ -312,7 +302,7 @@ private fun PluginRepositoryListCard(
             isActive -> 20.dp
             else -> 10.dp
         },
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
         label = "pluginRepoBarHeight"
     )
 
@@ -341,7 +331,7 @@ private fun PluginRepositoryListCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Primary TV D-Pad & Hover animated repository card with GPU-composited shadow
+        // Primary 60fps TV D-Pad & Hover animated repository card
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -350,11 +340,8 @@ private fun PluginRepositoryListCard(
                     scaleX = cardScale
                     scaleY = cardScale
                     translationY = cardLiftY
-                    shadowElevation = cardElevation.toPx()
                     shape = cardShape
                     clip = true
-                    ambientShadowColor = palette.accent
-                    spotShadowColor = palette.accent
                 }
                 .background(
                     brush = palette.glossyCardBrush(focused = isHighlighted, selected = isActive),

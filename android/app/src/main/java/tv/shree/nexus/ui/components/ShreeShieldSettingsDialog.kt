@@ -97,9 +97,7 @@ fun ShreeShieldSettingsDialog(
                 modifier = Modifier
                     .width(safeMetrics.pctW(0.88f, 340.dp, 860.dp).coerceAtMost((safeMetrics.viewportWidth - 24.dp).coerceAtLeast(300.dp)))
                     .height(safeMetrics.dialogMaxHeight)
-                    .clip(RoundedCornerShape(tokens.radiusXl))
-                    .background(Color(0xF6071512))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)

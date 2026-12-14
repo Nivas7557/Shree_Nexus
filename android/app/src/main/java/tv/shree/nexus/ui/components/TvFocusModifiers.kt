@@ -1,17 +1,15 @@
 package tv.shree.nexus.ui.components
 
 import android.os.SystemClock
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.DisposableEffect
@@ -23,8 +21,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -42,20 +38,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // ============================================================================
-// SHREENEXUS TV INTERACTION & FOCUS VISUAL ENGINE
+// SHREENEXUS 60FPS TV INTERACTION & FOCUS VISUAL ENGINE
 // ============================================================================
-// Design rules:
+// Architecture rules:
 // 1. Strict SINGLE focus node per interactive control (never combine clickable + focusable).
 // 2. Phantom-click-proof OK/Enter state machine: KeyDown arms press, long-press fires at
 //    480ms and disarms short click, KeyUp triggers onClick ONLY if armed on this same node,
 //    and losing focus immediately cancels any armed press or long-press timer.
-// 3. Global TvOkKeyGuard prevents Hold-OK -> context menu open from leaking the trailing
-//    KeyUp event into the newly focused menu item or ShreeSurf pointer overlay.
-// 4. Pixel-sharp 1.0f idle scale, true transparent idle support for borderlessWhenIdle,
-//    and a single clean specular focus ring without double-border artifacts.
+// 3. Pure GPU transform animations (scaleX, scaleY, translationY) with snappy critically-damped
+//    springs (dampingRatio = 0.88f, stiffness = 560f) and ZERO per-frame dynamic shadow-blur
+//    re-rasterization so even 32-bit Android TV Mali/PowerVR GPUs stay locked at smooth 60fps.
 // ============================================================================
 
 private const val TV_LONG_PRESS_MS = 480L
+private const val TV_SPRING_DAMPING = 0.88f
+private const val TV_SPRING_STIFFNESS = 560f
 
 /**
  * Process-wide OK/Enter release guard shared by TV cards, modals, and the ShreeSurf
@@ -69,22 +66,19 @@ object TvOkKeyGuard {
     @Volatile
     private var suppressClickUntilMs: Long = 0L
 
+    // Arm guard when a long-press context dialog opens so trailing KeyUp is swallowed cleanly
     fun markLongPressTriggered() {
         awaitingReleaseAfterLongPress = true
         suppressClickUntilMs = SystemClock.uptimeMillis() + 550L
     }
 
-    /**
-     * Returns true if this OK KeyDown repeat belongs to an already-consumed long press
-     * and must be swallowed.
-     */
+    // Swallow trailing repeat KeyDown events from an already-fired long press
     fun onOkKeyDown(repeat: Int): Boolean {
         if (awaitingReleaseAfterLongPress) {
             if (repeat > 0) {
                 suppressClickUntilMs = SystemClock.uptimeMillis() + 300L
                 return true
             }
-            // Fresh press (repeat == 0) means the previous key was already released
             awaitingReleaseAfterLongPress = false
             suppressClickUntilMs = 0L
         } else if (repeat == 0) {
@@ -93,10 +87,7 @@ object TvOkKeyGuard {
         return false
     }
 
-    /**
-     * Returns true if this OK KeyUp belongs to a recently fired long press and must be
-     * swallowed without dispatching a click.
-     */
+    // Swallow trailing KeyUp event after long press so the newly focused modal item is not clicked
     fun onOkKeyUp(): Boolean {
         if (awaitingReleaseAfterLongPress) {
             awaitingReleaseAfterLongPress = false
@@ -106,11 +97,13 @@ object TvOkKeyGuard {
         return false
     }
 
+    // Check whether clicks are temporarily suppressed following a long-press handoff
     fun isClickSuppressed(): Boolean {
         return awaitingReleaseAfterLongPress || SystemClock.uptimeMillis() < suppressClickUntilMs
     }
 }
 
+// Match all Android TV D-Pad confirm keys uniformly
 private fun isTvConfirmKey(key: Key): Boolean =
     key == Key.DirectionCenter ||
         key == Key.Enter ||
@@ -137,6 +130,7 @@ fun Modifier.tvInteractive(
     var longPressConsumed by remember { mutableStateOf(false) }
     var longPressJob by remember { mutableStateOf<Job?>(null) }
 
+    // Cancel pending timers and disarm confirm state when focus leaves or view disposes
     fun resetKeyPressState() {
         longPressJob?.cancel()
         longPressJob = null
@@ -232,10 +226,9 @@ fun Modifier.tvInteractive(
 }
 
 /**
- * Primary Glassmorphic Android TV + Pointer Hover + Touch card/button focus modifier.
- * - Responds seamlessly to BOTH Android TV D-Pad focus and mouse/air-mouse/trackpad pointer hover.
- * - Truly transparent when `borderlessWhenIdle == true` and neither focused, hovered, nor selected.
- * - Smooth spring GPU scale, subtle upward lift, animated border width, and glowing elevation shadow.
+ * Primary 60fps Cinema Glass Android TV + Pointer Hover + Touch card/button focus modifier.
+ * Uses pure GPU matrix transforms (scale + lift) with crisp specular focus rim and zero
+ * per-frame shadow-blur re-rasterization so rapid D-Pad navigation stays butter-smooth on TV GPUs.
  */
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
@@ -255,49 +248,36 @@ fun Modifier.tvGlassFocusable(
 
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val targetFocusedScale = if (scaleOnFocus > 1.0f) {
-        scaleOnFocus.coerceIn(1.0f, 1.07f)
+        scaleOnFocus.coerceIn(1.0f, 1.055f)
     } else {
         tokens.focusScaleCard
     }
-    // Hover uses a slightly gentler pop than full TV D-Pad focus so mouse & remote feel distinct yet cohesive
-    val targetHoverScale = (1.0f + (targetFocusedScale - 1.0f) * 0.68f).coerceAtLeast(1.018f)
+    val targetHoverScale = (1.0f + (targetFocusedScale - 1.0f) * 0.65f).coerceAtLeast(1.015f)
 
-    // Smooth critically-damped spring scale animation on D-Pad focus or pointer hover (zero wobble/jitter)
+    // Snappy single-pass GPU scale + lift spring (zero wobble, zero HWUI shadow-map thrashing)
     val scale by animateFloatAsState(
         targetValue = when {
             isFocused -> targetFocusedScale
             isHovered -> targetHoverScale
             else -> tokens.idleScaleCard
         },
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
         label = "tvCardScale"
     )
-    // Subtle vertical float-lift so active/hovered cards visually separate from the background grid
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -3.5f
-            isHovered -> -2.2f
+            isFocused -> -2.5f
+            isHovered -> -1.5f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
         label = "tvCardLift"
-    )
-    // GPU-composited elevation animated directly inside graphicsLayer (avoids Modifier.shadow node thrashing!)
-    val glowElevation by animateDpAsState(
-        targetValue = when {
-            isFocused -> 14.dp
-            isHovered -> 9.dp
-            isSelected -> 3.dp
-            else -> 0.dp
-        },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
-        label = "tvCardElevation"
     )
 
     val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
     val borderWidth = when {
         isFocused -> tokens.focusBorderWidth
-        isHovered -> (tokens.focusBorderWidth * 0.86f).coerceAtLeast(1.35.dp)
+        isHovered -> (tokens.focusBorderWidth * 0.85f).coerceAtLeast(1.35.dp)
         isSelected -> tokens.selectedBorderWidth
         !borderlessWhenIdle -> tokens.idleBorderWidth
         else -> 0.dp
@@ -309,11 +289,8 @@ fun Modifier.tvGlassFocusable(
             scaleX = scale
             scaleY = scale
             translationY = liftY
-            shadowElevation = glowElevation.toPx()
             this.shape = shape
             clip = true
-            ambientShadowColor = palette.accent
-            spotShadowColor = palette.accent
         }
 
     val surfaceModifier = if (showSurface) {
@@ -349,7 +326,7 @@ fun Modifier.tvGlassFocusable(
 
 /**
  * Lightweight circular/pill playback control modifier for Video Player & Live TV OSD.
- * Uses pure GPU graphicsLayer shadow + critically damped spring for zero playback jitter.
+ * Uses pure GPU scale + lift transforms for silky 60fps responsiveness during active video playback.
  */
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
@@ -367,44 +344,35 @@ fun Modifier.cinemaCircleFocusable(
     val scale by animateFloatAsState(
         targetValue = when {
             isFocused -> tokens.focusScaleCircle
-            isHovered -> (1.0f + (tokens.focusScaleCircle - 1.0f) * 0.7f).coerceAtLeast(1.04f)
+            isHovered -> (1.0f + (tokens.focusScaleCircle - 1.0f) * 0.65f).coerceAtLeast(1.04f)
             isActive -> 1.02f
             else -> tokens.idleScaleCircle
         },
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
         label = "cinemaControlScale"
     )
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -3.0f
-            isHovered -> -2.0f
+            isFocused -> -2.5f
+            isHovered -> -1.5f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
         label = "cinemaControlLift"
-    )
-    val glowElevation by animateDpAsState(
-        targetValue = when {
-            isFocused -> 11.dp
-            isHovered -> 7.dp
-            else -> 0.dp
-        },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium),
-        label = "cinemaControlElevation"
     )
 
     val bgColor = when {
         isFocused -> accentColor.copy(alpha = 0.36f)
         isHovered -> accentColor.copy(alpha = 0.28f)
         isActive -> accentColor.copy(alpha = 0.22f)
-        else -> Color(0x660A1414)
+        else -> Color(0x780A1114)
     }
 
     val borderColor = when {
         isFocused -> Color.White
         isHovered -> Color.White.copy(alpha = 0.88f)
         isActive -> accentColor.copy(alpha = 0.85f)
-        else -> Color(0x42FFFFFF)
+        else -> Color(0x3DFFFFFF)
     }
 
     val borderWidth = if (isHighlighted) tokens.focusBorderWidth else if (isActive) 1.25.dp else 0.9.dp
@@ -415,11 +383,8 @@ fun Modifier.cinemaCircleFocusable(
             scaleX = scale
             scaleY = scale
             translationY = liftY
-            shadowElevation = glowElevation.toPx()
             shape = CircleShape
             clip = true
-            ambientShadowColor = accentColor
-            spotShadowColor = accentColor
         }
         .background(bgColor, CircleShape)
         .border(borderWidth, borderColor, CircleShape)

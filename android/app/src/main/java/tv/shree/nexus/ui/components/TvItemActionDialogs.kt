@@ -64,9 +64,7 @@ fun TvItemActionMenuDialog(
                 modifier = Modifier
                     .width(safeMetrics.dialogWidthCompact)
                     .heightIn(max = safeMetrics.dialogMaxHeight)
-                    .clip(RoundedCornerShape(tokens.radiusXl))
-                    .background(Color(0xF6071512))
-                    .border(1.1.dp, palette.accent.copy(alpha = 0.50f), RoundedCornerShape(tokens.radiusXl))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -186,9 +184,7 @@ fun TvRenameItemDialog(
                 modifier = Modifier
                     .width(safeMetrics.dialogWidthMedium)
                     .heightIn(max = safeMetrics.dialogMaxHeight)
-                    .clip(RoundedCornerShape(tokens.radiusXl))
-                    .background(Color(0xF6071512))
-                    .border(1.1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.55f))
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -275,9 +271,7 @@ fun TvItemInfoDialog(
                 modifier = Modifier
                     .width(safeMetrics.dialogWidthMedium)
                     .heightIn(max = safeMetrics.dialogMaxHeight)
-                    .clip(RoundedCornerShape(tokens.radiusXl))
-                    .background(Color(0xF6071512))
-                    .border(1.1.dp, palette.accent.copy(alpha = 0.50f), RoundedCornerShape(tokens.radiusXl))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -373,9 +367,7 @@ fun TvConfirmDeleteDialog(
                 modifier = Modifier
                     .width(safeMetrics.dialogWidthCompact)
                     .heightIn(max = safeMetrics.dialogMaxHeight)
-                    .clip(RoundedCornerShape(tokens.radiusXl))
-                    .background(Color(0xF6071512))
-                    .border(1.1.dp, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.danger.copy(alpha = 0.55f))
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)

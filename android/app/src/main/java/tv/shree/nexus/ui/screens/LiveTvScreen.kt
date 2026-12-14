@@ -110,7 +110,6 @@ import tv.shree.nexus.ui.components.LiveTvFullscreenControlsOverlay
 import tv.shree.nexus.ui.components.LiveTvZenTwoPaneLayout
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
-import tv.shree.nexus.ui.components.Media3PlaybackControlView
 import tv.shree.nexus.ui.components.NexusCollapsibleSection
 import tv.shree.nexus.ui.components.NexusDialogProperties
 import tv.shree.nexus.ui.components.NexusPalette
@@ -1277,7 +1276,7 @@ fun LiveTvScreen(
                                 .nexusDialogSafePadding()
                                 .fillMaxHeight()
                                 .width(drawerSafeMetrics.drawerWidthNarrow)
-                                .background(Color(0xF2071312))
+                                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                                 .border(0.8.dp, palette.glassHairline)
                                 .tvModalSurface(onDismiss = { showFullscreenDrawer = false })
                                 .padding(drawerSafeMetrics.gapMd),
@@ -2655,7 +2654,7 @@ private fun BoxScope.LiveAudioSubtitleSheet(
                             .width(m.drawerWidthMedium)
                             .padding(m.gapMd)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xF2071413))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                             .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                             .tvModalSurface(onDismiss = onClose)
                             .padding(m.padH)
@@ -2808,7 +2807,7 @@ private fun IptvSourcesManagerSheet(
                 .width(modalMetrics.dialogWidthWide)
                 .heightIn(max = modalMetrics.dialogMaxHeight)
                 .clip(RoundedCornerShape(modalTokens.radiusXl))
-                .background(Color(0xF5081614))
+                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                 .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(modalTokens.radiusXl))
                 .tvModalSurface(onDismiss = onClose)
                 .padding(22.dp),
@@ -3837,7 +3836,7 @@ private fun BoxScope.LiveTvSettingsDrawer(
                             .width(drawerMetrics.drawerWidthWide)
                             .padding(drawerMetrics.gapMd)
                             .clip(RoundedCornerShape(drawerMetrics.radiusXl))
-                            .background(Color(0xF2071413))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                             .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(drawerMetrics.radiusXl))
                             .tvModalSurface(onDismiss = onClose)
                             .padding(drawerMetrics.padH)

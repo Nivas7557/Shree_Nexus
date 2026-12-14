@@ -1997,7 +1997,7 @@ fun BrowserScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(palette.bgTop.copy(alpha = 0.82f))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.94f))
                     .padding(horizontal = barPadH, vertical = metrics.browserBarPadV),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(barGap)
@@ -2037,9 +2037,9 @@ fun BrowserScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(navBtnH)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x52000000))
-                        .border(0.8.dp, palette.glassHairline, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Color(0x7A000000))
+                        .border(0.85.dp, palette.glossyBorderBrush(focused = isAddressBarFocused, selected = false), RoundedCornerShape(11.dp))
                         .padding(horizontal = metrics.pctW(0.010f, min = 7.dp, max = 11.dp)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(barGap)
@@ -2454,7 +2454,7 @@ fun BrowserScreen(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(13.dp))
-                                    .background(Color(0xF208131E))
+                                    .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                                     .border(1.dp, palette.accent.copy(alpha = 0.72f), RoundedCornerShape(13.dp))
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2494,7 +2494,7 @@ fun BrowserScreen(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(15.dp))
-                                .background(Color(0xF509121B))
+                                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                                 .border(1.2.dp, palette.accent.copy(alpha = 0.72f), RoundedCornerShape(15.dp))
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -2901,7 +2901,7 @@ fun BrowserScreen(
                             .width(ctxMetrics.dialogWidthCompact)
                             .heightIn(max = ctxMetrics.dialogMaxHeight)
                             .clip(RoundedCornerShape(ctxTokens.radiusLg))
-                            .background(Color(0xF60A1520))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                             .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(ctxTokens.radiusLg))
                             .tvModalSurface(onDismiss = { contextMenuTarget = null })
                             .padding(18.dp),
