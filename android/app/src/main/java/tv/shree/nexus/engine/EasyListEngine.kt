@@ -3,11 +3,16 @@ package tv.shree.nexus.engine
 import android.content.Context
 import android.webkit.WebResourceResponse
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,10 +24,10 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Arrays
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 // Protection preset modes for ShreeShield (Balanced / Maximum / Custom)
 enum class ShieldFilterPreset(val id: String, val label: String, val subtitle: String) {
@@ -412,13 +417,8 @@ object EasyListEngine {
         syncWithCadence(context = context, maxAgeMs = CACHE_TTL_MS, forceRedownload = false)
     }
 
-    // Boot-load compiled AdBlock binary index, then refresh enabled lists older than maxAgeMs (or forced)
-    suspend fun syncWithCadence(
-        context: Context,
-        maxAgeMs: Long = CACHE_TTL_MS,
-        forceRedownload: Boolean = false
-    ) = withContext(Dispatchers.IO) {
-        val appCtx = context.applicationContext
+    // Fast disk-only initialization (~50ms) with zero network traffic so callers like applyPreset never fetch stale lists
+    private suspend fun ensureInitializedFromDisk(appCtx: Context) {
         syncMutex.withLock {
             if (!initialized) {
                 // Clean up legacy v2/v3/v4 flat text caches automatically
@@ -439,6 +439,16 @@ object EasyListEngine {
                 initialized = true
             }
         }
+    }
+
+    // Boot from disk and refresh enabled lists only if missing or older than the requested cadence TTL
+    suspend fun syncWithCadence(
+        context: Context,
+        maxAgeMs: Long = CACHE_TTL_MS,
+        forceRedownload: Boolean = false
+    ) = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        ensureInitializedFromDisk(appCtx)
 
         // Check if any enabled list is missing on disk or older than configured cadence -> background download
         val snap = _state.value
@@ -448,7 +458,11 @@ object EasyListEngine {
             list.enabled && (!rawListFile(appCtx, list.id).exists() || (now - list.lastUpdatedMs) > effectiveTtlMs)
         }
         if (needsDownload) {
-            refreshEnabledLists(appCtx, forceRedownload = forceRedownload)
+            refreshEnabledLists(
+                context = appCtx,
+                forceRedownload = forceRedownload,
+                maxAgeMs = effectiveTtlMs
+            )
         } else if (activeIndex.totalRuleCount <= strictAdHosts.size) {
             recompileFromLocalFiles(appCtx)
         }
@@ -457,7 +471,8 @@ object EasyListEngine {
     // Switch between Balanced and Maximum presets, persist config, download missing lists & recompile index
     suspend fun applyPreset(context: Context, preset: ShieldFilterPreset) = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
-        syncEasyListLight(appCtx)
+        // Load persisted state from disk without triggering an unnecessary network download for the old preset
+        ensureInitializedFromDisk(appCtx)
         syncMutex.withLock {
             val current = _state.value
             val updatedLists = current.lists.map { item ->
@@ -583,14 +598,20 @@ object EasyListEngine {
         recompileFromLocalFiles(appCtx)
     }
 
-    // Download missing or all enabled open-source filter lists over HTTPS, then compile compact binary hash index
-    suspend fun refreshEnabledLists(context: Context, forceRedownload: Boolean = true) = withContext(Dispatchers.IO) {
+    // Download missing or stale enabled open-source filter lists concurrently (max 3 sockets), then compile compact binary hash index
+    suspend fun refreshEnabledLists(
+        context: Context,
+        forceRedownload: Boolean = true,
+        maxAgeMs: Long = CACHE_TTL_MS
+    ) = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
+        val effectiveMaxAge = maxAgeMs.coerceAtLeast(1L * 60L * 60L * 1000L)
         syncMutex.withLock {
             val current = _state.value
+            val nowCheck = System.currentTimeMillis()
             val targets = current.lists.filter { item ->
                 item.enabled && (forceRedownload || !rawListFile(appCtx, item.id).exists() ||
-                    (System.currentTimeMillis() - item.lastUpdatedMs) > CACHE_TTL_MS)
+                    (nowCheck - item.lastUpdatedMs) > effectiveMaxAge)
             }
             _state.value = current.copy(
                 isUpdating = true,
@@ -598,15 +619,23 @@ object EasyListEngine {
             )
 
             val updatedById = current.lists.associateBy { it.id }.toMutableMap()
-            var completed = 0
-            for (item in targets) {
-                completed++
-                _state.value = _state.value.copy(
-                    updateStatus = "Downloading ${item.name} ($completed/${targets.size})..."
-                )
-                val dl = downloadSingleList(appCtx, item)
-                updatedById[item.id] = dl
+            val completedCount = AtomicInteger(0)
+            val downloadGate = Semaphore(permits = 3)
+            val downloadedItems = coroutineScope {
+                targets.map { item ->
+                    async(Dispatchers.IO) {
+                        downloadGate.withPermit {
+                            val dl = downloadSingleList(appCtx, item)
+                            val done = completedCount.incrementAndGet()
+                            _state.value = _state.value.copy(
+                                updateStatus = "Downloaded ${item.name} ($done/${targets.size})..."
+                            )
+                            dl
+                        }
+                    }
+                }.awaitAll()
             }
+            downloadedItems.forEach { dl -> updatedById[dl.id] = dl }
 
             val mergedLists = current.lists.map { updatedById[it.id] ?: it }
             _state.value = _state.value.copy(
@@ -655,13 +684,15 @@ object EasyListEngine {
         val destFile = rawListFile(appCtx, item.id)
         val tmpFile = File(destFile.parentFile, "${destFile.name}.tmp")
         return runCatching {
-            val conn = (URL(item.url).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 9_000
-                readTimeout = 20_000
-                setRequestProperty("User-Agent", ShreeSurfCoreEngine.cachedHttpUserAgent())
-                setRequestProperty("Accept", "text/plain,*/*")
-            }
+            val conn = NexusHttpUtils.openRedirectSafeConnection(
+                initialUrl = item.url,
+                headers = mapOf(
+                    "User-Agent" to ShreeSurfCoreEngine.cachedHttpUserAgent(),
+                    "Accept" to "text/plain,*/*"
+                ),
+                connectTimeoutMs = 9_000,
+                readTimeoutMs = 20_000
+            )
             try {
                 val code = conn.responseCode
                 if (code !in 200..299) {
@@ -801,11 +832,16 @@ object EasyListEngine {
                 return
             }
 
-            // 4. Hosts file format: 0.0.0.0 ad.domain.com or 127.0.0.1 ad.domain.com
+            // 4. Hosts file format: "0.0.0.0 ad.domain.com" or "127.0.0.1\tad.domain.com # inline comment"
             if (line.startsWith("0.0.0.0 ") || line.startsWith("0.0.0.0\t") ||
                 line.startsWith("127.0.0.1 ") || line.startsWith("127.0.0.1\t")
             ) {
-                val token = line.substringAfter(' ').substringAfter('\t').trim().substringBefore(' ').substringBefore('#')
+                // Strip inline comment first, then parse second whitespace-delimited token cleanly
+                val body = line.substringBefore('#').trim()
+                val firstWs = body.indexOfFirst { it == ' ' || it == '\t' }
+                val token = if (firstWs > 0) {
+                    body.substring(firstWs + 1).trimStart(' ', '\t').substringBefore(' ').substringBefore('\t')
+                } else ""
                 val domain = extractPureDomain(token)
                 if (domain != null && !matchesSet(domain, protectedCoreHosts) && blockedSet.size < MAX_UNIQUE_DOMAINS) {
                     blockedSet.add(hashDomain64(domain))

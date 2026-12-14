@@ -12,14 +12,12 @@ import tv.shree.nexus.model.EpgProgram
 import tv.shree.nexus.model.IptvPlaylistSource
 import tv.shree.nexus.model.IptvSourceType
 import tv.shree.nexus.model.LiveTvChannel
-import tv.shree.nexus.model.NexusUserAgents
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -82,6 +80,7 @@ object LiveTvEngine {
     // Stream-parse an M3U/M3U8 playlist line by line (handles large 10k+ channel lists without OOM)
     private fun parseM3uStream(input: InputStream, sourceId: String): ParsedPlaylistResult {
         val channels = mutableListOf<LiveTvChannel>()
+        val seenIds = HashMap<String, Int>(256)
         var discoveredEpgUrl = ""
 
         var pendingName = ""
@@ -100,10 +99,18 @@ object LiveTvEngine {
                 when {
                     trimmed.startsWith("#EXTM3U", ignoreCase = true) -> {
                         val attrs = extractAttributes(trimmed)
-                        discoveredEpgUrl = attrs["url-tvg"]
+                        // Split comma-separated url-tvg lists and pick the first valid HTTP(S) EPG feed
+                        val rawEpgAttr = attrs["url-tvg"]
                             ?: attrs["x-tvg-url"]
                             ?: attrs["tvg-url"]
                             ?: ""
+                        discoveredEpgUrl = rawEpgAttr
+                            .split(',')
+                            .map { it.trim() }
+                            .firstOrNull {
+                                it.startsWith("http://", ignoreCase = true) ||
+                                    it.startsWith("https://", ignoreCase = true)
+                            }.orEmpty()
                     }
 
                     trimmed.startsWith("#EXTINF:", ignoreCase = true) -> {
@@ -161,9 +168,15 @@ object LiveTvEngine {
                         if (cleanUrl.isNotBlank() && channels.size < MAX_PLAYLIST_CHANNELS) {
                             val number = channels.size + 1
                             val title = if (hasExtInf && pendingName.isNotBlank()) pendingName else "Channel $number"
+                            // Use deterministic content-based ID so Favorites & Recents survive playlist reordering
+                            val stableId = buildDeterministicChannelId(
+                                sourceId = sourceId,
+                                keySeed = "${pendingTvgId.ifBlank { title }}|$cleanUrl",
+                                seenIds = seenIds
+                            )
                             channels.add(
                                 LiveTvChannel(
-                                    id = "${sourceId}_$number",
+                                    id = stableId,
                                     name = title,
                                     streamUrl = cleanUrl,
                                     groupTitle = pendingGroup.ifBlank { "General" },
@@ -238,6 +251,7 @@ object LiveTvEngine {
         }
 
         val channels = mutableListOf<LiveTvChannel>()
+        val seenXtreamIds = HashMap<String, Int>(256)
         val streamsConn = openHttp("$base/player_api.php?username=$user&password=$pass&action=get_live_streams")
         try {
             if (streamsConn.responseCode !in 200..299) {
@@ -272,9 +286,14 @@ object LiveTvEngine {
                                 val resolvedName = name.ifBlank { "Channel $idx" }
                                 val group = categoryMap[catId] ?: "Live TV"
                                 val streamUrl = "$base/live/$pathUser/$pathPass/$streamId.m3u8"
+                                // Keep Xtream IDs tied to stream_id (independent of list index) so favorites stay stable
+                                val baseId = "${source.id}_xt_$streamId"
+                                val dupCount = seenXtreamIds[baseId] ?: 0
+                                seenXtreamIds[baseId] = dupCount + 1
+                                val stableId = if (dupCount == 0) baseId else "${baseId}_$dupCount"
                                 channels.add(
                                     LiveTvChannel(
-                                        id = "${source.id}_${streamId}_$idx",
+                                        id = stableId,
                                         name = resolvedName,
                                         streamUrl = streamUrl,
                                         groupTitle = group,
@@ -340,77 +359,80 @@ object LiveTvEngine {
                 val isGzip = (b0 == 0x1F && b1 == 0x8B) || epgUrl.lowercase().endsWith(".gz")
                 val xmlStream: InputStream = if (isGzip) GZIPInputStream(buffered) else buffered
 
-                val result = mutableMapOf<String, MutableList<EpgProgram>>()
-                val factory = XmlPullParserFactory.newInstance()
-                val parser = factory.newPullParser()
-                parser.setInput(xmlStream, "UTF-8")
+                // Always close XML/GZIP stream via .use so native Inflater memory & sockets never leak
+                xmlStream.use { stream ->
+                    val result = mutableMapOf<String, MutableList<EpgProgram>>()
+                    val factory = XmlPullParserFactory.newInstance()
+                    val parser = factory.newPullParser()
+                    parser.setInput(stream, "UTF-8")
 
-                // Reuse two SimpleDateFormat instances across the entire XMLTV stream (avoids 100k+ GC allocations)
-                val sdfWithTz = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
-                val sdfUtc = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply {
-                    timeZone = TimeZone.getTimeZone("UTC")
-                }
+                    // Reuse two SimpleDateFormat instances across the entire XMLTV stream (avoids 100k+ GC allocations)
+                    val sdfWithTz = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
+                    val sdfUtc = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }
 
-                var currentChannelId = ""
-                var currentStartMs = 0L
-                var currentEndMs = 0L
-                var currentTitle = ""
-                var currentDesc = ""
-                var inProgramme = false
-                var currentTag = ""
+                    var currentChannelId = ""
+                    var currentStartMs = 0L
+                    var currentEndMs = 0L
+                    var currentTitle = ""
+                    var currentDesc = ""
+                    var inProgramme = false
+                    var currentTag = ""
 
-                var eventType = parser.eventType
-                while (eventType != XmlPullParser.END_DOCUMENT) {
-                    when (eventType) {
-                        XmlPullParser.START_TAG -> {
-                            currentTag = parser.name?.lowercase().orEmpty()
-                            if (currentTag == "programme") {
-                                currentChannelId = parser.getAttributeValue(null, "channel").orEmpty()
-                                val keyLower = currentChannelId.lowercase()
-                                val matchesPlaylist = validChannelKeys.isEmpty() || keyLower in validChannelKeys
-                                if (currentChannelId.isNotBlank() && matchesPlaylist && (result.size < MAX_EPG_CHANNELS || keyLower in result)) {
-                                    currentStartMs = parseXmltvTime(parser.getAttributeValue(null, "start"), sdfWithTz, sdfUtc)
-                                    currentEndMs = parseXmltvTime(parser.getAttributeValue(null, "stop"), sdfWithTz, sdfUtc)
-                                    currentTitle = ""
-                                    currentDesc = ""
-                                    inProgramme = currentEndMs >= windowStart && currentStartMs <= windowEnd
-                                } else {
-                                    inProgramme = false
-                                }
-                            }
-                        }
-                        XmlPullParser.TEXT -> {
-                            if (inProgramme) {
-                                when (currentTag) {
-                                    "title" -> if (currentTitle.isEmpty()) currentTitle = parser.text?.trim().orEmpty()
-                                    "desc" -> if (currentDesc.isEmpty()) currentDesc = parser.text?.trim().orEmpty().take(240)
-                                }
-                            }
-                        }
-                        XmlPullParser.END_TAG -> {
-                            if (parser.name.equals("programme", ignoreCase = true) && inProgramme) {
-                                if (currentTitle.isNotBlank()) {
-                                    val list = result.getOrPut(currentChannelId.lowercase()) { mutableListOf() }
-                                    if (list.size < 8) {
-                                        list.add(
-                                            EpgProgram(
-                                                channelId = currentChannelId,
-                                                title = currentTitle,
-                                                description = currentDesc,
-                                                startMs = currentStartMs,
-                                                endMs = currentEndMs
-                                            )
-                                        )
+                    var eventType = parser.eventType
+                    while (eventType != XmlPullParser.END_DOCUMENT) {
+                        when (eventType) {
+                            XmlPullParser.START_TAG -> {
+                                currentTag = parser.name?.lowercase().orEmpty()
+                                if (currentTag == "programme") {
+                                    currentChannelId = parser.getAttributeValue(null, "channel").orEmpty()
+                                    val keyLower = currentChannelId.lowercase()
+                                    val matchesPlaylist = validChannelKeys.isEmpty() || keyLower in validChannelKeys
+                                    if (currentChannelId.isNotBlank() && matchesPlaylist && (result.size < MAX_EPG_CHANNELS || keyLower in result)) {
+                                        currentStartMs = parseXmltvTime(parser.getAttributeValue(null, "start"), sdfWithTz, sdfUtc)
+                                        currentEndMs = parseXmltvTime(parser.getAttributeValue(null, "stop"), sdfWithTz, sdfUtc)
+                                        currentTitle = ""
+                                        currentDesc = ""
+                                        inProgramme = currentEndMs >= windowStart && currentStartMs <= windowEnd
+                                    } else {
+                                        inProgramme = false
                                     }
                                 }
-                                inProgramme = false
                             }
-                            currentTag = ""
+                            XmlPullParser.TEXT -> {
+                                if (inProgramme) {
+                                    when (currentTag) {
+                                        "title" -> if (currentTitle.isEmpty()) currentTitle = parser.text?.trim().orEmpty()
+                                        "desc" -> if (currentDesc.isEmpty()) currentDesc = parser.text?.trim().orEmpty().take(240)
+                                    }
+                                }
+                            }
+                            XmlPullParser.END_TAG -> {
+                                if (parser.name.equals("programme", ignoreCase = true) && inProgramme) {
+                                    if (currentTitle.isNotBlank()) {
+                                        val list = result.getOrPut(currentChannelId.lowercase()) { mutableListOf() }
+                                        if (list.size < 8) {
+                                            list.add(
+                                                EpgProgram(
+                                                    channelId = currentChannelId,
+                                                    title = currentTitle,
+                                                    description = currentDesc,
+                                                    startMs = currentStartMs,
+                                                    endMs = currentEndMs
+                                                )
+                                            )
+                                        }
+                                    }
+                                    inProgramme = false
+                                }
+                                currentTag = ""
+                            }
                         }
+                        eventType = parser.next()
                     }
-                    eventType = parser.next()
+                    result.mapValues { (_, progs) -> progs.sortedBy { it.startMs } }
                 }
-                result.mapValues { (_, progs) -> progs.sortedBy { it.startMs } }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (_: Throwable) {
@@ -451,26 +473,30 @@ object LiveTvEngine {
         }
     }
 
-    // Open HTTP connection with browser-friendly User-Agent & clean timeouts
-    private fun openHttp(rawUrl: String): HttpURLConnection {
-        return (URL(rawUrl.trim()).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
-            connectTimeout = 15_000
-            readTimeout = 20_000
-            setRequestProperty("User-Agent", ShreeSurfCoreEngine.cachedHttpUserAgent())
+    // Build a deterministic FNV-1a 64-bit hash channel ID with collision deduplication so Favorites stay pinned across reloads
+    private fun buildDeterministicChannelId(
+        sourceId: String,
+        keySeed: String,
+        seenIds: MutableMap<String, Int>
+    ): String {
+        var hash = -3750763034362895579L
+        for (ch in keySeed) {
+            hash = hash xor ch.code.toLong()
+            hash *= 1099511628211L
         }
+        val baseId = "${sourceId}_${java.lang.Long.toUnsignedString(hash, 36)}"
+        val count = seenIds[baseId] ?: 0
+        seenIds[baseId] = count + 1
+        return if (count == 0) baseId else "${baseId}_$count"
     }
 
-    // Fetch small JSON API response body as UTF-8 string
-    private fun fetchString(url: String): String {
-        val conn = openHttp(url)
-        return try {
-            if (conn.responseCode !in 200..299) {
-                error("Portal returned HTTP ${conn.responseCode}")
-            }
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
+    // Open HTTP connection safely handling HTTP <-> HTTPS redirects with browser User-Agent & clean timeouts
+    private fun openHttp(rawUrl: String): HttpURLConnection {
+        return NexusHttpUtils.openRedirectSafeConnection(
+            initialUrl = rawUrl,
+            headers = mapOf("User-Agent" to ShreeSurfCoreEngine.cachedHttpUserAgent()),
+            connectTimeoutMs = 15_000,
+            readTimeoutMs = 20_000
+        )
     }
 }

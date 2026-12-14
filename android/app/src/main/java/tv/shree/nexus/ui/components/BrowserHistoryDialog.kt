@@ -40,12 +40,11 @@ fun BrowserHistoryDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
-    val metrics = LocalNexusMetrics.current
     var searchQuery by remember { mutableStateOf("") }
     var confirmClearAll by remember { mutableStateOf(false) }
     val closeFocusRequester = remember { FocusRequester() }
-
-    BackHandler(enabled = true) {
+    // Unified dismiss handler that backs out of the Clear-All confirmation state before closing the modal.
+    val handleBackOrDismiss: () -> Unit = {
         if (confirmClearAll) confirmClearAll = false else onDismiss()
     }
 
@@ -64,11 +63,12 @@ fun BrowserHistoryDialog(
     val timeFormatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
     Dialog(
-        onDismissRequest = { if (confirmClearAll) confirmClearAll = false else onDismiss() },
+        onDismissRequest = handleBackOrDismiss,
         properties = NexusDialogProperties
     ) {
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
+        BackHandler(enabled = true) { handleBackOrDismiss() }
         TvModalFocusAnchor(
             focusRequester = closeFocusRequester,
             enabled = true,
@@ -79,7 +79,7 @@ fun BrowserHistoryDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xD9000000))
-                .tvScrimDismiss { onDismiss() }
+                .tvScrimDismiss { handleBackOrDismiss() }
                 .nexusDialogSafePadding(),
             contentAlignment = Alignment.Center
         ) {
@@ -90,7 +90,7 @@ fun BrowserHistoryDialog(
                 .clip(RoundedCornerShape(tokens.radiusXl))
                 .background(Color(0xF608141F))
                 .border(1.2.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(tokens.radiusXl))
-                .tvModalSurface(onDismiss = onDismiss)
+                .tvModalSurface(onDismiss = handleBackOrDismiss)
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {

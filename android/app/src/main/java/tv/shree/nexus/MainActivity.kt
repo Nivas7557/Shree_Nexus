@@ -45,7 +45,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -87,6 +87,7 @@ import tv.shree.nexus.model.WatchHistoryItem
 import tv.shree.nexus.model.YouTubeMode
 import tv.shree.nexus.ui.components.AppUpdateDialog
 import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
+import tv.shree.nexus.ui.components.LiveConnectionStatusBadge
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.LocalUiIconStyle
 import tv.shree.nexus.ui.components.NexusSidebar
@@ -183,6 +184,10 @@ fun ShreeNexusApp() {
     val lifecycleOwner = LocalLifecycleOwner.current
     val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
     val showAppUpdatePrompt by AppUpdaterEngine.showPromptModal.collectAsStateWithLifecycle()
+    // Collect active download tasks, Live TV playback activity, and background sync status reactively
+    val activeDownloadTasks by downloadManager.activeTasks.collectAsStateWithLifecycle()
+    val isLiveTvStreaming by ExoPlayerPool.liveStreamActive.collectAsStateWithLifecycle()
+    val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
 
     // Record active workspace screen breadcrumbs so crash logs identify where a failure occurred
     LaunchedEffect(currentDestination) {
@@ -306,7 +311,8 @@ fun ShreeNexusApp() {
     val isLeanbackMode = remember(settings.tvUiModeId) {
         resolveLeanbackMode(context, settings.tvUiMode)
     }
-    var isSidebarFocused by remember { mutableStateOf(true) }
+    // Initialize sidebar focus flag to match Leanback TV mode so touch phones never start with a stale focused rail
+    var isSidebarFocused by remember(isLeanbackMode) { mutableStateOf(isLeanbackMode) }
     val sidebarFocusRequester = remember { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
 
@@ -498,6 +504,11 @@ fun ShreeNexusApp() {
         )
     val shouldCollapseRail = isLeanbackMode && settings.leanbackAutoCollapseRail && !isSidebarFocused
 
+    // Reset sidebar focus flag whenever the rail is hidden in fullscreen/cinema mode
+    LaunchedEffect(showSidebar) {
+        if (!showSidebar) isSidebarFocused = false
+    }
+
     ProvideNexusDesignTokens(isLeanbackMode = isLeanbackMode) {
     CompositionLocalProvider(LocalUiIconStyle provides settings.uiIconStyle) {
     val tokens = LocalNexusTokens.current
@@ -505,8 +516,9 @@ fun ShreeNexusApp() {
         modifier = Modifier
             .fillMaxSize()
             .background(palette.rootGradient)
-            // Global Android TV remote Menu / Guide button -> instantly expand & focus left navigation rail from anywhere
-            .onPreviewKeyEvent { event ->
+            // Bubble-up Android TV remote Menu / Guide handler: focused cards consume Menu for context menus first,
+            // and unhandled Menu/Guide presses jump cleanly to the left navigation rail
+            .onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu || event.key == Key.Guide)) {
                     if (showSidebar) {
                         runCatching { sidebarFocusRequester.requestFocus() }
@@ -698,7 +710,7 @@ fun ShreeNexusApp() {
                                 settings = settings,
                                 palette = palette,
                                 store = store,
-                                activeDownloadUrls = downloadManager.activeTasks.value.keys,
+                                activeDownloadUrls = activeDownloadTasks.keys,
                                 onClearBrowserCacheNow = { browserCacheClearNonce++ },
                                 onUpdateSettings = { updateSettings(it) }
                             )
@@ -843,29 +855,51 @@ fun ShreeNexusApp() {
                 }
             }
 
-            // Subtle Android TV Leanback D-Pad remote legend bar (hidden on Browser & playback to avoid overlapping controls)
+            // Main-screen Live Connection & Stream Status Indicator Badge + Leanback D-Pad remote legend row
+            // Automatically hides during fullscreen playback or full-width browser mode so content stays unobstructed
             val showRemoteHints = isLeanbackMode &&
                 settings.leanbackShowRemoteHints &&
                 showSidebar &&
                 currentDestination != NavDestination.BROWSER &&
                 !(currentDestination == NavDestination.VIDEO && activeSession != null)
-            if (showRemoteHints) {
-                val contextHints = when (currentDestination) {
-                    NavDestination.LIVE_TV -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Favorite", "Back" to "Menu")
-                    NavDestination.VIDEO -> listOf("◄" to "Sidebar", "OK" to "Play", "Hold OK" to "Rename / Info / Del", "Back" to "Menu")
-                    NavDestination.YOUTUBE -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Channel Menu", "Back" to "Menu")
-                    NavDestination.FILES -> listOf("◄" to "Sidebar", "OK" to "Open", "Hold OK" to "Rename / Info / Del", "Back" to "Up")
-                    NavDestination.BROWSER -> listOf("D-Pad" to "Pointer", "OK" to "Click", "Hold OK" to "Link Menu", "Ch±" to "Scroll")
-                    else -> listOf("◄" to "Sidebar", "OK" to "Select", "Back" to "Back")
-                }
-                LeanbackRemoteHintsBar(
-                    palette = palette,
-                    hints = contextHints,
+            val showLiveStatusBadge = showSidebar &&
+                !(currentDestination == NavDestination.VIDEO && activeSession != null && isVideoFullscreen) &&
+                !(currentDestination == NavDestination.LIVE_TV && isLiveTvFullscreen)
+            if (showLiveStatusBadge || showRemoteHints) {
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 14.dp, bottom = 10.dp)
-                        .zIndex(40f)
-                )
+                        .zIndex(40f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showLiveStatusBadge) {
+                        LiveConnectionStatusBadge(
+                            palette = palette,
+                            isLiveTvStreaming = isLiveTvStreaming,
+                            activeStreamLabel = activeSession?.title,
+                            activeDownloadsCount = activeDownloadTasks.size,
+                            isSyncingLists = contentSyncState.isSyncing,
+                            isVpnActive = settings.browserVpnEnabled ||
+                                tv.shree.nexus.engine.BrowserVpnManager.activeRelayNode != null
+                        )
+                    }
+                    if (showRemoteHints) {
+                        val contextHints = when (currentDestination) {
+                            NavDestination.LIVE_TV -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Favorite", "Back" to "Menu")
+                            NavDestination.VIDEO -> listOf("◄" to "Sidebar", "OK" to "Play", "Hold OK" to "Rename / Info / Del", "Back" to "Menu")
+                            NavDestination.YOUTUBE -> listOf("◄" to "Sidebar", "OK" to "Watch", "Hold OK" to "Channel Menu", "Back" to "Menu")
+                            NavDestination.FILES -> listOf("◄" to "Sidebar", "OK" to "Open", "Hold OK" to "Rename / Info / Del", "Back" to "Up")
+                            NavDestination.BROWSER -> listOf("D-Pad" to "Pointer", "OK" to "Click", "Hold OK" to "Link Menu", "Ch±" to "Scroll")
+                            else -> listOf("◄" to "Sidebar", "OK" to "Select", "Back" to "Back")
+                        }
+                        LeanbackRemoteHintsBar(
+                            palette = palette,
+                            hints = contextHints
+                        )
+                    }
+                }
             }
 
             if (showAppUpdatePrompt &&

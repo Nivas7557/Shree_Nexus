@@ -12,9 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.text.SimpleDateFormat
@@ -311,7 +309,8 @@ class CrashLogLanServer(
     private val logContent: String
 ) {
     private val token = UUID.randomUUID().toString().replace("-", "").take(4)
-    private val executor = Executors.newFixedThreadPool(2)
+    // 4-thread pool ensures acceptLoop + parallel browser requests (HTML + favicon + download) never starve
+    private val executor = Executors.newFixedThreadPool(4)
 
     @Volatile
     private var running = false
@@ -319,7 +318,7 @@ class CrashLogLanServer(
 
     fun start(): String? {
         if (running) return null
-        val ip = resolveLanIpv4() ?: return null
+        val ip = NexusHttpUtils.discoverLanIpv4() ?: return null
         return runCatching {
             val ss = ServerSocket(0, 16, InetAddress.getByName("0.0.0.0"))
             serverSocket = ss
@@ -478,27 +477,9 @@ class CrashLogLanServer(
         .replace("\"", "&quot;")
 
     private fun sanitizeHeaderFileName(name: String): String =
-        name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "crash_log.txt" }
+        name.replace(SAFE_HEADER_NAME_REGEX, "_").ifBlank { "crash_log.txt" }
 
-    private fun resolveLanIpv4(): String? {
-        return runCatching {
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
-            val candidates = mutableListOf<Pair<Int, String>>()
-            for (ni in interfaces) {
-                if (!ni.isUp || ni.isLoopback || ni.isVirtual) continue
-                val n = ni.name.lowercase(Locale.US)
-                val priority = when {
-                    n.startsWith("wlan") || n.startsWith("eth") -> 0
-                    n.startsWith("en") -> 1
-                    else -> 2
-                }
-                for (addr in ni.inetAddresses) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                        candidates += priority to (addr.hostAddress ?: continue)
-                    }
-                }
-            }
-            candidates.minByOrNull { it.first }?.second
-        }.getOrNull()
+    companion object {
+        private val SAFE_HEADER_NAME_REGEX = Regex("[^A-Za-z0-9._-]")
     }
 }

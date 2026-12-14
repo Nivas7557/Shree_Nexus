@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -185,8 +186,12 @@ object BackgroundSyncEngine {
                     refreshedSources++
                     totalChannels += parsedResult.channels.size
 
-                    // Refresh XMLTV EPG guide for active/primary IPTV source & warm WorkspaceSessionCache
-                    val isPrimarySource = src.id == preferredSourceId || idx == 0
+                    // Refresh XMLTV EPG guide strictly for the selected primary IPTV source (avoids idx == 0 overwriting preferredSourceId)
+                    val isPrimarySource = if (preferredSourceId.isNotBlank()) {
+                        src.id == preferredSourceId
+                    } else {
+                        idx == 0
+                    }
                     if (resolvedEpgUrl.isNotBlank() && isPrimarySource) {
                         _syncState.value = _syncState.value.copy(
                             statusText = "Refreshing EPG guide: ${src.name}..."
@@ -279,5 +284,11 @@ class ContentSyncJobService : JobService() {
         activeJob?.cancel()
         activeJob = null
         return true
+    }
+
+    // Cancel service coroutine scope cleanly when Android destroys the JobService
+    override fun onDestroy() {
+        super.onDestroy()
+        serviceScope.cancel()
     }
 }

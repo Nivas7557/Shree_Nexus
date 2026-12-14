@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import android.util.Xml
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -13,9 +14,8 @@ import tv.shree.nexus.model.NexusUserAgents
 import tv.shree.nexus.model.YouTubeChannelPin
 import tv.shree.nexus.model.YouTubeVideoItem
 import java.io.StringReader
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Zero-RAM Official YouTube RSS Feed, Handle Resolver, Light HTML Search & Thumbnail Cache.
@@ -23,39 +23,68 @@ import java.net.URLEncoder
  */
 object YouTubeHubEngine {
 
+    private const val MAX_JSON_WALK_DEPTH = 40
+    private val DIRECT_UC_REGEX = Regex("""(UC[A-Za-z0-9_-]{22})""")
+    private val CHANNEL_URL_REGEX = Regex("""https://www\.youtube\.com/channel/(UC[A-Za-z0-9_-]{22})""")
+    private val EXTERNAL_ID_REGEX = Regex(""""externalId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"""")
+    private val BROWSE_ID_REGEX = Regex(""""browseId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"""")
+    private val OG_TITLE_REGEX = Regex("""<meta\s+property="og:title"\s+content="([^"]+)"""")
+
     // Bounded ~8 MB LRU thumbnail cache for crisp TV grid scrolling without Coil/Glide overhead
     private val thumbCache = object : LruCache<String, Bitmap>(8 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
+    // Deduplicates concurrent network fetches for the same thumbnail URL during rapid grid scrolling
+    private val inFlightThumbs = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+
     fun clearThumbCache() {
         thumbCache.evictAll()
     }
 
+    // Load thumbnail from LRU cache or coalesced IO download so identical URLs never double-fetch
     suspend fun loadThumbnailBitmap(url: String): Bitmap? {
         if (url.isBlank()) return null
         thumbCache.get(url)?.let { if (!it.isRecycled) return it }
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6_000
-                    readTimeout = 8_000
-                    setRequestProperty("User-Agent", NexusUserAgents.MOBILE_CHROME)
-                }
-                try {
-                    if (conn.responseCode !in 200..299) return@runCatching null
-                    val bytes = conn.inputStream.use { it.readBytes() }
-                    val opts = BitmapFactory.Options().apply {
-                        inSampleSize = 2
-                        inPreferredConfig = Bitmap.Config.RGB_565
+
+        val existing = inFlightThumbs[url]
+        if (existing != null) return existing.await()
+
+        val deferred = CompletableDeferred<Bitmap?>()
+        val raced = inFlightThumbs.putIfAbsent(url, deferred)
+        if (raced != null) return raced.await()
+
+        return try {
+            val decoded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = NexusHttpUtils.openRedirectSafeConnection(
+                        initialUrl = url,
+                        headers = mapOf("User-Agent" to ShreeSurfCoreEngine.cachedHttpUserAgent()),
+                        connectTimeoutMs = 6_000,
+                        readTimeoutMs = 8_000
+                    )
+                    try {
+                        if (conn.responseCode !in 200..299) return@runCatching null
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        val opts = BitmapFactory.Options().apply {
+                            inSampleSize = 2
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                        }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.also { bmp ->
+                            thumbCache.put(url, bmp)
+                        }
+                    } finally {
+                        conn.disconnect()
                     }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.also { bmp ->
-                        thumbCache.put(url, bmp)
-                    }
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrNull()
+                }.getOrNull()
+            }
+            deferred.complete(decoded)
+            decoded
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            throw t
+        } finally {
+            inFlightThumbs.remove(url, deferred)
         }
     }
 
@@ -65,7 +94,7 @@ object YouTubeHubEngine {
             val clean = rawInput.trim()
             if (clean.isBlank()) error("Enter a YourTube @handle, channel URL, or UC... ID")
 
-            val directUc = Regex("""(UC[A-Za-z0-9_-]{22})""").find(clean)?.groupValues?.getOrNull(1)
+            val directUc = DIRECT_UC_REGEX.find(clean)?.groupValues?.getOrNull(1)
             if (directUc != null) {
                 val feedVideos = fetchChannelFeed(directUc).getOrDefault(emptyList())
                 val title = feedVideos.firstOrNull()?.channelName?.takeIf { it.isNotBlank() } ?: directUc
@@ -79,16 +108,12 @@ object YouTubeHubEngine {
             }
 
             val html = fetchText(pageUrl)
-            val channelId = Regex("""https://www\.youtube\.com/channel/(UC[A-Za-z0-9_-]{22})""")
-                .find(html)?.groupValues?.getOrNull(1)
-                ?: Regex(""""externalId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"""")
-                    .find(html)?.groupValues?.getOrNull(1)
-                ?: Regex(""""browseId"\s*:\s*"(UC[A-Za-z0-9_-]{22})"""")
-                    .find(html)?.groupValues?.getOrNull(1)
+            val channelId = CHANNEL_URL_REGEX.find(html)?.groupValues?.getOrNull(1)
+                ?: EXTERNAL_ID_REGEX.find(html)?.groupValues?.getOrNull(1)
+                ?: BROWSE_ID_REGEX.find(html)?.groupValues?.getOrNull(1)
                 ?: error("Could not resolve channel ID from '$clean'")
 
-            val title = Regex("""<meta\s+property="og:title"\s+content="([^"]+)"""")
-                .find(html)?.groupValues?.getOrNull(1)?.trim()
+            val title = OG_TITLE_REGEX.find(html)?.groupValues?.getOrNull(1)?.trim()
                 ?.ifBlank { null }
                 ?: fetchChannelFeed(channelId).getOrNull()?.firstOrNull()?.channelName
                 ?: clean
@@ -199,8 +224,14 @@ object YouTubeHubEngine {
         return items
     }
 
-    private fun collectVideoRenderers(node: Any?, out: MutableList<YouTubeVideoItem>, maxItems: Int) {
-        if (out.size >= maxItems || node == null) return
+    // Recursively walk ytInitialData JSON with explicit depth cap to prevent stack overflow on malformed payloads
+    private fun collectVideoRenderers(
+        node: Any?,
+        out: MutableList<YouTubeVideoItem>,
+        maxItems: Int,
+        depth: Int = 0
+    ) {
+        if (out.size >= maxItems || node == null || depth > MAX_JSON_WALK_DEPTH) return
         when (node) {
             is JSONObject -> {
                 val renderer = node.optJSONObject("videoRenderer")
@@ -226,13 +257,13 @@ object YouTubeHubEngine {
                 }
                 val keys = node.keys()
                 while (keys.hasNext() && out.size < maxItems) {
-                    collectVideoRenderers(node.opt(keys.next()), out, maxItems)
+                    collectVideoRenderers(node.opt(keys.next()), out, maxItems, depth + 1)
                 }
             }
             is JSONArray -> {
                 for (i in 0 until node.length()) {
                     if (out.size >= maxItems) break
-                    collectVideoRenderers(node.opt(i), out, maxItems)
+                    collectVideoRenderers(node.opt(i), out, maxItems, depth + 1)
                 }
             }
         }
@@ -250,14 +281,17 @@ object YouTubeHubEngine {
         return sb.toString().trim()
     }
 
-    private fun fetchText(url: String, userAgent: String = NexusUserAgents.MOBILE_CHROME): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            setRequestProperty("User-Agent", userAgent)
-            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-        }
+    // Fetch RSS/HTML text safely across redirects using up-to-date device/desktop User-Agent
+    private fun fetchText(url: String, userAgent: String = ShreeSurfCoreEngine.cachedHttpUserAgent()): String {
+        val conn = NexusHttpUtils.openRedirectSafeConnection(
+            initialUrl = url,
+            headers = mapOf(
+                "User-Agent" to userAgent,
+                "Accept-Language" to "en-US,en;q=0.9"
+            ),
+            connectTimeoutMs = 10_000,
+            readTimeoutMs = 12_000
+        )
         return try {
             val code = conn.responseCode
             if (code !in 200..299) error("Video feed returned HTTP $code")

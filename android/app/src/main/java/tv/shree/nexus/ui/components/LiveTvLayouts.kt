@@ -1,5 +1,6 @@
 package tv.shree.nexus.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -30,7 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,13 +41,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.model.EpgProgram
 import tv.shree.nexus.model.IptvPlaylistSource
 import tv.shree.nexus.model.LiveTvChannel
 import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.NexusSettingsState
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
@@ -101,17 +100,8 @@ fun ChannelMonogramBadge(
     }
 }
 
-// Thread-local clock formatter reused across EPG rows to avoid per-item DateFormat allocations
-private val EPG_CLOCK_FORMAT = ThreadLocal.withInitial {
-    SimpleDateFormat("hh:mm a", Locale.getDefault())
-}
-
-// Format epoch millis into a short local clock label for EPG cards
-private fun formatEpgClock(epochMs: Long): String {
-    return runCatching {
-        EPG_CLOCK_FORMAT.get()?.format(Date(epochMs)).orEmpty()
-    }.getOrDefault("")
-}
+// Formats epoch millis into a short local clock label for EPG cards via shared ThreadLocal formatter.
+private fun formatEpgClock(epochMs: Long): String = NexusFormatters.formatClockHm(epochMs)
 
 // =================================================================================================
 // MODE 1: CINEMA STAGE + FLOATING CHANNEL RIBBON (Default Signature ShreeNexus Live TV Experience)
@@ -777,14 +767,26 @@ fun LiveTvAmbientCurtainLayout(
         keys = arrayOf(curtainVisible, hadHiddenCurtain)
     )
 
-    // Auto-fade glass curtain after 6.5s of inactivity when a live channel is playing (and user isn't typing search)
-    LaunchedEffect(curtainVisible, lastInteractionMs, ch?.id, searchQuery) {
-        if (curtainVisible && ch != null && searchQuery.isBlank() && settings.liveTvMiniPreviewEnabled) {
-            delay(6_500)
-            if (System.currentTimeMillis() - lastInteractionMs >= 6_400) {
+    // Dismiss the floating glass curtain cleanly via Compose BackHandler (prevents KeyDown/KeyUp Back leaks).
+    BackHandler(enabled = curtainVisible) {
+        hadHiddenCurtain = true
+        curtainVisible = false
+    }
+
+    // Auto-fade glass curtain after 6.5s of inactivity without restarting a coroutine on every D-Pad press.
+    LaunchedEffect(curtainVisible, ch?.id, searchQuery, settings.liveTvMiniPreviewEnabled) {
+        if (!curtainVisible || ch == null || searchQuery.isNotBlank() || !settings.liveTvMiniPreviewEnabled) {
+            return@LaunchedEffect
+        }
+        while (curtainVisible) {
+            val elapsed = System.currentTimeMillis() - lastInteractionMs
+            val remaining = 6_500L - elapsed
+            if (remaining <= 0L) {
                 hadHiddenCurtain = true
                 curtainVisible = false
+                break
             }
+            delay(remaining.coerceAtLeast(250L))
         }
     }
 
@@ -807,15 +809,6 @@ fun LiveTvAmbientCurtainLayout(
                     }
                 }
                 false
-            }
-            .onKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && curtainVisible && (ev.key == Key.Back || ev.key == Key.Escape)) {
-                    hadHiddenCurtain = true
-                    curtainVisible = false
-                    true
-                } else {
-                    false
-                }
             }
     ) {
         // 1. FULL-BLEED 100% EDGE-TO-EDGE LIVE TELEVISION BACKDROP

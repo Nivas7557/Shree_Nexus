@@ -65,6 +65,8 @@ data class StorageCleanResult(
  */
 object StorageHygieneEngine {
 
+    private val SAFE_SOURCE_ID_REGEX = Regex("[^A-Za-z0-9_-]")
+
     // Chromium cache subdirectories that are 100% safe to delete without logging users out of Telegram or websites
     private val SAFE_WEBVIEW_CACHE_PATHS = listOf(
         "app_webview/Default/Cache",
@@ -227,7 +229,7 @@ object StorageHygieneEngine {
 
         // 3. Remove orphaned local M3U files and channel cache JSONs for deleted IPTV sources
         val validSourceIds = store.loadIptvSources().map { it.id }.toSet()
-        val validSafeIds = validSourceIds.map { it.replace(Regex("[^A-Za-z0-9_-]"), "_") }.toSet()
+        val validSafeIds = validSourceIds.map { it.replace(SAFE_SOURCE_ID_REGEX, "_") }.toSet()
 
         val playlistsDir = File(appCtx.filesDir, "iptv_playlists")
         if (playlistsDir.exists() && playlistsDir.isDirectory) {
@@ -321,19 +323,8 @@ object StorageHygieneEngine {
         }
     }
 
-    // Format raw byte size into compact human-readable text (KB / MB / GB)
-    fun formatBytes(bytes: Long): String {
-        val safe = bytes.coerceAtLeast(0L)
-        val kb = safe / 1024.0
-        val mb = kb / 1024.0
-        val gb = mb / 1024.0
-        return when {
-            gb >= 1.0 -> "%.2f GB".format(gb)
-            mb >= 1.0 -> "%.1f MB".format(mb)
-            kb >= 1.0 -> "%.0f KB".format(kb)
-            else -> "$safe B"
-        }
-    }
+    // Delegate human-readable byte formatting to shared NexusFormatters
+    fun formatBytes(bytes: Long): String = NexusFormatters.formatBytes(bytes, emptyOnNonPositive = false)
 
     // Recursively compute total byte size of a file or directory without throwing on unreadable entries
     private fun calculateSize(target: File): Long {

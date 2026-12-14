@@ -109,6 +109,12 @@ object TelegramStreamProxy {
     private val prefetchPool = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ShreeTgPrefetch").apply { isDaemon = true }
     }
+    // Serial background writer so Base64 decoding + disk writes never block WebView's JavaBridge thread
+    private val progressiveWriterPool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ShreeTgProgWriter").apply { isDaemon = true }
+    }
+    // Precompiled RFC-7233 HTTP Range header matcher
+    private val rangeHeaderRegex = Regex("bytes=(\\d*)-(\\d*)")
 
     private val entries = ConcurrentHashMap<String, StreamEntry>()
     private val urlToId = ConcurrentHashMap<String, String>()
@@ -324,6 +330,8 @@ object TelegramStreamProxy {
 
         val existingEntry = entries[id]
         if (existingEntry == null || existingEntry.webViewRef.get() == null) {
+            // Release any open FileOutputStream and temp file on the stale entry before replacing it
+            existingEntry?.releaseResources(deleteTempFile = true)
             val cacheFile = if (isProgressive) {
                 entries.values.filter { it.isProgressiveDownload && it.id != id }.forEach { oldProg ->
                     oldProg.releaseResources(deleteTempFile = true)
@@ -409,47 +417,63 @@ object TelegramStreamProxy {
         }
     }
 
+    // Append a progressive Base64 chunk asynchronously off the WebView JavaBridge thread with throttled disk-space checks
     fun onProgressiveChunk(streamId: String, base64Chunk: String) {
         val entry = entries[streamId] ?: return
-        if (base64Chunk.isEmpty()) return
-        val bytes = runCatching { Base64.decode(base64Chunk, Base64.DEFAULT) }.getOrNull() ?: return
-        if (bytes.isEmpty()) return
-        synchronized(entry.writeLock) {
-            val usableSpace = runCatching { entry.cacheFile?.parentFile?.usableSpace ?: Long.MAX_VALUE }
-                .getOrDefault(Long.MAX_VALUE)
-            if (usableSpace < 256L * 1024L * 1024L) {
-                entry.isFailed = true
-                entry.isFinished = true
-                runCatching { entry.cacheOutput?.close() }
-                entry.cacheOutput = null
-                return
-            }
-            runCatching {
-                entry.cacheOutput?.write(bytes)
-                entry.cacheOutput?.flush()
-                entry.bytesWritten += bytes.size.toLong()
-            }.onFailure {
-                entry.isFailed = true
-                entry.isFinished = true
+        if (base64Chunk.isEmpty() || entry.isFailed || entry.isFinished) return
+        progressiveWriterPool.execute {
+            if (entry.isFailed || entry.isFinished) return@execute
+            val bytes = runCatching { Base64.decode(base64Chunk, Base64.DEFAULT) }.getOrNull() ?: return@execute
+            if (bytes.isEmpty()) return@execute
+            synchronized(entry.writeLock) {
+                val out = entry.cacheOutput ?: return@synchronized
+                // Check free disk space roughly every 4 MB instead of statfs-ing every chunk
+                val prevBucket = entry.bytesWritten / (4L * 1024L * 1024L)
+                val nextBucket = (entry.bytesWritten + bytes.size) / (4L * 1024L * 1024L)
+                if (entry.bytesWritten == 0L || nextBucket > prevBucket) {
+                    val usableSpace = runCatching { entry.cacheFile?.parentFile?.usableSpace ?: Long.MAX_VALUE }
+                        .getOrDefault(Long.MAX_VALUE)
+                    if (usableSpace < 256L * 1024L * 1024L) {
+                        entry.isFailed = true
+                        entry.isFinished = true
+                        runCatching { out.close() }
+                        entry.cacheOutput = null
+                        return@synchronized
+                    }
+                }
+                runCatching {
+                    out.write(bytes)
+                    entry.bytesWritten += bytes.size.toLong()
+                    // Flush periodically (~1 MB boundary) or on initial startup bytes so ExoPlayer starts immediately
+                    if (entry.bytesWritten <= 512L * 1024L || (entry.bytesWritten % (1024L * 1024L)) < bytes.size.toLong()) {
+                        out.flush()
+                    }
+                }.onFailure {
+                    entry.isFailed = true
+                    entry.isFinished = true
+                }
             }
         }
     }
 
+    // Finalize progressive stream on the same serial writer so all previously queued chunks finish writing before close()
     fun onProgressiveFinish(streamId: String, failed: Boolean) {
         val entry = entries[streamId] ?: return
-        synchronized(entry.writeLock) {
-            runCatching {
-                entry.cacheOutput?.flush()
-                entry.cacheOutput?.close()
-            }
-            entry.cacheOutput = null
-            if (!failed && entry.bytesWritten > 0L) {
-                entry.knownSize = entry.bytesWritten
-            }
-            entry.isFailed = failed && entry.bytesWritten <= 0L
-            entry.isFinished = true
-            if (entry.isFailed) {
-                runCatching { entry.cacheFile?.delete() }
+        progressiveWriterPool.execute {
+            synchronized(entry.writeLock) {
+                runCatching {
+                    entry.cacheOutput?.flush()
+                    entry.cacheOutput?.close()
+                }
+                entry.cacheOutput = null
+                if (!failed && entry.bytesWritten > 0L) {
+                    entry.knownSize = entry.bytesWritten
+                }
+                entry.isFailed = failed && entry.bytesWritten <= 0L
+                entry.isFinished = true
+                if (entry.isFailed) {
+                    runCatching { entry.cacheFile?.delete() }
+                }
             }
         }
     }
@@ -975,16 +999,19 @@ object TelegramStreamProxy {
         return result
     }
 
+    // Parse HTTP Range header cleanly including suffix byte ranges (e.g., "bytes=-500" -> end = -1L / EOF)
     private fun parseRangeHeader(rangeHeader: String?, totalSize: Long): Pair<Long, Long> {
         if (rangeHeader.isNullOrBlank()) return 0L to -1L
-        val match = Regex("bytes=(\\d*)-(\\d*)").find(rangeHeader) ?: return 0L to -1L
+        val match = rangeHeaderRegex.find(rangeHeader) ?: return 0L to -1L
         val sStr = match.groupValues[1]
         val eStr = match.groupValues[2]
-        val start = sStr.toLongOrNull() ?: if (totalSize > 0L && eStr.isNotEmpty()) {
-            (totalSize - (eStr.toLongOrNull() ?: 0L)).coerceAtLeast(0L)
-        } else {
-            0L
+        if (sStr.isEmpty() && eStr.isNotEmpty()) {
+            // RFC 7233 suffix-byte-range-spec: last N bytes until end of file
+            val suffixLen = eStr.toLongOrNull() ?: return 0L to -1L
+            val start = if (totalSize > 0L) (totalSize - suffixLen).coerceAtLeast(0L) else 0L
+            return start to -1L
         }
+        val start = sStr.toLongOrNull() ?: 0L
         val end = eStr.toLongOrNull() ?: -1L
         return start to end
     }

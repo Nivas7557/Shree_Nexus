@@ -17,6 +17,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultAllocator
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.LiveTvBufferProfile
 import java.util.concurrent.atomic.AtomicReference
@@ -80,6 +83,10 @@ object ExoPlayerPool {
     private var isCheckedOut: Boolean = false
     private var idleEvictRunnable: Runnable? = null
 
+    // Reactive Live TV stream activity state observed by the main screen live status badge
+    private val _liveStreamActive = MutableStateFlow(false)
+    val liveStreamActive: StateFlow<Boolean> = _liveStreamActive.asStateFlow()
+
     /** Update HTTP headers dynamically for the next Live TV channel request without rebuilding the player. */
     fun updateLiveHeaders(headers: Map<String, String>) {
         liveHeadersRef.set(headers.toMap())
@@ -109,6 +116,7 @@ object ExoPlayerPool {
             val existing = pooledPlayer
             if (existing != null && pooledConfig == config && !isCheckedOut) {
                 isCheckedOut = true
+                _liveStreamActive.value = true
                 return existing
             }
             if (existing != null && !isCheckedOut) {
@@ -121,6 +129,7 @@ object ExoPlayerPool {
             pooledPlayer = created
             pooledConfig = config
             isCheckedOut = true
+            _liveStreamActive.value = true
             return created
         }
     }
@@ -138,6 +147,7 @@ object ExoPlayerPool {
                 stopAndTrimSafely(player)
                 if (pooledPlayer === player) {
                     isCheckedOut = false
+                    _liveStreamActive.value = false
                     if (keepWarm) {
                         scheduleIdleEvictLocked(player)
                     } else {
@@ -195,6 +205,7 @@ object ExoPlayerPool {
                 pooledPlayer = null
                 pooledConfig = null
                 isCheckedOut = false
+                _liveStreamActive.value = false
                 liveHeadersRef.set(emptyMap())
             }
         }
@@ -219,8 +230,9 @@ object ExoPlayerPool {
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         val renderersFactory = DefaultRenderersFactory(appContext).apply {
             setEnableDecoderFallback(true)
+            // Keep DecoderPriority mapping consistent with VideoPlayerEngine (HW_FIRST skips SW extension decoders)
             val extMode = when (config.decoderPriority) {
-                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
                 DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             }

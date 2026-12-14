@@ -334,21 +334,16 @@ object BrowserVpnManager {
 
             BrowserVpnMode.CUSTOM_PROXY -> {
                 activeRelayNode = null
-                if (proxyHost.isNotBlank() && proxyPort in 1..65535) {
-                    val cleanHost = proxyHost.trim()
-                    val rule = if (cleanHost.contains("://")) {
-                        if (cleanHost.substringAfter("://").contains(":")) cleanHost else "$cleanHost:$proxyPort"
-                    } else {
-                        "$cleanHost:$proxyPort"
-                    }
+                val endpoint = parseCustomProxyEndpoint(proxyHost, proxyPort)
+                if (endpoint != null) {
                     runCatching {
                         val config = ProxyConfig.Builder()
-                            .addProxyRule(rule)
+                            .addProxyRule(endpoint.webViewRule)
                             .addBypassRule("localhost")
                             .addBypassRule("127.0.0.1")
                             .build()
                         controller.setProxyOverride(config, mainThreadExecutor) {
-                            onStatus("Custom Tunnel: $rule")
+                            onStatus("Custom Tunnel: ${endpoint.webViewRule}")
                         }
                     }.onFailure { err ->
                         onStatus("Proxy error: ${err.message ?: "invalid host"}")
@@ -369,6 +364,46 @@ object BrowserVpnManager {
         }
     }
 
+    // Parsed custom proxy endpoint ensuring WebView ProxyController and Java Exit-IP probe stay 100% consistent
+    private data class ParsedProxyEndpoint(
+        val scheme: String,
+        val host: String,
+        val port: Int,
+        val isSocks: Boolean
+    ) {
+        val webViewRule: String
+            get() = if (scheme.isNotBlank()) "$scheme://$host:$port" else "$host:$port"
+    }
+
+    // Parse optional scheme ("socks5://", "http://") and optional embedded ":port" safely for both IPv4/hostnames
+    private fun parseCustomProxyEndpoint(rawHost: String, fallbackPort: Int): ParsedProxyEndpoint? {
+        val trimmed = rawHost.trim()
+        if (trimmed.isBlank()) return null
+        val scheme = if (trimmed.contains("://")) trimmed.substringBefore("://").lowercase() else ""
+        val authority = (if (scheme.isNotBlank()) trimmed.substringAfter("://") else trimmed)
+            .substringBefore("/")
+            .trim()
+        if (authority.isBlank()) return null
+
+        val lastColon = authority.lastIndexOf(':')
+        val parsedHost: String
+        val parsedPort: Int
+        if (lastColon > 0 && authority.indexOf(':') == lastColon) {
+            parsedHost = authority.substring(0, lastColon).trim()
+            parsedPort = authority.substring(lastColon + 1).trim().toIntOrNull() ?: fallbackPort
+        } else {
+            parsedHost = authority
+            parsedPort = fallbackPort
+        }
+        if (parsedHost.isBlank() || parsedPort !in 1..65535) return null
+        return ParsedProxyEndpoint(
+            scheme = scheme,
+            host = parsedHost,
+            port = parsedPort,
+            isSocks = scheme.startsWith("socks")
+        )
+    }
+
     // Verify real public Exit IP & Country via Cloudflare trace (routes through active relay node when enabled)
     suspend fun verifyExitIp(
         useTunnel: Boolean,
@@ -384,10 +419,12 @@ object BrowserVpnManager {
                 val type = if (node.protocol == "SOCKS5") Proxy.Type.SOCKS else Proxy.Type.HTTP
                 Proxy(type, InetSocketAddress(node.host, node.port))
             }
-            mode == BrowserVpnMode.CUSTOM_PROXY && customHost.isNotBlank() -> {
-                val isSocks = customHost.startsWith("socks", ignoreCase = true)
-                val cleanHost = customHost.substringAfter("://").substringBefore(":")
-                Proxy(if (isSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP, InetSocketAddress(cleanHost, customPort))
+            mode == BrowserVpnMode.CUSTOM_PROXY -> {
+                val endpoint = parseCustomProxyEndpoint(customHost, customPort) ?: return@withContext null
+                Proxy(
+                    if (endpoint.isSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP,
+                    InetSocketAddress(endpoint.host, endpoint.port)
+                )
             }
             else -> Proxy.NO_PROXY
         }

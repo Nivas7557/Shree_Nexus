@@ -15,9 +15,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,9 +41,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -59,10 +56,13 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
 import tv.shree.nexus.engine.ActiveDownloadProgress
+import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.BufferProfile
@@ -161,6 +161,13 @@ fun ShreePlaybackOverlay(
     var hudToast by remember { mutableStateOf<String?>(null) }
     var panelMode by remember { mutableStateOf(OverlayPanelMode.NONE) }
     var selectedValidity by remember { mutableStateOf(DownloadValidity.ONE_WEEK) }
+    // Keep latest settings/callback refs so long-lived pointerInput gestures never overwrite newer speed/AI/quality changes
+    val latestSettings by rememberUpdatedState(settings)
+    val latestOnUpdateSettings by rememberUpdatedState(onUpdateSettings)
+
+    // Reactive video resolution & track revision updated via Player.Listener (avoids stale format or 500ms polling scans)
+    var videoHeightState by remember(player) { mutableIntStateOf(runCatching { player.videoFormat?.height ?: 0 }.getOrDefault(0)) }
+    var tracksRevision by remember(player) { mutableIntStateOf(0) }
 
     // Manual fullscreen brightness (-1f = system auto, 0.03f..1.0f = manual override including MAX 100%)
     var manualBrightness by remember(settings.fullscreenBrightness) {
@@ -180,6 +187,22 @@ fun ShreePlaybackOverlay(
     val forwardRequester = remember { FocusRequester() }
     val overlayRootRequester = remember { FocusRequester() }
     val unlockRequester = remember { FocusRequester() }
+
+    // Per-button FocusRequesters & anchor registry so every submenu rolls up directly above its clicked pill
+    // and returns D-Pad focus to that exact pill upon closing
+    val anchorRegistry = rememberPopoverAnchorRegistry()
+    val toolsPillRequester = remember { FocusRequester() }
+    val enhancePillRequester = remember { FocusRequester() }
+    val downloadPillRequester = remember { FocusRequester() }
+    val qualityPillRequester = remember { FocusRequester() }
+    val audioPillRequester = remember { FocusRequester() }
+    val subtitlePillRequester = remember { FocusRequester() }
+    val miniQualityRequester = remember { FocusRequester() }
+    val miniDownloadRequester = remember { FocusRequester() }
+    val miniSettingsRequester = remember { FocusRequester() }
+    var activeAnchorKey by remember { mutableStateOf("tools") }
+    var lastTriggerRequester by remember { mutableStateOf<FocusRequester?>(null) }
+
     val overlayIdleFocus = isFullscreen && !osdVisible && panelMode == OverlayPanelMode.NONE
 
     // Apply manual window brightness during fullscreen playback and always restore system default on exit
@@ -226,34 +249,50 @@ fun ShreePlaybackOverlay(
         lastInteractionMs = System.currentTimeMillis()
     }
 
+    // Open or toggle an anchored roll-up panel while recording its trigger button for anchor & focus return
+    fun toggleAnchoredPanel(target: OverlayPanelMode, anchorKey: String, trigger: FocusRequester) {
+        touchOsd()
+        if (panelMode == target) {
+            panelMode = OverlayPanelMode.NONE
+        } else {
+            activeAnchorKey = anchorKey
+            lastTriggerRequester = trigger
+            panelMode = target
+        }
+    }
+
     // Intercept hardware Back whenever an in-player sheet/drawer is open (both Fullscreen and Mini-Mode)
     BackHandler(enabled = panelMode != OverlayPanelMode.NONE) {
         panelMode = OverlayPanelMode.NONE
         touchOsd()
     }
 
-    // Return D-Pad focus smoothly back to Play/Pause after closing an overlay drawer
+    // Return D-Pad focus smoothly back to the exact trigger pill that opened the submenu (fallback to Play/Pause)
     var hadOpenPanel by remember { mutableStateOf(false) }
     LaunchedEffect(panelMode, isFullscreen, osdVisible, isLocked) {
         if (panelMode != OverlayPanelMode.NONE) {
             hadOpenPanel = true
         } else if (hadOpenPanel && (!isFullscreen || (osdVisible && !isLocked))) {
             hadOpenPanel = false
-            delay(24)
-            runCatching { playPauseRequester.requestFocus() }
+            delay(32)
+            val targetFocus = lastTriggerRequester ?: playPauseRequester
+            val restored = runCatching { targetFocus.requestFocus(); true }.getOrDefault(false)
+            if (!restored) {
+                runCatching { playPauseRequester.requestFocus() }
+            }
         } else {
             hadOpenPanel = false
         }
     }
 
-    // Apply brightness immediately and persist as preferred fullscreen brightness
+    // Apply brightness immediately and persist using the latest settings snapshot
     fun applyManualBrightness(value: Float) {
         val clamped = if (value < 0f) -1f else value.coerceIn(0.03f, 1.0f)
         manualBrightness = clamped
-        onUpdateSettings(settings.copy(fullscreenBrightness = clamped))
+        latestOnUpdateSettings(latestSettings.copy(fullscreenBrightness = clamped))
     }
 
-    // Event-driven playback state (0ms polling overhead while fullscreen OSD is hidden!)
+    // Event-driven playback state, video resolution, and track list changes (0ms polling overhead while OSD is hidden)
     DisposableEffect(player) {
         runCatching {
             isPlaying = player.isPlaying
@@ -261,6 +300,7 @@ fun ShreePlaybackOverlay(
             duration = player.duration.coerceAtLeast(1L)
             currentPos = player.currentPosition.coerceAtLeast(0L)
             bufferedPos = player.bufferedPosition.coerceAtLeast(currentPos)
+            videoHeightState = player.videoFormat?.height ?: 0
         }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -270,8 +310,22 @@ fun ShreePlaybackOverlay(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
-                    runCatching { duration = player.duration.coerceAtLeast(1L) }
+                    runCatching {
+                        duration = player.duration.coerceAtLeast(1L)
+                        val h = player.videoFormat?.height ?: 0
+                        if (h > 0) videoHeightState = h
+                    }
                 }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.height > 0) {
+                    videoHeightState = videoSize.height
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                tracksRevision++
             }
         }
         player.addListener(listener)
@@ -381,6 +435,7 @@ fun ShreePlaybackOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .popoverAnchorHost(anchorRegistry)
             // Mobile-style Fullscreen Gestures: Left vertical drag = Brightness (up to 100% MAX), Right = Volume
             .pointerInput(isFullscreen, isLocked, panelMode) {
                 if (!isFullscreen || isLocked || panelMode != OverlayPanelMode.NONE) return@pointerInput
@@ -418,8 +473,9 @@ fun ShreePlaybackOverlay(
                         }
                     },
                     onDragEnd = {
+                        // Use latestSettings/latestOnUpdateSettings so swiping brightness never clobbers speed/AI+/quality changes
                         if (isLeftSide && manualBrightness >= 0f) {
-                            onUpdateSettings(settings.copy(fullscreenBrightness = manualBrightness))
+                            latestOnUpdateSettings(latestSettings.copy(fullscreenBrightness = manualBrightness))
                         }
                     }
                 )
@@ -444,14 +500,14 @@ fun ShreePlaybackOverlay(
                                 runCatching {
                                     val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
                                     player.seekTo(target)
-                                    hudToast = "⏪ -${settings.seekStepSec}s  •  ${formatTime(target)}"
+                                    hudToast = "⏪ -${latestSettings.seekStepSec}s  •  ${formatTime(target)}"
                                 }
                             }
                             tapOffset.x > w * 0.65f -> {
                                 runCatching {
                                     val target = (player.currentPosition + seekStepMs).coerceAtMost(durMs)
                                     player.seekTo(target)
-                                    hudToast = "⏩ +${settings.seekStepSec}s  •  ${formatTime(target)}"
+                                    hudToast = "⏩ +${latestSettings.seekStepSec}s  •  ${formatTime(target)}"
                                 }
                             }
                             else -> {
@@ -466,15 +522,16 @@ fun ShreePlaybackOverlay(
                 )
             }
             .onPreviewKeyEvent { event ->
+                // Hardware Back is handled strictly via BackHandler/tvModalSurface to prevent KeyDown/KeyUp double-dismiss leaks
+                if (panelMode != OverlayPanelMode.NONE && event.key == Key.Escape && event.type == KeyEventType.KeyUp) {
+                    panelMode = OverlayPanelMode.NONE
+                    touchOsd()
+                    return@onPreviewKeyEvent true
+                }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (isFullscreen && isLocked) {
                     touchOsd()
                     return@onPreviewKeyEvent false
-                }
-                if (panelMode != OverlayPanelMode.NONE && (event.key == Key.Back || event.key == Key.Escape)) {
-                    panelMode = OverlayPanelMode.NONE
-                    touchOsd()
-                    return@onPreviewKeyEvent true
                 }
                 // Universal Android TV hardware remote media keys (work whether OSD is shown or hidden)
                 when (event.key) {
@@ -712,47 +769,69 @@ fun ShreePlaybackOverlay(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    NormalControlPill("BACK", "Back", palette.accent) { onBackToLibrary() }
-                    HeroPlayPauseButton(
-                        isPlaying = isPlaying,
-                        isBuffering = isBuffering,
-                        accentColor = palette.accent,
-                        sizeDp = if (isLeanbackMode) 50 else 46,
-                        modifier = Modifier.focusRequester(playPauseRequester)
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val useScrollMiniBar = maxWidth < 600.dp
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (useScrollMiniBar) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                        horizontalArrangement = if (useScrollMiniBar) Arrangement.spacedBy(8.dp) else Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (player.isPlaying) player.pause() else player.play()
-                    }
-                    if (isNetworkStream) {
-                        val activeQ = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
-                        NormalControlPill("SLIDERS", activeQ, palette.accent) {
-                            panelMode = if (panelMode == OverlayPanelMode.QUALITY) OverlayPanelMode.NONE else OverlayPanelMode.QUALITY
-                        }
-                    }
-                    if (isDownloadableStream || downloadedRecord != null) {
-                        val dlLabel = when {
-                            activeDownload != null && activeDownload.errorMessage == null -> "${(activeDownload.fraction * 100).roundToInt()}%"
-                            downloadedRecord != null -> "Saved"
-                            else -> "Download"
-                        }
-                        NormalControlPill(
-                            icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
-                            label = dlLabel,
-                            accentColor = palette.accent
+                        NormalControlPill("BACK", "Back", palette.accent) { onBackToLibrary() }
+                        HeroPlayPauseButton(
+                            isPlaying = isPlaying,
+                            isBuffering = isBuffering,
+                            accentColor = palette.accent,
+                            sizeDp = if (isLeanbackMode) 50 else 46,
+                            modifier = Modifier.focusRequester(playPauseRequester)
                         ) {
-                            panelMode = if (panelMode == OverlayPanelMode.DOWNLOAD) OverlayPanelMode.NONE else OverlayPanelMode.DOWNLOAD
+                            if (player.isPlaying) player.pause() else player.play()
                         }
+                        if (isNetworkStream) {
+                            val activeQ = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                            NormalControlPill(
+                                icon = "SLIDERS",
+                                label = activeQ,
+                                accentColor = palette.accent,
+                                modifier = Modifier
+                                    .focusRequester(miniQualityRequester)
+                                    .popoverAnchorTarget(anchorRegistry, "mini_quality")
+                            ) {
+                                toggleAnchoredPanel(OverlayPanelMode.QUALITY, "mini_quality", miniQualityRequester)
+                            }
+                        }
+                        if (isDownloadableStream || downloadedRecord != null) {
+                            val dlLabel = when {
+                                activeDownload != null && activeDownload.errorMessage == null -> "${(activeDownload.fraction * 100).roundToInt()}%"
+                                downloadedRecord != null -> "Saved"
+                                else -> "Download"
+                            }
+                            NormalControlPill(
+                                icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
+                                label = dlLabel,
+                                accentColor = palette.accent,
+                                modifier = Modifier
+                                    .focusRequester(miniDownloadRequester)
+                                    .popoverAnchorTarget(anchorRegistry, "mini_download")
+                            ) {
+                                toggleAnchoredPanel(OverlayPanelMode.DOWNLOAD, "mini_download", miniDownloadRequester)
+                            }
+                        }
+                        // Player Settings rolls up directly above Settings pill in Mini-View
+                        NormalControlPill(
+                            icon = "GEAR",
+                            label = "Settings",
+                            accentColor = palette.accent,
+                            modifier = Modifier
+                                .focusRequester(miniSettingsRequester)
+                                .popoverAnchorTarget(anchorRegistry, "mini_settings")
+                        ) {
+                            toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "mini_settings", miniSettingsRequester)
+                        }
+                        NormalControlPill("STOP", "Stop", palette.danger) { onStopAndExit() }
+                        NormalControlPill("FULLSCREEN", "Fullscreen", palette.accent) { onToggleFullscreen() }
                     }
-                    // Player Settings accessible directly from Mini-View as well as Fullscreen
-                    NormalControlPill("GEAR", "Settings", palette.accent) {
-                        panelMode = if (panelMode == OverlayPanelMode.PLAYER_SETTINGS) OverlayPanelMode.NONE else OverlayPanelMode.PLAYER_SETTINGS
-                    }
-                    NormalControlPill("STOP", "Stop", palette.danger) { onStopAndExit() }
-                    NormalControlPill("FULLSCREEN", "Fullscreen", palette.accent) { onToggleFullscreen() }
                 }
             }
         } else {
@@ -828,8 +907,8 @@ fun ShreePlaybackOverlay(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            val vFmt = player.videoFormat
-                            val vHeight = vFmt?.height ?: 0
+                            // Reactive resolution badge driven by Player.Listener.onVideoSizeChanged
+                            val vHeight = videoHeightState
                             val resTag = when {
                                 vHeight >= 2100 -> "4K UHD"
                                 vHeight >= 1060 -> "1080p FHD"
@@ -1060,115 +1139,132 @@ fun ShreePlaybackOverlay(
                                 }
                             }
 
-                            // Row 2: Evenly Spread Full-Width Cinema Bar: Lock • Tools • Enhance • Download • Quality • Audio • Subtitles • Fullscreen
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                // 1. Left-most: Lock
-                                CinemaActionPill(
-                                    icon = "LOCK",
-                                    label = "Lock",
-                                    accentColor = palette.accent,
-                                    isActive = false
+                            // Row 2: Responsive Full-Width Cinema Bar (spreads evenly on TV/wide displays, scrolls smoothly on compact screens)
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val useScrollCinemaBar = maxWidth < 740.dp
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (useScrollCinemaBar) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = if (useScrollCinemaBar) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween
                                 ) {
-                                    isLocked = true
-                                    panelMode = OverlayPanelMode.NONE
-                                    touchOsd()
-                                }
-
-                                // 2. Tools (Speed, Aspect, Brightness, Settings, Stop)
-                                val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
-                                CinemaActionPill(
-                                    icon = "GEAR",
-                                    label = toolsLabel,
-                                    accentColor = palette.accent,
-                                    isActive = panelMode == OverlayPanelMode.MORE_TOOLS ||
-                                        panelMode == OverlayPanelMode.PLAYER_SETTINGS ||
-                                        panelMode == OverlayPanelMode.BRIGHTNESS
-                                ) {
-                                    touchOsd()
-                                    panelMode = if (panelMode == OverlayPanelMode.MORE_TOOLS) OverlayPanelMode.NONE else OverlayPanelMode.MORE_TOOLS
-                                }
-
-                                // 3. Enhance Video (AI+ presets, strength, split compare, voice boost)
-                                val aiMode = settings.effectiveAiEnhanceMode
-                                val isAiOn = aiMode != AiEnhanceMode.OFF
-                                CinemaActionPill(
-                                    icon = "SPARKLE",
-                                    label = if (isAiOn) "AI+ ${aiMode.shortLabel}" else "Enhance",
-                                    accentColor = palette.accent,
-                                    isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE
-                                ) {
-                                    touchOsd()
-                                    panelMode = if (panelMode == OverlayPanelMode.AI_ENHANCE) OverlayPanelMode.NONE else OverlayPanelMode.AI_ENHANCE
-                                }
-
-                                // 4. Center: Download (for streams / saved offline copies)
-                                if (isDownloadableStream || downloadedRecord != null) {
-                                    val isDownloading = activeDownload != null && activeDownload.errorMessage == null
-                                    val dlLabel = when {
-                                        isDownloading -> "${(activeDownload!!.fraction * 100).roundToInt()}%"
-                                        downloadedRecord != null -> "Saved"
-                                        else -> "Download"
-                                    }
+                                    // 1. Left-most: Lock
                                     CinemaActionPill(
-                                        icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
-                                        label = dlLabel,
+                                        icon = "LOCK",
+                                        label = "Lock",
                                         accentColor = palette.accent,
-                                        isActive = isDownloading || downloadedRecord != null || panelMode == OverlayPanelMode.DOWNLOAD
+                                        isActive = false
                                     ) {
+                                        isLocked = true
+                                        panelMode = OverlayPanelMode.NONE
                                         touchOsd()
-                                        panelMode = if (panelMode == OverlayPanelMode.DOWNLOAD) OverlayPanelMode.NONE else OverlayPanelMode.DOWNLOAD
                                     }
-                                }
 
-                                // 5. Quality (for network streams)
-                                if (isNetworkStream) {
-                                    val qLabel = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                                    // 2. Tools (Speed, Aspect, Brightness, Settings, Stop) -> rolls up directly above Tools pill
+                                    val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
                                     CinemaActionPill(
-                                        icon = "SLIDERS",
-                                        label = qLabel,
+                                        icon = "GEAR",
+                                        label = toolsLabel,
                                         accentColor = palette.accent,
-                                        isActive = panelMode == OverlayPanelMode.QUALITY || settings.streamQualityCap != StreamQualityCap.AUTO
+                                        isActive = panelMode == OverlayPanelMode.MORE_TOOLS ||
+                                            panelMode == OverlayPanelMode.PLAYER_SETTINGS ||
+                                            panelMode == OverlayPanelMode.BRIGHTNESS,
+                                        modifier = Modifier
+                                            .focusRequester(toolsPillRequester)
+                                            .popoverAnchorTarget(anchorRegistry, "tools")
                                     ) {
-                                        touchOsd()
-                                        panelMode = if (panelMode == OverlayPanelMode.QUALITY) OverlayPanelMode.NONE else OverlayPanelMode.QUALITY
+                                        toggleAnchoredPanel(OverlayPanelMode.MORE_TOOLS, "tools", toolsPillRequester)
                                     }
-                                }
 
-                                // 6. Audio
-                                CinemaActionPill(
-                                    icon = "AUDIO_TRACK",
-                                    label = "Audio",
-                                    accentColor = palette.accent,
-                                    isActive = panelMode == OverlayPanelMode.AUDIO
-                                ) {
-                                    touchOsd()
-                                    panelMode = if (panelMode == OverlayPanelMode.AUDIO) OverlayPanelMode.NONE else OverlayPanelMode.AUDIO
-                                }
+                                    // 3. Enhance Video (AI+ presets, strength, split compare, voice boost) -> rolls up above Enhance pill
+                                    val aiMode = settings.effectiveAiEnhanceMode
+                                    val isAiOn = aiMode != AiEnhanceMode.OFF
+                                    CinemaActionPill(
+                                        icon = "SPARKLE",
+                                        label = if (isAiOn) "AI+ ${aiMode.shortLabel}" else "Enhance",
+                                        accentColor = palette.accent,
+                                        isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE,
+                                        modifier = Modifier
+                                            .focusRequester(enhancePillRequester)
+                                            .popoverAnchorTarget(anchorRegistry, "enhance")
+                                    ) {
+                                        toggleAnchoredPanel(OverlayPanelMode.AI_ENHANCE, "enhance", enhancePillRequester)
+                                    }
 
-                                // 7. Subtitles
-                                CinemaActionPill(
-                                    icon = "SUBTITLES",
-                                    label = "Subtitles",
-                                    accentColor = palette.accent,
-                                    isActive = panelMode == OverlayPanelMode.SUBTITLE
-                                ) {
-                                    touchOsd()
-                                    panelMode = if (panelMode == OverlayPanelMode.SUBTITLE) OverlayPanelMode.NONE else OverlayPanelMode.SUBTITLE
-                                }
+                                    // 4. Center: Download (for streams / saved offline copies) -> rolls up above Download pill
+                                    if (isDownloadableStream || downloadedRecord != null) {
+                                        val isDownloading = activeDownload != null && activeDownload.errorMessage == null
+                                        val dlLabel = when {
+                                            isDownloading -> "${(activeDownload!!.fraction * 100).roundToInt()}%"
+                                            downloadedRecord != null -> "Saved"
+                                            else -> "Download"
+                                        }
+                                        CinemaActionPill(
+                                            icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
+                                            label = dlLabel,
+                                            accentColor = palette.accent,
+                                            isActive = isDownloading || downloadedRecord != null || panelMode == OverlayPanelMode.DOWNLOAD,
+                                            modifier = Modifier
+                                                .focusRequester(downloadPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "download")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.DOWNLOAD, "download", downloadPillRequester)
+                                        }
+                                    }
 
-                                // 8. Right-most: Exit Fullscreen
-                                CinemaActionPill(
-                                    icon = "EXIT_FULLSCREEN",
-                                    label = "Exit",
-                                    accentColor = palette.accent,
-                                    isActive = false
-                                ) {
-                                    panelMode = OverlayPanelMode.NONE
-                                    onToggleFullscreen()
+                                    // 5. Quality (for network streams) -> rolls up directly above Quality pill
+                                    if (isNetworkStream) {
+                                        val qLabel = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                                        CinemaActionPill(
+                                            icon = "SLIDERS",
+                                            label = qLabel,
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.QUALITY || settings.streamQualityCap != StreamQualityCap.AUTO,
+                                            modifier = Modifier
+                                                .focusRequester(qualityPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "quality")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.QUALITY, "quality", qualityPillRequester)
+                                        }
+                                    }
+
+                                    // 6. Audio -> rolls up directly above Audio pill
+                                    CinemaActionPill(
+                                        icon = "AUDIO_TRACK",
+                                        label = "Audio",
+                                        accentColor = palette.accent,
+                                        isActive = panelMode == OverlayPanelMode.AUDIO,
+                                        modifier = Modifier
+                                            .focusRequester(audioPillRequester)
+                                            .popoverAnchorTarget(anchorRegistry, "audio")
+                                    ) {
+                                        toggleAnchoredPanel(OverlayPanelMode.AUDIO, "audio", audioPillRequester)
+                                    }
+
+                                    // 7. Subtitles -> rolls up directly above Subtitles pill
+                                    CinemaActionPill(
+                                        icon = "SUBTITLES",
+                                        label = "Subtitles",
+                                        accentColor = palette.accent,
+                                        isActive = panelMode == OverlayPanelMode.SUBTITLE,
+                                        modifier = Modifier
+                                            .focusRequester(subtitlePillRequester)
+                                            .popoverAnchorTarget(anchorRegistry, "subtitle")
+                                    ) {
+                                        toggleAnchoredPanel(OverlayPanelMode.SUBTITLE, "subtitle", subtitlePillRequester)
+                                    }
+
+                                    // 8. Right-most: Exit Fullscreen
+                                    CinemaActionPill(
+                                        icon = "EXIT_FULLSCREEN",
+                                        label = "Exit",
+                                        accentColor = palette.accent,
+                                        isActive = false
+                                    ) {
+                                        panelMode = OverlayPanelMode.NONE
+                                        onToggleFullscreen()
+                                    }
                                 }
                             }
                         }
@@ -1190,9 +1286,20 @@ fun ShreePlaybackOverlay(
             )
         }
 
-        // QUICK TOOLS & PLAYBACK UTILITIES DRAWER (Houses Speed, Aspect, Brightness, Download, Lock, Settings & Stop cleanly)
-        if (isFullscreen && !isLocked && panelMode == OverlayPanelMode.MORE_TOOLS) {
-            val toolsMetrics = LocalNexusMetrics.current
+        // ANCHORED ROLL-UP QUICK TOOLS MENU (Rolls up smoothly directly above the clicked Tools pill)
+        val toolsMetrics = LocalNexusMetrics.current
+        AnchoredRollUpPopover(
+            visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.MORE_TOOLS,
+            registry = anchorRegistry,
+            anchorKey = "tools",
+            width = toolsMetrics.drawerWidthMedium,
+            palette = palette,
+            defaultHorizontalBias = 0.20f,
+            onDismiss = {
+                panelMode = OverlayPanelMode.NONE
+                touchOsd()
+            }
+        ) {
             val toolsFocusRequester = remember { FocusRequester() }
             TvModalFocusAnchor(focusRequester = toolsFocusRequester, enabled = true, keys = arrayOf("moreTools"))
             val brightnessTag = when {
@@ -1202,14 +1309,7 @@ fun ShreePlaybackOverlay(
             }
             Column(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = toolsMetrics.padH, top = toolsMetrics.pctH(0.08f), bottom = toolsMetrics.pctH(0.10f))
-                    .width(toolsMetrics.drawerWidthMedium)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xF5071312))
-                    .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                    .tvModalSurface(onDismiss = { panelMode = OverlayPanelMode.NONE }, lockFocusExit = true)
-                    .padding(toolsMetrics.gapMd)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(toolsMetrics.gapSm)
             ) {
@@ -1250,6 +1350,7 @@ fun ShreePlaybackOverlay(
                     palette = palette
                 ) {
                     touchOsd()
+                    activeAnchorKey = "tools"
                     panelMode = OverlayPanelMode.BRIGHTNESS
                 }
 
@@ -1267,6 +1368,7 @@ fun ShreePlaybackOverlay(
                         palette = palette
                     ) {
                         touchOsd()
+                        activeAnchorKey = "tools"
                         panelMode = OverlayPanelMode.DOWNLOAD
                     }
                 }
@@ -1291,6 +1393,7 @@ fun ShreePlaybackOverlay(
                     palette = palette
                 ) {
                     touchOsd()
+                    activeAnchorKey = "tools"
                     panelMode = OverlayPanelMode.PLAYER_SETTINGS
                 }
 
@@ -1308,22 +1411,32 @@ fun ShreePlaybackOverlay(
             }
         }
 
-        // INSTANT DROP-UP AI+ SUPER-RES STUDIO MENU (anchored cleanly above the centered cinema action bar)
-        if (isFullscreen && !isLocked) {
+        // ANCHORED ROLL-UP AI+ SUPER-RES STUDIO MENU (Rolls up directly above the clicked Enhance pill)
+        AnchoredRollUpPopover(
+            visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.AI_ENHANCE,
+            registry = anchorRegistry,
+            anchorKey = "enhance",
+            width = toolsMetrics.drawerWidthMedium.coerceAtLeast(320.dp),
+            palette = palette,
+            defaultHorizontalBias = 0.34f,
+            onDismiss = {
+                panelMode = OverlayPanelMode.NONE
+                touchOsd()
+            }
+        ) {
             AiEnhanceDropUpMenu(
-                visible = panelMode == OverlayPanelMode.AI_ENHANCE,
+                visible = true,
                 activeMode = settings.effectiveAiEnhanceMode,
                 strength = settings.aiEnhanceStrength,
                 splitCompareEnabled = splitCompareEnabled,
                 dialogueBoostEnabled = settings.dialogueBoostEnabled,
                 palette = palette,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 114.dp),
+                embeddedInPopover = true,
+                modifier = Modifier.fillMaxWidth(),
                 onSelectMode = { mode ->
                     touchOsd()
-                    onUpdateSettings(
-                        settings.copy(
+                    latestOnUpdateSettings(
+                        latestSettings.copy(
                             aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
                             aiEnhanceModeId = mode.id
                         )
@@ -1332,7 +1445,7 @@ fun ShreePlaybackOverlay(
                 },
                 onSelectStrength = { lvl ->
                     touchOsd()
-                    onUpdateSettings(settings.copy(aiEnhanceStrength = lvl))
+                    latestOnUpdateSettings(latestSettings.copy(aiEnhanceStrength = lvl))
                 },
                 onToggleSplitCompare = {
                     touchOsd()
@@ -1340,8 +1453,8 @@ fun ShreePlaybackOverlay(
                 },
                 onToggleDialogueBoost = {
                     touchOsd()
-                    val next = !settings.dialogueBoostEnabled
-                    onUpdateSettings(settings.copy(dialogueBoostEnabled = next))
+                    val next = !latestSettings.dialogueBoostEnabled
+                    latestOnUpdateSettings(latestSettings.copy(dialogueBoostEnabled = next))
                     hudToast = if (next) "Voice Clarity Boost ON" else "Voice Clarity Boost OFF"
                 },
                 onDismiss = {
@@ -1351,52 +1464,58 @@ fun ShreePlaybackOverlay(
             )
         }
 
-        // FLOATING BRIGHTNESS POPOVER (Touch + D-Pad + 1-Tap MAX 100%)
-        if (isFullscreen && !isLocked && panelMode == OverlayPanelMode.BRIGHTNESS) {
-            BrightnessControlSheet(
-                currentBrightness = manualBrightness,
-                palette = palette,
-                onSelectBrightness = { next ->
-                    touchOsd()
-                    applyManualBrightness(next)
-                    hudToast = when {
-                        next < 0f -> "Brightness: System Auto"
-                        next >= 0.99f -> "Brightness: MAX 100%"
-                        else -> "Brightness: ${(next * 100f).roundToInt()}%"
-                    }
-                },
-                onClose = { panelMode = OverlayPanelMode.NONE }
-            )
-        }
+        // ANCHORED ROLL-UP BRIGHTNESS POPOVER (Rolls up directly above the Tools trigger)
+        BrightnessControlSheet(
+            visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.BRIGHTNESS,
+            anchorRegistry = anchorRegistry,
+            anchorKey = activeAnchorKey,
+            currentBrightness = manualBrightness,
+            palette = palette,
+            onSelectBrightness = { next ->
+                touchOsd()
+                applyManualBrightness(next)
+                hudToast = when {
+                    next < 0f -> "Brightness: System Auto"
+                    next >= 0.99f -> "Brightness: MAX 100%"
+                    else -> "Brightness: ${(next * 100f).roundToInt()}%"
+                }
+            },
+            onClose = { panelMode = OverlayPanelMode.NONE }
+        )
 
-        // FLOATING AUDIO / SUBTITLE TRACK SELECTOR
-        if (isFullscreen && !isLocked && (panelMode == OverlayPanelMode.AUDIO || panelMode == OverlayPanelMode.SUBTITLE)) {
-            val isAudio = panelMode == OverlayPanelMode.AUDIO
-            val tracks = collectTracks(if (isAudio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
-
-            val trackMetrics = LocalNexusMetrics.current
+        // ANCHORED ROLL-UP AUDIO / SUBTITLE TRACK SELECTOR (Rolls up directly above Audio or Subtitles pill)
+        val isTrackPanelOpen = isFullscreen && !isLocked && (panelMode == OverlayPanelMode.AUDIO || panelMode == OverlayPanelMode.SUBTITLE)
+        val isAudioPanel = panelMode == OverlayPanelMode.AUDIO
+        val trackMetrics = LocalNexusMetrics.current
+        AnchoredRollUpPopover(
+            visible = isTrackPanelOpen,
+            registry = anchorRegistry,
+            anchorKey = if (isAudioPanel) "audio" else "subtitle",
+            width = trackMetrics.drawerWidthNarrow,
+            palette = palette,
+            defaultHorizontalBias = if (isAudioPanel) 0.72f else 0.84f,
+            onDismiss = {
+                panelMode = OverlayPanelMode.NONE
+                touchOsd()
+            }
+        ) {
+            val tracks = remember(player, isAudioPanel, tracksRevision) {
+                collectTracks(if (isAudioPanel) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT)
+            }
             val trackFocusRequester = remember { FocusRequester() }
             TvModalFocusAnchor(focusRequester = trackFocusRequester, enabled = true, keys = arrayOf(panelMode))
             Column(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = trackMetrics.padH, bottom = trackMetrics.pctH(0.10f))
-                    .width(trackMetrics.drawerWidthNarrow)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xF2081312))
-                    .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                    .tvModalSurface(onDismiss = { panelMode = OverlayPanelMode.NONE }, lockFocusExit = true)
-                    .padding(trackMetrics.gapMd),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(trackMetrics.gapSm)
             ) {
                 SheetHeader(
-                    title = if (isAudio) "Audio Tracks" else "Subtitles (CC)",
+                    title = if (isAudioPanel) "Audio Tracks" else "Subtitles (CC)",
                     palette = palette,
                     closeFocusRequester = trackFocusRequester,
                     onClose = { panelMode = OverlayPanelMode.NONE }
                 )
 
-                if (!isAudio) {
+                if (!isAudioPanel) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1411,7 +1530,7 @@ fun ShreePlaybackOverlay(
 
                 if (tracks.isEmpty()) {
                     Text(
-                        text = if (isAudio) "Single default audio stream" else "No embedded subtitles found",
+                        text = if (isAudioPanel) "Single default audio stream" else "No embedded subtitles found",
                         color = palette.textMuted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(vertical = 8.dp)
@@ -1421,7 +1540,10 @@ fun ShreePlaybackOverlay(
                         modifier = Modifier.heightIn(max = 210.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(tracks) { tr ->
+                        items(
+                            items = tracks,
+                            key = { tr -> "${tr.groupIndex}_${tr.trackIndex}_${tr.label}" }
+                        ) { tr ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1431,7 +1553,7 @@ fun ShreePlaybackOverlay(
                                         cornerRadius = 9.dp
                                     ) {
                                         selectTrack(
-                                            if (isAudio) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT,
+                                            if (isAudioPanel) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT,
                                             tr.groupIndex,
                                             tr.trackIndex
                                         )
@@ -1454,66 +1576,69 @@ fun ShreePlaybackOverlay(
             }
         }
 
-        // STREAMING QUALITY SELECTOR SHEET (Strictly for Network Streams — Zero Data Waste Adaptive Selection)
-        if (panelMode == OverlayPanelMode.QUALITY && isNetworkStream) {
-            StreamQualitySheet(
-                player = player,
-                currentCap = settings.streamQualityCap,
-                palette = palette,
-                qualityVariants = qualityVariants,
-                activeVariantUrl = activeVariantUrl,
-                onSelectVariant = { variant ->
-                    touchOsd()
-                    onSelectVariant?.invoke(variant)
-                    hudToast = "Video Quality: ${variant.height}p"
-                    panelMode = OverlayPanelMode.NONE
-                },
-                onSelectCap = { cap ->
-                    touchOsd()
-                    StreamQualityController.applyQualityCap(player, cap)
-                    onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
-                    if (qualityVariants.isNotEmpty() && onSelectVariant != null) {
-                        val targetMax = if (cap == StreamQualityCap.AUTO) 1080 else cap.maxHeight
-                        val matched = qualityVariants
-                            .filter { it.height <= targetMax }
-                            .maxByOrNull { it.height }
-                            ?: qualityVariants.minByOrNull { it.height }
-                        if (matched != null) {
-                            onSelectVariant(matched)
-                            hudToast = "Quality: ${matched.height}p (${cap.shortLabel})"
-                        } else {
-                            hudToast = "Stream Quality: ${cap.label}"
-                        }
+        // ANCHORED ROLL-UP STREAMING QUALITY SELECTOR (Rolls up directly above Quality pill in Fullscreen & Mini-Mode)
+        StreamQualitySheet(
+            visible = panelMode == OverlayPanelMode.QUALITY && isNetworkStream,
+            anchorRegistry = anchorRegistry,
+            anchorKey = if (isFullscreen) "quality" else "mini_quality",
+            player = player,
+            currentCap = settings.streamQualityCap,
+            palette = palette,
+            qualityVariants = qualityVariants,
+            activeVariantUrl = activeVariantUrl,
+            tracksRevision = tracksRevision,
+            onSelectVariant = { variant ->
+                touchOsd()
+                onSelectVariant?.invoke(variant)
+                hudToast = "Video Quality: ${variant.height}p"
+                panelMode = OverlayPanelMode.NONE
+            },
+            onSelectCap = { cap ->
+                touchOsd()
+                StreamQualityController.applyQualityCap(player, cap)
+                latestOnUpdateSettings(latestSettings.copy(streamQualityCapId = cap.id))
+                if (qualityVariants.isNotEmpty() && onSelectVariant != null) {
+                    val targetMax = if (cap == StreamQualityCap.AUTO) 1080 else cap.maxHeight
+                    val matched = qualityVariants
+                        .filter { it.height <= targetMax }
+                        .maxByOrNull { it.height }
+                        ?: qualityVariants.minByOrNull { it.height }
+                    if (matched != null) {
+                        onSelectVariant(matched)
+                        hudToast = "Quality: ${matched.height}p (${cap.shortLabel})"
                     } else {
                         hudToast = "Stream Quality: ${cap.label}"
                     }
-                    panelMode = OverlayPanelMode.NONE
-                },
-                onSelectExactTrack = { track ->
-                    touchOsd()
-                    StreamQualityController.selectExactVideoTrack(player, track.groupIndex, track.trackIndex)
-                    hudToast = "Locked Quality: ${track.height}p"
-                    panelMode = OverlayPanelMode.NONE
-                },
-                onClose = { panelMode = OverlayPanelMode.NONE }
-            )
-        }
+                } else {
+                    hudToast = "Stream Quality: ${cap.label}"
+                }
+                panelMode = OverlayPanelMode.NONE
+            },
+            onSelectExactTrack = { track ->
+                touchOsd()
+                StreamQualityController.selectExactVideoTrack(player, track.groupIndex, track.trackIndex)
+                hudToast = "Locked Quality: ${track.height}p"
+                panelMode = OverlayPanelMode.NONE
+            },
+            onClose = { panelMode = OverlayPanelMode.NONE }
+        )
 
-        // FLOATING IN-PLAYER SETTINGS DRAWER (Available in BOTH Mini-View and Fullscreen Mode)
-        if (panelMode == OverlayPanelMode.PLAYER_SETTINGS) {
-            PlayerSettingsDrawer(
-                settings = settings,
-                palette = palette,
-                onUpdateSettings = { updated ->
-                    touchOsd()
-                    onUpdateSettings(updated)
-                    hudToast = "Player Settings Applied"
-                },
-                onClose = { panelMode = OverlayPanelMode.NONE }
-            )
-        }
+        // ANCHORED ROLL-UP PLAYER SETTINGS DRAWER (Rolls up above Tools in Fullscreen or Settings in Mini-Mode)
+        PlayerSettingsDrawer(
+            visible = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
+            anchorRegistry = anchorRegistry,
+            anchorKey = if (isFullscreen) activeAnchorKey else "mini_settings",
+            settings = settings,
+            palette = palette,
+            onUpdateSettings = { updated ->
+                touchOsd()
+                latestOnUpdateSettings(updated)
+                hudToast = "Player Settings Applied"
+            },
+            onClose = { panelMode = OverlayPanelMode.NONE }
+        )
 
-        // DOWNLOAD & VALIDITY RETENTION SHEET (Available in BOTH Fullscreen and Normal Pane Mode)
+        // ANCHORED ROLL-UP DOWNLOAD & VALIDITY SHEET (Rolls up directly above Download or Tools pill)
         if (panelMode == OverlayPanelMode.DOWNLOAD) {
             StreamDownloadValiditySheet(
                 title = title,
@@ -1538,7 +1663,9 @@ fun ShreePlaybackOverlay(
                     onDeleteDownload(recId)
                     hudToast = "Offline Copy Deleted"
                 },
-                onClose = { panelMode = OverlayPanelMode.NONE }
+                onClose = { panelMode = OverlayPanelMode.NONE },
+                anchorRegistry = anchorRegistry,
+                anchorKey = if (isFullscreen) activeAnchorKey else "mini_download"
             )
         }
     }
@@ -1590,9 +1717,12 @@ private fun VerticalGestureMeterHud(
     }
 }
 
-// Floating Brightness Quick Sheet (supports Auto, incremental adjustment, and 1-tap MAX 100%)
+// Anchored Roll-Up Brightness Popover (supports Auto, incremental adjustment, and 1-tap MAX 100%)
 @Composable
 private fun BoxScope.BrightnessControlSheet(
+    visible: Boolean,
+    anchorRegistry: PopoverAnchorRegistry,
+    anchorKey: String,
     currentBrightness: Float,
     palette: NexusPalette,
     onSelectBrightness: (Float) -> Unit,
@@ -1607,135 +1737,141 @@ private fun BoxScope.BrightnessControlSheet(
         1.0f to "MAX 100%"
     )
     val metrics = LocalNexusMetrics.current
-    val brightnessFocusRequester = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = brightnessFocusRequester, enabled = true, keys = arrayOf("brightnessSheet"))
-    Column(
-        modifier = Modifier
-            .align(Alignment.BottomStart)
-            .padding(start = metrics.padH, bottom = metrics.pctH(0.20f))
-            .width(metrics.drawerWidthMedium)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xEE071412))
-            .border(0.85.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-            .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
-            .padding(metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+    AnchoredRollUpPopover(
+        visible = visible,
+        registry = anchorRegistry,
+        anchorKey = anchorKey,
+        width = metrics.drawerWidthMedium,
+        palette = palette,
+        defaultHorizontalBias = 0.22f,
+        onDismiss = onClose
     ) {
-        SheetHeader(
-            title = if (pct < 0) "Screen Brightness • Auto" else "Screen Brightness • $pct%",
-            palette = palette,
-            closeFocusRequester = brightnessFocusRequester,
-            onClose = onClose
-        )
-        Text(
-            text = "Tip: Swipe up/down on the left side of the video anytime to adjust brightness smoothly.",
-            color = palette.textMuted,
-            fontSize = 10.sp
-        )
-        // Fine step adjustment bar (-10% / Progress / +10%)
-        Row(
+        val brightnessFocusRequester = remember { FocusRequester() }
+        TvModalFocusAnchor(focusRequester = brightnessFocusRequester, enabled = true, keys = arrayOf("brightnessSheet"))
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
-                        val base = if (currentBrightness < 0f) 0.5f else currentBrightness
-                        onSelectBrightness((base - 0.1f).coerceAtLeast(0.05f))
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("-", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            }
-            LinearProgressIndicator(
-                progress = { if (currentBrightness < 0f) 0.5f else currentBrightness.coerceIn(0.03f, 1f) },
-                color = if (currentBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
-                trackColor = Color(0x28FFFFFF),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
+            SheetHeader(
+                title = if (pct < 0) "Screen Brightness • Auto" else "Screen Brightness • $pct%",
+                palette = palette,
+                closeFocusRequester = brightnessFocusRequester,
+                onClose = onClose
             )
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
-                        val base = if (currentBrightness < 0f) 0.5f else currentBrightness
-                        onSelectBrightness((base + 0.1f).coerceAtMost(1.0f))
-                    },
-                contentAlignment = Alignment.Center
+            Text(
+                text = "Tip: Swipe up/down on the left side of the video anytime to adjust brightness smoothly.",
+                color = palette.textMuted,
+                fontSize = 10.sp
+            )
+            // Fine step adjustment bar (-10% / Progress / +10%)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("+", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        // Quick presets including 1-tap MAX 100%
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            levels.forEach { (value, label) ->
-                val isSelected = if (value < 0f) currentBrightness < 0f else kotlin.math.abs(currentBrightness - value) < 0.04f
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 8.dp) {
-                            onSelectBrightness(value)
-                        }
-                        .padding(vertical = 7.dp),
+                        .size(30.dp)
+                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                            val base = if (currentBrightness < 0f) 0.5f else currentBrightness
+                            onSelectBrightness((base - 0.1f).coerceAtLeast(0.05f))
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = label,
-                        color = if (isSelected) palette.accent else Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
+                    Text("-", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+                LinearProgressIndicator(
+                    progress = { if (currentBrightness < 0f) 0.5f else currentBrightness.coerceIn(0.03f, 1f) },
+                    color = if (currentBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
+                    trackColor = Color(0x28FFFFFF),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                            val base = if (currentBrightness < 0f) 0.5f else currentBrightness
+                            onSelectBrightness((base + 0.1f).coerceAtMost(1.0f))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("+", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            // Quick presets including 1-tap MAX 100%
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                levels.forEach { (value, label) ->
+                    val isSelected = if (value < 0f) currentBrightness < 0f else kotlin.math.abs(currentBrightness - value) < 0.04f
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 8.dp) {
+                                onSelectBrightness(value)
+                            }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (isSelected) palette.accent else Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-// Floating In-Player Settings Drawer: Buffer Time, Buffer Size, Start/Rebuffer, Seek Step, Decoder & Subtitles
+// Anchored Roll-Up In-Player Settings Drawer: Buffer Time, Buffer Size, Start/Rebuffer, Seek Step, Decoder & Subtitles
 @Composable
 private fun BoxScope.PlayerSettingsDrawer(
+    visible: Boolean,
+    anchorRegistry: PopoverAnchorRegistry,
+    anchorKey: String,
     settings: NexusSettingsState,
     palette: NexusPalette,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onClose: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
-    val settingsFocusRequester = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = settingsFocusRequester, enabled = true, keys = arrayOf("playerSettingsDrawer"))
-    Column(
-        modifier = Modifier
-            .align(Alignment.CenterEnd)
-            .padding(end = metrics.padH, top = metrics.pctH(0.11f), bottom = metrics.pctH(0.18f))
-            .width(metrics.drawerWidthMedium)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xF0071312))
-            .border(0.85.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
-            .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
-            .padding(metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+    AnchoredRollUpPopover(
+        visible = visible,
+        registry = anchorRegistry,
+        anchorKey = anchorKey,
+        width = metrics.drawerWidthMedium,
+        palette = palette,
+        defaultHorizontalBias = 0.25f,
+        onDismiss = onClose
     ) {
-        SheetHeader(
-            title = "Player Settings",
-            palette = palette,
-            closeFocusRequester = settingsFocusRequester,
-            onClose = onClose
-        )
-
+        val settingsFocusRequester = remember { FocusRequester() }
+        TvModalFocusAnchor(focusRequester = settingsFocusRequester, enabled = true, keys = arrayOf("playerSettingsDrawer"))
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
+            SheetHeader(
+                title = "Player Settings",
+                palette = palette,
+                closeFocusRequester = settingsFocusRequester,
+                onClose = onClose
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
             // 0. Real GPU GLSL AI+ Picture Enhance Mode
             SettingSectionLabel("AI+ GPU Video Enhancement", palette)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1880,11 +2016,12 @@ private fun BoxScope.PlayerSettingsDrawer(
                     fontWeight = FontWeight.Bold
                 )
             }
+            }
         }
     }
 }
 
-// Floating Stream Download + Validity Retention Sheet (used in Player and Saved Streams)
+// Floating/Anchored Stream Download + Validity Retention Sheet (rolls up above trigger in player, centered modal in library)
 @Composable
 fun BoxScope.StreamDownloadValiditySheet(
     title: String,
@@ -1897,23 +2034,14 @@ fun BoxScope.StreamDownloadValiditySheet(
     onCancelDownload: () -> Unit,
     onUpdateValidity: (String, DownloadValidity) -> Unit,
     onDeleteDownload: (String) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    anchorRegistry: PopoverAnchorRegistry? = null,
+    anchorKey: String = "download"
 ) {
     val metrics = LocalNexusMetrics.current
     val downloadFocusRequester = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = downloadFocusRequester, enabled = true, keys = arrayOf("downloadSheet", title))
-    Column(
-        modifier = Modifier
-            .align(Alignment.Center)
-            .width(metrics.modalWidth)
-            .padding(horizontal = metrics.padH, vertical = metrics.padV)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF5071412))
-            .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
-            .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
-            .padding(metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
-    ) {
+    val bodyContent: @Composable ColumnScope.() -> Unit = {
         SheetHeader(
             title = if (downloadedRecord != null) "Offline Copy • ${downloadedRecord.remainingLabel()}" else "Download Stream Offline",
             palette = palette,
@@ -2042,6 +2170,39 @@ fun BoxScope.StreamDownloadValiditySheet(
             }
         }
     }
+    if (anchorRegistry != null) {
+        AnchoredRollUpPopover(
+            visible = true,
+            registry = anchorRegistry,
+            anchorKey = anchorKey,
+            width = metrics.drawerWidthMedium.coerceAtLeast(320.dp),
+            palette = palette,
+            defaultHorizontalBias = 0.48f,
+            onDismiss = onClose
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                content = bodyContent
+            )
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .width(metrics.modalWidth)
+                .padding(horizontal = metrics.padH, vertical = metrics.padV)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xF5071412))
+                .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
+                .padding(metrics.gapMd),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+            content = bodyContent
+        )
+    }
 }
 
 // Reusable compact validity retention selector list (Permanent, 1/2 Full Watches, 1d, 3d, 1w, 1m)
@@ -2159,100 +2320,6 @@ private fun OptionChip(
     }
 }
 
-/**
- * Custom Ultra-Slim Glowing Cinema Seekbar — 100% Hybrid Touch (tap/drag) + Android TV D-Pad (Left/Right seek).
- */
-@Composable
-private fun CinemaSeekBar(
-    progress: Float,
-    accentColor: Color,
-    modifier: Modifier = Modifier,
-    onSeekFraction: (Float) -> Unit
-) {
-    val clamped = progress.coerceIn(0f, 1f)
-    var isFocused by remember { mutableStateOf(false) }
-
-    Box(
-        modifier = modifier
-            .height(26.dp)
-            .clip(RoundedCornerShape(13.dp))
-            .then(
-                if (isFocused) {
-                    Modifier
-                        .background(accentColor.copy(alpha = 0.14f))
-                        .border(1.4.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(13.dp))
-                } else {
-                    Modifier
-                }
-            )
-            .padding(horizontal = 6.dp)
-            .onFocusChanged { isFocused = it.isFocused }
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionLeft -> {
-                        onSeekFraction((clamped - 0.025f).coerceIn(0f, 1f))
-                        true
-                    }
-                    Key.DirectionRight -> {
-                        onSeekFraction((clamped + 0.025f).coerceIn(0f, 1f))
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .focusable()
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    if (size.width > 0) {
-                        onSeekFraction((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
-                    }
-                }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    if (size.width > 0) {
-                        onSeekFraction((change.position.x / size.width.toFloat()).coerceIn(0f, 1f))
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(18.dp)) {
-            val trackH = if (isFocused) 5.dp.toPx() else 3.5.dp.toPx()
-            val cy = size.height / 2f
-            val thumbX = size.width * clamped
-
-            // Inactive translucent rail
-            drawRoundRect(
-                color = Color(0x4DFFFFFF),
-                topLeft = Offset(0f, cy - trackH / 2f),
-                size = Size(size.width, trackH),
-                cornerRadius = CornerRadius(trackH, trackH)
-            )
-            // Active glowing progress bar
-            if (thumbX > 0f) {
-                drawRoundRect(
-                    color = accentColor,
-                    topLeft = Offset(0f, cy - trackH / 2f),
-                    size = Size(thumbX, trackH),
-                    cornerRadius = CornerRadius(trackH, trackH)
-                )
-            }
-            // Crisp minimal vertical-pill playhead (clean cinema look, zero round cursor bubble)
-            val pillW = if (isFocused) 4.5.dp.toPx() else 3.2.dp.toPx()
-            val pillH = if (isFocused) 15.dp.toPx() else 10.dp.toPx()
-            drawRoundRect(
-                color = Color.White,
-                topLeft = Offset(thumbX - pillW * 0.5f, cy - pillH * 0.5f),
-                size = Size(pillW, pillH),
-                cornerRadius = CornerRadius(pillW, pillW)
-            )
-        }
-    }
-}
-
 // Hero circular Play/Pause button — buffering animation only mounts when isBuffering is true (0fps when idle)
 @Composable
 private fun HeroPlayPauseButton(
@@ -2331,11 +2398,12 @@ private fun NormalControlPill(
     icon: String,
     label: String,
     accentColor: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .height(metrics.controlPillHeight)
             .cinemaCircleFocusable(accentColor) { onClick() }
             .padding(horizontal = metrics.gapMd),
@@ -2347,17 +2415,18 @@ private fun NormalControlPill(
     }
 }
 
-// Spacious labeled pill for the evenly-spread fullscreen cinema bottom bar
+// Spacious labeled pill for the fullscreen cinema bottom bar (supports external FocusRequester & popover anchor tracking)
 @Composable
 private fun CinemaActionPill(
     icon: String,
     label: String,
     accentColor: Color,
     isActive: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .height(38.dp)
             .cinemaCircleFocusable(accentColor, isActive = isActive, onClick = onClick)
             .padding(horizontal = 12.dp),
@@ -2426,16 +2495,10 @@ private fun QuickToolRow(
     }
 }
 
-// Format millisecond duration into MM:SS or HH:MM:SS display string
-fun formatTime(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val hrs = totalSec / 3600L
-    val min = (totalSec % 3600L) / 60L
-    val sec = totalSec % 60L
-    return if (hrs > 0) "%02d:%02d:%02d".format(hrs, min, sec) else "%02d:%02d".format(min, sec)
-}
+// Format millisecond duration via shared NexusFormatters utility
+fun formatTime(ms: Long): String = NexusFormatters.formatDurationMs(ms)
 
-// Reusable Streaming Quality Selector Sheet (Strictly for Network Streams — Zero Data Waste Adaptive Selection)
+// Reusable Streaming Quality Selector Sheet (rolls up directly above Quality pill when anchorRegistry is provided)
 @OptIn(UnstableApi::class)
 @Composable
 fun BoxScope.StreamQualitySheet(
@@ -2447,30 +2510,22 @@ fun BoxScope.StreamQualitySheet(
     onClose: () -> Unit,
     qualityVariants: List<VideoQualityVariant> = emptyList(),
     activeVariantUrl: String = "",
-    onSelectVariant: ((VideoQualityVariant) -> Unit)? = null
+    onSelectVariant: ((VideoQualityVariant) -> Unit)? = null,
+    visible: Boolean = true,
+    anchorRegistry: PopoverAnchorRegistry? = null,
+    anchorKey: String = "quality",
+    tracksRevision: Int = 0
 ) {
-    val detectedTracks = remember(player.currentTracks) {
-        StreamQualityController.collectVideoQualities(player)
-    }
-    val activeHeight = player.videoFormat?.height ?: 0
-    val activeWidth = player.videoFormat?.width ?: 0
-    val activeBitrate = player.videoFormat?.bitrate ?: 0
-
     val metrics = LocalNexusMetrics.current
-    val qualityFocusRequester = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = qualityFocusRequester, enabled = true, keys = arrayOf("qualitySheet"))
-    Column(
-        modifier = Modifier
-            .align(Alignment.CenterEnd)
-            .padding(end = metrics.padH, top = metrics.pctH(0.11f), bottom = metrics.pctH(0.17f))
-            .width(metrics.drawerWidthMedium)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xF2071312))
-            .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-            .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
-            .padding(metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-    ) {
+    val sheetBody: @Composable ColumnScope.() -> Unit = {
+        val detectedTracks = remember(player, tracksRevision) {
+            StreamQualityController.collectVideoQualities(player)
+        }
+        val activeHeight = player.videoFormat?.height ?: 0
+        val activeWidth = player.videoFormat?.width ?: 0
+        val activeBitrate = player.videoFormat?.bitrate ?: 0
+        val qualityFocusRequester = remember { FocusRequester() }
+        TvModalFocusAnchor(focusRequester = qualityFocusRequester, enabled = true, keys = arrayOf("qualitySheet"))
         SheetHeader(
             title = if (qualityVariants.isNotEmpty()) "Video Resolution" else "Stream Quality (Data Saver)",
             palette = palette,
@@ -2621,6 +2676,38 @@ fun BoxScope.StreamQualitySheet(
                 }
             }
         }
+    }
+    if (anchorRegistry != null) {
+        AnchoredRollUpPopover(
+            visible = visible,
+            registry = anchorRegistry,
+            anchorKey = anchorKey,
+            width = metrics.drawerWidthMedium,
+            palette = palette,
+            defaultHorizontalBias = 0.62f,
+            onDismiss = onClose
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                content = sheetBody
+            )
+        }
+    } else if (visible) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = metrics.padH, bottom = 104.dp)
+                .width(metrics.drawerWidthMedium)
+                .heightIn(max = 380.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xF2071312))
+                .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
+                .padding(metrics.gapMd),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+            content = sheetBody
+        )
     }
 }
 

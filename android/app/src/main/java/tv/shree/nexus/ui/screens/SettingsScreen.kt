@@ -1,6 +1,7 @@
 package tv.shree.nexus.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
@@ -10,6 +11,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -66,6 +73,7 @@ import tv.shree.nexus.ui.components.CrashLogViewerDialog
 import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.PluginRepositoryListSection
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.tvFocusMemory
@@ -160,6 +168,15 @@ fun SettingsScreen(
     }
 
     val isCompactDetail = metrics.viewportWidth < 700.dp
+    // Track right-pane focus & per-category requesters so pressing Back from any setting returns cleanly to the category rail
+    var isRightDetailFocused by remember { mutableStateOf(false) }
+    val categoryFocusRequesters = remember {
+        SettingsCategory.entries.associateWith { FocusRequester() }
+    }
+
+    BackHandler(enabled = isScreenActive && isRightDetailFocused && !showCrashLogsDialog) {
+        runCatching { categoryFocusRequesters[selectedCategory]?.requestFocus() }
+    }
 
     Column(
         modifier = Modifier
@@ -239,6 +256,7 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(categoryFocusRequesters.getValue(category))
                             .settingsInteractiveSurface(
                                 palette = palette,
                                 isSelected = isSelected,
@@ -294,6 +312,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .onFocusChanged { isRightDetailFocused = it.hasFocus }
             ) {
             Crossfade(
                 targetState = selectedCategory,
@@ -849,83 +868,67 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.Medium
                                     )
                                 } else {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(Color(0x16FFFFFF))
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f).padding(end = 10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "External Media Extractor Extension (.dex)",
-                                                    color = palette.accent,
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold
+                                    // Enhanced Plugin Repository List UI with smooth TV D-Pad scale & elevation animations
+                                    PluginRepositoryListSection(
+                                        activeRepo = settings.mediaPluginRepo,
+                                        savedRepos = settings.savedPluginRepos,
+                                        pluginStatus = ytPluginStatus,
+                                        palette = palette,
+                                        onSelectRepo = { repoSlug ->
+                                            val merged = (settings.savedPluginRepos + repoSlug).distinct()
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    mediaPluginRepo = repoSlug,
+                                                    savedPluginRepos = merged
                                                 )
-                                                Text(
-                                                    text = ytPluginStatus.statusMessage,
-                                                    color = palette.textSecondary,
-                                                    fontSize = 10.5.sp
+                                            )
+                                            Toast.makeText(context, "Active plugin repo: $repoSlug", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onAddRepo = { newRepoSlug ->
+                                            val merged = (settings.savedPluginRepos + newRepoSlug).distinct()
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    mediaPluginRepo = newRepoSlug,
+                                                    savedPluginRepos = merged
                                                 )
+                                            )
+                                            Toast.makeText(context, "Added & selected $newRepoSlug", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onRemoveRepo = { removeSlug ->
+                                            val remaining = settings.savedPluginRepos
+                                                .filterNot { it.equals(removeSlug, ignoreCase = true) }
+                                                .ifEmpty { listOf("Nivas7557/Shree_Media_Plugins") }
+                                            val nextActive = if (settings.mediaPluginRepo.equals(removeSlug, ignoreCase = true)) {
+                                                remaining.first()
+                                            } else {
+                                                settings.mediaPluginRepo
                                             }
-                                            GlassOptionPill(
-                                                label = when {
-                                                    ytPluginStatus.isSyncing -> "Syncing..."
-                                                    ytPluginStatus.isInstalled -> "Update .dex"
-                                                    else -> "Download .dex"
-                                                },
-                                                isSelected = !ytPluginStatus.isInstalled,
-                                                palette = palette
-                                            ) {
-                                                if (!ytPluginStatus.isSyncing) {
-                                                    scope.launch {
-                                                        val res = YouTubePluginLoader.ensurePluginSynced(
-                                                            context = context,
-                                                            store = store,
-                                                            repoSlugRaw = settings.mediaPluginRepo,
-                                                            force = true
-                                                        )
-                                                        Toast.makeText(
-                                                            context,
-                                                            if (res.isSuccess) "Media extension .dex ready!" else (res.exceptionOrNull()?.message ?: "Extension sync failed"),
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    mediaPluginRepo = nextActive,
+                                                    savedPluginRepos = remaining
+                                                )
+                                            )
+                                            Toast.makeText(context, "Removed $removeSlug", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onSyncActiveRepo = {
+                                            if (!ytPluginStatus.isSyncing) {
+                                                scope.launch {
+                                                    val res = YouTubePluginLoader.ensurePluginSynced(
+                                                        context = context,
+                                                        store = store,
+                                                        repoSlugRaw = settings.mediaPluginRepo,
+                                                        force = true
+                                                    )
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (res.isSuccess) "Media extension .dex ready!" else (res.exceptionOrNull()?.message ?: "Extension sync failed"),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
                                                 }
                                             }
                                         }
-
-                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text(
-                                                text = "Companion Extension Repository (owner/repo • Separate from Core ShreeNexus)",
-                                                color = palette.textSecondary,
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                            TvGlassTextField(
-                                                value = settings.mediaPluginRepo,
-                                                onValueChange = { raw ->
-                                                    onUpdateSettings(settings.copy(mediaPluginRepo = raw.trim()))
-                                                },
-                                                placeholder = "Nivas7557/Shree_Media_Plugins",
-                                                palette = palette,
-                                                fontSize = 12.sp,
-                                                cornerRadius = 10.dp,
-                                                backgroundColor = Color(0x55000000),
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                        }
-                                    }
+                                    )
                                 }
                             }
 
@@ -1443,7 +1446,7 @@ fun SettingsScreen(
                                             onValueChange = { raw ->
                                                 onUpdateSettings(settings.copy(githubReleaseRepo = raw.trim()))
                                             },
-                                            placeholder = "Nivas7557/Shree_Nexus",
+                                            placeholder = "Nivas7557/Shree_Nexus_New",
                                             palette = palette,
                                             fontSize = 12.sp,
                                             cornerRadius = 10.dp,
@@ -1681,41 +1684,58 @@ private fun Modifier.settingsInteractiveSurface(
     onClick: () -> Unit
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
+    val hoverSource = remember { MutableInteractionSource() }
+    val isHovered by hoverSource.collectIsHoveredAsState()
+    val isHighlighted = isFocused || isHovered
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+
+    // Smooth spring scale on both Android TV D-Pad focus and pointer hover
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.032f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+        targetValue = when {
+            isFocused -> 1.036f
+            isHovered -> 1.022f
+            else -> 1.0f
+        },
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessMedium),
         label = "settingsTileScale"
     )
+    // Gentle upward float lift on focus/hover
     val liftY by animateFloatAsState(
-        targetValue = if (isFocused) -2.5f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        targetValue = when {
+            isFocused -> -3.2f
+            isHovered -> -2.0f
+            else -> 0f
+        },
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
         label = "settingsTileLift"
     )
     val slideX by animateDpAsState(
         targetValue = when {
             slideOnFocusDp <= 0.dp -> 0.dp
             isFocused -> slideOnFocusDp
+            isHovered -> slideOnFocusDp * 0.65f
             isSelected -> slideOnFocusDp * 0.45f
             else -> 0.dp
         },
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
         label = "settingsTileSlideX"
     )
+    // Dynamic ambient + spot accent shadow elevation on focus/hover/selection
     val shadowElev by animateDpAsState(
         targetValue = when {
-            isFocused -> 10.dp
+            isFocused -> 14.dp
+            isHovered -> 9.dp
             isSelected -> 3.dp
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
         label = "settingsTileElevation"
     )
     val bgBrush = when {
-        isFocused -> Brush.horizontalGradient(
+        isHighlighted -> Brush.horizontalGradient(
             listOf(
-                palette.accent.copy(alpha = 0.30f),
-                palette.secondary.copy(alpha = 0.18f)
+                palette.accent.copy(alpha = if (isFocused) 0.30f else 0.24f),
+                palette.secondary.copy(alpha = if (isFocused) 0.18f else 0.14f)
             )
         )
         isSelected -> Brush.horizontalGradient(
@@ -1733,7 +1753,7 @@ private fun Modifier.settingsInteractiveSurface(
     }
 
     val base = this
-        .zIndex(if (isFocused) 5f else if (isSelected) 1f else 0f)
+        .zIndex(if (isFocused) 6f else if (isHovered) 4f else if (isSelected) 1f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
@@ -1757,7 +1777,12 @@ private fun Modifier.settingsInteractiveSurface(
 
     val styled = when {
         isFocused -> base.border(
-            width = 1.75.dp,
+            width = 1.85.dp,
+            brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
+            shape = shape
+        )
+        isHovered -> base.border(
+            width = 1.4.dp,
             brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
             shape = shape
         )
@@ -1769,10 +1794,12 @@ private fun Modifier.settingsInteractiveSurface(
         else -> base
     }
 
-    styled.tvInteractive(
-        onFocusStateChanged = { isFocused = it },
-        onClick = onClick
-    )
+    styled
+        .hoverable(interactionSource = hoverSource)
+        .tvInteractive(
+            onFocusStateChanged = { isFocused = it },
+            onClick = onClick
+        )
 }
 
 @Composable

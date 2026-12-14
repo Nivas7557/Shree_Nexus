@@ -34,15 +34,33 @@ import tv.shree.nexus.model.UiIconStyle
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * Lightweight zero-dependency persistence layer (SharedPreferences + org.json + app cacheDir).
  * Everything user-facing is dynamic and persisted across sessions with zero APK bloat.
+ * All JSON serialization and mutation writes are funneled through a single-thread FIFO IO executor
+ * so video playback frames and TV D-Pad animations never stall on Main Thread disk/JSON work.
  */
 class NexusStore(context: Context) {
     private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences("shree_nexus_prefs_v2", Context.MODE_PRIVATE)
+
+    // Dedicated single-thread FIFO writer that serializes JSON encoding and SharedPreferences mutations off the UI thread
+    private val writeLock = Any()
+    private val ioWriter = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "NexusStore-IO").apply { isDaemon = true }
+    }
+
+    // Queue a persistence block onto the serialized background writer without throwing on Main Thread
+    private fun enqueueWrite(block: () -> Unit) {
+        ioWriter.execute {
+            synchronized(writeLock) {
+                runCatching { block() }
+            }
+        }
+    }
 
     @Volatile
     private var cachedBlockedSelectorsByHost: Map<String, Set<String>>? = null
@@ -161,88 +179,115 @@ class NexusStore(context: Context) {
             mediaPluginRepo = prefs.getString("media_plugin_repo", "Nivas7557/Shree_Media_Plugins")
                 ?.trim()
                 ?.ifBlank { "Nivas7557/Shree_Media_Plugins" }
-                ?: "Nivas7557/Shree_Media_Plugins"
+                ?: "Nivas7557/Shree_Media_Plugins",
+            savedPluginRepos = parseSavedPluginRepos(
+                raw = prefs.getString("saved_media_plugin_repos", null),
+                activeRepo = prefs.getString("media_plugin_repo", "Nivas7557/Shree_Media_Plugins")
+                    ?.trim()
+                    ?.ifBlank { "Nivas7557/Shree_Media_Plugins" }
+                    ?: "Nivas7557/Shree_Media_Plugins"
+            )
         )
     }
 
-    // Persist updated user settings asynchronously using SharedPreferences.apply()
+    // Parse saved plugin repository slugs from newline-delimited preferences while always keeping default & active repo
+    private fun parseSavedPluginRepos(raw: String?, activeRepo: String): List<String> {
+        val defaultRepo = "Nivas7557/Shree_Media_Plugins"
+        val parsed = raw.orEmpty()
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.contains("/") && it.length >= 3 }
+            .toList()
+        return (listOf(defaultRepo, activeRepo) + parsed)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    // Persist updated user settings asynchronously on the background IO writer to keep UI transitions at 60fps
     fun saveSettings(state: NexusSettingsState) {
-        prefs.edit()
-            .putFloat("sidebar_ratio", state.sidebarRatio)
-            .putBoolean("auto_hide_sidebar", state.autoHideSidebarInFullscreen)
-            .putString("theme_preset", state.themePresetId)
-            .putString("theme_surface_style", state.themeSurfaceStyleId)
-            .putString("search_engine", state.searchEngineId)
-            .putBoolean("shield_enabled", state.shieldEnabled)
-            .putBoolean("aggressive_ad_block", state.aggressiveAdBlock)
-            .putBoolean("popup_block", state.popupBlockEnabled)
-            .putBoolean("element_block", state.elementBlockMode)
-            .putBoolean("virtual_cursor", state.virtualCursorEnabled)
-            .putFloat("cursor_speed", state.cursorSpeed)
-            .putBoolean("ai_enhance_enabled", state.aiEnhanceEnabled)
-            .putString("ai_enhance_mode", state.aiEnhanceModeId)
-            .putFloat("ai_enhance_strength", state.aiEnhanceStrength)
-            .putBoolean("dialogue_boost_enabled", state.dialogueBoostEnabled)
-            .putString("stream_quality_cap", state.streamQualityCapId)
-            .putBoolean("desktop_user_agent", state.desktopUserAgent)
-            .putInt("player_min_buffer_sec", state.minBufferSec)
-            .putInt("player_max_buffer_sec", state.maxBufferSec)
-            .putInt("player_start_buffer_ms", state.startBufferMs)
-            .putInt("player_rebuffer_ms", state.rebufferMs)
-            .putInt("player_buffer_size_mb", state.bufferSizeMb)
-            .putInt("player_seek_step_sec", state.seekStepSec)
-            .putString("player_decoder_priority", state.decoderPriorityId)
-            .putFloat("player_subtitle_scale", state.subtitleScale)
-            .putBoolean("player_auto_resume", state.autoResumeEnabled)
-            .putFloat("player_fullscreen_brightness", state.fullscreenBrightness)
-            .putString("livetv_buffer_profile", state.liveTvBufferProfileId)
-            .putString("livetv_aspect_preset", state.liveTvAspectPresetId)
-            .putString("livetv_decoder_priority", state.liveTvDecoderPriorityId)
-            .putString("livetv_user_agent", state.liveTvUserAgentId)
-            .putString("livetv_startup_mode", state.liveTvStartupModeId)
-            .putInt("livetv_timeshift_minutes", state.liveTvTimeshiftMinutes)
-            .putBoolean("livetv_direct_fullscreen", state.liveTvDirectFullscreenOnSelect)
-            .putBoolean("livetv_auto_reconnect", state.liveTvAutoReconnect)
-            .putBoolean("livetv_auto_play_last", state.liveTvAutoPlayLast)
-            .putBoolean("livetv_mini_preview", state.liveTvMiniPreviewEnabled)
-            .putInt("livetv_osd_timeout_sec", state.liveTvOsdTimeoutSec)
-            .putBoolean("livetv_show_ch_numbers", state.liveTvShowChannelNumbers)
-            .putString("livetv_last_source_id", state.liveTvLastSourceId)
-            .putString("livetv_last_channel_url", state.liveTvLastChannelUrl)
-            .putString("livetv_last_channel_name", state.liveTvLastChannelName)
-            .putString("livetv_last_category", state.liveTvLastCategory)
-            .putBoolean("exp_transcoder_enabled", state.transcoderEnabled)
-            .putString("exp_transcoder_url", state.transcoderServerUrl)
-            .putString("exp_transcoder_token", state.transcoderAccessToken)
-            .putBoolean("browser_vpn_enabled", state.browserVpnEnabled)
-            .putString("browser_vpn_mode", state.browserVpnModeId)
-            .putString("browser_vpn_country", state.browserVpnCountryCode)
-            .putString("browser_vpn_proxy_host", state.browserVpnProxyHost)
-            .putInt("browser_vpn_proxy_port", state.browserVpnProxyPort)
-            .putBoolean("browser_vpn_auto_bookmarks", state.browserVpnAutoBookmarks)
-            .putBoolean("browser_vpn_block_webrtc", state.browserVpnBlockWebRtc)
-            .putBoolean("browser_block_3p_redirects", state.browserBlockThirdPartyRedirects)
-            .putString("tv_ui_mode", state.tvUiModeId)
-            .putBoolean("leanback_auto_collapse_rail_v2", state.leanbackAutoCollapseRail)
-            .putBoolean("leanback_overscan_safe_area", state.leanbackOverscanSafeArea)
-            .putBoolean("leanback_show_remote_hints", state.leanbackShowRemoteHints)
-            .putString("ui_icon_style", state.uiIconStyleId)
-            .putString("livetv_ui_mode", state.liveTvUiModeId)
-            .putInt("browser_max_tabs", state.browserMaxTabs.coerceIn(1, 3))
-            .putBoolean("browser_auto_clean_cache", state.browserAutoCleanCache)
-            .putBoolean("browser_pause_inactive_tabs", state.browserPauseInactiveTabs)
-            .putBoolean("sidebar_animate_logo", state.sidebarAnimateLogo)
-            .putString("updater_github_repo", state.githubReleaseRepo.trim())
-            .putBoolean("updater_join_beta", state.joinBetaUpdates)
-            .putBoolean("updater_auto_check_apk", state.autoCheckAppUpdates)
-            .putString("updater_skipped_tag", state.skippedUpdateTag.trim())
-            .putBoolean("updater_auto_sync_content", state.autoSyncContentLists)
-            .putInt("updater_sync_interval_hours", state.contentSyncIntervalHours.coerceIn(24, 168))
-            .putBoolean("updater_sync_wifi_only", state.contentSyncWifiOnly)
-            .putString("youtube_mode_id", state.youtubeModeId)
-            .putString("smarttube_channel_id", state.smartTubeChannelId)
-            .putString("media_plugin_repo", state.mediaPluginRepo.trim())
-            .apply()
+        enqueueWrite {
+            prefs.edit()
+                .putFloat("sidebar_ratio", state.sidebarRatio)
+                .putBoolean("auto_hide_sidebar", state.autoHideSidebarInFullscreen)
+                .putString("theme_preset", state.themePresetId)
+                .putString("theme_surface_style", state.themeSurfaceStyleId)
+                .putString("search_engine", state.searchEngineId)
+                .putBoolean("shield_enabled", state.shieldEnabled)
+                .putBoolean("aggressive_ad_block", state.aggressiveAdBlock)
+                .putBoolean("popup_block", state.popupBlockEnabled)
+                .putBoolean("element_block", state.elementBlockMode)
+                .putBoolean("virtual_cursor", state.virtualCursorEnabled)
+                .putFloat("cursor_speed", state.cursorSpeed)
+                .putBoolean("ai_enhance_enabled", state.aiEnhanceEnabled)
+                .putString("ai_enhance_mode", state.aiEnhanceModeId)
+                .putFloat("ai_enhance_strength", state.aiEnhanceStrength)
+                .putBoolean("dialogue_boost_enabled", state.dialogueBoostEnabled)
+                .putString("stream_quality_cap", state.streamQualityCapId)
+                .putBoolean("desktop_user_agent", state.desktopUserAgent)
+                .putInt("player_min_buffer_sec", state.minBufferSec)
+                .putInt("player_max_buffer_sec", state.maxBufferSec)
+                .putInt("player_start_buffer_ms", state.startBufferMs)
+                .putInt("player_rebuffer_ms", state.rebufferMs)
+                .putInt("player_buffer_size_mb", state.bufferSizeMb)
+                .putInt("player_seek_step_sec", state.seekStepSec)
+                .putString("player_decoder_priority", state.decoderPriorityId)
+                .putFloat("player_subtitle_scale", state.subtitleScale)
+                .putBoolean("player_auto_resume", state.autoResumeEnabled)
+                .putFloat("player_fullscreen_brightness", state.fullscreenBrightness)
+                .putString("livetv_buffer_profile", state.liveTvBufferProfileId)
+                .putString("livetv_aspect_preset", state.liveTvAspectPresetId)
+                .putString("livetv_decoder_priority", state.liveTvDecoderPriorityId)
+                .putString("livetv_user_agent", state.liveTvUserAgentId)
+                .putString("livetv_startup_mode", state.liveTvStartupModeId)
+                .putInt("livetv_timeshift_minutes", state.liveTvTimeshiftMinutes)
+                .putBoolean("livetv_direct_fullscreen", state.liveTvDirectFullscreenOnSelect)
+                .putBoolean("livetv_auto_reconnect", state.liveTvAutoReconnect)
+                .putBoolean("livetv_auto_play_last", state.liveTvAutoPlayLast)
+                .putBoolean("livetv_mini_preview", state.liveTvMiniPreviewEnabled)
+                .putInt("livetv_osd_timeout_sec", state.liveTvOsdTimeoutSec)
+                .putBoolean("livetv_show_ch_numbers", state.liveTvShowChannelNumbers)
+                .putString("livetv_last_source_id", state.liveTvLastSourceId)
+                .putString("livetv_last_channel_url", state.liveTvLastChannelUrl)
+                .putString("livetv_last_channel_name", state.liveTvLastChannelName)
+                .putString("livetv_last_category", state.liveTvLastCategory)
+                .putBoolean("exp_transcoder_enabled", state.transcoderEnabled)
+                .putString("exp_transcoder_url", state.transcoderServerUrl)
+                .putString("exp_transcoder_token", state.transcoderAccessToken)
+                .putBoolean("browser_vpn_enabled", state.browserVpnEnabled)
+                .putString("browser_vpn_mode", state.browserVpnModeId)
+                .putString("browser_vpn_country", state.browserVpnCountryCode)
+                .putString("browser_vpn_proxy_host", state.browserVpnProxyHost)
+                .putInt("browser_vpn_proxy_port", state.browserVpnProxyPort)
+                .putBoolean("browser_vpn_auto_bookmarks", state.browserVpnAutoBookmarks)
+                .putBoolean("browser_vpn_block_webrtc", state.browserVpnBlockWebRtc)
+                .putBoolean("browser_block_3p_redirects", state.browserBlockThirdPartyRedirects)
+                .putString("tv_ui_mode", state.tvUiModeId)
+                .putBoolean("leanback_auto_collapse_rail_v2", state.leanbackAutoCollapseRail)
+                .putBoolean("leanback_overscan_safe_area", state.leanbackOverscanSafeArea)
+                .putBoolean("leanback_show_remote_hints", state.leanbackShowRemoteHints)
+                .putString("ui_icon_style", state.uiIconStyleId)
+                .putString("livetv_ui_mode", state.liveTvUiModeId)
+                .putInt("browser_max_tabs", state.browserMaxTabs.coerceIn(1, 3))
+                .putBoolean("browser_auto_clean_cache", state.browserAutoCleanCache)
+                .putBoolean("browser_pause_inactive_tabs", state.browserPauseInactiveTabs)
+                .putBoolean("sidebar_animate_logo", state.sidebarAnimateLogo)
+                .putString("updater_github_repo", state.githubReleaseRepo.trim())
+                .putBoolean("updater_join_beta", state.joinBetaUpdates)
+                .putBoolean("updater_auto_check_apk", state.autoCheckAppUpdates)
+                .putString("updater_skipped_tag", state.skippedUpdateTag.trim())
+                .putBoolean("updater_auto_sync_content", state.autoSyncContentLists)
+                .putInt("updater_sync_interval_hours", state.contentSyncIntervalHours.coerceIn(24, 168))
+                .putBoolean("updater_sync_wifi_only", state.contentSyncWifiOnly)
+                .putString("youtube_mode_id", state.youtubeModeId)
+                .putString("smarttube_channel_id", state.smartTubeChannelId)
+                .putString("media_plugin_repo", state.mediaPluginRepo.trim())
+                .putString(
+                    "saved_media_plugin_repos",
+                    state.savedPluginRepos.map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString("\n")
+                )
+                .apply()
+        }
     }
 
     // Read and increment lifetime ad/tracker block counter for the ShreeSurf stats dashboard
@@ -285,20 +330,23 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Save up to 40 browser bookmarks as JSON (including per-bookmark VPN flag)
+    // Save up to 40 browser bookmarks as JSON on background IO thread (including per-bookmark VPN flag)
     fun saveBookmarks(bookmarks: List<BrowserBookmark>) {
-        val arr = JSONArray()
-        bookmarks.take(40).forEach { b ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", b.id)
-                    put("title", b.title)
-                    put("url", b.url)
-                    put("useVpn", b.useVpn)
-                }
-            )
+        val snapshot = bookmarks.take(40)
+        enqueueWrite {
+            val arr = JSONArray()
+            snapshot.forEach { b ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", b.id)
+                        put("title", b.title)
+                        put("url", b.url)
+                        put("useVpn", b.useVpn)
+                    }
+                )
+            }
+            prefs.edit().putString("browser_bookmarks_json", arr.toString()).apply()
         }
-        prefs.edit().putString("browser_bookmarks_json", arr.toString()).apply()
     }
 
     // Load persisted browsing history (capped at 150 items to keep memory ultra-low)
@@ -325,8 +373,8 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Save browser history as JSON capped at 150 items
-    fun saveBrowserHistory(history: List<BrowserHistoryItem>) {
+    // Internal helper that writes browser history JSON (must be called under writeLock)
+    private fun writeBrowserHistoryLocked(history: List<BrowserHistoryItem>) {
         val arr = JSONArray()
         history.take(150).forEach { h ->
             arr.put(
@@ -341,25 +389,37 @@ class NexusStore(context: Context) {
         prefs.edit().putString("browser_history_json", arr.toString()).apply()
     }
 
-    // Add a single visited page to history (deduplicates recent visits and puts newest at front)
+    // Save browser history as JSON capped at 150 items on background IO thread
+    fun saveBrowserHistory(history: List<BrowserHistoryItem>) {
+        val snapshot = history.take(150)
+        enqueueWrite { writeBrowserHistoryLocked(snapshot) }
+    }
+
+    // Add a single visited page to history atomically off the Main Thread (deduplicates recent visits)
     fun recordBrowserHistory(title: String, url: String) {
         if (url.isBlank() || url == BrowserTab.START_PAGE_URL || url == "about:blank") return
-        val current = getBrowserHistory().toMutableList()
-        current.removeAll { it.url.equals(url, ignoreCase = true) }
-        val cleanTitle = title.ifBlank { runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault(url) }
-        current.add(0, BrowserHistoryItem(title = cleanTitle.take(64), url = url))
-        saveBrowserHistory(current)
+        enqueueWrite {
+            val current = getBrowserHistory().toMutableList()
+            current.removeAll { it.url.equals(url, ignoreCase = true) }
+            val cleanTitle = title.ifBlank { runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault(url) }
+            current.add(0, BrowserHistoryItem(title = cleanTitle.take(64), url = url))
+            writeBrowserHistoryLocked(current)
+        }
     }
 
-    // Delete a single history record
+    // Delete a single history record atomically on the serialized IO writer
     fun deleteBrowserHistoryItem(id: String) {
-        val filtered = getBrowserHistory().filterNot { it.id == id }
-        saveBrowserHistory(filtered)
+        enqueueWrite {
+            val filtered = getBrowserHistory().filterNot { it.id == id }
+            writeBrowserHistoryLocked(filtered)
+        }
     }
 
-    // Clear all browsing history
+    // Clear all browsing history on the serialized IO writer
     fun clearBrowserHistory() {
-        prefs.edit().remove("browser_history_json").apply()
+        enqueueWrite {
+            prefs.edit().remove("browser_history_json").apply()
+        }
     }
 
     // Load saved browser streams (with their auth/referer headers & origin page for 1DM-style refresh)
@@ -387,24 +447,27 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Persist up to 100 captured streams along with their required HTTP request headers & origin page metadata
+    // Persist up to 100 captured streams asynchronously along with required HTTP headers & origin metadata
     fun saveSavedStreams(streams: List<SavedStream>) {
-        val arr = JSONArray()
-        streams.take(100).forEach { s ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", s.id)
-                    put("title", s.title)
-                    put("url", s.url)
-                    put("format", s.format)
-                    put("headers", mapToJson(s.headers))
-                    put("savedAt", s.savedAt)
-                    if (s.originPageUrl.isNotBlank()) put("originPageUrl", s.originPageUrl)
-                    if (s.telegramSourceUrl.isNotBlank()) put("telegramSourceUrl", s.telegramSourceUrl)
-                }
-            )
+        val snapshot = streams.take(100)
+        enqueueWrite {
+            val arr = JSONArray()
+            snapshot.forEach { s ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", s.id)
+                        put("title", s.title)
+                        put("url", s.url)
+                        put("format", s.format)
+                        put("headers", mapToJson(s.headers))
+                        put("savedAt", s.savedAt)
+                        if (s.originPageUrl.isNotBlank()) put("originPageUrl", s.originPageUrl)
+                        if (s.telegramSourceUrl.isNotBlank()) put("telegramSourceUrl", s.telegramSourceUrl)
+                    }
+                )
+            }
+            prefs.edit().putString("saved_streams_json", arr.toString()).apply()
         }
-        prefs.edit().putString("saved_streams_json", arr.toString()).apply()
     }
 
     // Identify YourTube streams so they stay strictly inside YourTube Home and never pollute Video Player Continue Watching
@@ -448,13 +511,14 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Save up to 40 recently played media items with playback timestamps & origin refresh metadata (excluding YourTube)
+    // Save up to 40 recently played media items asynchronously so periodic 5s video progress saves never stutter playback
     fun saveWatchHistory(items: List<WatchHistoryItem>) {
-        val arr = JSONArray()
-        items
+        val snapshot = items
             .filterNot { isYourTubeMedia(it.uri, it.format, it.originPageUrl) }
             .take(40)
-            .forEach { item ->
+        enqueueWrite {
+            val arr = JSONArray()
+            snapshot.forEach { item ->
                 arr.put(
                     JSONObject().apply {
                         put("uri", item.uri)
@@ -469,7 +533,8 @@ class NexusStore(context: Context) {
                     }
                 )
             }
-        prefs.edit().putString("watch_history_json", arr.toString()).apply()
+            prefs.edit().putString("watch_history_json", arr.toString()).apply()
+        }
     }
 
     // Remember last active Video Player library tab across module switches and app restarts
@@ -513,27 +578,30 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Persist offline downloaded stream records as JSON
+    // Persist offline downloaded stream records asynchronously as JSON
     fun saveDownloadedStreams(records: List<DownloadedStreamRecord>) {
-        val arr = JSONArray()
-        records.take(100).forEach { r ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", r.id)
-                    put("sourceUrl", r.sourceUrl)
-                    put("localFilePath", r.localFilePath)
-                    put("title", r.title)
-                    put("format", r.format)
-                    put("validityId", r.validityId)
-                    put("downloadedAt", r.downloadedAt)
-                    if (r.expiresAt != null) put("expiresAt", r.expiresAt) else put("expiresAt", JSONObject.NULL)
-                    if (r.maxWatches != null) put("maxWatches", r.maxWatches) else put("maxWatches", JSONObject.NULL)
-                    put("completedWatches", r.completedWatches)
-                    put("fileSizeBytes", r.fileSizeBytes)
-                }
-            )
+        val snapshot = records.take(100)
+        enqueueWrite {
+            val arr = JSONArray()
+            snapshot.forEach { r ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", r.id)
+                        put("sourceUrl", r.sourceUrl)
+                        put("localFilePath", r.localFilePath)
+                        put("title", r.title)
+                        put("format", r.format)
+                        put("validityId", r.validityId)
+                        put("downloadedAt", r.downloadedAt)
+                        if (r.expiresAt != null) put("expiresAt", r.expiresAt) else put("expiresAt", JSONObject.NULL)
+                        if (r.maxWatches != null) put("maxWatches", r.maxWatches) else put("maxWatches", JSONObject.NULL)
+                        put("completedWatches", r.completedWatches)
+                        put("fileSizeBytes", r.fileSizeBytes)
+                    }
+                )
+            }
+            prefs.edit().putString("downloaded_streams_json", arr.toString()).apply()
         }
-        prefs.edit().putString("downloaded_streams_json", arr.toString()).apply()
     }
 
     // Load user-configured IPTV playlist sources (M3U URL, Local M3U file, Xtream Codes)
@@ -566,35 +634,41 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Persist user-configured IPTV playlist sources as JSON
+    // Persist user-configured IPTV playlist sources asynchronously as JSON
     fun saveIptvSources(sources: List<IptvPlaylistSource>) {
-        val arr = JSONArray()
-        sources.take(25).forEach { s ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", s.id)
-                    put("name", s.name)
-                    put("typeId", s.typeId)
-                    put("url", s.url)
-                    put("username", s.username)
-                    put("password", s.password)
-                    put("epgUrl", s.epgUrl)
-                    put("localFilePath", s.localFilePath)
-                    put("lastChannelCount", s.lastChannelCount)
-                    put("updatedAt", s.updatedAt)
-                }
-            )
+        val snapshot = sources.take(25)
+        enqueueWrite {
+            val arr = JSONArray()
+            snapshot.forEach { s ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", s.id)
+                        put("name", s.name)
+                        put("typeId", s.typeId)
+                        put("url", s.url)
+                        put("username", s.username)
+                        put("password", s.password)
+                        put("epgUrl", s.epgUrl)
+                        put("localFilePath", s.localFilePath)
+                        put("lastChannelCount", s.lastChannelCount)
+                        put("updatedAt", s.updatedAt)
+                    }
+                )
+            }
+            prefs.edit().putString("iptv_sources_json", arr.toString()).apply()
         }
-        prefs.edit().putString("iptv_sources_json", arr.toString()).apply()
     }
 
     // Load & persist Live TV favorite channel stream URLs
     fun loadLiveTvFavorites(): Set<String> =
         prefs.getStringSet("live_tv_favorites", emptySet())?.toSet() ?: emptySet()
 
-    // Persist Live TV favorite channel stream URLs with a safe upper cap to prevent unbounded XML growth
+    // Persist Live TV favorite channel stream URLs with a safe upper cap on the background IO writer
     fun saveLiveTvFavorites(favorites: Set<String>) {
-        prefs.edit().putStringSet("live_tv_favorites", favorites.take(500).toSet()).apply()
+        val snapshot = favorites.take(500).toSet()
+        enqueueWrite {
+            prefs.edit().putStringSet("live_tv_favorites", snapshot).apply()
+        }
     }
 
     // Fast app cacheDir snapshot of parsed IPTV channels so Live TV opens instantaneously on launch
@@ -807,20 +881,22 @@ class NexusStore(context: Context) {
         cachedBlockedSelectorsByHost = null
     }
 
-    // Enforce long-term bounds on SharedPreferences host sets so app data never grows indefinitely over months
+    // Enforce long-term bounds on SharedPreferences host sets under writeLock so pruning never races with active writes
     fun prunePreferencesBounds() {
-        val cssKeys = prefs.all.keys.filter { it.startsWith("blocked_css_") }
-        if (cssKeys.size > 40) {
-            val editor = prefs.edit()
-            cssKeys.drop(40).forEach { editor.remove(it) }
-            editor.apply()
-            cachedBlockedSelectorsByHost = null
-        }
-        val paused = getPausedShieldHosts()
-        if (paused.size > 50) {
-            val trimmed = paused.take(50).toSet()
-            prefs.edit().putStringSet("shield_paused_hosts", trimmed).apply()
-            cachedPausedShieldHosts = trimmed
+        enqueueWrite {
+            val cssKeys = prefs.all.keys.filter { it.startsWith("blocked_css_") }
+            if (cssKeys.size > 40) {
+                val editor = prefs.edit()
+                cssKeys.drop(40).forEach { editor.remove(it) }
+                editor.apply()
+                cachedBlockedSelectorsByHost = null
+            }
+            val paused = getPausedShieldHosts()
+            if (paused.size > 50) {
+                val trimmed = paused.take(50).toSet()
+                prefs.edit().putStringSet("shield_paused_hosts", trimmed).apply()
+                cachedPausedShieldHosts = trimmed
+            }
         }
     }
 
@@ -1021,7 +1097,8 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun saveYourTubeWatchHistory(items: List<tv.shree.nexus.model.YouTubeVideoItem>) {
+    // Internal helper to persist YourTube watch history JSON (must be called under writeLock)
+    private fun writeYourTubeWatchHistoryLocked(items: List<tv.shree.nexus.model.YouTubeVideoItem>) {
         val arr = JSONArray()
         items.distinctBy { it.videoId }.take(6).forEach { v ->
             arr.put(
@@ -1041,17 +1118,25 @@ class NexusStore(context: Context) {
         prefs.edit().putString("yourtube_recent_watches_json", arr.toString()).apply()
     }
 
-    // Update resume timestamp for a watched YourTube video without polluting Video Player's Continue Watching
+    // Save YourTube Home Continue Watching items asynchronously on background IO writer
+    fun saveYourTubeWatchHistory(items: List<tv.shree.nexus.model.YouTubeVideoItem>) {
+        val snapshot = items.distinctBy { it.videoId }.take(6)
+        enqueueWrite { writeYourTubeWatchHistoryLocked(snapshot) }
+    }
+
+    // Update resume timestamp for a watched YourTube video atomically off the Main Thread
     fun updateYourTubeWatchProgress(videoId: String, positionMs: Long, durationMs: Long) {
         val cleanId = videoId.trim()
         if (cleanId.isBlank()) return
-        val current = loadYourTubeWatchHistory()
-        val match = current.find { it.videoId == cleanId } ?: return
-        val updatedItem = match.copy(
-            lastPositionMs = positionMs.coerceAtLeast(0L),
-            durationMs = durationMs.coerceAtLeast(match.durationMs)
-        )
-        val updated = (listOf(updatedItem) + current.filterNot { it.videoId == cleanId }).take(6)
-        saveYourTubeWatchHistory(updated)
+        enqueueWrite {
+            val current = loadYourTubeWatchHistory()
+            val match = current.find { it.videoId == cleanId } ?: return@enqueueWrite
+            val updatedItem = match.copy(
+                lastPositionMs = positionMs.coerceAtLeast(0L),
+                durationMs = durationMs.coerceAtLeast(match.durationMs)
+            )
+            val updated = (listOf(updatedItem) + current.filterNot { it.videoId == cleanId }).take(6)
+            writeYourTubeWatchHistoryLocked(updated)
+        }
     }
 }

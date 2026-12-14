@@ -33,8 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.SystemMemorySnapshot
 import tv.shree.nexus.ui.components.LocalNexusMetrics
@@ -928,15 +927,5 @@ private fun GlossyFileListRow(
     }
 }
 
-// Format raw byte size into human-readable B / KB / MB / GB string
-private fun formatFileSize(bytes: Long): String {
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    val gb = mb / 1024.0
-    return when {
-        gb >= 1.0 -> "%.2f GB".format(gb)
-        mb >= 1.0 -> "%.1f MB".format(mb)
-        kb >= 1.0 -> "%.0f KB".format(kb)
-        else -> "$bytes B"
-    }
-}
+// Delegate byte-size formatting to shared NexusFormatters helper
+private fun formatFileSize(bytes: Long): String = NexusFormatters.formatBytes(bytes)

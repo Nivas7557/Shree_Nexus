@@ -60,11 +60,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -74,11 +69,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,7 +96,6 @@ import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.PendingRecaptureRequest
-import tv.shree.nexus.model.VpnServerNode
 import tv.shree.nexus.ui.components.BrowserHistoryDialog
 import tv.shree.nexus.ui.components.BrowserVpnPanel
 import tv.shree.nexus.ui.components.LocalNexusMetrics
@@ -118,6 +113,7 @@ import tv.shree.nexus.ui.components.StreamRadarDockHandle
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.tvFocusTrap
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
@@ -182,12 +178,14 @@ fun BrowserScreen(
     val isStartPage = activeTab.url == BrowserTab.START_PAGE_URL
     val maxAllowedTabs = settings.browserMaxTabs.coerceIn(1, 3)
 
-    // Per-tab WebView pool & deferred initial load tracking
+    // Per-tab WebView pool, active popup inspector tracking & deferred initial load tracking
     val tabWebViews = remember { mutableStateMapOf<String, WebView>() }
     val tabDocStartHandlers = remember { mutableStateMapOf<String, MutableList<ScriptHandler>>() }
     val pendingLoadUrls = remember { ConcurrentHashMap<String, String>() }
     val initiatedLoadUrls = remember { ConcurrentHashMap<String, String>() }
     val activePopupInspectors = remember { AtomicInteger(0) }
+    val activePopupWebViews = remember { Collections.synchronizedSet(HashSet<WebView>()) }
+    val activeProbeJobs = remember { Collections.synchronizedList(mutableListOf<Job>()) }
     val activeWebView = tabWebViews[activeTabId]
     val docStartSupported = remember {
         runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)
@@ -196,6 +194,7 @@ fun BrowserScreen(
     // Address bar & page navigation state
     var urlInput by remember { mutableStateOf("") }
     var isAddressBarFocused by remember { mutableStateOf(false) }
+    var isClearBtnFocused by remember { mutableStateOf(false) }
     var pageProgress by remember { mutableIntStateOf(100) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
@@ -263,6 +262,7 @@ fun BrowserScreen(
     val activeBlobStreams = remember { ConcurrentHashMap<String, Pair<File, FileOutputStream>>() }
 
     val latestSettings by rememberUpdatedState(settings)
+    val latestOnUpdateSettings by rememberUpdatedState(onUpdateSettings)
     val latestActiveTab by rememberUpdatedState(activeTab)
     val latestActiveTabId by rememberUpdatedState(activeTabId)
     val latestPendingRecapture by rememberUpdatedState(pendingRecapture)
@@ -362,7 +362,22 @@ fun BrowserScreen(
         canGoForward = wv?.canGoForward() == true
     }
 
+    // Cancel in-flight media probe jobs so results from a previous URL never bleed into the newly loaded page
+    fun cancelActiveMediaProbes() {
+        synchronized(activeProbeJobs) {
+            activeProbeJobs.forEach { it.cancel() }
+            activeProbeJobs.clear()
+        }
+    }
+
+    fun launchTrackedMediaProbe(block: suspend CoroutineScope.() -> Unit) {
+        val job = scope.launch(Dispatchers.IO, block = block)
+        activeProbeJobs.add(job)
+        job.invokeOnCompletion { activeProbeJobs.remove(job) }
+    }
+
     fun resetSnifferForNewNavigation() {
+        cancelActiveMediaProbes()
         detectedMedia = emptyList()
         probedUrls.clear()
         expandedHlsUrls.clear()
@@ -455,7 +470,7 @@ fun BrowserScreen(
             }
         }
         if (expandHls && enrichedMedia.format.equals("HLS", ignoreCase = true) && expandedHlsUrls.add(enrichedMedia.url)) {
-            scope.launch(Dispatchers.IO) {
+            launchTrackedMediaProbe {
                 MediaSnifferEngine.parseHlsMasterVariants(enrichedMedia).forEach { variant ->
                     registerDetectedMedia(
                         variant.copy(originPageUrl = enrichedMedia.originPageUrl),
@@ -802,8 +817,13 @@ fun BrowserScreen(
         }
     }
 
-    var navigateInTab: (tabId: String, raw: String) -> Unit = { _, _ -> }
-    var openUrlInNewTabFn: (rawUrl: String, switchToNewTab: Boolean) -> Unit = { _, _ -> }
+    // Stable mutable holder so long-lived WebViewClient callbacks always invoke the latest navigation lambdas
+    val navActionsRef = remember {
+        object {
+            var navigateInTab: (tabId: String, raw: String) -> Unit = { _, _ -> }
+            var openUrlInNewTab: (rawUrl: String, switchToNewTab: Boolean) -> Unit = { _, _ -> }
+        }
+    }
 
     fun issueLoadUrl(wv: WebView, target: String) {
         val headers = BrowserVpnManager.privacyRequestHeaders(latestSettings.browserVpnEnabled)
@@ -950,6 +970,7 @@ fun BrowserScreen(
                             val destroyPopupOnce = {
                                 if (!popupDestroyed) {
                                     popupDestroyed = true
+                                    activePopupWebViews.remove(this)
                                     activePopupInspectors.updateAndGet { (it - 1).coerceAtLeast(0) }
                                     cleanupRunnable?.let { mainHandler.removeCallbacks(it) }
                                     cleanupRunnable = null
@@ -976,7 +997,7 @@ fun BrowserScreen(
                                         val tgMedia = MediaSnifferEngine.buildTelegramDetectedMedia(popupUrl, webIoState.activeTitle)
                                         registerDetectedMedia(tgMedia, expandHls = false, autoExpand = false)
                                         val tgWeb = MediaSnifferEngine.toTelegramWebUrl(popupUrl)
-                                        mainHandler.post { openUrlInNewTabFn(tgWeb, true) }
+                                        mainHandler.post { navActionsRef.openUrlInNewTab(tgWeb, true) }
                                         return true
                                     }
 
@@ -1004,7 +1025,7 @@ fun BrowserScreen(
                                         }
                                         ShreeSurfCoreEngine.PopupDecision.ALLOW -> {
                                             mainHandler.post {
-                                                openUrlInNewTabFn(popupUrl, true)
+                                                navActionsRef.openUrlInNewTab(popupUrl, true)
                                             }
                                             return true
                                         }
@@ -1026,11 +1047,13 @@ fun BrowserScreen(
                         activePopupInspectors.updateAndGet { (it - 1).coerceAtLeast(0) }
                         return false
                     }
+                    activePopupWebViews.add(popupInspector)
                     transport.webView = popupInspector
                     resultMsg.sendToTarget()
                     val fallbackCleanup = Runnable {
                         if (!popupDestroyed) {
                             popupDestroyed = true
+                            activePopupWebViews.remove(popupInspector)
                             activePopupInspectors.updateAndGet { (it - 1).coerceAtLeast(0) }
                             runCatching {
                                 popupInspector.stopLoading()
@@ -1203,7 +1226,7 @@ fun BrowserScreen(
                         if (st.browserVpnEnabled && (code == 407 || code == 502 || code == 503 || code == 504)) {
                             mainHandler.post {
                                 activeVpnNode = null
-                                onUpdateSettings(st.copy(browserVpnEnabled = false))
+                                latestOnUpdateSettings(st.copy(browserVpnEnabled = false))
                                 BrowserVpnManager.syncWebViewProxy(enabled = false, mode = st.browserVpnMode) { status ->
                                     mainHandler.post {
                                         vpnStatusText = status
@@ -1226,7 +1249,7 @@ fun BrowserScreen(
                         }
                         tabDocStartHandlers.remove(tabId)?.forEach { runCatching { it.remove() } }
                         if (!reloadUrl.isNullOrBlank() && reloadUrl != BrowserTab.START_PAGE_URL) {
-                            navigateInTab(tabId, reloadUrl)
+                            navActionsRef.navigateInTab(tabId, reloadUrl)
                         }
                     }
                     return true
@@ -1260,7 +1283,7 @@ fun BrowserScreen(
                                     Toast.makeText(context, "Switched relay -> ${nextNode.flag} ${nextNode.countryName}", Toast.LENGTH_SHORT).show()
                                 } else {
                                     activeVpnNode = null
-                                    onUpdateSettings(st.copy(browserVpnEnabled = false))
+                                    latestOnUpdateSettings(st.copy(browserVpnEnabled = false))
                                     BrowserVpnManager.syncWebViewProxy(enabled = false, mode = st.browserVpnMode) { status ->
                                         mainHandler.post {
                                             vpnStatusText = status
@@ -1327,7 +1350,7 @@ fun BrowserScreen(
                             if (direct != null) {
                                 registerDetectedMedia(direct)
                             } else if (allowBackgroundProbes && probedUrls.size < 10 && probedUrls.add(reqUrl)) {
-                                scope.launch(Dispatchers.IO) {
+                                launchTrackedMediaProbe {
                                     MediaSnifferEngine.probeDisguisedMedia(reqUrl, snapTitle, enrichedHeaders)
                                         ?.let { registerDetectedMedia(it) }
                                 }
@@ -1347,7 +1370,7 @@ fun BrowserScreen(
                             if (!enrichedHeaders.containsKey("Referer") && snapUrl.startsWith("http")) {
                                 enrichedHeaders["Referer"] = snapUrl
                             }
-                            scope.launch(Dispatchers.IO) {
+                            launchTrackedMediaProbe {
                                 MediaSnifferEngine.probeDisguisedMedia(reqUrl, snapTitle, enrichedHeaders)
                                     ?.let { registerDetectedMedia(it) }
                             }
@@ -1367,7 +1390,10 @@ fun BrowserScreen(
                     val finalTitle = view?.title?.takeIf { it.isNotBlank() } ?: host.ifBlank { "Web" }
                     webIoState.activeTitle = finalTitle
 
-                    runCatching { CookieManager.getInstance().flush() }
+                    // Flush WebView cookies off the Main Thread to avoid SQLite disk stalls on TV flash storage
+                    scope.launch(Dispatchers.IO) {
+                        runCatching { CookieManager.getInstance().flush() }
+                    }
 
                     val isChallenge = ShreeSurfCoreEngine.isBotChallengeOrAuthUrl(host, url) ||
                         ShreeSurfCoreEngine.isBotChallengeTitle(finalTitle)
@@ -1461,8 +1487,11 @@ fun BrowserScreen(
         } ?: candidates.first()
     }
 
-    navigateInTab = { tabId, raw ->
-        focusManager.clearFocus()
+    fun navigateInTab(tabId: String, raw: String) {
+        // On touch devices clear focus to dismiss IME; on TV keep focus alive instead of dropping into the void
+        if (!metrics.isTv) {
+            focusManager.clearFocus()
+        }
         val rawTarget = ShreeSurfCoreEngine.resolveNavigationTarget(raw, latestSettings.searchEngine.searchUrlPrefix)
         val cleaned = if (rawTarget != BrowserTab.START_PAGE_URL && latestSettings.shieldEnabled) {
             ShreePrivacyRulesEngine.cleanNavigationUrl(rawTarget)
@@ -1515,7 +1544,7 @@ fun BrowserScreen(
 
     fun navigateTo(raw: String) = navigateInTab(activeTabId, raw)
 
-    openUrlInNewTabFn = { rawUrl, switchToNewTab ->
+    fun openUrlInNewTabFn(rawUrl: String, switchToNewTab: Boolean) {
         if (maxAllowedTabs <= 1) {
             navigateInTab(activeTabId, rawUrl)
         } else {
@@ -1539,6 +1568,11 @@ fun BrowserScreen(
             navigateInTab(newTab.id, rawUrl)
             if (!switchToNewTab) Toast.makeText(context, "Opened in background tab", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    SideEffect {
+        navActionsRef.navigateInTab = ::navigateInTab
+        navActionsRef.openUrlInNewTab = ::openUrlInNewTabFn
     }
 
     fun openBookmarkSmart(bookmark: BrowserBookmark) {
@@ -1652,13 +1686,14 @@ fun BrowserScreen(
 
     LaunchedEffect(activeTabId, isStartPage) {
         if (!isStartPage) {
-            val active = tabWebViews[activeTabId]
+            // Ensure active tab's WebView exists outside AndroidView.update so SnapshotState never mutates during layout
+            val active = getOrCreateWebView(activeTabId, context)
             syncNavButtons(active)
             val resolvedHost = runCatching { Uri.parse(activeTab.url).host.orEmpty() }.getOrDefault("")
             currentHost = resolvedHost
             webIoState.currentHost = resolvedHost
             if (!isAddressBarFocused) urlInput = activeTab.url
-            pageProgress = active?.progress?.takeIf { it in 1..100 } ?: 100
+            pageProgress = active.progress.takeIf { it in 1..100 } ?: 100
         } else {
             if (!isAddressBarFocused) urlInput = ""
             pageProgress = 100
@@ -1667,8 +1702,10 @@ fun BrowserScreen(
         }
     }
 
-    LaunchedEffect(activeTabId, isStartPage, pageProgress) {
-        if (!isStartPage && pageProgress in 1..99) {
+    // Stall guard runs once per load start instead of restarting on every progress percentage tick
+    val isActiveTabLoading = !isStartPage && pageProgress in 1..99
+    LaunchedEffect(activeTabId, isActiveTabLoading) {
+        if (isActiveTabLoading) {
             delay(10_000L)
             if (pageProgress in 1..99) {
                 val realProg = tabWebViews[activeTabId]?.progress ?: 100
@@ -1743,15 +1780,30 @@ fun BrowserScreen(
     DisposableEffect(Unit) {
         onDispose {
             mainHandler.removeCallbacksAndMessages(null)
+            cancelActiveMediaProbes()
             probedUrls.clear()
             expandedHlsUrls.clear()
             flushBlockedStats()
-            runCatching { CookieManager.getInstance().flush() }
+            // Flush cookies asynchronously on IO dispatcher so exiting Browser never stalls the Main Thread
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching { CookieManager.getInstance().flush() }
+            }
             activeBlobStreams.entries.forEach { (_, pair) ->
                 runCatching { pair.second.close() }
                 runCatching { pair.first.delete() }
             }
             activeBlobStreams.clear()
+            // Destroy any pending popup-inspector WebViews still alive at dispose time
+            val leftoverPopups = synchronized(activePopupWebViews) {
+                activePopupWebViews.toList().also { activePopupWebViews.clear() }
+            }
+            leftoverPopups.forEach { popupWv ->
+                runCatching {
+                    popupWv.stopLoading()
+                    popupWv.destroy()
+                }
+            }
+            activePopupInspectors.set(0)
             if (latestSettings.browserAutoCleanCache) {
                 StorageHygieneEngine.clearWebViewHttpCacheSafe(tabWebViews.values.firstOrNull())
             }
@@ -2017,12 +2069,16 @@ fun BrowserScreen(
                             .weight(1f)
                             .onFocusChanged { isAddressBarFocused = it.hasFocus }
                     )
-                    if (isAddressBarFocused && urlInput.isNotEmpty()) {
+                    // Keep Clear (X) mounted while either the Omnibox or the Clear button itself has D-Pad focus
+                    if ((isAddressBarFocused || isClearBtnFocused) && urlInput.isNotEmpty()) {
                         Box(
                             modifier = Modifier
                                 .size((navBtnH - 8.dp).coerceAtLeast(20.dp))
+                                .onFocusChanged { isClearBtnFocused = it.isFocused }
                                 .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
                                     urlInput = ""
+                                    isClearBtnFocused = false
+                                    runCatching { omniboxFocus.requestFocus() }
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -2212,12 +2268,13 @@ fun BrowserScreen(
                         }
                     )
                 } else {
+                    val blockWebViewFocus = !isScreenActive || isDialogModalOpen || loadErrorMessage != null
                     ShreeSurfPointerOverlay(
-                        enabled = isScreenActive && settings.virtualCursorEnabled && !isDialogModalOpen,
+                        enabled = isScreenActive && settings.virtualCursorEnabled && !isDialogModalOpen && loadErrorMessage == null,
                         cursorSpeed = settings.cursorSpeed,
                         accentColor = palette.accent,
                         webView = activeWebView,
-                        allowWebViewFocus = isScreenActive && !isDialogModalOpen,
+                        allowWebViewFocus = !blockWebViewFocus,
                         focusRequester = pointerFocus,
                         onExitTop = { runCatching { omniboxFocus.requestFocus() } },
                         onExitRight = { runCatching { dockFocus.requestFocus() } },
@@ -2235,13 +2292,14 @@ fun BrowserScreen(
                                 }
                             },
                             update = { container ->
-                                val wv = getOrCreateWebView(activeTabId, container.context)
-                                container.descendantFocusability = if (isDialogModalOpen) {
+                                // Read pre-created WebView without mutating SnapshotState during AndroidView layout/update
+                                val wv = activeWebView ?: return@AndroidView
+                                container.descendantFocusability = if (blockWebViewFocus) {
                                     ViewGroup.FOCUS_BLOCK_DESCENDANTS
                                 } else {
                                     ViewGroup.FOCUS_AFTER_DESCENDANTS
                                 }
-                                if (isDialogModalOpen && wv.hasFocus()) {
+                                if (blockWebViewFocus && wv.hasFocus()) {
                                     wv.clearFocus()
                                 }
                                 if (container.childCount != 1 || container.getChildAt(0) !== wv) {
@@ -2299,12 +2357,19 @@ fun BrowserScreen(
                         modifier = Modifier.align(Alignment.CenterEnd)
                     )
 
-                    // Main-Frame Load Error Recovery Card
+                    // Main-Frame Load Error Recovery Card — traps D-Pad focus & anchors directly on Retry
                     if (loadErrorMessage != null) {
+                        val retryFocus = remember { FocusRequester() }
+                        TvModalFocusAnchor(
+                            focusRequester = retryFocus,
+                            enabled = isScreenActive && !isDialogModalOpen,
+                            keys = arrayOf("loadError", loadErrorMessage ?: "")
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(palette.rootGradient),
+                                .background(palette.rootGradient)
+                                .tvFocusTrap(),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
@@ -2322,6 +2387,7 @@ fun BrowserScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(
                                         modifier = Modifier
+                                            .focusRequester(retryFocus)
                                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
                                                 loadErrorMessage = null
                                                 activeWebView?.reload()
@@ -2763,10 +2829,15 @@ fun BrowserScreen(
             )
         }
 
-        // Fullscreen HTML5 Video Overlay
+        // Fullscreen HTML5 Video Overlay — uses BackHandler cleanly without consuming KeyDown and leaking KeyUp
         val fsView = fullscreenVideoView
         if (fsView != null) {
             val fsFocus = remember { FocusRequester() }
+            BackHandler(enabled = true) {
+                fullscreenVideoView = null
+                fullscreenViewCallback?.onCustomViewHidden()
+                fullscreenViewCallback = null
+            }
             TvModalFocusAnchor(focusRequester = fsFocus, enabled = true, keys = arrayOf(fsView))
             Box(
                 modifier = Modifier
@@ -2774,14 +2845,7 @@ fun BrowserScreen(
                     .background(Color.Black)
                     .focusRequester(fsFocus)
                     .focusable()
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyDown && (ev.key == Key.Back || ev.key == Key.Escape)) {
-                            fullscreenVideoView = null
-                            fullscreenViewCallback?.onCustomViewHidden()
-                            fullscreenViewCallback = null
-                            true
-                        } else false
-                    }
+                    .tvFocusTrap()
             ) {
                 key(fsView) {
                     AndroidView(

@@ -53,6 +53,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -64,6 +65,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,6 +74,7 @@ import tv.shree.nexus.data.WorkspaceSessionCache
 import tv.shree.nexus.engine.ExoPlayerPool
 import tv.shree.nexus.engine.LivePlayerPoolConfig
 import tv.shree.nexus.engine.LiveTvEngine
+import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.engine.PhoneQrPayload
 import tv.shree.nexus.engine.QrRemoteInputMode
 import tv.shree.nexus.engine.TvPhoneBridgeServer
@@ -96,8 +99,8 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
-import tv.shree.nexus.ui.components.AiEnhanceDropUpMenu
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
+import tv.shree.nexus.ui.components.AnchoredRollUpPopover
 import tv.shree.nexus.ui.components.DialogueBoostEffect
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
 import tv.shree.nexus.ui.components.LiveTvAmbientCurtainLayout
@@ -111,7 +114,10 @@ import tv.shree.nexus.ui.components.NexusCollapsibleSection
 import tv.shree.nexus.ui.components.NexusDialogProperties
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
+import tv.shree.nexus.ui.components.PopoverAnchorRegistry
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
+import tv.shree.nexus.ui.components.popoverAnchorHost
+import tv.shree.nexus.ui.components.rememberPopoverAnchorRegistry
 import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.StreamQualitySheet
 import tv.shree.nexus.ui.components.TvGlassTextField
@@ -123,8 +129,6 @@ import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
@@ -234,6 +238,17 @@ fun LiveTvScreen(
         )
     }
     var isMuted by remember { mutableStateOf(false) }
+    // Tracks the active source-loading job so rapid playlist switching cancels stale network fetches.
+    var loadSourceJob by remember { mutableStateOf<Job?>(null) }
+    // Periodic 30-second clock tick so live EPG "NOW / NEXT" progress bars advance accurately while watching.
+    var epgClockTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(isScreenActive) {
+        if (!isScreenActive) return@LaunchedEffect
+        while (true) {
+            delay(30_000L)
+            epgClockTick = System.currentTimeMillis()
+        }
+    }
 
     // Resolve persisted Recently Watched channels against the loaded playlist (up to 8 quick-switch pills, deduplicated by id)
     val recentChannels = remember(allChannels, recentChannelUrls) {
@@ -354,7 +369,9 @@ fun LiveTvScreen(
             applyStartupRestoreIfNeeded(allChannels, source.id)
             return
         }
-        scope.launch {
+        // Cancel any previous in-flight playlist fetch before starting a new source sync.
+        loadSourceJob?.cancel()
+        loadSourceJob = scope.launch {
             val cached = withContext(Dispatchers.IO) { store.loadCachedChannels(source.id) }
             if (cached.isNotEmpty()) {
                 allChannels = cached
@@ -414,6 +431,7 @@ fun LiveTvScreen(
                 tv.shree.nexus.data.WorkspaceSessionCache.liveEpgMap = epgMap
                 tv.shree.nexus.data.WorkspaceSessionCache.liveLastSyncedAtMs = System.currentTimeMillis()
             }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 if (allChannels.isEmpty()) {
                     statusMessage = err.message ?: "Failed to load playlist"
                 } else {
@@ -475,12 +493,12 @@ fun LiveTvScreen(
         }
     }
 
-    // Resolve current and upcoming EPG program for a given channel
+    // Resolve current and upcoming EPG program using epgClockTick so live progress stays fresh over long sessions.
     fun resolveNowNext(channel: LiveTvChannel?): Pair<EpgProgram?, EpgProgram?> {
         if (channel == null || epgMap.isEmpty()) return null to null
         val key = channel.tvgId.lowercase().takeIf { it.isNotBlank() } ?: channel.name.lowercase()
         val list = epgMap[key] ?: return null to null
-        val now = System.currentTimeMillis()
+        val now = epgClockTick.coerceAtLeast(System.currentTimeMillis())
         val currentIdx = list.indexOfFirst { now in it.startMs..it.endMs }
         return if (currentIdx >= 0) {
             list[currentIdx] to list.getOrNull(currentIdx + 1)
@@ -660,6 +678,7 @@ fun LiveTvScreen(
     var isBuffering by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
     var liveAudioSessionId by remember { mutableIntStateOf(0) }
+    var liveTracksRevision by remember { mutableIntStateOf(0) }
     var streamTechBadge by remember { mutableStateOf("") }
     var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
     var aiSurfaceRef by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
@@ -746,6 +765,12 @@ fun LiveTvScreen(
                 if (playing) {
                     liveAudioSessionId = runCatching { player.audioSessionId }.getOrDefault(liveAudioSessionId)
                 }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                // Bump track revision so anchored Audio/CC and Quality popovers immediately display parsed live tracks.
+                liveTracksRevision++
+                refreshLiveTechBadge(player)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -851,35 +876,63 @@ fun LiveTvScreen(
         val isFav = ch.streamUrl in favorites
         val fullscreenRootRequester = remember { FocusRequester() }
         val fullscreenPlayRequester = remember { FocusRequester() }
+        // Shared anchor registry + per-button focus requesters so every Live TV submenu rolls up directly above its trigger pill.
+        val liveAnchorRegistry = rememberPopoverAnchorRegistry()
+        val liveChannelsBtnFocus = remember { FocusRequester() }
+        val liveAudioBtnFocus = remember { FocusRequester() }
+        val liveAiBtnFocus = remember { FocusRequester() }
+        val liveQualityBtnFocus = remember { FocusRequester() }
+        val liveSettingsBtnFocus = remember { FocusRequester() }
+        var lastLiveTriggerKey by remember { mutableStateOf<String?>(null) }
 
-        val fullscreenIdleFocus = !fullscreenOsdVisible && !showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet && !showAudioSubSheet && !showAiMenu
+        val hasAnySubmenu = showFullscreenDrawer || showLiveSettingsSheet || showQualitySheet || showAudioSubSheet || showAiMenu
+        val fullscreenIdleFocus = !fullscreenOsdVisible && !hasAnySubmenu
 
-        // Keep TV D-Pad focus naturally anchored on the fullscreen surface whenever OSD/drawers hide
+        // Keep TV D-Pad focus naturally anchored on the fullscreen surface whenever OSD/drawers hide.
         TvModalFocusAnchor(
             focusRequester = fullscreenRootRequester,
             enabled = fullscreenIdleFocus,
-            keys = arrayOf(isFullscreen, fullscreenOsdVisible, showFullscreenDrawer, showLiveSettingsSheet, showQualitySheet, showAudioSubSheet, showAiMenu)
+            keys = arrayOf(isFullscreen, fullscreenOsdVisible, hasAnySubmenu)
         )
-        // When OSD reveals cleanly without drawers, focus the central Play/Pause control
+        // Restore D-Pad focus directly to the exact trigger pill when a submenu closes, or to Play/Pause on fresh OSD reveal.
+        val osdReturnRequester = when (lastLiveTriggerKey) {
+            "live_channels" -> liveChannelsBtnFocus
+            "live_audio_sub" -> liveAudioBtnFocus
+            "live_ai" -> liveAiBtnFocus
+            "live_quality" -> liveQualityBtnFocus
+            "live_settings" -> liveSettingsBtnFocus
+            else -> fullscreenPlayRequester
+        }
+        LaunchedEffect(fullscreenOsdVisible) {
+            if (!fullscreenOsdVisible) lastLiveTriggerKey = null
+        }
         TvModalFocusAnchor(
-            focusRequester = fullscreenPlayRequester,
-            enabled = fullscreenOsdVisible && !showFullscreenDrawer && !showLiveSettingsSheet && !showQualitySheet && !showAudioSubSheet && !showAiMenu,
-            keys = arrayOf(fullscreenOsdVisible, showFullscreenDrawer, showLiveSettingsSheet, showQualitySheet, showAudioSubSheet, showAiMenu)
+            focusRequester = osdReturnRequester,
+            enabled = fullscreenOsdVisible && !hasAnySubmenu,
+            keys = arrayOf(fullscreenOsdVisible, hasAnySubmenu, lastLiveTriggerKey)
         )
+
+        // Helper ensuring only one Live TV submenu is open at a time and recording the exact trigger pill for focus return.
+        fun closeAllLiveSubmenus() {
+            showFullscreenDrawer = false
+            showAudioSubSheet = false
+            showAiMenu = false
+            showQualitySheet = false
+            showLiveSettingsSheet = false
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .popoverAnchorHost(liveAnchorRegistry)
                 .background(Color.Black)
-                .pointerInput(showFullscreenDrawer, showAiMenu) {
+                .pointerInput(hasAnySubmenu) {
                     detectTapGestures {
-                        when {
-                            showAiMenu -> showAiMenu = false
-                            showFullscreenDrawer -> showFullscreenDrawer = false
-                            else -> {
-                                fullscreenOsdVisible = !fullscreenOsdVisible
-                                lastOsdTouchMs = System.currentTimeMillis()
-                            }
+                        if (hasAnySubmenu) {
+                            closeAllLiveSubmenus()
+                        } else {
+                            fullscreenOsdVisible = !fullscreenOsdVisible
+                            lastOsdTouchMs = System.currentTimeMillis()
                         }
                     }
                 }
@@ -1065,7 +1118,7 @@ fun LiveTvScreen(
                 }
             }
 
-            // Isolated Fullscreen Live TV Controls Overlay (own polling scope, zero offscreen alpha layer, trapped focus)
+            // Isolated Fullscreen Live TV Controls Overlay (own polling scope, zero offscreen alpha layer, anchored roll-up triggers)
             LiveTvFullscreenControlsOverlay(
                 visible = fullscreenOsdVisible,
                 player = livePlayer,
@@ -1087,6 +1140,12 @@ fun LiveTvScreen(
                 settings = settings,
                 palette = palette,
                 playPauseFocusRequester = fullscreenPlayRequester,
+                anchorRegistry = liveAnchorRegistry,
+                channelsButtonFocus = liveChannelsBtnFocus,
+                audioSubButtonFocus = liveAudioBtnFocus,
+                aiButtonFocus = liveAiBtnFocus,
+                qualityButtonFocus = liveQualityBtnFocus,
+                settingsButtonFocus = liveSettingsBtnFocus,
                 onTouchOsd = { lastOsdTouchMs = System.currentTimeMillis() },
                 onHideOsd = { fullscreenOsdVisible = false },
                 onExitFullscreen = { onToggleFullscreen(false) },
@@ -1096,12 +1155,32 @@ fun LiveTvScreen(
                 onSeekTo = { target -> livePlayer?.seekTo(target) },
                 onSeekRelative = { delta -> seekLiveRelative(delta) },
                 onGoLive = { goLiveNow() },
-                onToggleDrawer = { showFullscreenDrawer = !showFullscreenDrawer },
+                onToggleDrawer = {
+                    val open = !showFullscreenDrawer
+                    closeAllLiveSubmenus()
+                    lastLiveTriggerKey = "live_channels"
+                    showFullscreenDrawer = open
+                },
                 onToggleFavorite = { toggleFavorite(ch) },
                 onToggleMute = { isMuted = !isMuted },
-                onToggleAudioSub = { showAudioSubSheet = !showAudioSubSheet },
-                onToggleAiMenu = { showAiMenu = !showAiMenu },
-                onToggleQualitySheet = { showQualitySheet = !showQualitySheet },
+                onToggleAudioSub = {
+                    val open = !showAudioSubSheet
+                    closeAllLiveSubmenus()
+                    lastLiveTriggerKey = "live_audio_sub"
+                    showAudioSubSheet = open
+                },
+                onToggleAiMenu = {
+                    val open = !showAiMenu
+                    closeAllLiveSubmenus()
+                    lastLiveTriggerKey = "live_ai"
+                    showAiMenu = open
+                },
+                onToggleQualitySheet = {
+                    val open = !showQualitySheet
+                    closeAllLiveSubmenus()
+                    lastLiveTriggerKey = "live_quality"
+                    showQualitySheet = open
+                },
                 onCycleAspect = {
                     resizeMode = when (resizeMode) {
                         AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -1109,7 +1188,12 @@ fun LiveTvScreen(
                         else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
                 },
-                onToggleLiveSettings = { showLiveSettingsSheet = !showLiveSettingsSheet },
+                onToggleLiveSettings = {
+                    val open = !showLiveSettingsSheet
+                    closeAllLiveSubmenus()
+                    lastLiveTriggerKey = "live_settings"
+                    showLiveSettingsSheet = open
+                },
                 onSelectAiMode = { mode ->
                     onUpdateSettings(
                         settings.copy(
@@ -1133,7 +1217,6 @@ fun LiveTvScreen(
 
             // Floating Quick Channel Switcher Drawer over Live Fullscreen (Dialog-trapped for leak-proof TV D-Pad focus)
             if (showFullscreenDrawer) {
-                val liveMetrics = LocalNexusMetrics.current
                 Dialog(
                     onDismissRequest = { showFullscreenDrawer = false },
                     properties = NexusDialogProperties
@@ -1282,11 +1365,15 @@ fun LiveTvScreen(
                 }
             }
 
-            // LIVE TV AUDIO & SUBTITLE TRACK PICKER OVER FULLSCREEN
-            if (showAudioSubSheet && livePlayer != null) {
+            // LIVE TV AUDIO & SUBTITLE TRACK PICKER — Rolls up directly above the clicked Audio/CC pill!
+            if (livePlayer != null) {
                 LiveAudioSubtitleSheet(
+                    visible = showAudioSubSheet,
                     player = livePlayer,
+                    tracksRevision = liveTracksRevision,
                     palette = palette,
+                    anchorRegistry = liveAnchorRegistry,
+                    anchorKey = "live_audio_sub",
                     onTrackPicked = { msg ->
                         zapBannerText = msg
                         showAudioSubSheet = false
@@ -1295,12 +1382,16 @@ fun LiveTvScreen(
                 )
             }
 
-            // LIVE TV STREAMING QUALITY SHEET OVER FULLSCREEN
-            if (showQualitySheet && livePlayer != null) {
+            // LIVE TV STREAMING QUALITY POPOVER — Rolls up directly above the clicked Quality pill!
+            if (livePlayer != null) {
                 StreamQualitySheet(
                     player = livePlayer,
                     currentCap = settings.streamQualityCap,
                     palette = palette,
+                    visible = showQualitySheet,
+                    anchorRegistry = liveAnchorRegistry,
+                    anchorKey = "live_quality",
+                    tracksRevision = liveTracksRevision,
                     onSelectCap = { cap ->
                         StreamQualityController.applyQualityCap(livePlayer, cap)
                         onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
@@ -1316,18 +1407,19 @@ fun LiveTvScreen(
                 )
             }
 
-            // LIVE TV CUSTOM SETTINGS SHEET OVER FULLSCREEN
-            if (showLiveSettingsSheet) {
-                LiveTvSettingsDrawer(
-                    settings = settings,
-                    palette = palette,
-                    onUpdateSettings = { updated ->
-                        onUpdateSettings(updated)
-                        zapBannerText = "Live TV Settings Applied"
-                    },
-                    onClose = { showLiveSettingsSheet = false }
-                )
-            }
+            // LIVE TV CUSTOM SETTINGS POPOVER — Rolls up directly above the clicked Settings gear pill!
+            LiveTvSettingsDrawer(
+                visible = showLiveSettingsSheet,
+                settings = settings,
+                palette = palette,
+                anchorRegistry = liveAnchorRegistry,
+                anchorKey = "live_settings",
+                onUpdateSettings = { updated ->
+                    onUpdateSettings(updated)
+                    zapBannerText = "Live TV Settings Applied"
+                },
+                onClose = { showLiveSettingsSheet = false }
+            )
         }
         return
     }
@@ -1961,77 +2053,85 @@ fun LiveTvScreen(
                                     val isFav = channel.streamUrl in favorites
                                     val (nowProg, _) = resolveNowNext(channel)
 
+                                    // Render the channel card and favorite star as focus siblings so TV D-Pad never gets trapped in nested focusables.
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .tvGlassFocusable(
-                                                palette = palette,
-                                                isSelected = isCurrent,
-                                                cornerRadius = 11.dp,
-                                                onLongClick = { toggleFavorite(channel) }
-                                            ) {
-                                                if (isCurrent) {
-                                                    onToggleFullscreen(true)
-                                                } else {
-                                                    tuneChannel(
-                                                        target = channel,
-                                                        enterFullscreen = settings.liveTvDirectFullscreenOnSelect
-                                                    )
-                                                }
-                                            }
-                                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        if (settings.liveTvShowChannelNumbers) {
-                                            Text(
-                                                text = channel.channelNumber.toString().padStart(3, '0'),
-                                                color = if (isCurrent) palette.accent else palette.textMuted,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        val isDead = channel.streamUrl in deadChannelUrls
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = channel.name,
-                                                    color = if (isCurrent) palette.accent else palette.textPrimary,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                if (isDead) {
-                                                    Text(
-                                                        text = "OFFLINE",
-                                                        color = Color(0xFFFF8A80),
-                                                        fontSize = 8.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier
-                                                            .background(Color(0x28FF5252), RoundedCornerShape(4.dp))
-                                                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                                                    )
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    isSelected = isCurrent,
+                                                    cornerRadius = 11.dp,
+                                                    onLongClick = { toggleFavorite(channel) }
+                                                ) {
+                                                    if (isCurrent) {
+                                                        onToggleFullscreen(true)
+                                                    } else {
+                                                        tuneChannel(
+                                                            target = channel,
+                                                            enterFullscreen = settings.liveTvDirectFullscreenOnSelect
+                                                        )
+                                                    }
                                                 }
+                                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            if (settings.liveTvShowChannelNumbers) {
+                                                Text(
+                                                    text = channel.channelNumber.toString().padStart(3, '0'),
+                                                    color = if (isCurrent) palette.accent else palette.textMuted,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
-                                            Text(
-                                                text = nowProg?.title ?: channel.groupTitle,
-                                                color = palette.textMuted,
-                                                fontSize = 10.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            val isDead = channel.streamUrl in deadChannelUrls
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = channel.name,
+                                                        color = if (isCurrent) palette.accent else palette.textPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    if (isDead) {
+                                                        Text(
+                                                            text = "OFFLINE",
+                                                            color = Color(0xFFFF8A80),
+                                                            fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier
+                                                                .background(Color(0x28FF5252), RoundedCornerShape(4.dp))
+                                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = nowProg?.title ?: channel.groupTitle,
+                                                    color = palette.textMuted,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                         Box(
                                             modifier = Modifier
                                                 .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                                     toggleFavorite(channel)
                                                 }
-                                                .padding(6.dp)
+                                                .padding(8.dp),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             VectorIcon(
                                                 type = if (isFav) "STAR_FILLED" else "STAR",
@@ -2232,12 +2332,12 @@ fun LiveTvScreen(
                     showSourcesSheet = false
                 },
                 onAddSource = { newSource ->
+                    // Persisting and setting activeSourceId automatically triggers LaunchedEffect(activeSource?.id) once (no double load).
                     val updated = listOf(newSource) + sources
                     sources = updated
                     store.saveIptvSources(updated)
                     activeSourceId = newSource.id
                     showSourcesSheet = false
-                    loadActiveSource(newSource)
                 },
                 onDeleteSource = { id ->
                     val updated = sources.filterNot { it.id == id }
@@ -2333,18 +2433,22 @@ private fun LiveVideoSurface(
     )
 }
 
-// Lightweight Live TV Audio Language & Closed Captions / Subtitles Track Picker Sheet
+// Lightweight Live TV Audio Language & Closed Captions / Subtitles Track Picker (anchored roll-up popover in fullscreen or modal dialog).
 @OptIn(UnstableApi::class)
 @Composable
-private fun LiveAudioSubtitleSheet(
+private fun BoxScope.LiveAudioSubtitleSheet(
+    visible: Boolean,
     player: ExoPlayer,
+    tracksRevision: Int = 0,
     palette: NexusPalette,
+    anchorRegistry: PopoverAnchorRegistry? = null,
+    anchorKey: String? = null,
     onTrackPicked: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val sheetFocus = remember { FocusRequester() }
 
-    val audioTracks = remember(player.currentTracks) {
+    val audioTracks = remember(player, tracksRevision) {
         buildList {
             player.currentTracks.groups.forEachIndexed { gIdx, grp ->
                 if (grp.type == C.TRACK_TYPE_AUDIO) {
@@ -2361,7 +2465,7 @@ private fun LiveAudioSubtitleSheet(
         }
     }
 
-    val textTracks = remember(player.currentTracks) {
+    val textTracks = remember(player, tracksRevision) {
         buildList {
             player.currentTracks.groups.forEachIndexed { gIdx, grp ->
                 if (grp.type == C.TRACK_TYPE_TEXT) {
@@ -2377,31 +2481,10 @@ private fun LiveAudioSubtitleSheet(
         }
     }
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = NexusDialogProperties
-    ) {
-    NexusResponsiveDialogHost {
-    TvModalFocusAnchor(focusRequester = sheetFocus, enabled = true, keys = arrayOf("liveAudioSub"))
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x4D020706))
-            .tvScrimDismiss { onClose() },
-        contentAlignment = Alignment.CenterEnd
-    ) {
-        val m = LocalNexusMetrics.current
+    // Shared inner content rendered either inside AnchoredRollUpPopover or a standalone modal Dialog.
+    val sheetContent: @Composable (Modifier) -> Unit = { contentModifier ->
         Column(
-            modifier = Modifier
-                .nexusDialogSafePadding()
-                .fillMaxHeight()
-                .width(m.drawerWidthMedium)
-                .padding(m.gapMd)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xF2071413))
-                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                .tvModalSurface(onDismiss = onClose)
-                .padding(m.padH),
+            modifier = contentModifier,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -2409,7 +2492,7 @@ private fun LiveAudioSubtitleSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Audio & Subtitles", color = palette.accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("Audio & Subtitles", color = palette.accent, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                 Box(
                     modifier = Modifier
                         .size(28.dp)
@@ -2422,8 +2505,8 @@ private fun LiveAudioSubtitleSheet(
             }
 
             Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("AUDIO LANGUAGE", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 if (audioTracks.isEmpty()) {
@@ -2494,7 +2577,52 @@ private fun LiveAudioSubtitleSheet(
             }
         }
     }
-    }
+
+    if (anchorRegistry != null && anchorKey != null) {
+        val m = LocalNexusMetrics.current
+        AnchoredRollUpPopover(
+            visible = visible,
+            registry = anchorRegistry,
+            anchorKey = anchorKey,
+            width = m.drawerWidthMedium.coerceAtLeast(310.dp),
+            palette = palette,
+            defaultHorizontalBias = 0.62f,
+            onDismiss = onClose,
+            modifier = Modifier.zIndex(26f)
+        ) {
+            TvModalFocusAnchor(focusRequester = sheetFocus, enabled = visible, keys = arrayOf("liveAudioSub"))
+            sheetContent(Modifier.fillMaxWidth().padding(14.dp))
+        }
+    } else if (visible) {
+        Dialog(
+            onDismissRequest = onClose,
+            properties = NexusDialogProperties
+        ) {
+            NexusResponsiveDialogHost {
+                TvModalFocusAnchor(focusRequester = sheetFocus, enabled = true, keys = arrayOf("liveAudioSub"))
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x4D020706))
+                        .tvScrimDismiss { onClose() },
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    val m = LocalNexusMetrics.current
+                    sheetContent(
+                        Modifier
+                            .nexusDialogSafePadding()
+                            .fillMaxHeight()
+                            .width(m.drawerWidthMedium)
+                            .padding(m.gapMd)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xF2071413))
+                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                            .tvModalSurface(onDismiss = onClose)
+                            .padding(m.padH)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -2534,6 +2662,8 @@ private fun IptvSourcesManagerSheet(
     var errorNote by remember { mutableStateOf<String?>(null) }
     var successNote by remember { mutableStateOf<String?>(null) }
 
+    // Keep latest onAddSource lambda via rememberUpdatedState so the LAN QR callback never closes over stale playlists.
+    val latestOnAddSource by rememberUpdatedState(onAddSource)
     // Ephemeral LAN HTTP Companion Server running exclusively while Phone QR tab is visible
     var lanUrl by remember { mutableStateOf<String?>(null) }
     var lanStarting by remember { mutableStateOf(false) }
@@ -2548,7 +2678,7 @@ private fun IptvSourcesManagerSheet(
                 if (cleanUrl.startsWith("http", ignoreCase = true) && payload.username.isNotBlank() && payload.password.isNotBlank()) {
                     successNote = "Received from Phone: $cleanName"
                     errorNote = null
-                    onAddSource(
+                    latestOnAddSource(
                         IptvPlaylistSource(
                             name = cleanName,
                             typeId = IptvSourceType.XTREAM.id,
@@ -2562,7 +2692,7 @@ private fun IptvSourcesManagerSheet(
             } else if (cleanUrl.startsWith("http", ignoreCase = true)) {
                 successNote = "Received from Phone: $cleanName"
                 errorNote = null
-                onAddSource(
+                latestOnAddSource(
                     IptvPlaylistSource(
                         name = cleanName,
                         typeId = IptvSourceType.M3U_URL.id,
@@ -3171,49 +3301,28 @@ private fun GlassInputField(
     )
 }
 
-private fun formatClock(epochMs: Long): String {
-    return runCatching {
-        SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(epochMs))
-    }.getOrDefault("")
-}
+// Formats EPG clock timestamps using the shared ThreadLocal formatter.
+private fun formatClock(epochMs: Long): String = NexusFormatters.formatClockHm(epochMs)
 
-// Dedicated Live TV Settings Drawer (Buffer/Zap Speed, Decoder, Aspect, User-Agent, Auto-Reconnect, Mini-Preview, OSD)
+// Dedicated Live TV Settings panel: renders as an anchored roll-up popover in fullscreen or a modal drawer from the workspace header.
 @Composable
-private fun LiveTvSettingsDrawer(
+private fun BoxScope.LiveTvSettingsDrawer(
     settings: NexusSettingsState,
     palette: NexusPalette,
+    visible: Boolean = true,
+    anchorRegistry: PopoverAnchorRegistry? = null,
+    anchorKey: String? = null,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onClose: () -> Unit
 ) {
     val settingsDrawerRequester = remember { FocusRequester() }
     var expandedSection by remember { mutableStateOf<String?>(null) }
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = NexusDialogProperties
-    ) {
-    NexusResponsiveDialogHost {
-    TvModalFocusAnchor(focusRequester = settingsDrawerRequester, enabled = true, keys = arrayOf("liveTvSettingsDrawer"))
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x4D020706))
-            .tvScrimDismiss { onClose() },
-        contentAlignment = Alignment.CenterEnd
-    ) {
-        val drawerMetrics = LocalNexusMetrics.current
+    // Shared settings content body rendered either inside AnchoredRollUpPopover or a standalone modal Dialog.
+    val settingsBody: @Composable (Modifier) -> Unit = { bodyModifier ->
         Column(
-            modifier = Modifier
-                .nexusDialogSafePadding()
-                .fillMaxHeight()
-                .width(drawerMetrics.drawerWidthWide)
-                .padding(drawerMetrics.gapMd)
-                .clip(RoundedCornerShape(drawerMetrics.radiusXl))
-                .background(Color(0xF2071413))
-                .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(drawerMetrics.radiusXl))
-                .tvModalSurface(onDismiss = onClose)
-                .padding(drawerMetrics.padH),
-            verticalArrangement = Arrangement.spacedBy(drawerMetrics.gapMd)
+            modifier = bodyModifier,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Drawer Header with crisp Vector Gear icon & protected Close button
             Row(
@@ -3650,7 +3759,52 @@ private fun LiveTvSettingsDrawer(
             }
         }
     }
-    }
+
+    if (anchorRegistry != null && anchorKey != null) {
+        val drawerMetrics = LocalNexusMetrics.current
+        AnchoredRollUpPopover(
+            visible = visible,
+            registry = anchorRegistry,
+            anchorKey = anchorKey,
+            width = drawerMetrics.drawerWidthMedium.coerceAtLeast(350.dp),
+            palette = palette,
+            defaultHorizontalBias = 0.88f,
+            onDismiss = onClose,
+            modifier = Modifier.zIndex(27f)
+        ) {
+            TvModalFocusAnchor(focusRequester = settingsDrawerRequester, enabled = visible, keys = arrayOf("liveTvSettingsPopover"))
+            settingsBody(Modifier.fillMaxWidth().padding(14.dp))
+        }
+    } else if (visible) {
+        Dialog(
+            onDismissRequest = onClose,
+            properties = NexusDialogProperties
+        ) {
+            NexusResponsiveDialogHost {
+                TvModalFocusAnchor(focusRequester = settingsDrawerRequester, enabled = true, keys = arrayOf("liveTvSettingsDrawer"))
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x4D020706))
+                        .tvScrimDismiss { onClose() },
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    val drawerMetrics = LocalNexusMetrics.current
+                    settingsBody(
+                        Modifier
+                            .nexusDialogSafePadding()
+                            .fillMaxHeight()
+                            .width(drawerMetrics.drawerWidthWide)
+                            .padding(drawerMetrics.gapMd)
+                            .clip(RoundedCornerShape(drawerMetrics.radiusXl))
+                            .background(Color(0xF2071413))
+                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(drawerMetrics.radiusXl))
+                            .tvModalSurface(onDismiss = onClose)
+                            .padding(drawerMetrics.padH)
+                    )
+                }
+            }
+        }
     }
 }
 

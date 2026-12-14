@@ -22,7 +22,6 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -375,14 +374,16 @@ object YouTubePluginLoader {
             var manifestUrl = ""
             for (tag in PLUGIN_RELEASE_TAGS) {
                 val apiUrl = "https://api.github.com/repos/$repoSlug/releases/tags/$tag"
-                val releaseConn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 10_000
-                    readTimeout = 12_000
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                    setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
-                }
+                val releaseConn = NexusHttpUtils.openRedirectSafeConnection(
+                    initialUrl = apiUrl,
+                    headers = mapOf(
+                        "Accept" to "application/vnd.github+json",
+                        "X-GitHub-Api-Version" to "2022-11-28",
+                        "User-Agent" to "ShreeNexus/${BuildConfig.VERSION_NAME}"
+                    ),
+                    connectTimeoutMs = 10_000,
+                    readTimeoutMs = 12_000
+                )
                 try {
                     val code = releaseConn.responseCode
                     if (code == 404) continue
@@ -397,15 +398,11 @@ object YouTubePluginLoader {
                         val name = asset.optString("name").trim()
                         val dl = asset.optString("browser_download_url").trim()
                         if (name in MANIFEST_FILE_NAMES) foundManifest = dl
-                        if (name == PLUGIN_JAR_NAME || name == LEGACY_PLUGIN_JAR_NAME) {
+                        if (name == PLUGIN_JAR_NAME || (name == LEGACY_PLUGIN_JAR_NAME && foundJar.isBlank())) {
                             foundJar = dl
-                            if (pluginAssetName == PLUGIN_JAR_NAME && name == LEGACY_PLUGIN_JAR_NAME && foundJar.isNotBlank()) {
-                                pluginAssetName = name
-                            } else {
-                                pluginAssetName = name
-                            }
+                            pluginAssetName = name
                         }
-                        if (name == PLUGIN_DEX_NAME || name == LEGACY_PLUGIN_DEX_NAME) {
+                        if (name == PLUGIN_DEX_NAME || (name == LEGACY_PLUGIN_DEX_NAME && foundDex.isBlank())) {
                             foundDex = dl
                             if (foundJar.isBlank()) pluginAssetName = name
                         }
@@ -484,7 +481,7 @@ object YouTubePluginLoader {
         }
 
         val expectedJar = localTargetName.endsWith(".jar", ignoreCase = true)
-        val validMagic = if (expectedJar) isValidZipMagic(partFile) else isValidDexMagic(partFile)
+        val validMagic = if (expectedJar) NexusHttpUtils.isZipMagic(partFile) else isValidDexMagic(partFile)
         if (!partFile.exists() || !validMagic) {
             runCatching { partFile.delete() }
             error("Downloaded extension is not a valid Android DEX/JAR archive")
@@ -612,15 +609,13 @@ object YouTubePluginLoader {
     }
 
     private fun pluginDir(context: Context): File = File(context.codeCacheDir, PLUGIN_DIR)
-    private fun jarFile(context: Context): File = File(pluginDir(context), PLUGIN_JAR_NAME)
-    private fun dexFile(context: Context): File = File(pluginDir(context), PLUGIN_DEX_NAME)
     private fun entryClassFile(context: Context): File = File(pluginDir(context), "entry_class.txt")
 
     private fun resolveInstalledPluginFile(context: Context): File? {
         val dir = pluginDir(context)
         listOf(PLUGIN_JAR_NAME, LEGACY_PLUGIN_JAR_NAME).forEach { name ->
             val jar = File(dir, name)
-            if (jar.exists() && jar.length() > 8_192L && isValidZipMagic(jar)) return jar
+            if (jar.exists() && jar.length() > 8_192L && NexusHttpUtils.isZipMagic(jar)) return jar
         }
         listOf(PLUGIN_DEX_NAME, LEGACY_PLUGIN_DEX_NAME).forEach { name ->
             val dex = File(dir, name)
@@ -628,14 +623,6 @@ object YouTubePluginLoader {
         }
         return null
     }
-
-    private fun isValidZipMagic(file: File): Boolean = runCatching {
-        file.inputStream().use { input ->
-            val b = ByteArray(4)
-            input.read(b) == 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte() &&
-                b[2] == 0x03.toByte() && b[3] == 0x04.toByte()
-        }
-    }.getOrDefault(false)
 
     private fun isValidDexMagic(file: File): Boolean = runCatching {
         file.inputStream().use { input ->
@@ -658,27 +645,13 @@ object YouTubePluginLoader {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    // Delegate cross-protocol GitHub CDN redirect handling to shared NexusHttpUtils
     private fun openRedirectSafeConnection(initialUrl: String): HttpURLConnection {
-        var current = initialUrl
-        var hops = 0
-        while (hops < 6) {
-            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 12_000
-                readTimeout = 25_000
-                setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
-            }
-            val code = conn.responseCode
-            if (code in listOf(301, 302, 307, 308)) {
-                val loc = conn.getHeaderField("Location").orEmpty().trim()
-                conn.disconnect()
-                if (loc.isBlank()) error("Empty redirect")
-                current = URL(URL(current), loc).toString()
-                hops++
-            } else {
-                return conn
-            }
-        }
-        error("Too many redirects")
+        return NexusHttpUtils.openRedirectSafeConnection(
+            initialUrl = initialUrl,
+            headers = mapOf("User-Agent" to "ShreeNexus/${BuildConfig.VERSION_NAME}"),
+            connectTimeoutMs = 12_000,
+            readTimeoutMs = 25_000
+        )
     }
 }

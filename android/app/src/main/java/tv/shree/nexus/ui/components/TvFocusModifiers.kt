@@ -7,6 +7,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
@@ -229,10 +232,10 @@ fun Modifier.tvInteractive(
 }
 
 /**
- * Primary Glassmorphic Android TV + Touch card/button focus modifier.
- * - Truly transparent when `borderlessWhenIdle == true` and neither focused nor selected.
- * - Pixel-sharp `1.0f` idle scale with smooth subtle GPU pop on focus.
- * - Single clean specular focus border without double-border overlap.
+ * Primary Glassmorphic Android TV + Pointer Hover + Touch card/button focus modifier.
+ * - Responds seamlessly to BOTH Android TV D-Pad focus and mouse/air-mouse/trackpad pointer hover.
+ * - Truly transparent when `borderlessWhenIdle == true` and neither focused, hovered, nor selected.
+ * - Smooth spring GPU scale, subtle upward lift, animated border width, and glowing elevation shadow.
  */
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
@@ -246,6 +249,9 @@ fun Modifier.tvGlassFocusable(
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
+    val hoverInteractionSource = remember { MutableInteractionSource() }
+    val isHovered by hoverInteractionSource.collectIsHoveredAsState()
+    val isHighlighted = isFocused || isHovered
 
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val targetFocusedScale = if (scaleOnFocus > 1.0f) {
@@ -253,30 +259,57 @@ fun Modifier.tvGlassFocusable(
     } else {
         tokens.focusScaleCard
     }
+    // Hover uses a slightly gentler pop than full TV D-Pad focus so mouse & remote feel distinct yet cohesive
+    val targetHoverScale = (1.0f + (targetFocusedScale - 1.0f) * 0.68f).coerceAtLeast(1.018f)
+
+    // Smooth spring scale animation on D-Pad focus or pointer hover
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) targetFocusedScale else tokens.idleScaleCard,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+        targetValue = when {
+            isFocused -> targetFocusedScale
+            isHovered -> targetHoverScale
+            else -> tokens.idleScaleCard
+        },
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessMedium),
         label = "tvCardScale"
     )
+    // Subtle vertical float-lift so active/hovered cards visually separate from the background grid
     val liftY by animateFloatAsState(
-        targetValue = if (isFocused) -3f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        targetValue = when {
+            isFocused -> -3.8f
+            isHovered -> -2.4f
+            else -> 0f
+        },
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
         label = "tvCardLift"
     )
+    // Dynamic ambient + spot accent glow elevation on focus, hover, or active selection
     val glowElevation by animateDpAsState(
         targetValue = when {
-            isFocused -> 12.dp
+            isFocused -> 16.dp
+            isHovered -> 10.dp
             isSelected -> 4.dp
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium),
         label = "tvCardElevation"
     )
+    // Smooth border stroke animation between idle, selected, hover, and focus states
+    val animatedBorderWidth by animateDpAsState(
+        targetValue = when {
+            isFocused -> tokens.focusBorderWidth
+            isHovered -> (tokens.focusBorderWidth * 0.86f).coerceAtLeast(1.35.dp)
+            isSelected -> tokens.selectedBorderWidth
+            !borderlessWhenIdle -> tokens.idleBorderWidth
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "tvCardBorderWidth"
+    )
 
-    val showSurface = isFocused || isSelected || !borderlessWhenIdle
+    val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
 
     val baseModifier = this
-        .zIndex(if (isFocused) 6f else if (isSelected) 1f else 0f)
+        .zIndex(if (isFocused) 7f else if (isHovered) 5f else if (isSelected) 1f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
@@ -298,45 +331,38 @@ fun Modifier.tvGlassFocusable(
 
     val surfaceModifier = if (showSurface) {
         baseModifier.background(
-            brush = palette.glossyCardBrush(focused = isFocused, selected = isSelected),
+            brush = palette.glossyCardBrush(focused = isHighlighted, selected = isSelected),
             shape = shape
         )
     } else {
         baseModifier
     }
 
-    val bordered = when {
-        isFocused -> surfaceModifier.border(
-            width = tokens.focusBorderWidth,
-            brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
+    val bordered = if (animatedBorderWidth > 0.dp) {
+        surfaceModifier.border(
+            width = animatedBorderWidth,
+            brush = palette.glossyBorderBrush(focused = isHighlighted, selected = isSelected),
             shape = shape
         )
-        isSelected -> surfaceModifier.border(
-            width = tokens.selectedBorderWidth,
-            brush = palette.glossyBorderBrush(focused = false, selected = true),
-            shape = shape
-        )
-        !borderlessWhenIdle -> surfaceModifier.border(
-            width = tokens.idleBorderWidth,
-            brush = palette.glossyBorderBrush(focused = false, selected = false),
-            shape = shape
-        )
-        else -> surfaceModifier
+    } else {
+        surfaceModifier
     }
 
-    bordered.tvInteractive(
-        onFocusStateChanged = { focused ->
-            isFocused = focused
-            onFocusStateChanged?.invoke(focused)
-        },
-        onLongClick = onLongClick,
-        onClick = onClick
-    )
+    bordered
+        .hoverable(interactionSource = hoverInteractionSource)
+        .tvInteractive(
+            onFocusStateChanged = { focused ->
+                isFocused = focused
+                onFocusStateChanged?.invoke(focused)
+            },
+            onLongClick = onLongClick,
+            onClick = onClick
+        )
 }
 
 /**
  * Lightweight circular/pill playback control modifier for Video Player & Live TV OSD.
- * Zero heavy animations or gradient churn while video is decoding underneath.
+ * Supports smooth spring scale, lift, and glow on both TV D-Pad focus and mouse/air-mouse hover.
  */
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
@@ -347,43 +373,66 @@ fun Modifier.cinemaCircleFocusable(
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
+    val hoverInteractionSource = remember { MutableInteractionSource() }
+    val isHovered by hoverInteractionSource.collectIsHoveredAsState()
+    val isHighlighted = isFocused || isHovered
 
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) tokens.focusScaleCircle else if (isActive) 1.02f else tokens.idleScaleCircle,
+        targetValue = when {
+            isFocused -> tokens.focusScaleCircle
+            isHovered -> (1.0f + (tokens.focusScaleCircle - 1.0f) * 0.7f).coerceAtLeast(1.04f)
+            isActive -> 1.02f
+            else -> tokens.idleScaleCircle
+        },
         animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
         label = "cinemaControlScale"
     )
     val liftY by animateFloatAsState(
-        targetValue = if (isFocused) -3.5f else 0f,
+        targetValue = when {
+            isFocused -> -3.5f
+            isHovered -> -2.2f
+            else -> 0f
+        },
         animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
         label = "cinemaControlLift"
+    )
+    val glowElevation by animateDpAsState(
+        targetValue = when {
+            isFocused -> 12.dp
+            isHovered -> 8.dp
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "cinemaControlElevation"
     )
 
     val bgColor = when {
         isFocused -> accentColor.copy(alpha = 0.36f)
+        isHovered -> accentColor.copy(alpha = 0.28f)
         isActive -> accentColor.copy(alpha = 0.22f)
         else -> Color(0x660A1414)
     }
 
     val borderColor = when {
         isFocused -> Color.White
+        isHovered -> Color.White.copy(alpha = 0.88f)
         isActive -> accentColor.copy(alpha = 0.85f)
         else -> Color(0x42FFFFFF)
     }
 
-    val borderWidth = if (isFocused) tokens.focusBorderWidth else if (isActive) 1.25.dp else 0.9.dp
+    val borderWidth = if (isHighlighted) tokens.focusBorderWidth else if (isActive) 1.25.dp else 0.9.dp
 
     this
-        .zIndex(if (isFocused) 8f else if (isActive) 2f else 0f)
+        .zIndex(if (isFocused) 8f else if (isHovered) 6f else if (isActive) 2f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
             translationY = liftY
         }
         .then(
-            if (isFocused) {
+            if (glowElevation > 0.dp) {
                 Modifier.shadow(
-                    elevation = 10.dp,
+                    elevation = glowElevation,
                     shape = CircleShape,
                     ambientColor = accentColor,
                     spotColor = accentColor
@@ -395,6 +444,7 @@ fun Modifier.cinemaCircleFocusable(
         .clip(CircleShape)
         .background(bgColor, CircleShape)
         .border(borderWidth, borderColor, CircleShape)
+        .hoverable(interactionSource = hoverInteractionSource)
         .tvInteractive(
             onFocusStateChanged = { focused ->
                 isFocused = focused

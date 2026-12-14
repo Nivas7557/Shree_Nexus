@@ -1,7 +1,8 @@
 package tv.shree.nexus.engine
 
 import android.content.Context
-import android.net.ConnectivityManager
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,13 +41,13 @@ import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class PhoneQrPayload(
@@ -79,20 +80,27 @@ class TvPhoneBridgeServer(
     private val onReceived: (PhoneQrPayload) -> Unit
 ) {
     private val running = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
+    private var clientPool: ExecutorService? = null
     private val sessionToken = UUID.randomUUID().toString().replace("-", "").take(6)
 
     @Volatile
     var activeUrl: String? = null
         private set
 
+    // Start ephemeral LAN HTTP companion server with bounded 4-thread worker pool
     fun start(context: Context): String? {
         stop()
         val lanIp = discoverLanIpv4(context) ?: return null
         return runCatching {
             val sock = ServerSocket(0).apply { reuseAddress = true }
+            val pool = Executors.newFixedThreadPool(4) { r ->
+                Thread(r, "ShreeNexus-PhoneClient").apply { isDaemon = true }
+            }
             serverSocket = sock
+            clientPool = pool
             running.set(true)
             val url = "http://$lanIp:${sock.localPort}/q/$sessionToken"
             activeUrl = url
@@ -100,7 +108,15 @@ class TvPhoneBridgeServer(
             acceptThread = Thread {
                 while (running.get() && !sock.isClosed) {
                     val client = runCatching { sock.accept() }.getOrNull() ?: break
-                    Thread { handleClient(client) }.apply { isDaemon = true }.start()
+                    if (!running.get() || pool.isShutdown) {
+                        runCatching { client.close() }
+                        break
+                    }
+                    runCatching {
+                        pool.execute { handleClient(client) }
+                    }.onFailure {
+                        runCatching { client.close() }
+                    }
                 }
             }.apply {
                 name = "ShreeNexus-PhoneBridge"
@@ -111,10 +127,13 @@ class TvPhoneBridgeServer(
         }.getOrNull()
     }
 
+    // Stop listener socket and immediately shut down worker threads
     fun stop() {
         running.set(false)
         runCatching { serverSocket?.close() }
+        runCatching { clientPool?.shutdownNow() }
         serverSocket = null
+        clientPool = null
         acceptThread = null
         activeUrl = null
     }
@@ -165,16 +184,11 @@ class TvPhoneBridgeServer(
                     ""
                 }
 
-                // Serve companion form on root (/), short token path (/q/<token>), or /index.html
-                val isFormRoute = method == "GET" && (
-                    rawPath.isBlank() ||
-                        rawPath == "/" ||
-                        rawPath == "/index.html" ||
-                        rawPath.startsWith("/q/")
-                    )
-                val isSubmitRoute = method == "POST" && (
-                    rawPath == "/submit" || rawPath.startsWith("/submit/")
-                    )
+                // Enforce ephemeral QR sessionToken on both companion form and form submission routes
+                val validFormPath = "/q/$sessionToken"
+                val validSubmitPath = "/submit/$sessionToken"
+                val isFormRoute = method == "GET" && rawPath == validFormPath
+                val isSubmitRoute = method == "POST" && rawPath == validSubmitPath
 
                 when {
                     isSubmitRoute -> {
@@ -194,7 +208,8 @@ class TvPhoneBridgeServer(
                             epgUrl = form["epgUrl"].orEmpty().trim(),
                             useVpn = form["useVpn"].equals("true", ignoreCase = true) || form["useVpn"] == "on"
                         )
-                        onReceived(payload)
+                        // Dispatch callback on Android Main Thread so Compose state mutations are always safe
+                        mainHandler.post { onReceived(payload) }
                         writeHttpResponse(client, 200, "text/html; charset=utf-8", renderSuccessHtml())
                     }
                     isFormRoute -> {
@@ -204,7 +219,12 @@ class TvPhoneBridgeServer(
                         writeHttpResponse(client, 204, "image/x-icon", "")
                     }
                     else -> {
-                        writeHttpResponse(client, 200, "text/html; charset=utf-8", renderCompanionHtml())
+                        writeHttpResponse(
+                            client,
+                            403,
+                            "text/plain; charset=utf-8",
+                            "Invalid or expired QR session token. Rescan the QR code on your TV."
+                        )
                     }
                 }
             }
@@ -230,6 +250,7 @@ class TvPhoneBridgeServer(
         val statusText = when (code) {
             200 -> "200 OK"
             204 -> "204 No Content"
+            403 -> "403 Forbidden"
             else -> "$code Error"
         }
         val headers = buildString {
@@ -276,13 +297,14 @@ class TvPhoneBridgeServer(
         }
         val defaultMode = if (mode == QrRemoteInputMode.BROWSER_QUICK_SITE) "add_quick_site" else "open_url"
 
+        val submitAction = "/submit/$sessionToken"
         val quickChips = if (!isPlaylist && quickSites.isNotEmpty()) {
             quickSites.take(24).joinToString("") { bm ->
                 val safeTitle = escapeHtml(bm.title)
                 val safeUrl = escapeHtml(bm.url)
                 val vpnLabel = if (bm.useVpn) " (VPN)" else ""
                 """
-                <form method="POST" action="/submit" style="margin:0;display:inline-block;">
+                <form method="POST" action="$submitAction" style="margin:0;display:inline-block;">
                   <input type="hidden" name="actionType" value="open_url" />
                   <input type="hidden" name="url" value="$safeUrl" />
                   <input type="hidden" name="useVpn" value="${bm.useVpn}" />
@@ -296,7 +318,7 @@ class TvPhoneBridgeServer(
 
         val bodyBlock = if (isPlaylist) {
             """
-            <form method="POST" action="/submit">
+            <form method="POST" action="$submitAction">
               <input type="hidden" name="actionType" value="playlist" />
               <label>Source Type</label>
               <select name="sourceType" id="stype" onchange="toggleXtream()">
@@ -326,7 +348,7 @@ class TvPhoneBridgeServer(
             """.trimIndent()
         } else if (isYouTube) {
             """
-            <form method="POST" action="/submit">
+            <form method="POST" action="$submitAction">
               <input type="hidden" name="actionType" value="open_url" />
               <label>Search Query, Video URL, or @Channel Handle</label>
               <input name="url" type="text" required autofocus placeholder="e.g. Telugu trailers, https://youtu.be/..., or @MKBHD" />
@@ -339,7 +361,7 @@ class TvPhoneBridgeServer(
               <button type="button" id="tOpen" class="tabBtn" onclick="setMode('open_url')">Open / Search</button>
               <button type="button" id="tPin" class="tabBtn" onclick="setMode('add_quick_site')">+ Pin Quick Site</button>
             </div>
-            <form method="POST" action="/submit">
+            <form method="POST" action="$submitAction">
               <input type="hidden" name="actionType" id="actionType" value="$defaultMode" />
               <div id="titleWrap">
                 <label>Site Name</label>
@@ -428,42 +450,8 @@ class TvPhoneBridgeServer(
     """.trimIndent()
 
     companion object {
-        fun discoverLanIpv4(context: Context? = null): String? {
-            if (context != null) {
-                runCatching {
-                    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                    val network = cm?.activeNetwork
-                    val linkProps = cm?.getLinkProperties(network)
-                    val lpAddr = linkProps?.linkAddresses
-                        ?.mapNotNull { it.address as? Inet4Address }
-                        ?.firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
-                    if (lpAddr != null) return lpAddr.hostAddress
-                }
-            }
-            return runCatching {
-                val candidates = ArrayList<Pair<Int, String>>()
-                val ifaces = NetworkInterface.getNetworkInterfaces()
-                while (ifaces.hasMoreElements()) {
-                    val iface = ifaces.nextElement()
-                    if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
-                    val name = iface.name.lowercase()
-                    if (name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("docker")) continue
-                    val priority = when {
-                        name.startsWith("eth") || name.startsWith("en") -> 3
-                        name.startsWith("wlan") || name.startsWith("wl") -> 2
-                        else -> 1
-                    }
-                    val addrs = iface.inetAddresses
-                    while (addrs.hasMoreElements()) {
-                        val addr = addrs.nextElement()
-                        if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                            candidates.add(priority to (addr.hostAddress ?: continue))
-                        }
-                    }
-                }
-                candidates.maxByOrNull { it.first }?.second
-            }.getOrNull()
-        }
+        // Delegate VPN-safe LAN IPv4 discovery to shared NexusHttpUtils
+        fun discoverLanIpv4(context: Context? = null): String? = NexusHttpUtils.discoverLanIpv4(context)
     }
 }
 
@@ -476,13 +464,14 @@ fun TvQrRemoteInputDialog(
     onDismiss: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val latestOnReceived by rememberUpdatedState(onReceived)
     var lanUrl by remember { mutableStateOf<String?>(null) }
     var serverFailed by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
 
     val server = remember(mode, quickSites, refreshNonce) {
         TvPhoneBridgeServer(mode, quickSites) { payload ->
-            onReceived(payload)
+            latestOnReceived(payload)
         }
     }
 

@@ -28,95 +28,111 @@ data class NexusPalette(
     val isMultiGradient: Boolean = true,
     val rootGradient: Brush
 ) {
+    // Lazy-cached card background brushes eliminating per-frame Brush allocations across 60fps TV grids
+    private val focusedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
+        if (isMultiGradient) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.28f),
+                    secondary.copy(alpha = 0.14f),
+                    bgTop.copy(alpha = 0.86f)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.24f),
+                    solidBg.copy(alpha = 0.94f)
+                )
+            )
+        }
+    }
+
+    private val selectedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
+        if (isMultiGradient) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.20f),
+                    bgTop.copy(alpha = 0.74f),
+                    bgMid.copy(alpha = 0.82f)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.16f),
+                    solidBg.copy(alpha = 0.92f)
+                )
+            )
+        }
+    }
+
+    private val idleCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
+        if (isMultiGradient) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    bgTop.copy(alpha = 0.62f),
+                    bgMid.copy(alpha = 0.56f),
+                    bgBottom.copy(alpha = 0.76f)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    solidBg.copy(alpha = 0.86f),
+                    solidBg.copy(alpha = 0.94f)
+                )
+            )
+        }
+    }
+
+    // Lazy-cached specular border brushes for focused, selected, and resting TV surfaces
+    private val focusedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
+        Brush.linearGradient(
+            colors = listOf(
+                accent,
+                Color.White.copy(alpha = 0.92f),
+                secondary.copy(alpha = 0.90f)
+            )
+        )
+    }
+
+    private val selectedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
+        Brush.linearGradient(
+            colors = listOf(
+                accent.copy(alpha = 0.82f),
+                secondary.copy(alpha = 0.48f)
+            )
+        )
+    }
+
+    private val idleBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.16f),
+                glassHairline,
+                Color.White.copy(alpha = 0.06f)
+            )
+        )
+    }
+
     /**
      * Crisp frosted liquid-glass card background brush tuned for 10-foot TV clarity
      * without washed-out whitish fog corners.
      */
-    fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush {
-        return when {
-            focused -> {
-                if (isMultiGradient) {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.28f),
-                            secondary.copy(alpha = 0.14f),
-                            bgTop.copy(alpha = 0.86f)
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.24f),
-                            solidBg.copy(alpha = 0.94f)
-                        )
-                    )
-                }
-            }
-            selected -> {
-                if (isMultiGradient) {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.20f),
-                            bgTop.copy(alpha = 0.74f),
-                            bgMid.copy(alpha = 0.82f)
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.16f),
-                            solidBg.copy(alpha = 0.92f)
-                        )
-                    )
-                }
-            }
-            else -> {
-                if (isMultiGradient) {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            bgTop.copy(alpha = 0.62f),
-                            bgMid.copy(alpha = 0.56f),
-                            bgBottom.copy(alpha = 0.76f)
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            solidBg.copy(alpha = 0.86f),
-                            solidBg.copy(alpha = 0.94f)
-                        )
-                    )
-                }
-            }
-        }
+    fun glossyCardBrush(focused: Boolean, selected: Boolean): Brush = when {
+        focused -> focusedCardBrush
+        selected -> selectedCardBrush
+        else -> idleCardBrush
     }
 
     /**
      * Specular glass border brush highlighting focused and active TV elements.
      */
-    fun glossyBorderBrush(focused: Boolean, selected: Boolean): Brush {
-        return when {
-            focused -> Brush.linearGradient(
-                colors = listOf(
-                    accent,
-                    Color.White.copy(alpha = 0.92f),
-                    secondary.copy(alpha = 0.90f)
-                )
-            )
-            selected -> Brush.linearGradient(
-                colors = listOf(
-                    accent.copy(alpha = 0.82f),
-                    secondary.copy(alpha = 0.48f)
-                )
-            )
-            else -> Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.16f),
-                    glassHairline,
-                    Color.White.copy(alpha = 0.06f)
-                )
-            )
-        }
+    fun glossyBorderBrush(focused: Boolean, selected: Boolean): Brush = when {
+        focused -> focusedBorderBrush
+        selected -> selectedBorderBrush
+        else -> idleBorderBrush
     }
 }
 

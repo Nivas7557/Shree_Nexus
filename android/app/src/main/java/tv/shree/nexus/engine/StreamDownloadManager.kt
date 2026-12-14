@@ -64,9 +64,9 @@ class StreamDownloadManager(
     val activeTasks: StateFlow<Map<String, ActiveDownloadProgress>> = _activeTasks.asStateFlow()
 
     init {
-        // Load persisted records and purge expired/orphaned files on Dispatchers.IO to keep startup ANR-free
-        _downloads.value = store.loadDownloadedStreams()
+        // Load persisted download records and purge expired/orphaned files strictly off the Main Thread
         scope.launch {
+            _downloads.value = store.loadDownloadedStreams()
             purgeExpiredDownloads()
         }
     }
@@ -389,7 +389,7 @@ class StreamDownloadManager(
         }
     }
 
-    // Download an unencrypted HLS (.m3u8) stream respecting quality cap, fMP4 init segments, and cooperative cancellation
+    // Download an unencrypted HLS (.m3u8) stream respecting quality cap, fMP4 init segments, retries, and cancellation
     private suspend fun downloadHlsPlaylist(
         playlistUrl: String,
         headers: Map<String, String>,
@@ -399,7 +399,7 @@ class StreamDownloadManager(
         qualityCap: StreamQualityCap
     ): HlsDownloadResult {
         coroutineContext.ensureActive()
-        val initialText = fetchText(playlistUrl, headers)
+        val initialText = fetchText(playlistUrl, headers, trackingKey = playlistUrl)
         val lines = initialText.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
         // If this is a master playlist, pick the best variant within user's StreamQualityCap (never blindly 4K)
@@ -408,16 +408,24 @@ class StreamDownloadManager(
         if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
             data class VariantCandidate(val url: String, val height: Int, val bw: Long)
             val candidates = mutableListOf<VariantCandidate>()
-            for (i in lines.indices) {
-                val line = lines[i]
-                if (line.startsWith("#EXT-X-STREAM-INF") && i + 1 < lines.size) {
-                    val bw = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
-                    val height = Regex("RESOLUTION=\\d+x(\\d+)").find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-                    val nextLine = lines[i + 1]
-                    if (!nextLine.startsWith("#")) {
-                        candidates.add(VariantCandidate(resolveRelativeUrl(playlistUrl, nextLine), height, bw))
+            var idxLine = 0
+            while (idxLine < lines.size) {
+                val line = lines[idxLine]
+                if (line.startsWith("#EXT-X-STREAM-INF")) {
+                    val bw = HLS_BANDWIDTH_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                    val height = HLS_RESOLUTION_REGEX.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                    // Skip any intermediate comment/tag lines before the variant URI line
+                    var uriIdx = idxLine + 1
+                    while (uriIdx < lines.size && lines[uriIdx].startsWith("#")) {
+                        if (lines[uriIdx].startsWith("#EXT-X-STREAM-INF")) break
+                        uriIdx++
+                    }
+                    if (uriIdx < lines.size && !lines[uriIdx].startsWith("#")) {
+                        candidates.add(VariantCandidate(resolveRelativeUrl(playlistUrl, lines[uriIdx]), height, bw))
+                        idxLine = uriIdx
                     }
                 }
+                idxLine++
             }
             val chosen = if (qualityCap == StreamQualityCap.AUTO) {
                 candidates.maxByOrNull { it.bw }
@@ -430,7 +438,11 @@ class StreamDownloadManager(
             }
             if (chosen != null) {
                 mediaPlaylistUrl = chosen.url
-                mediaLines = fetchText(mediaPlaylistUrl, headers).lines().map { it.trim() }.filter { it.isNotEmpty() }
+                // Always track variant fetch under playlistUrl so cancelDownload() aborts it immediately
+                mediaLines = fetchText(mediaPlaylistUrl, headers, trackingKey = playlistUrl)
+                    .lines()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
             }
         }
 
@@ -440,7 +452,7 @@ class StreamDownloadManager(
 
         // Detect fMP4 HLS (#EXT-X-MAP init segment) so we write the init box first and save as valid .mp4
         val initMapUrl = mediaLines.firstOrNull { it.startsWith("#EXT-X-MAP:") }?.let { mapLine ->
-            Regex("URI=\"([^\"]+)\"").find(mapLine)?.groupValues?.getOrNull(1)?.let { rel ->
+            HLS_MAP_URI_REGEX.find(mapLine)?.groupValues?.getOrNull(1)?.let { rel ->
                 resolveRelativeUrl(mediaPlaylistUrl, rel)
             }
         }
@@ -458,29 +470,46 @@ class StreamDownloadManager(
         }
 
         var totalWritten = 0L
+        var failedSegments = 0
         var lastTick = System.currentTimeMillis()
         var bytesAtTick = 0L
 
         FileOutputStream(destFile).use { output ->
+            val buf = ByteArray(32 * 1024)
             segments.forEachIndexed { idx, segUrl ->
                 coroutineContext.ensureActive()
-                val conn = openRedirectedConnection(segUrl, headers, trackingKey = playlistUrl)
-                try {
-                    if (conn.responseCode in 200..299) {
-                        conn.inputStream.use { input ->
-                            val buf = ByteArray(32 * 1024)
-                            while (true) {
-                                coroutineContext.ensureActive()
-                                val r = input.read(buf)
-                                if (r == -1) break
-                                output.write(buf, 0, r)
-                                totalWritten += r
+                var segmentOk = false
+                var lastHttpCode = 0
+                // Retry transient segment errors once so temporary CDN hiccups don't corrupt offline videos
+                for (attempt in 0 until 2) {
+                    coroutineContext.ensureActive()
+                    val conn = openRedirectedConnection(segUrl, headers, trackingKey = playlistUrl)
+                    try {
+                        lastHttpCode = conn.responseCode
+                        if (lastHttpCode in 200..299) {
+                            conn.inputStream.use { input ->
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val r = input.read(buf)
+                                    if (r == -1) break
+                                    output.write(buf, 0, r)
+                                    totalWritten += r
+                                }
                             }
+                            segmentOk = true
+                            break
                         }
+                    } finally {
+                        activeConnections.remove(playlistUrl, conn)
+                        conn.disconnect()
                     }
-                } finally {
-                    activeConnections.remove(playlistUrl, conn)
-                    conn.disconnect()
+                }
+                if (!segmentOk) {
+                    failedSegments++
+                    // Missing fMP4 init segment or excessive failed segments produces an unplayable file; fail cleanly
+                    if ((isFmp4 && idx == 0) || failedSegments > (segments.size / 10).coerceAtLeast(3)) {
+                        throw IllegalStateException("HLS segment ${idx + 1} failed (HTTP $lastHttpCode)")
+                    }
                 }
 
                 val now = System.currentTimeMillis()
@@ -509,53 +538,43 @@ class StreamDownloadManager(
         return HlsDownloadResult(bytesWritten = totalWritten, isFmp4 = isFmp4)
     }
 
-    // Open an HttpURLConnection following up to 6 cross-protocol redirects while tracking active socket for instant cancel
+    // Open an HttpURLConnection via shared redirect-safe utility while tracking active socket for instant cancel
     private fun openRedirectedConnection(
         rawUrl: String,
         headers: Map<String, String>,
         trackingKey: String? = null
     ): HttpURLConnection {
-        var currentUrl = rawUrl
-        repeat(6) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 15_000
-                readTimeout = 25_000
-                requestMethod = "GET"
-                var hasUa = false
-                headers.forEach { (k, v) ->
-                    if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
-                    setRequestProperty(k, v)
-                }
-                if (!hasUa) {
-                    setRequestProperty("User-Agent", ShreeSurfCoreEngine.cachedHttpUserAgent())
-                }
-            }
-            if (trackingKey != null) activeConnections[trackingKey] = conn
-            val code = conn.responseCode
-            if (code in listOf(301, 302, 303, 307, 308)) {
-                val loc = conn.getHeaderField("Location")
-                if (trackingKey != null) activeConnections.remove(trackingKey, conn)
-                conn.disconnect()
-                if (loc.isNullOrBlank()) throw IllegalStateException("Empty redirect location")
-                currentUrl = resolveRelativeUrl(currentUrl, loc)
-            } else {
-                return conn
-            }
+        val mergedHeaders = LinkedHashMap<String, String>(headers.size + 1)
+        var hasUa = false
+        headers.forEach { (k, v) ->
+            if (k.equals("User-Agent", ignoreCase = true)) hasUa = true
+            mergedHeaders[k] = v
         }
-        throw IllegalStateException("Too many redirects")
+        if (!hasUa) {
+            mergedHeaders["User-Agent"] = ShreeSurfCoreEngine.cachedHttpUserAgent()
+        }
+        return NexusHttpUtils.openRedirectSafeConnection(
+            initialUrl = rawUrl,
+            headers = mergedHeaders,
+            connectTimeoutMs = 15_000,
+            readTimeoutMs = 25_000,
+            maxRedirects = 6,
+            onConnectionOpened = { conn ->
+                if (trackingKey != null) activeConnections[trackingKey] = conn
+            }
+        )
     }
 
-    // Fetch small UTF-8 playlist text with forwarded headers
-    private fun fetchText(url: String, headers: Map<String, String>): String {
-        val conn = openRedirectedConnection(url, headers, trackingKey = url)
+    // Fetch small UTF-8 playlist text with forwarded headers and cancel-safe tracking key
+    private fun fetchText(url: String, headers: Map<String, String>, trackingKey: String = url): String {
+        val conn = openRedirectedConnection(url, headers, trackingKey = trackingKey)
         return try {
             if (conn.responseCode !in 200..299) {
                 throw IllegalStateException("Playlist HTTP ${conn.responseCode}")
             }
             conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
-            activeConnections.remove(url, conn)
+            activeConnections.remove(trackingKey, conn)
             conn.disconnect()
         }
     }
@@ -574,18 +593,12 @@ class StreamDownloadManager(
     }
 
     companion object {
-        // Format byte counts cleanly for download HUD (e.g., "142.6 MB", "4.8 MB/s")
-        fun formatBytes(bytes: Long): String {
-            if (bytes <= 0L) return "0 B"
-            val kb = bytes / 1024.0
-            val mb = kb / 1024.0
-            val gb = mb / 1024.0
-            return when {
-                gb >= 1.0 -> String.format("%.2f GB", gb)
-                mb >= 1.0 -> String.format("%.1f MB", mb)
-                kb >= 1.0 -> String.format("%.0f KB", kb)
-                else -> "$bytes B"
-            }
-        }
+        // Precompiled HLS tag regexes to avoid re-compiling regex patterns inside playlist loops
+        private val HLS_BANDWIDTH_REGEX = Regex("BANDWIDTH=(\\d+)")
+        private val HLS_RESOLUTION_REGEX = Regex("RESOLUTION=\\d+x(\\d+)")
+        private val HLS_MAP_URI_REGEX = Regex("URI=\"([^\"]+)\"")
+
+        // Format byte counts cleanly using the centralized NexusFormatters utility
+        fun formatBytes(bytes: Long): String = NexusFormatters.formatBytes(bytes)
     }
 }

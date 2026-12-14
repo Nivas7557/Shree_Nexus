@@ -1,6 +1,7 @@
 package tv.shree.nexus.ui.components
 
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -136,6 +137,12 @@ fun TvGlassTextField(
         }
     }
 
+    // Intercept system/predictive Back while editing so parent dialogs stay open and focus returns to display shell
+    BackHandler(enabled = isEditing) {
+        suppressBackUpUntilMs = SystemClock.uptimeMillis() + 450L
+        finishEditing(submit = false)
+    }
+
     // Acquire editor focus cleanly when entering edit mode and open the soft keyboard
     LaunchedEffect(isEditing) {
         if (isEditing) {
@@ -214,6 +221,7 @@ fun TvGlassTextField(
             .background(effectiveBg, shape)
     }
 
+    // Non-focusable outer frame keeps trailingContent buttons as true D-Pad siblings (zero nested focusables)
     Row(
         modifier = borderedContainer
             .onPreviewKeyEvent { event ->
@@ -227,35 +235,42 @@ fun TvGlassTextField(
                     false
                 }
             }
-            .then(
-                if (!isEditing) {
-                    Modifier
-                        .focusRequester(displayRequester)
-                        .then(focusModifier)
-                        .tvInteractive(
-                            onFocusStateChanged = { isDisplayFocused = it },
-                            onClick = { startEditing() }
-                        )
-                } else {
-                    Modifier
-                }
-            )
-            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            .padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (leadingIcon != null) {
-            VectorIcon(
-                type = leadingIcon,
-                tint = if (isEditing || isDisplayFocused) palette.accent else palette.textMuted,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-
-        Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterStart
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .then(
+                    if (!isEditing) {
+                        Modifier
+                            .focusRequester(displayRequester)
+                            .then(focusModifier)
+                            .tvInteractive(
+                                onFocusStateChanged = { isDisplayFocused = it },
+                                onClick = { startEditing() }
+                            )
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(vertical = verticalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (leadingIcon != null) {
+                VectorIcon(
+                    type = leadingIcon,
+                    tint = if (isEditing || isDisplayFocused) palette.accent else palette.textMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
             if (!isEditing) {
                 val hasValue = displayText.isNotEmpty()
                 Text(
@@ -358,7 +373,9 @@ fun TvGlassTextField(
                 )
             }
         }
+        }
 
+        // Sibling trailing actions (e.g., Clear / QR paste) remain independently D-Pad focusable
         if (trailingContent != null) {
             trailingContent()
         }

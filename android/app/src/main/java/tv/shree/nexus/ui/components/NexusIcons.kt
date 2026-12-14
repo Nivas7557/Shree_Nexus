@@ -1,10 +1,11 @@
 package tv.shree.nexus.ui.components
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -29,44 +30,62 @@ private val PRIMARY_HERO_ICONS = setOf(
     "STAR_FILLED", "SHIELD", "VPN", "SPARKLE", "STREAM", "APK"
 )
 
-// Curated vibrant jewel-tone gradient palettes for each semantic icon category across the ShreeNexus UI
-private fun iconPaletteFor(type: String): List<Color> = when (type) {
-    "LIVE_TV" -> listOf(Color(0xFF00F5D4), Color(0xFF00BBF9), Color(0xFF7B61FF))
-    "VIDEO" -> listOf(Color(0xFFFF5E7E), Color(0xFFF15BB5), Color(0xFFFFD166))
-    "YOUTUBE" -> listOf(Color(0xFFFF3B5C), Color(0xFFFF6B6B), Color(0xFFFFB703))
-    "FILES", "FOLDER" -> listOf(Color(0xFFFFD166), Color(0xFFFF9F1C), Color(0xFFFF6B6B))
-    "BROWSER" -> listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFF6366F1))
-    "SETTINGS", "GEAR" -> listOf(Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFF00F5D4))
-    "STREAM" -> listOf(Color(0xFF00F5D4), Color(0xFFA855F7), Color(0xFFF472B6))
-    "HISTORY", "CLOCK" -> listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFC084FC))
-    "CAST" -> listOf(Color(0xFF2DD4BF), Color(0xFF38BDF8), Color(0xFF818CF8))
-    "SHIELD" -> listOf(Color(0xFF34D399), Color(0xFF10B981), Color(0xFF06B6D4))
-    "VPN" -> listOf(Color(0xFF00F5D4), Color(0xFF4285F4), Color(0xFFD946EF))
-    "STAR", "STAR_FILLED", "SPARKLE" -> listOf(Color(0xFFFFE066), Color(0xFFFFB703), Color(0xFFFF6B6B))
-    "BOOKMARK" -> listOf(Color(0xFFFF758F), Color(0xFFFF9F1C), Color(0xFFFFD166))
-    "DOWNLOAD" -> listOf(Color(0xFF34D399), Color(0xFF00F5D4), Color(0xFF38BDF8))
-    "TRASH" -> listOf(Color(0xFFFF6B6B), Color(0xFFF43F5E), Color(0xFFFB7185))
-    "PLAY", "PAUSE", "STOP", "PREV", "NEXT" -> listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFA78BFA))
-    "REWIND_10", "FORWARD_10", "REFRESH" -> listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFF60A5FA))
-    "VOLUME", "AUDIO_TRACK" -> listOf(Color(0xFFF472B6), Color(0xFFA855F7), Color(0xFF38BDF8))
-    "MUTE" -> listOf(Color(0xFFFB7185), Color(0xFFF97316), Color(0xFFFCA5A5))
-    "SUBTITLES" -> listOf(Color(0xFFFFD166), Color(0xFF38BDF8), Color(0xFF00F5D4))
-    "BRIGHTNESS" -> listOf(Color(0xFFFFE066), Color(0xFFFF9F1C), Color(0xFFFF5E7E))
-    "SLIDERS" -> listOf(Color(0xFF00F5D4), Color(0xFF818CF8), Color(0xFFF472B6))
-    "LOCK" -> listOf(Color(0xFFFFD166), Color(0xFF34D399), Color(0xFF00BBF9))
-    "FULLSCREEN", "EXIT_FULLSCREEN" -> listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFC084FC))
-    "HOME" -> listOf(Color(0xFF38BDF8), Color(0xFF34D399), Color(0xFFFFD166))
-    "SEARCH" -> listOf(Color(0xFF00F5D4), Color(0xFF60A5FA), Color(0xFFA78BFA))
-    "PLUS", "CHECK" -> listOf(Color(0xFF34D399), Color(0xFF00F5D4), Color(0xFF38BDF8))
-    "CLOSE" -> listOf(Color(0xFFFB7185), Color(0xFFF472B6), Color(0xFFFFB703))
-    "APK" -> listOf(Color(0xFF4ADE80), Color(0xFF00F5D4), Color(0xFF38BDF8))
-    "USB" -> listOf(Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFF00F5D4))
-    "GRID", "LIST" -> listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFFA78BFA))
-    "CURSOR" -> listOf(Color(0xFFFFD166), Color(0xFF00F5D4), Color(0xFF38BDF8))
-    "EDIT" -> listOf(Color(0xFFFFD166), Color(0xFF00F5D4), Color(0xFF60A5FA))
-    "INFO" -> listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFA78BFA))
-    else -> listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFFA78BFA))
-}
+// Pre-allocated vibrant jewel-tone gradient palettes eliminating repeated listOf() allocations per draw pass
+private val DEFAULT_ICON_PALETTE = listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFFA78BFA))
+private val ICON_PALETTES: Map<String, List<Color>> = mapOf(
+    "LIVE_TV" to listOf(Color(0xFF00F5D4), Color(0xFF00BBF9), Color(0xFF7B61FF)),
+    "VIDEO" to listOf(Color(0xFFFF5E7E), Color(0xFFF15BB5), Color(0xFFFFD166)),
+    "YOUTUBE" to listOf(Color(0xFFFF3B5C), Color(0xFFFF6B6B), Color(0xFFFFB703)),
+    "FILES" to listOf(Color(0xFFFFD166), Color(0xFFFF9F1C), Color(0xFFFF6B6B)),
+    "FOLDER" to listOf(Color(0xFFFFD166), Color(0xFFFF9F1C), Color(0xFFFF6B6B)),
+    "BROWSER" to listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFF6366F1)),
+    "SETTINGS" to listOf(Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFF00F5D4)),
+    "GEAR" to listOf(Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFF00F5D4)),
+    "STREAM" to listOf(Color(0xFF00F5D4), Color(0xFFA855F7), Color(0xFFF472B6)),
+    "HISTORY" to listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFC084FC)),
+    "CLOCK" to listOf(Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFC084FC)),
+    "CAST" to listOf(Color(0xFF2DD4BF), Color(0xFF38BDF8), Color(0xFF818CF8)),
+    "SHIELD" to listOf(Color(0xFF34D399), Color(0xFF10B981), Color(0xFF06B6D4)),
+    "VPN" to listOf(Color(0xFF00F5D4), Color(0xFF4285F4), Color(0xFFD946EF)),
+    "STAR" to listOf(Color(0xFFFFE066), Color(0xFFFFB703), Color(0xFFFF6B6B)),
+    "STAR_FILLED" to listOf(Color(0xFFFFE066), Color(0xFFFFB703), Color(0xFFFF6B6B)),
+    "SPARKLE" to listOf(Color(0xFFFFE066), Color(0xFFFFB703), Color(0xFFFF6B6B)),
+    "BOOKMARK" to listOf(Color(0xFFFF758F), Color(0xFFFF9F1C), Color(0xFFFFD166)),
+    "DOWNLOAD" to listOf(Color(0xFF34D399), Color(0xFF00F5D4), Color(0xFF38BDF8)),
+    "TRASH" to listOf(Color(0xFFFF6B6B), Color(0xFFF43F5E), Color(0xFFFB7185)),
+    "PLAY" to listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFA78BFA)),
+    "PAUSE" to listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFA78BFA)),
+    "STOP" to listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFA78BFA)),
+    "PREV" to listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFA78BFA)),
+    "NEXT" to listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFA78BFA)),
+    "REWIND_10" to listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFF60A5FA)),
+    "FORWARD_10" to listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFF60A5FA)),
+    "REFRESH" to listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFF60A5FA)),
+    "VOLUME" to listOf(Color(0xFFF472B6), Color(0xFFA855F7), Color(0xFF38BDF8)),
+    "AUDIO_TRACK" to listOf(Color(0xFFF472B6), Color(0xFFA855F7), Color(0xFF38BDF8)),
+    "MUTE" to listOf(Color(0xFFFB7185), Color(0xFFF97316), Color(0xFFFCA5A5)),
+    "SUBTITLES" to listOf(Color(0xFFFFD166), Color(0xFF38BDF8), Color(0xFF00F5D4)),
+    "BRIGHTNESS" to listOf(Color(0xFFFFE066), Color(0xFFFF9F1C), Color(0xFFFF5E7E)),
+    "SLIDERS" to listOf(Color(0xFF00F5D4), Color(0xFF818CF8), Color(0xFFF472B6)),
+    "LOCK" to listOf(Color(0xFFFFD166), Color(0xFF34D399), Color(0xFF00BBF9)),
+    "FULLSCREEN" to listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFC084FC)),
+    "EXIT_FULLSCREEN" to listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFC084FC)),
+    "HOME" to listOf(Color(0xFF38BDF8), Color(0xFF34D399), Color(0xFFFFD166)),
+    "SEARCH" to listOf(Color(0xFF00F5D4), Color(0xFF60A5FA), Color(0xFFA78BFA)),
+    "PLUS" to listOf(Color(0xFF34D399), Color(0xFF00F5D4), Color(0xFF38BDF8)),
+    "CHECK" to listOf(Color(0xFF34D399), Color(0xFF00F5D4), Color(0xFF38BDF8)),
+    "CLOSE" to listOf(Color(0xFFFB7185), Color(0xFFF472B6), Color(0xFFFFB703)),
+    "APK" to listOf(Color(0xFF4ADE80), Color(0xFF00F5D4), Color(0xFF38BDF8)),
+    "USB" to listOf(Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFF00F5D4)),
+    "GRID" to listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFFA78BFA)),
+    "LIST" to listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFFA78BFA)),
+    "CURSOR" to listOf(Color(0xFFFFD166), Color(0xFF00F5D4), Color(0xFF38BDF8)),
+    "EDIT" to listOf(Color(0xFFFFD166), Color(0xFF00F5D4), Color(0xFF60A5FA)),
+    "INFO" to listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFA78BFA))
+)
+
+// Lookup pre-allocated palette for an icon type in O(1)
+private fun iconPaletteFor(type: String): List<Color> = ICON_PALETTES[type] ?: DEFAULT_ICON_PALETTE
 
 // Compute gentle vibrancy multiplier from caller's semantic tint so muted/inactive controls soften gracefully
 private fun vibrancyFromTint(tint: Color): Float {
@@ -80,7 +99,8 @@ private fun vibrancyFromTint(tint: Color): Float {
     }
 }
 
-// Creative, compact, dual-layer pure-Compose Canvas vector icon system supporting Colourful Gradients, Smart Focus Glow & Normal tint
+// Creative, compact, dual-layer pure-Compose vector icon system supporting Colourful Gradients, Smart Focus Glow & Normal tint.
+// Uses drawWithCache so Strokes, Brushes, and vector Paths are cached across frames for smooth 60fps TV scrolling.
 @Composable
 fun VectorIcon(
     type: String,
@@ -90,41 +110,77 @@ fun VectorIcon(
     overrideStyle: UiIconStyle? = null
 ) {
     val activeStyle = overrideStyle ?: LocalUiIconStyle.current
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val sw = (w * 0.09f).coerceAtLeast(1.75f)
-        val thinSw = (w * 0.068f).coerceAtLeast(1.35f)
-        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val thinStroke = Stroke(width = thinSw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val sw = (w * 0.09f).coerceAtLeast(1.75f)
+            val thinSw = (w * 0.068f).coerceAtLeast(1.35f)
+            val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val thinStroke = Stroke(width = thinSw, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        val sat = maxOf(tint.red, tint.green, tint.blue) - minOf(tint.red, tint.green, tint.blue)
-        val useGradient = colorful && when (activeStyle) {
-            UiIconStyle.COLORFUL_GRADIENTS -> true
-            UiIconStyle.SMART_FOCUS -> type in PRIMARY_HERO_ICONS || sat >= 0.12f
-            UiIconStyle.NORMAL -> false
-        }
+            val sat = maxOf(tint.red, tint.green, tint.blue) - minOf(tint.red, tint.green, tint.blue)
+            val useGradient = colorful && when (activeStyle) {
+                UiIconStyle.COLORFUL_GRADIENTS -> true
+                UiIconStyle.SMART_FOCUS -> type in PRIMARY_HERO_ICONS || sat >= 0.12f
+                UiIconStyle.NORMAL -> false
+            }
 
-        val alphaMul = vibrancyFromTint(tint)
-        val gradColors = if (useGradient) {
-            iconPaletteFor(type).map { it.copy(alpha = alphaMul) }
-        } else {
-            listOf(tint, tint)
-        }
-        val primaryBrush = Brush.linearGradient(
-            colors = gradColors,
-            start = Offset(0f, 0f),
-            end = Offset(w, h)
-        )
-        val softFillBrush = Brush.linearGradient(
-            colors = gradColors.map { it.copy(alpha = alphaMul * 0.22f) },
-            start = Offset(0f, 0f),
-            end = Offset(w, h)
-        )
-        val accentDot = if (colorful) Color(0xFFFFD166).copy(alpha = alphaMul) else tint
-        val liveDot = if (colorful) Color(0xFFFF5E7E).copy(alpha = alphaMul) else tint
+            val alphaMul = vibrancyFromTint(tint)
+            val gradColors = if (useGradient) {
+                iconPaletteFor(type).map { it.copy(alpha = alphaMul) }
+            } else {
+                listOf(tint, tint)
+            }
+            val primaryBrush = Brush.linearGradient(
+                colors = gradColors,
+                start = Offset(0f, 0f),
+                end = Offset(w, h)
+            )
+            val softFillBrush = Brush.linearGradient(
+                colors = gradColors.map { it.copy(alpha = alphaMul * 0.22f) },
+                start = Offset(0f, 0f),
+                end = Offset(w, h)
+            )
+            val accentDot = if (colorful) Color(0xFFFFD166).copy(alpha = alphaMul) else tint
+            val liveDot = if (colorful) Color(0xFFFF5E7E).copy(alpha = alphaMul) else tint
 
-        when (type) {
+            // Cache expensive trig gear path once per size instead of recomputing 32 sin/cos calls per frame
+            val cachedGearPath = if (type == "SETTINGS" || type == "GEAR") {
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val outerR = w * 0.44f
+                val rootR = w * 0.31f
+                val teeth = 8
+                val step = (2.0 * PI) / teeth
+                Path().apply {
+                    for (i in 0 until teeth) {
+                        val baseAngle = i * step - PI / 2.0
+                        val a1 = baseAngle - step * 0.24
+                        val a2 = baseAngle - step * 0.13
+                        val a3 = baseAngle + step * 0.13
+                        val a4 = baseAngle + step * 0.24
+                        val x1 = cx + (rootR * cos(a1)).toFloat()
+                        val y1 = cy + (rootR * sin(a1)).toFloat()
+                        val x2 = cx + (outerR * cos(a2)).toFloat()
+                        val y2 = cy + (outerR * sin(a2)).toFloat()
+                        val x3 = cx + (outerR * cos(a3)).toFloat()
+                        val y3 = cy + (outerR * sin(a3)).toFloat()
+                        val x4 = cx + (rootR * cos(a4)).toFloat()
+                        val y4 = cy + (rootR * sin(a4)).toFloat()
+                        if (i == 0) moveTo(x1, y1) else lineTo(x1, y1)
+                        lineTo(x2, y2)
+                        lineTo(x3, y3)
+                        lineTo(x4, y4)
+                    }
+                    close()
+                }
+            } else {
+                null
+            }
+
+            onDrawBehind {
+                when (type) {
             "LIVE_TV" -> {
                 // Soft glass screen fill + vibrant gradient bezel + twin antennas + glowing coral live beacon & waves
                 drawRoundRect(softFillBrush, Offset(w * 0.11f, h * 0.27f), Size(w * 0.78f, h * 0.51f), CornerRadius(w * 0.12f))
@@ -184,34 +240,10 @@ fun VectorIcon(
                 drawCircle(accentDot, radius = w * 0.065f, center = Offset(w * 0.72f, h * 0.28f))
             }
             "SETTINGS", "GEAR" -> {
-                // Precision sculpted 8-tooth architectural vector gear with glowing golden core
+                // Precision sculpted 8-tooth architectural vector gear rendered from cached trig path
                 val cx = w * 0.5f
                 val cy = h * 0.5f
-                val outerR = w * 0.44f
-                val rootR = w * 0.31f
-                val teeth = 8
-                val step = (2.0 * PI) / teeth
-                val gearPath = Path()
-                for (i in 0 until teeth) {
-                    val baseAngle = i * step - PI / 2.0
-                    val a1 = baseAngle - step * 0.24
-                    val a2 = baseAngle - step * 0.13
-                    val a3 = baseAngle + step * 0.13
-                    val a4 = baseAngle + step * 0.24
-                    val x1 = cx + (rootR * cos(a1)).toFloat()
-                    val y1 = cy + (rootR * sin(a1)).toFloat()
-                    val x2 = cx + (outerR * cos(a2)).toFloat()
-                    val y2 = cy + (outerR * sin(a2)).toFloat()
-                    val x3 = cx + (outerR * cos(a3)).toFloat()
-                    val y3 = cy + (outerR * sin(a3)).toFloat()
-                    val x4 = cx + (rootR * cos(a4)).toFloat()
-                    val y4 = cy + (rootR * sin(a4)).toFloat()
-                    if (i == 0) gearPath.moveTo(x1, y1) else gearPath.lineTo(x1, y1)
-                    gearPath.lineTo(x2, y2)
-                    gearPath.lineTo(x3, y3)
-                    gearPath.lineTo(x4, y4)
-                }
-                gearPath.close()
+                val gearPath = cachedGearPath ?: return@onDrawBehind
                 drawPath(gearPath, softFillBrush)
                 drawPath(gearPath, primaryBrush, style = thinStroke)
                 drawCircle(accentDot, radius = w * 0.13f, center = Offset(cx, cy), style = thinStroke)
@@ -649,6 +681,8 @@ fun VectorIcon(
                 drawRoundRect(softFillBrush, Offset(w * 0.22f, h * 0.14f), Size(w * 0.56f, h * 0.72f), CornerRadius(w * 0.10f))
                 drawRoundRect(primaryBrush, Offset(w * 0.22f, h * 0.14f), Size(w * 0.56f, h * 0.72f), CornerRadius(w * 0.10f), style = stroke)
             }
+                }
+            }
         }
-    }
+    )
 }

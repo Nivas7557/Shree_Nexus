@@ -22,7 +22,6 @@ import androidx.media3.extractor.mkv.MatroskaExtractor
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.NexusSettingsState
-import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.VideoQualityVariant
 import tv.shree.nexus.ui.components.StreamQualityController
 

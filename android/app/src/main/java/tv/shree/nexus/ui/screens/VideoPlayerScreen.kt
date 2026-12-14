@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -198,8 +199,9 @@ fun VideoPlayerScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val downloadedRecords by downloadManager.downloads.collectAsState()
-    val activeDownloads by downloadManager.activeTasks.collectAsState()
+    // Collect download flows lifecycle-aware so background app state stops unnecessary recompositions
+    val downloadedRecords by downloadManager.downloads.collectAsStateWithLifecycle()
+    val activeDownloads by downloadManager.activeTasks.collectAsStateWithLifecycle()
     var selectedFolder by remember { mutableStateOf(tv.shree.nexus.data.WorkspaceSessionCache.videoSelectedFolder) }
     var customStreamUrl by remember { mutableStateOf("") }
     var folderVideos by remember { mutableStateOf(tv.shree.nexus.data.WorkspaceSessionCache.videoFolderCache) }
@@ -363,6 +365,8 @@ fun VideoPlayerScreen(
             }
         }
 
+        // Include transcoder access token in key string so updating token rebuilds player headers reliably
+        val activeTranscoderToken = if (useCloudTranscoder) settings.transcoderAccessToken else ""
         val playerConfigKey = remember(
             effectiveStreamUri,
             settings.minBufferSec,
@@ -371,9 +375,9 @@ fun VideoPlayerScreen(
             settings.rebufferMs,
             settings.bufferSizeMb,
             settings.decoderPriorityId,
-            if (useCloudTranscoder) settings.transcoderAccessToken else ""
+            activeTranscoderToken
         ) {
-            "$effectiveStreamUri|${settings.minBufferSec}|${settings.maxBufferSec}|${settings.startBufferMs}|${settings.rebufferMs}|${settings.bufferSizeMb}|${settings.decoderPriorityId}"
+            "$effectiveStreamUri|${settings.minBufferSec}|${settings.maxBufferSec}|${settings.startBufferMs}|${settings.rebufferMs}|${settings.bufferSizeMb}|${settings.decoderPriorityId}|$activeTranscoderToken"
         }
 
         // Detect local 127.0.0.1 Telegram live proxy:
@@ -399,21 +403,29 @@ fun VideoPlayerScreen(
             )
         }
 
-        // Build clean playback session via dedicated VideoPlayerEngine (deterministic decoders, RAM-safe buffers, zero frame-rate reset glitches)
-        val builtSession = remember(playerConfigKey) {
-            VideoPlayerEngine.createPlaybackSession(
-                context = context,
-                session = activeSession,
-                effectiveStreamUri = effectiveStreamUri,
-                settings = settings,
-                isNetworkStream = isNetworkStream,
-                isTelegramLiveProxy = isTelegramLiveProxy,
-                isTelegramProgressiveOnly = isTelegramProgressiveOnly,
-                isDeadLocalProxy = isDeadLocalProxy,
-                useCloudTranscoder = useCloudTranscoder,
-                initialResumeMs = livePositionRef.longValue
-            )
+        // Build clean playback session wrapped in RememberObserver so abandoned compositions never leak ExoPlayer codecs
+        val builtSessionHolder = remember(playerConfigKey) {
+            object : RememberObserver {
+                val session = VideoPlayerEngine.createPlaybackSession(
+                    context = context,
+                    session = activeSession,
+                    effectiveStreamUri = effectiveStreamUri,
+                    settings = settings,
+                    isNetworkStream = isNetworkStream,
+                    isTelegramLiveProxy = isTelegramLiveProxy,
+                    isTelegramProgressiveOnly = isTelegramProgressiveOnly,
+                    isDeadLocalProxy = isDeadLocalProxy,
+                    useCloudTranscoder = useCloudTranscoder,
+                    initialResumeMs = livePositionRef.longValue
+                )
+                override fun onRemembered() = Unit
+                override fun onForgotten() = Unit
+                override fun onAbandoned() {
+                    VideoPlayerEngine.releaseSafely(session.player)
+                }
+            }
         }
+        val builtSession = builtSessionHolder.session
         val exoPlayer = builtSession.player
         val sessionMediaSourceFactory = builtSession.mediaSourceFactory
 
@@ -750,7 +762,6 @@ fun VideoPlayerScreen(
                 val recaptureOrigin = activeSession.originPageUrl.ifBlank {
                     if (isTelegramLiveProxy) "https://web.telegram.org/k/" else ""
                 }
-                val errorCardFocus = remember { FocusRequester() }
                 val errorPrimaryFocus = remember { FocusRequester() }
                 val focusRecapture = recaptureOrigin.isNotBlank()
                 val focusRetry = !focusRecapture && !isDeadLocalProxy
@@ -2075,8 +2086,10 @@ private fun VideoThumbnailCard(
         ) {
             val safeThumb = thumb
             if (safeThumb != null && !safeThumb.isRecycled) {
+                // Memoize ImageBitmap wrapper per Bitmap reference to avoid re-wrapping on focus recompositions
+                val cachedThumbBitmap = remember(safeThumb) { safeThumb.asImageBitmap() }
                 Image(
-                    bitmap = safeThumb.asImageBitmap(),
+                    bitmap = cachedThumbBitmap,
                     contentDescription = video.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -2194,22 +2207,6 @@ private fun LeanbackVideoLibraryHub(
     onOpenSavedStreamMenu: (SavedStream) -> Unit,
     onOpenHistoryMenu: (WatchHistoryItem) -> Unit
 ) {
-    val firstFocusTarget = remember(
-        watchHistory.isEmpty(),
-        savedStreams.isEmpty(),
-        isScanning,
-        folderVideos.isEmpty(),
-        hasStoragePermission
-    ) {
-        when {
-            watchHistory.isNotEmpty() -> "CONTINUE"
-            savedStreams.isNotEmpty() -> "SAVED"
-            !isScanning && folderVideos.isNotEmpty() -> "LOCAL"
-            !isScanning && folderVideos.isEmpty() && !hasStoragePermission -> "PERMISSION"
-            else -> "DIRECT_URL"
-        }
-    }
-    val firstFolderKey = remember(folderVideos) { folderVideos.keys.firstOrNull() }
     val defaultSpotlight = remember(watchHistory.size, savedStreams.size, folderVideos.size) {
         val firstRecent = watchHistory.firstOrNull()
         val firstSaved = savedStreams.firstOrNull()

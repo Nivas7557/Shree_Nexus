@@ -58,7 +58,8 @@ fun NexusSidebar(
         modifier = modifier
             .onFocusChanged { state -> onFocusWithinChanged(state.hasFocus) }
     ) {
-        val compactRail = isCollapsed || maxWidth < 104.dp
+        // Use an 88.dp threshold so narrow expanded rails do not flicker into compact mode mid-animation
+        val compactRail = isCollapsed || maxWidth < 88.dp
 
         val padH = if (compactRail) tokens.spaceSm else (maxWidth * 0.055f).coerceIn(7.dp, 16.dp)
         val padV = (maxHeight * 0.032f).coerceIn(10.dp, 20.dp)
@@ -267,7 +268,10 @@ private fun SidebarNavItem(
                 onFocusStateChanged = { isFocused = it },
                 onClick = {
                     if (isSelected) {
-                        enterActiveContent()
+                        // Move focus directly into active content; fall back to onClick on touch or empty panes
+                        if (!enterActiveContent()) {
+                            onClick()
+                        }
                     } else {
                         onClick()
                     }

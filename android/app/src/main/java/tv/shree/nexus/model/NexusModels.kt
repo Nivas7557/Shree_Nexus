@@ -632,10 +632,11 @@ data class NexusSettingsState(
     val autoSyncContentLists: Boolean = true,
     val contentSyncIntervalHours: Int = 24,
     val contentSyncWifiOnly: Boolean = true,
-    // YourTube Workspace Mode + decoupled companion extension repo (Option B: kept strictly separate from main releases)
+    // YourTube Workspace Mode + decoupled companion extension repos (Option B: kept strictly separate from main releases)
     val youtubeModeId: String = YouTubeMode.SMARTTUBE_HYBRID.id,
     val smartTubeChannelId: String = SmartTubeChannel.STABLE.id,
-    val mediaPluginRepo: String = "Nivas7557/Shree_Media_Plugins"
+    val mediaPluginRepo: String = "Nivas7557/Shree_Media_Plugins",
+    val savedPluginRepos: List<String> = listOf("Nivas7557/Shree_Media_Plugins")
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)

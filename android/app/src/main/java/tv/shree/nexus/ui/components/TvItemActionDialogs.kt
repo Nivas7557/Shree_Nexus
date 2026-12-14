@@ -1,5 +1,6 @@
 package tv.shree.nexus.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -40,9 +41,7 @@ fun TvItemActionMenuDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
-    val metrics = LocalNexusMetrics.current
     val firstActionFocus = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = firstActionFocus, enabled = true, keys = arrayOf(title, actions.size))
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -50,6 +49,9 @@ fun TvItemActionMenuDialog(
     ) {
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
+        // Anchor TV focus and Back handling strictly inside the Dialog window so focus never races outer composition.
+        BackHandler { onDismiss() }
+        TvModalFocusAnchor(focusRequester = firstActionFocus, enabled = true, keys = arrayOf(title, actions.size))
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -160,10 +162,8 @@ fun TvRenameItemDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
-    val metrics = LocalNexusMetrics.current
     var nameDraft by remember(initialName) { mutableStateOf(initialName) }
     val inputFocus = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = inputFocus, enabled = true, keys = arrayOf(initialName))
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -171,6 +171,9 @@ fun TvRenameItemDialog(
     ) {
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
+        // Anchor focus inside the real Dialog window so the rename field receives immediate D-Pad focus.
+        BackHandler { onDismiss() }
+        TvModalFocusAnchor(focusRequester = inputFocus, enabled = true, keys = arrayOf(initialName))
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -249,9 +252,7 @@ fun TvItemInfoDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
-    val metrics = LocalNexusMetrics.current
     val closeFocus = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf(title))
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -259,6 +260,9 @@ fun TvItemInfoDialog(
     ) {
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
+        // Anchor focus inside the real Dialog window for reliable TV Close button focus.
+        BackHandler { onDismiss() }
+        TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf(title))
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -346,9 +350,7 @@ fun TvConfirmDeleteDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
-    val metrics = LocalNexusMetrics.current
     val cancelFocus = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = cancelFocus, enabled = true, keys = arrayOf(title, message))
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -356,6 +358,9 @@ fun TvConfirmDeleteDialog(
     ) {
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
+        // Focus Cancel inside the Dialog window so accidental double-OK never triggers deletion.
+        BackHandler { onDismiss() }
+        TvModalFocusAnchor(focusRequester = cancelFocus, enabled = true, keys = arrayOf(title, message))
         Box(
             modifier = Modifier
                 .fillMaxSize()

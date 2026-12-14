@@ -26,6 +26,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +39,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -67,6 +69,7 @@ import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
 import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
+import tv.shree.nexus.ui.components.tvFocusTrap
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
@@ -115,12 +118,14 @@ fun YouTubeScreen(
 
     var isLoadingFeed by remember { mutableStateOf(false) }
     var isResolvingStream by remember { mutableStateOf(false) }
+    var resolveStreamJob by remember { mutableStateOf<Job?>(null) }
     var showPinBar by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var isPinning by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
     var errorBanner by remember { mutableStateOf<String?>(null) }
     var selectedChannelForMenu by remember { mutableStateOf<YouTubeChannelPin?>(null) }
+    val latestYoutubeMode by rememberUpdatedState(settings.youtubeMode)
 
     val resultsGridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = WorkspaceSessionCache.yourTubeScrollIndex,
@@ -211,8 +216,10 @@ fun YouTubeScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            // Keep thumbnail LRU cache warm for instant Back navigation from VideoPlayer; only unload .dex in SmartTube mode
-            if (settings.youtubeMode == YouTubeMode.SMARTTUBE_HYBRID) {
+            // Cancel any in-flight extraction and read latest youtubeMode instead of a stale initial capture
+            resolveStreamJob?.cancel()
+            resolveStreamJob = null
+            if (latestYoutubeMode == YouTubeMode.SMARTTUBE_HYBRID) {
                 YouTubePluginLoader.unload()
             }
         }
@@ -251,6 +258,34 @@ fun YouTubeScreen(
         }
     }
 
+    // Shared channel-pinning workflow reused by search-bar @handle input and the inline Pin Channel bar
+    fun pinChannelByInput(raw: String, closePinBar: Boolean) {
+        val clean = raw.trim()
+        if (isPinning || clean.isBlank()) return
+        scope.launch {
+            isPinning = true
+            errorBanner = null
+            YouTubeHubEngine.resolveChannelPin(clean).onSuccess { pin ->
+                val updated = (listOf(pin) + pinnedChannels.filterNot { it.channelId == pin.channelId }).take(50)
+                pinnedChannels = updated
+                store.saveYouTubeChannels(updated)
+                if (closePinBar) {
+                    pinInput = ""
+                    showPinBar = false
+                } else {
+                    searchQuery = ""
+                }
+                selectedChannelId = pin.channelId
+                activeSearchLabel = ""
+                loadPinnedFeeds(pin.channelId)
+                Toast.makeText(context, "Pinned ${pin.title}", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                errorBanner = it.message ?: "Failed to pin channel"
+            }
+            isPinning = false
+        }
+    }
+
     fun runSearch(rawInput: String) {
         val q = rawInput.trim()
         if (q.isBlank()) return
@@ -267,21 +302,25 @@ fun YouTubeScreen(
             if (isSmartTubeMode && installInfo.installed) {
                 SmartTubeBridge.openVideo(context, directVid, settings.smartTubeChannel)
             } else {
-                scope.launch {
+                resolveStreamJob?.cancel()
+                resolveStreamJob = scope.launch {
                     isResolvingStream = true
-                    val res = YouTubePluginLoader.extractPlayableSession(
-                        context = context,
-                        store = store,
-                        repoSlugRaw = settings.mediaPluginRepo,
-                        video = item,
-                        qualityCap = settings.streamQualityCap
-                    )
-                    isResolvingStream = false
-                    res.onSuccess { session ->
-                        recordRecentWatch(item.copy(title = session.title.ifBlank { item.title }))
-                        onPlaySession(session)
-                    }.onFailure {
-                        errorBanner = it.message ?: "Unable to extract stream"
+                    try {
+                        val res = YouTubePluginLoader.extractPlayableSession(
+                            context = context,
+                            store = store,
+                            repoSlugRaw = settings.mediaPluginRepo,
+                            video = item,
+                            qualityCap = settings.streamQualityCap
+                        )
+                        res.onSuccess { session ->
+                            recordRecentWatch(item.copy(title = session.title.ifBlank { item.title }))
+                            onPlaySession(session)
+                        }.onFailure {
+                            errorBanner = it.message ?: "Unable to extract stream"
+                        }
+                    } finally {
+                        isResolvingStream = false
                     }
                 }
             }
@@ -290,23 +329,7 @@ fun YouTubeScreen(
 
         // Handle @channel shortcut directly inside Search bar too
         if (q.startsWith("@") || q.contains("youtube.com/@") || q.contains("youtube.com/channel/")) {
-            scope.launch {
-                isPinning = true
-                errorBanner = null
-                YouTubeHubEngine.resolveChannelPin(q).onSuccess { pin ->
-                    val updated = (listOf(pin) + pinnedChannels.filterNot { it.channelId == pin.channelId }).take(50)
-                    pinnedChannels = updated
-                    store.saveYouTubeChannels(updated)
-                    selectedChannelId = pin.channelId
-                    activeSearchLabel = ""
-                    searchQuery = ""
-                    loadPinnedFeeds(pin.channelId)
-                    Toast.makeText(context, "Pinned ${pin.title}", Toast.LENGTH_SHORT).show()
-                }.onFailure {
-                    errorBanner = it.message ?: "Could not resolve channel"
-                }
-                isPinning = false
-            }
+            pinChannelByInput(q, closePinBar = false)
             return
         }
 
@@ -353,24 +376,28 @@ fun YouTubeScreen(
                 ).show()
             }
         } else {
-            scope.launch {
+            resolveStreamJob?.cancel()
+            resolveStreamJob = scope.launch {
                 isResolvingStream = true
                 errorBanner = null
-                // Always extract fresh video + audio streams via .dex plugin so Continue Watching plays with full synced audio
-                val res = YouTubePluginLoader.extractPlayableSession(
-                    context = context,
-                    store = store,
-                    repoSlugRaw = settings.mediaPluginRepo,
-                    video = item,
-                    qualityCap = settings.streamQualityCap
-                )
-                isResolvingStream = false
-                res.onSuccess { session ->
-                    onPlaySession(
-                        if (resumeMs > 0L) session.copy(resumePositionMs = resumeMs) else session
+                try {
+                    // Always extract fresh video + audio streams via .dex plugin so Continue Watching plays with full synced audio
+                    val res = YouTubePluginLoader.extractPlayableSession(
+                        context = context,
+                        store = store,
+                        repoSlugRaw = settings.mediaPluginRepo,
+                        video = item,
+                        qualityCap = settings.streamQualityCap
                     )
-                }.onFailure { err ->
-                    errorBanner = err.message ?: "Failed to extract video stream"
+                    res.onSuccess { session ->
+                        onPlaySession(
+                            if (resumeMs > 0L) session.copy(resumePositionMs = resumeMs) else session
+                        )
+                    }.onFailure { err ->
+                        errorBanner = err.message ?: "Failed to extract video stream"
+                    }
+                } finally {
+                    isResolvingStream = false
                 }
             }
         }
@@ -631,43 +658,11 @@ fun YouTubeScreen(
                     verticalPadding = 6.dp,
                     backgroundColor = Color(0x45000000),
                     imeAction = ImeAction.Done,
-                    onSubmitText = { raw ->
-                        if (!isPinning && raw.isNotBlank()) {
-                            scope.launch {
-                                isPinning = true
-                                errorBanner = null
-                                YouTubeHubEngine.resolveChannelPin(raw).onSuccess { pin ->
-                                    val updated = (listOf(pin) + pinnedChannels.filterNot { it.channelId == pin.channelId }).take(50)
-                                    pinnedChannels = updated
-                                    store.saveYouTubeChannels(updated)
-                                    pinInput = ""
-                                    showPinBar = false
-                                    selectedChannelId = pin.channelId
-                                    loadPinnedFeeds(pin.channelId)
-                                }.onFailure { errorBanner = it.message ?: "Failed to pin channel" }
-                                isPinning = false
-                            }
-                        }
-                    },
+                    onSubmitText = { raw -> pinChannelByInput(raw, closePinBar = true) },
                     modifier = Modifier.weight(1f)
                 )
                 YouTubeActionChip(if (isPinning) "Resolving..." else "Pin Feed", "CHECK", palette, true) {
-                    if (!isPinning && pinInput.isNotBlank()) {
-                        scope.launch {
-                            isPinning = true
-                            errorBanner = null
-                            YouTubeHubEngine.resolveChannelPin(pinInput).onSuccess { pin ->
-                                val updated = (listOf(pin) + pinnedChannels.filterNot { it.channelId == pin.channelId }).take(50)
-                                pinnedChannels = updated
-                                store.saveYouTubeChannels(updated)
-                                pinInput = ""
-                                showPinBar = false
-                                selectedChannelId = pin.channelId
-                                loadPinnedFeeds(pin.channelId)
-                            }.onFailure { errorBanner = it.message ?: "Failed to pin channel" }
-                            isPinning = false
-                        }
-                    }
+                    pinChannelByInput(pinInput, closePinBar = true)
                 }
             }
         }
@@ -1042,10 +1037,26 @@ fun YouTubeScreen(
             }
 
             if (isResolvingStream) {
+                // Trap D-Pad focus, consume touch taps, and allow Back/Cancel to abort in-flight .dex extraction cleanly
+                val cancelResolveFocus = remember { FocusRequester() }
+                BackHandler(enabled = true) {
+                    resolveStreamJob?.cancel()
+                    resolveStreamJob = null
+                    isResolvingStream = false
+                }
+                TvModalFocusAnchor(focusRequester = cancelResolveFocus, enabled = true, keys = arrayOf("ytResolving"))
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0x52020706)),
+                        .background(Color(0x52020706))
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                        .tvFocusTrap(),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -1059,6 +1070,18 @@ fun YouTubeScreen(
                     ) {
                         CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(30.dp))
                         Text("Resolving HD/4K stream via .dex plugin...", color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        Box(
+                            modifier = Modifier
+                                .focusRequester(cancelResolveFocus)
+                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                                    resolveStreamJob?.cancel()
+                                    resolveStreamJob = null
+                                    isResolvingStream = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text("Cancel", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -1206,9 +1229,13 @@ private fun YouTubeVideoCard(
                 contentAlignment = Alignment.Center
             ) {
                 val bmp = thumb
-                if (bmp != null && !bmp.isRecycled) {
+                // Memoize ImageBitmap conversion so scrolling or focus animations do not wrap the Bitmap repeatedly
+                val imageBitmap = remember(bmp) {
+                    bmp?.takeIf { !it.isRecycled }?.asImageBitmap()
+                }
+                if (imageBitmap != null) {
                     Image(
-                        bitmap = bmp.asImageBitmap(),
+                        bitmap = imageBitmap,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

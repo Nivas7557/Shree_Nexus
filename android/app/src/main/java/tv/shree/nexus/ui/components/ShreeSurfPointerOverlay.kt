@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.webkit.WebView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,11 @@ import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+// Shared immutable stroke style reused every frame to avoid Canvas GC churn while gliding
+private val CURSOR_OUTLINE_STROKE = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
 /**
  * Precision ShreeSurf TV Virtual Pointer & Touch Input Layer:
@@ -89,6 +95,13 @@ fun ShreeSurfPointerOverlay(
         if (wv.isFocusableInTouchMode != shouldWvFocus) wv.isFocusableInTouchMode = shouldWvFocus
     }
 
+    // Pressing Back while editing a WebView text input exits input lock and returns focus to the virtual cursor
+    BackHandler(enabled = enabled && allowWebViewFocus && activeInputFocusLock) {
+        activeInputFocusLock = false
+        webView?.clearFocus()
+        runCatching { focusRequester.requestFocus() }
+    }
+
     // Helper: checks if the page or active WebView can still scroll upward
     fun canPageScrollUp(): Boolean {
         val wv = webView ?: return false
@@ -136,60 +149,65 @@ fun ShreeSurfPointerOverlay(
         }
     }
 
-    // Lightweight throttled DOM hit-test to switch Arrow <-> Windows-style Hand cursor on links & controls
-    LaunchedEffect(cursorX, cursorY, enabled, hasOverlayFocus, webView, boxSize) {
+    // Lightweight snapshotFlow hover & throttled DOM hit-test — avoids restarting LaunchedEffect on every 16ms glide frame
+    LaunchedEffect(enabled, hasOverlayFocus, webView, boxSize) {
         val wv = webView
         if (!enabled || !hasOverlayFocus || wv == null || boxSize.width <= 0 || boxSize.height <= 0) {
             isHoveringClickable = false
             return@LaunchedEffect
         }
-        // Dispatch native hover event so CSS :hover styles light up cleanly
-        runCatching {
-            val now = SystemClock.uptimeMillis()
-            val hoverEv = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_MOVE, cursorX, cursorY, 0).apply {
-                source = InputDevice.SOURCE_MOUSE
-            }
-            wv.dispatchGenericMotionEvent(hoverEv)
-            hoverEv.recycle()
-        }
-        delay(65L)
-        val vx = cursorX.toInt()
-        val vy = cursorY.toInt()
-        val bw = boxSize.width.coerceAtLeast(1)
-        val bh = boxSize.height.coerceAtLeast(1)
-        val probeJs = """
-            (function(vx,vy,bw,bh){
-              try{
-                var cx=vx*(window.innerWidth/bw), cy=vy*(window.innerHeight/bh);
-                var el=document.elementFromPoint(cx,cy);
-                var scUp=(window.scrollY>2);
-                if(!scUp && el){
-                  var p=el;
-                  while(p && p!==document.documentElement){
-                    if(p.scrollTop>2 && p.scrollHeight>p.clientHeight+4){ scUp=true; break; }
-                    p=p.parentElement;
-                  }
+        snapshotFlow { cursorX to cursorY }
+            .distinctUntilChanged()
+            .collectLatest { (cx, cy) ->
+                // Dispatch native mouse hover event immediately so CSS :hover states stay responsive
+                runCatching {
+                    val now = SystemClock.uptimeMillis()
+                    val hoverEv = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_MOVE, cx, cy, 0).apply {
+                        source = InputDevice.SOURCE_MOUSE
+                    }
+                    wv.dispatchGenericMotionEvent(hoverEv)
+                    hoverEv.recycle()
                 }
-                var hit=false;
-                if(el){
-                  if(el.closest('a,button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[onclick],[tabindex],video')){
-                    hit=true;
-                  } else {
-                    var cs=window.getComputedStyle(el);
-                    if(cs && (cs.cursor==='pointer' || cs.cursor==='text')) hit=true;
-                  }
+                // Wait for cursor to settle briefly before evaluating DOM element hit-test JS
+                delay(70L)
+                val vx = cx.toInt()
+                val vy = cy.toInt()
+                val bw = boxSize.width.coerceAtLeast(1)
+                val bh = boxSize.height.coerceAtLeast(1)
+                val probeJs = """
+                    (function(vx,vy,bw,bh){
+                      try{
+                        var cx=vx*(window.innerWidth/bw), cy=vy*(window.innerHeight/bh);
+                        var el=document.elementFromPoint(cx,cy);
+                        var scUp=(window.scrollY>2);
+                        if(!scUp && el){
+                          var p=el;
+                          while(p && p!==document.documentElement){
+                            if(p.scrollTop>2 && p.scrollHeight>p.clientHeight+4){ scUp=true; break; }
+                            p=p.parentElement;
+                          }
+                        }
+                        var hit=false;
+                        if(el){
+                          if(el.closest('a,button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[onclick],[tabindex],video')){
+                            hit=true;
+                          } else {
+                            var cs=window.getComputedStyle(el);
+                            if(cs && (cs.cursor==='pointer' || cs.cursor==='text')) hit=true;
+                          }
+                        }
+                        return (hit?'1':'0')+(scUp?'1':'0');
+                      }catch(e){return '00';}
+                    })($vx,$vy,$bw,$bh)
+                """.trimIndent()
+                runCatching {
+                    wv.evaluateJavascript(probeJs) { result ->
+                        val clean = result?.trim('"', ' ') ?: "00"
+                        isHoveringClickable = clean.startsWith("1")
+                        canScrollInnerUp = clean.length >= 2 && clean[1] == '1'
+                    }
                 }
-                return (hit?'1':'0')+(scUp?'1':'0');
-              }catch(e){return '00';}
-            })($vx,$vy,$bw,$bh)
-        """.trimIndent()
-        runCatching {
-            wv.evaluateJavascript(probeJs) { result ->
-                val clean = result?.trim('"', ' ') ?: "00"
-                isHoveringClickable = clean.startsWith("1")
-                canScrollInnerUp = clean.length >= 2 && clean[1] == '1'
             }
-        }
     }
 
     // Controlled continuous D-Pad gliding (starts ONLY after 190ms hold so single clicks stay pinpoint accurate!)
@@ -441,13 +459,16 @@ fun ShreeSurfPointerOverlay(
         content()
 
         if (enabled && hasOverlayFocus && boxSize.width > 0 && boxSize.height > 0) {
+            // Reuse pre-allocated Paths across 60fps cursor frames so Canvas never allocates native Path objects
+            val arrowPath = remember { Path() }
+            val handPath = remember { Path() }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val x = cursorX.coerceIn(0f, size.width)
                 val y = cursorY.coerceIn(0f, size.height)
                 if (isHoveringClickable) {
-                    drawWindowsHandCursor(x, y, accentColor)
+                    drawWindowsHandCursor(handPath, x, y, accentColor)
                 } else {
-                    drawWindowsArrowCursor(x, y, accentColor)
+                    drawWindowsArrowCursor(arrowPath, x, y, accentColor)
                 }
             }
         }
@@ -456,9 +477,11 @@ fun ShreeSurfPointerOverlay(
 
 /**
  * Crisp Windows-style Arrow Pointer with hotspot pinned accurately at (x, y).
+ * Reuses the provided [arrowPath] to keep 60fps TV gliding allocation-free.
  */
-private fun DrawScope.drawWindowsArrowCursor(x: Float, y: Float, accentColor: Color) {
-    val arrowPath = Path().apply {
+private fun DrawScope.drawWindowsArrowCursor(arrowPath: Path, x: Float, y: Float, accentColor: Color) {
+    arrowPath.reset()
+    arrowPath.apply {
         moveTo(x, y)
         lineTo(x + 20f, y + 13.5f)
         lineTo(x + 11.5f, y + 16f)
@@ -476,7 +499,7 @@ private fun DrawScope.drawWindowsArrowCursor(x: Float, y: Float, accentColor: Co
     drawPath(
         path = arrowPath,
         color = Color.Black.copy(alpha = 0.85f),
-        style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        style = CURSOR_OUTLINE_STROKE
     )
     drawPath(
         path = arrowPath,
@@ -491,8 +514,9 @@ private fun DrawScope.drawWindowsArrowCursor(x: Float, y: Float, accentColor: Co
 
 /**
  * Crisp Windows-style Pointing Hand Cursor with index fingertip hotspot pinned accurately at (x, y).
+ * Reuses the provided [handPath] to keep 60fps hover transitions allocation-free.
  */
-private fun DrawScope.drawWindowsHandCursor(x: Float, y: Float, accentColor: Color) {
+private fun DrawScope.drawWindowsHandCursor(handPath: Path, x: Float, y: Float, accentColor: Color) {
     // Subtle luminous halo at fingertip so links feel responsive on 10-foot TV screens
     drawCircle(
         color = accentColor.copy(alpha = 0.34f),
@@ -500,7 +524,8 @@ private fun DrawScope.drawWindowsHandCursor(x: Float, y: Float, accentColor: Col
         center = Offset(x, y + 2f)
     )
 
-    val handPath = Path().apply {
+    handPath.reset()
+    handPath.apply {
         // Index fingertip at (x, y)
         moveTo(x - 2.6f, y + 1.5f)
         quadraticTo(x, y - 2.0f, x + 2.6f, y + 1.5f)
@@ -532,7 +557,7 @@ private fun DrawScope.drawWindowsHandCursor(x: Float, y: Float, accentColor: Col
     drawPath(
         path = handPath,
         color = Color.Black.copy(alpha = 0.88f),
-        style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        style = CURSOR_OUTLINE_STROKE
     )
     // Pure white Windows hand fill
     drawPath(

@@ -421,8 +421,9 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
+    // Release renderer asynchronously so Compose disposal and fullscreen transitions never stall Main Thread
     fun forceRelease() {
-        stopRenderer(syncWait = true)
+        stopRenderer(syncWait = false)
     }
 
     fun updateVideoDimensions(width: Int, height: Int) {
@@ -480,14 +481,16 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
+    // Android TextureView requires GL surface detach before returning true; cap wait tightly to prevent ANR jank
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-        stopRenderer(syncWait = true)
+        stopRenderer(syncWait = true, maxWaitMs = 90L)
         outputTextureRef = null
         return true
     }
 
+    // Start dedicated EGL/GLES20 shader thread for the new TextureView SurfaceTexture
     private fun startRenderer(outputSurfaceTexture: SurfaceTexture) {
-        stopRenderer(syncWait = true)
+        stopRenderer(syncWait = false)
         released.set(false)
         pendingFrames.set(0)
         drawScheduled.set(false)
@@ -521,19 +524,29 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
+    // Fall back to direct TextureView Surface if EGL/shader fails; bind direct surface on UI thread before releasing old GL surface
     private fun activateDirectFallback(outputSurfaceTexture: SurfaceTexture) {
-        releaseGlPipeline()
         fallbackDirectMode = true
-        val direct = runCatching { Surface(outputSurfaceTexture) }.getOrNull() ?: return
+        val direct = runCatching { Surface(outputSurfaceTexture) }.getOrNull()
+        if (direct == null) {
+            releaseGlPipeline()
+            return
+        }
         fallbackDirectSurface = direct
+        val oldVideoSurface = videoSurface
+        videoSurface = null
         post {
             if (!released.get() && fallbackDirectSurface === direct && direct.isValid) {
                 runCatching { boundPlayer?.setVideoSurface(direct) }
             }
+            // Safe to release previous GL input surface only after player has switched to direct surface
+            runCatching { oldVideoSurface?.release() }
         }
+        releaseGlPipeline(keepFallbackDirectSurface = true)
     }
 
-    private fun stopRenderer(syncWait: Boolean) {
+    // Shut down the GL render thread and release GPU resources with optional bounded wait
+    private fun stopRenderer(syncWait: Boolean, maxWaitMs: Long = 90L) {
         val thread = renderThread ?: return
         val handler = renderHandler
         renderThread = null
@@ -563,7 +576,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 latch?.countDown()
                 thread.quitSafely()
             } else if (latch != null) {
-                runCatching { latch.await(800, TimeUnit.MILLISECONDS) }
+                runCatching { latch.await(maxWaitMs.coerceAtLeast(16L), TimeUnit.MILLISECONDS) }
             }
         } else {
             thread.quitSafely()
@@ -752,7 +765,8 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    private fun releaseGlPipeline() {
+    // Tear down GLSL program, OES texture, EGL context/surface, and terminate EGLDisplay to prevent native GPU leaks
+    private fun releaseGlPipeline(keepFallbackDirectSurface: Boolean = false) {
         synchronized(renderLock) {
             runCatching {
                 videoSurface?.release()
@@ -760,8 +774,10 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 videoSurfaceTexture?.setOnFrameAvailableListener(null)
                 videoSurfaceTexture?.release()
                 videoSurfaceTexture = null
-                fallbackDirectSurface?.release()
-                fallbackDirectSurface = null
+                if (!keepFallbackDirectSurface) {
+                    fallbackDirectSurface?.release()
+                    fallbackDirectSurface = null
+                }
 
                 if (oesTextureId != 0) {
                     GLES20.glDeleteTextures(1, intArrayOf(oesTextureId), 0)
@@ -778,6 +794,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                     eglInst.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT)
                     if (eglSurface != EGL10.EGL_NO_SURFACE) eglInst.eglDestroySurface(eglDisplay, eglSurface)
                     if (eglContext != EGL10.EGL_NO_CONTEXT) eglInst.eglDestroyContext(eglDisplay, eglContext)
+                    eglInst.eglTerminate(eglDisplay)
                 }
                 eglSurface = EGL10.EGL_NO_SURFACE
                 eglContext = EGL10.EGL_NO_CONTEXT

@@ -2,7 +2,6 @@ package tv.shree.nexus.engine
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -29,8 +28,8 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 // Metadata parsed from a GitHub Release containing a downloadable Android APK asset
 data class ReleaseUpdateInfo(
@@ -79,6 +78,12 @@ object AppUpdaterEngine {
     private val updaterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val checkMutex = Mutex()
     private var activeDownloadJob: Job? = null
+    // Tracks the open APK download socket so Cancel unblocks InputStream.read() immediately
+    private val activeDownloadConn = AtomicReference<HttpURLConnection?>(null)
+    private val SAFE_VER_REGEX = Regex("[^A-Za-z0-9._-]")
+    private val REPO_SEGMENT_REGEX = Regex("[A-Za-z0-9._-]+")
+    private val VERSION_REGEX = Regex("""(\d+\.\d+(?:\.\d+)*)""")
+    private val BUILD_TAG_REGEX = Regex("""(?:\+|build[._-]?)(\d+)""", RegexOption.IGNORE_CASE)
 
     private val _state = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
     val state: StateFlow<AppUpdateUiState> = _state.asStateFlow()
@@ -187,14 +192,23 @@ object AppUpdaterEngine {
             val dir = File(appCtx.cacheDir, UPDATE_CACHE_DIR).apply { if (!exists()) mkdirs() }
             cleanupCachedApks(appCtx)
 
-            val safeVer = release.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val safeVer = release.versionName.replace(SAFE_VER_REGEX, "_")
             val partFile = File(dir, "ShreeNexus_${safeVer}.apk.part")
             val finalFile = File(dir, "ShreeNexus_${safeVer}.apk")
 
             try {
                 _state.value = AppUpdateUiState.Downloading(release, 0L, release.apkSizeBytes)
 
-                val conn = openRedirectSafeConnection(release.apkUrl)
+                val conn = NexusHttpUtils.openRedirectSafeConnection(
+                    initialUrl = release.apkUrl,
+                    headers = mapOf(
+                        "User-Agent" to "ShreeNexus/${BuildConfig.VERSION_NAME}",
+                        "Accept" to "application/vnd.android.package-archive,application/octet-stream,*/*"
+                    ),
+                    connectTimeoutMs = 12_000,
+                    readTimeoutMs = 30_000,
+                    onConnectionOpened = { activeDownloadConn.set(it) }
+                )
                 try {
                     val code = conn.responseCode
                     if (code !in 200..299) {
@@ -222,11 +236,12 @@ object AppUpdaterEngine {
                         }
                     }
                 } finally {
+                    activeDownloadConn.compareAndSet(conn, null)
                     conn.disconnect()
                 }
 
                 // Verify minimum size and PKZIP/APK magic bytes ("PK\x03\x04") to reject HTML error pages
-                if (!partFile.exists() || partFile.length() < MIN_VALID_APK_BYTES || !hasApkMagicHeader(partFile)) {
+                if (!partFile.exists() || partFile.length() < MIN_VALID_APK_BYTES || !NexusHttpUtils.isZipMagic(partFile)) {
                     runCatching { partFile.delete() }
                     error("Downloaded file is not a valid Android APK package")
                 }
@@ -251,14 +266,21 @@ object AppUpdaterEngine {
                 throw ce
             } catch (t: Throwable) {
                 runCatching { partFile.delete() }
-                _state.value = AppUpdateUiState.Error(t.message ?: "APK download failed")
+                // If user cancelled mid-read, disconnecting the socket may throw IOException before CancellationException
+                if (activeDownloadJob?.isCancelled == true) {
+                    _state.value = AppUpdateUiState.UpdateAvailable(release)
+                } else {
+                    _state.value = AppUpdateUiState.Error(t.message ?: "APK download failed")
+                }
             }
         }
     }
 
+    // Cancel active APK download and immediately disconnect any blocked socket read
     fun cancelActiveDownload() {
         activeDownloadJob?.cancel()
         activeDownloadJob = null
+        runCatching { activeDownloadConn.getAndSet(null)?.disconnect() }
     }
 
     // Re-check unknown app install permission when returning from system Settings and trigger installer automatically
@@ -352,14 +374,16 @@ object AppUpdaterEngine {
             } else {
                 "https://api.github.com/repos/$repoSlug/releases/latest"
             }
-            val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 10_000
-                readTimeout = 12_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
-            }
+            val conn = NexusHttpUtils.openRedirectSafeConnection(
+                initialUrl = apiUrl,
+                headers = mapOf(
+                    "Accept" to "application/vnd.github+json",
+                    "X-GitHub-Api-Version" to "2022-11-28",
+                    "User-Agent" to "ShreeNexus/${BuildConfig.VERSION_NAME}"
+                ),
+                connectTimeoutMs = 10_000,
+                readTimeoutMs = 12_000
+            )
             try {
                 val code = conn.responseCode
                 if (code == 404) {
@@ -444,43 +468,6 @@ object AppUpdaterEngine {
         )
     }
 
-    // Open HTTP connection following cross-host GitHub -> CDN redirects safely (required for release-assets CDN)
-    private fun openRedirectSafeConnection(initialUrl: String): HttpURLConnection {
-        var currentUrl = initialUrl
-        var redirects = 0
-        while (redirects < 6) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 12_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
-                setRequestProperty("Accept", "application/vnd.android.package-archive,application/octet-stream,*/*")
-            }
-            val code = conn.responseCode
-            if (code in listOf(HttpURLConnection.HTTP_MOVED_PERM, HttpURLConnection.HTTP_MOVED_TEMP, 307, 308)) {
-                val location = conn.getHeaderField("Location").orEmpty().trim()
-                conn.disconnect()
-                if (location.isBlank()) error("Redirect without location header")
-                currentUrl = URL(URL(currentUrl), location).toString()
-                redirects++
-            } else {
-                return conn
-            }
-        }
-        error("Too many redirects while downloading APK")
-    }
-
-    private fun hasApkMagicHeader(file: File): Boolean {
-        return runCatching {
-            file.inputStream().use { input ->
-                val b = ByteArray(4)
-                val read = input.read(b)
-                read == 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte() &&
-                    b[2] == 0x03.toByte() && b[3] == 0x04.toByte()
-            }
-        }.getOrDefault(false)
-    }
-
     // Normalize "owner/repo" or full GitHub URL into "owner/repo"
     fun normalizeRepoSlug(raw: String): String? {
         val cleaned = raw.trim()
@@ -493,18 +480,18 @@ object AppUpdaterEngine {
         if (parts.size < 2) return null
         val owner = parts[0]
         val repo = parts[1]
-        if (!owner.matches(Regex("[A-Za-z0-9._-]+")) || !repo.matches(Regex("[A-Za-z0-9._-]+"))) {
+        if (!owner.matches(REPO_SEGMENT_REGEX) || !repo.matches(REPO_SEGMENT_REGEX)) {
             return null
         }
         return "$owner/$repo"
     }
 
     private fun extractVersionString(raw: String): String {
-        val match = Regex("""(\d+\.\d+(?:\.\d+)*)""").find(raw)
+        val match = VERSION_REGEX.find(raw)
         return match?.groupValues?.getOrNull(1).orEmpty()
     }
 
-    // Compare release versions: prioritizes explicit +build suffix and v{STABLE}.{BETA}.{MAIN_BUILD} build numbers against localVersionCode
+    // Compare release versions: prioritizes explicit +build suffix, legacy CI v1.0.{BUILD} vs 0.x.y, and standard SemVer
     internal fun isRemoteVersionNewer(
         remoteVersion: String,
         remoteTag: String,
@@ -512,7 +499,7 @@ object AppUpdaterEngine {
         localVersionCode: Int
     ): Boolean {
         // 1. Explicit "+123" / "build123" suffix takes precedence when present
-        val buildMatch = Regex("""(?:\+|build[._-]?)(\d+)""", RegexOption.IGNORE_CASE).find(remoteTag)
+        val buildMatch = BUILD_TAG_REGEX.find(remoteTag)
         val explicitRemoteBuild = buildMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (explicitRemoteBuild != null && localVersionCode > 0) {
             return explicitRemoteBuild > localVersionCode
@@ -521,13 +508,19 @@ object AppUpdaterEngine {
         val remoteParts = parseSemVerParts(remoteVersion)
         val localParts = parseSemVerParts(localVersion)
 
-        // 2. For release tags formatted as v{STABLE}.{BETA}.{MAIN_BUILD} (e.g. v1.0.15), compare MAIN_BUILD against localVersionCode
-        //    so a TV already running CI build #15 (0.1.5) or #16 never loops on v1.0.15 or attempts an invalid downgrade.
-        if (remoteParts.size == 3 && remoteParts[2] > 0 && localVersionCode > 0) {
+        // 2. Legacy CI release scheme: v1.0.{MAIN_BUILD} vs local 0.x.y (prevents update loops on same CI run)
+        //    Standard major/minor bumps like v2.0.1 vs localVersionCode=15 bypass this guard and use SemVer below.
+        val isLegacyCiScheme = remoteParts.size == 3 &&
+            remoteParts[0] == 1 &&
+            remoteParts[1] == 0 &&
+            remoteParts[2] > 0 &&
+            localParts.firstOrNull() == 0 &&
+            localVersionCode > 0
+        if (isLegacyCiScheme) {
             return remoteParts[2] > localVersionCode
         }
 
-        // 3. Fallback standard SemVer comparison for manual 2-part or 0-patch tags (e.g. v2.0, v2.0.0)
+        // 3. Standard SemVer comparison (major.minor.patch)
         if (remoteParts.isNotEmpty() && localParts.isNotEmpty()) {
             val len = maxOf(remoteParts.size, localParts.size)
             for (i in 0 until len) {

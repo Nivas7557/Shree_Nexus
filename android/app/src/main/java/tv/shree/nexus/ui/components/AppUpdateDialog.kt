@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.engine.AppUpdateUiState
-import tv.shree.nexus.engine.AppUpdaterEngine
 import tv.shree.nexus.engine.ReleaseUpdateInfo
 
 /**
@@ -45,7 +44,6 @@ fun AppUpdateDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
     val primaryFocus = remember { FocusRequester() }
 

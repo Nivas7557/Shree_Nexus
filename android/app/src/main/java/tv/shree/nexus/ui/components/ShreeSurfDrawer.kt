@@ -20,17 +20,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import tv.shree.nexus.engine.EasyListEngine
 import tv.shree.nexus.engine.ShieldFilterPreset
 import tv.shree.nexus.model.DetectedMedia
@@ -44,7 +39,7 @@ enum class RightPanelTab {
 
 /**
  * TV & touch edge dock pill pinned on the right border of ShreeSurf viewport.
- * Pressing OK or Left immediately opens ShreeSurfDrawerDialog on StreamRadar or ShreeShield.
+ * Pressing OK opens ShreeSurfDrawerDialog; pressing Left returns focus cleanly to the web viewport.
  */
 @Composable
 fun StreamRadarDockHandle(
@@ -73,20 +68,13 @@ fun StreamRadarDockHandle(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // Focusable Radar dock pill: let D-Pad Left follow focusProperties back to WebView instead of trapping
         Column(
             modifier = Modifier
                 .focusRequester(focusRequester)
                 .focusProperties {
                     up = upTarget
                     left = leftTarget
-                }
-                .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
-                        onOpenTab(RightPanelTab.STREAM_RADAR)
-                        true
-                    } else {
-                        false
-                    }
                 }
                 .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 10.dp) {
                     onOpenTab(RightPanelTab.STREAM_RADAR)
@@ -159,8 +147,8 @@ fun ShreeSurfDrawerDialog(
     onDownloadStream: (DetectedMedia) -> Unit,
     onClose: () -> Unit
 ) {
-    val metrics = LocalNexusMetrics.current
-    val shieldState by EasyListEngine.state.collectAsState()
+    // Collect shield engine state in a lifecycle-aware manner so updates pause when backgrounded
+    val shieldState by EasyListEngine.state.collectAsStateWithLifecycle()
 
     val streamTabFocus = remember { FocusRequester() }
     val shieldTabFocus = remember { FocusRequester() }
@@ -183,10 +171,11 @@ fun ShreeSurfDrawerDialog(
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
         BackHandler { onClose() }
+        // Anchor initial focus only on drawer open or tab switch — never yank focus when live streams arrive
         TvModalFocusAnchor(
             focusRequester = initialTargetFocus,
             enabled = true,
-            keys = arrayOf("surfDrawer", activeTab, detectedMediaList.isNotEmpty())
+            keys = arrayOf("surfDrawer", activeTab)
         )
 
         Box(
@@ -212,10 +201,6 @@ fun ShreeSurfDrawerDialog(
                 val activeBodyTopTarget = when (activeTab) {
                     RightPanelTab.STREAM_RADAR -> rescanFocus
                     RightPanelTab.SHREE_SHIELD -> shieldMasterFocus
-                }
-                val activeTabFocus = when (activeTab) {
-                    RightPanelTab.STREAM_RADAR -> streamTabFocus
-                    RightPanelTab.SHREE_SHIELD -> shieldTabFocus
                 }
 
                 // Header Tabs + Close (flat Row, no focusGroup/tvFocusMemory so D-Pad Down always enters body)

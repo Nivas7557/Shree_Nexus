@@ -1,7 +1,10 @@
 package tv.shree.nexus.ui.components
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.media.audiofx.LoudnessEnhancer
+import android.view.Window
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -44,8 +47,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.model.AiEnhanceMode
 import java.util.Locale
+
+// Walks the ContextWrapper chain to reliably resolve the host Activity Window even inside themed/dialog wrappers.
+private tailrec fun Context.findActivityWindow(): Window? = when (this) {
+    is Activity -> window
+    is ContextWrapper -> baseContext.findActivityWindow()
+    else -> null
+}
 
 /**
  * Keeps the Android TV / tablet screen awake automatically while video or Live TV is actively playing,
@@ -54,8 +65,8 @@ import java.util.Locale
 @Composable
 fun KeepScreenOnEffect(keepOn: Boolean) {
     val context = LocalContext.current
-    DisposableEffect(keepOn) {
-        val window = (context as? Activity)?.window
+    DisposableEffect(context, keepOn) {
+        val window = context.findActivityWindow()
         if (keepOn) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -134,6 +145,7 @@ fun Media3PlaybackControlView(
             durationMs.coerceAtLeast(0L)
         }
         if (showSeekBar) {
+            // Wire downFocusRequester directly to the focusable scrub track so D-Pad Down always lands on Play/Pause.
             Media3SeekBar(
                 positionMs = positionMs,
                 durationMs = effectiveDuration,
@@ -143,11 +155,7 @@ fun Media3PlaybackControlView(
                 isLiveTimeshift = isLiveTimeshift,
                 liveBehindMs = liveBehindMs,
                 seekBarFocusRequester = internalSeekRequester,
-                modifier = Modifier.focusProperties {
-                    if (playPauseFocusRequester != null) {
-                        down = playPauseFocusRequester
-                    }
-                },
+                downFocusRequester = playPauseFocusRequester,
                 onSeekTo = { target ->
                     onUserInteraction()
                     onSeekTo(target)
@@ -348,6 +356,7 @@ fun Media3SeekBar(
     liveBehindMs: Long = 0L,
     seekBarFocusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
     onSeekTo: (Long) -> Unit,
     onSeekRelative: (Long) -> Unit,
     onTogglePlayPause: (() -> Unit)? = null,
@@ -452,8 +461,15 @@ fun Media3SeekBar(
                     else Modifier
                 )
                 .then(
-                    if (upFocusRequester != null) Modifier.focusProperties { up = upFocusRequester }
-                    else Modifier
+                    if (upFocusRequester != null || downFocusRequester != null) {
+                        // Apply vertical focus links directly on the focusable seek-track Box.
+                        Modifier.focusProperties {
+                            if (upFocusRequester != null) up = upFocusRequester
+                            if (downFocusRequester != null) down = downFocusRequester
+                        }
+                    } else {
+                        Modifier
+                    }
                 )
                 .onFocusChanged { state ->
                     isFocused = state.isFocused
@@ -607,6 +623,7 @@ fun Media3SeekBar(
  * Instant Drop-Up `AI+` Picture & Voice Enhancement Menu anchored cleanly above the bottom player HUD.
  * Works identically in both Video Player and Live TV — zero extra network data (100% local GPU + AudioFX).
  */
+// Renders the GPU AI+ picture enhancement & Voice Clarity controls, either standalone or embedded inside AnchoredRollUpPopover.
 @Composable
 fun AiEnhanceDropUpMenu(
     visible: Boolean,
@@ -616,6 +633,7 @@ fun AiEnhanceDropUpMenu(
     dialogueBoostEnabled: Boolean,
     palette: NexusPalette,
     modifier: Modifier = Modifier,
+    embeddedInPopover: Boolean = false,
     onSelectMode: (AiEnhanceMode) -> Unit,
     onSelectStrength: (Float) -> Unit,
     onToggleSplitCompare: () -> Unit,
@@ -625,25 +643,27 @@ fun AiEnhanceDropUpMenu(
     val firstPresetFocus = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = firstPresetFocus, enabled = visible)
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn() + scaleIn(initialScale = 0.94f),
-        exit = fadeOut() + scaleOut(targetScale = 0.94f),
-        modifier = modifier
-    ) {
+    // Reusable inner content so embedded AnchoredRollUpPopover mode avoids double borders and duplicate focus traps.
+    val menuBody: @Composable () -> Unit = {
         Column(
-            modifier = Modifier
-                .widthIn(min = 285.dp, max = 335.dp)
-                .heightIn(max = 365.dp)
-                .tvModalSurface(onDismiss = onDismiss)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xEE091418))
-                .border(
-                    width = 1.25.dp,
-                    brush = palette.glossyBorderBrush(focused = true, selected = true),
-                    shape = RoundedCornerShape(16.dp)
-                )
-                .padding(12.dp),
+            modifier = if (embeddedInPopover) {
+                modifier
+                    .fillMaxWidth()
+                    .padding(12.dp)
+            } else {
+                Modifier
+                    .widthIn(min = 285.dp, max = 335.dp)
+                    .heightIn(max = 365.dp)
+                    .tvModalSurface(onDismiss = onDismiss)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xEE091418))
+                    .border(
+                        width = 1.25.dp,
+                        brush = palette.glossyBorderBrush(focused = true, selected = true),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .padding(12.dp)
+            },
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Header
@@ -842,20 +862,25 @@ fun AiEnhanceDropUpMenu(
             }
         }
     }
-}
 
-fun formatMediaTime(ms: Long): String {
-    val totalSec = (ms.coerceAtLeast(0L) / 1000L)
-    val h = totalSec / 3600L
-    val m = (totalSec % 3600L) / 60L
-    val s = totalSec % 60L
-    return if (h > 0L) {
-        String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    if (embeddedInPopover) {
+        if (visible) menuBody()
     } else {
-        String.format(Locale.US, "%02d:%02d", m, s)
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn() + scaleIn(initialScale = 0.94f),
+            exit = fadeOut() + scaleOut(targetScale = 0.94f),
+            modifier = modifier
+        ) {
+            menuBody()
+        }
     }
 }
 
+// Formats media playback timestamps using the shared NexusFormatters utility.
+fun formatMediaTime(ms: Long): String = NexusFormatters.formatDurationMs(ms)
+
+// Formats live timeshift delay behind the live edge as "-MM:SS".
 fun formatBehindLive(behindMs: Long): String {
     val totalSec = (behindMs.coerceAtLeast(0L) / 1000L)
     val m = totalSec / 60L

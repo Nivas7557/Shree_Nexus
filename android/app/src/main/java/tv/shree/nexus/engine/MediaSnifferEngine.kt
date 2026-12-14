@@ -5,7 +5,6 @@ import android.webkit.URLUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import tv.shree.nexus.model.DetectedMedia
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
@@ -16,6 +15,11 @@ import java.util.Locale
 // 2. Network-Level Range-Header & Async Disguised Stream Prober (checks Content-Type, Content-Length, #EXTM3U, <MPD, MP4 ftyp, MKV EBML)
 // 3. HLS Master Playlist Quality Parser (extracts 1080p / 720p / 480p variants just like 1DM!)
 object MediaSnifferEngine {
+
+    private val HLS_RES_REGEX = Regex("RESOLUTION=(\\d+)x(\\d+)")
+    private val HLS_BW_REGEX = Regex("BANDWIDTH=(\\d+)")
+    private val RFC5987_FILENAME_REGEX = Regex("filename\\*\\s*=\\s*(?:UTF-8|utf-8)?''([^;\\r\\n]+)")
+    private val STD_FILENAME_REGEX = Regex("filename\\s*=\\s*\"?([^;\"]+)\"?")
 
     private val validExtensions = listOf(
         ".m3u8" to "HLS",
@@ -181,14 +185,16 @@ object MediaSnifferEngine {
         val cleanHeaders = filterPlaybackHeaders(requestHeaders)
 
         runCatching {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                connectTimeout = 4500
-                readTimeout = 4500
-                setRequestProperty("Range", "bytes=0-2047")
-                cleanHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+            val probeHeaders = LinkedHashMap<String, String>(cleanHeaders.size + 1).apply {
+                putAll(cleanHeaders)
+                put("Range", "bytes=0-2047")
             }
+            val conn = NexusHttpUtils.openRedirectSafeConnection(
+                initialUrl = url,
+                headers = probeHeaders,
+                connectTimeoutMs = 4500,
+                readTimeoutMs = 4500
+            )
             try {
                 val code = conn.responseCode
                 if (code !in 200..299 && code != 206) return@runCatching null
@@ -297,13 +303,12 @@ object MediaSnifferEngine {
     suspend fun parseHlsMasterVariants(masterMedia: DetectedMedia): List<DetectedMedia> = withContext(Dispatchers.IO) {
         if (!masterMedia.format.startsWith("HLS", ignoreCase = true)) return@withContext emptyList()
         runCatching {
-            val conn = (URL(masterMedia.url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                connectTimeout = 4000
-                readTimeout = 4500
-                masterMedia.headers.forEach { (k, v) -> setRequestProperty(k, v) }
-            }
+            val conn = NexusHttpUtils.openRedirectSafeConnection(
+                initialUrl = masterMedia.url,
+                headers = masterMedia.headers,
+                connectTimeoutMs = 4000,
+                readTimeoutMs = 4500
+            )
             try {
                 if (conn.responseCode !in 200..299) return@runCatching emptyList()
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
@@ -316,9 +321,9 @@ object MediaSnifferEngine {
                 while (i < lines.size) {
                     val line = lines[i].trim()
                     if (line.startsWith("#EXT-X-STREAM-INF:")) {
-                        val resMatch = Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)
+                        val resMatch = HLS_RES_REGEX.find(line)
                         val height = resMatch?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
-                        val bwMatch = Regex("BANDWIDTH=(\\d+)").find(line)
+                        val bwMatch = HLS_BW_REGEX.find(line)
                         val kbps = (bwMatch?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L) / 1000L
 
                         // Find the next non-comment URI line
@@ -456,14 +461,14 @@ object MediaSnifferEngine {
     ): String {
         if (!contentDisposition.isNullOrBlank()) {
             // 1. RFC 5987: filename*=UTF-8''Movie%201080p%20HEVC.mkv
-            val extMatch = Regex("filename\\*\\s*=\\s*(?:UTF-8|utf-8)?''([^;\\r\\n]+)").find(contentDisposition)
+            val extMatch = RFC5987_FILENAME_REGEX.find(contentDisposition)
             if (extMatch != null) {
                 val raw = extMatch.groupValues[1].trim().trim('"', '\'')
                 val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
                 if (decoded.isNotBlank()) return decoded
             }
             // 2. Standard: filename="Movie.mkv" or filename=Movie.mkv
-            val stdMatch = Regex("filename\\s*=\\s*\"?([^;\"]+)\"?").find(contentDisposition)
+            val stdMatch = STD_FILENAME_REGEX.find(contentDisposition)
             if (stdMatch != null) {
                 val raw = stdMatch.groupValues[1].trim()
                 if (raw.isNotBlank()) return raw
@@ -472,16 +477,9 @@ object MediaSnifferEngine {
         return runCatching { URLUtil.guessFileName(url, contentDisposition, mimetype) }.getOrDefault("")
     }
 
-    private fun refineFormatWithHevcHint(baseFormat: String, hintText: String): String {
-        val lower = hintText.lowercase(Locale.US)
-        val hasHevc = lower.contains("hevc") || lower.contains("x265") || lower.contains("h265") || lower.contains("h.265")
-        return when {
-            hasHevc && baseFormat == "MKV" -> "MKV HEVC"
-            hasHevc && baseFormat == "MP4" -> "MP4 HEVC"
-            hasHevc && baseFormat == "MOV" -> "MOV HEVC"
-            else -> baseFormat
-        }
-    }
+    // Delegate HEVC/H.265 format badge refinement to shared NexusFormatters
+    private fun refineFormatWithHevcHint(baseFormat: String, hintText: String): String =
+        NexusFormatters.refineFormatWithHevcHint(baseFormat, hintText)
 
     // --- ZERO-BLOAT IN-APP TELEGRAM ROUTER (Stays 100% inside ShreeSurf via web.telegram.org/k/) ---
     fun isTelegramUrl(url: String?): Boolean {
@@ -592,16 +590,8 @@ object MediaSnifferEngine {
         }
     }
 
-    fun formatBytes(bytes: Long): String {
-        if (bytes <= 0L) return ""
-        val mb = bytes / (1024.0 * 1024.0)
-        val gb = mb / 1024.0
-        return when {
-            gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
-            mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
-            else -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
-        }
-    }
+    // Delegate byte size formatting (empty on <= 0) to shared NexusFormatters
+    fun formatBytes(bytes: Long): String = NexusFormatters.formatBytes(bytes, emptyOnNonPositive = true)
 
     // ALL-FRAMES DOCUMENT_START SNIFFER JS (Injected via WebViewCompat.addDocumentStartJavaScript with setOf("*")!)
     // - Runs inside BOTH main frame AND EVERY cross-origin <iframe> video player BEFORE player JS executes
@@ -688,6 +678,20 @@ object MediaSnifferEngine {
 
                 var tgLastClickedDocEl = null;
                 var tgAutoReportedIds = {};
+                var tgAutoReportedOrder = [];
+                var tgBlobCacheOrder = [];
+
+                // Bound JS cache maps so long Telegram Web K sessions never leak WebView RAM
+                function putBoundedMap(map, order, key, val, maxEntries) {
+                    if (!Object.prototype.hasOwnProperty.call(map, key)) {
+                        order.push(key);
+                        while (order.length > maxEntries) {
+                            var oldest = order.shift();
+                            if (oldest != null) delete map[oldest];
+                        }
+                    }
+                    map[key] = val;
+                }
 
                 function storeTgDocMeta(doc) {
                     try {
@@ -716,7 +720,7 @@ object MediaSnifferEngine {
                         }
                         // AUTO-CAPTURE: Immediately list real video files (>= 2 MB) in StreamRadar with ZERO bytes downloaded!
                         if (size >= 2 * 1024 * 1024 && !tgAutoReportedIds[id]) {
-                            tgAutoReportedIds[id] = true;
+                            putBoundedMap(tgAutoReportedIds, tgAutoReportedOrder, id, true, 250);
                             var autoUrl = buildTgStreamUrl(meta);
                             if (window.ShreeBridge && window.ShreeBridge.onTelegramStreamAutoCaptured) {
                                 window.ShreeBridge.onTelegramStreamAutoCaptured(
@@ -1042,7 +1046,12 @@ object MediaSnifferEngine {
 
                     try {
                         if (sourceUrl.indexOf('blob:') === 0) {
-                            var blobPromise = tgBlobCache[sourceUrl] ? Promise.resolve(tgBlobCache[sourceUrl]) : fetch(sourceUrl).then(function(r) { return r.blob(); }).then(function(b) { tgBlobCache[sourceUrl] = b; return b; });
+                            var blobPromise = tgBlobCache[sourceUrl]
+                                ? Promise.resolve(tgBlobCache[sourceUrl])
+                                : fetch(sourceUrl).then(function(r) { return r.blob(); }).then(function(b) {
+                                    putBoundedMap(tgBlobCache, tgBlobCacheOrder, sourceUrl, b, 4);
+                                    return b;
+                                });
                             blobPromise.then(function(blob) {
                                 var total = blob.size || 0;
                                 if (start >= total) { failReq(); return; }

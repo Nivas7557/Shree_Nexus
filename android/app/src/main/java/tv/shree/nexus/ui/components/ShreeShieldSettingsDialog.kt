@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import tv.shree.nexus.engine.EasyListEngine
 import tv.shree.nexus.engine.ShieldFilterListItem
@@ -55,10 +56,9 @@ fun ShreeShieldSettingsDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
     val scope = rememberCoroutineScope()
-    val shieldState by EasyListEngine.state.collectAsState()
+    val shieldState by EasyListEngine.state.collectAsStateWithLifecycle()
     val closeFocus = remember { FocusRequester() }
     val filterFirstRowFocus = remember { FocusRequester() }
     val customNameFocus = remember { FocusRequester() }
@@ -82,7 +82,8 @@ fun ShreeShieldSettingsDialog(
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
         BackHandler { onDismiss() }
-        TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, activeTab)
+        // Anchor modal focus once on open so switching sub-tabs never yanks TV focus back to Close.
+        TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf("shieldDialog"))
 
         Box(
             modifier = Modifier
@@ -515,72 +516,65 @@ private fun FilterListGlassRow(
     }
     val updatedText = if (item.lastUpdatedMs > 0L) dateFmt.format(Date(item.lastUpdatedMs)) else "Pending sync"
 
+    // Keep the filter toggle card and custom Delete pill as focus siblings so TV D-Pad never nests focus targets.
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .tvGlassFocusable(
-                palette = palette,
-                isSelected = item.enabled,
-                cornerRadius = 12.dp,
-                onClick = onToggle
-            )
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier.weight(1f).padding(end = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = item.category.uppercase(Locale.US),
-                    color = Color.Black,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (item.enabled) palette.accent else Color(0x66FFFFFF))
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
+        Row(
+            modifier = modifier
+                .weight(1f)
+                .tvGlassFocusable(
+                    palette = palette,
+                    isSelected = item.enabled,
+                    cornerRadius = 12.dp,
+                    onClick = onToggle
                 )
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = item.category.uppercase(Locale.US),
+                        color = Color.Black,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(if (item.enabled) palette.accent else Color(0x66FFFFFF))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                    Text(
+                        text = item.name,
+                        color = if (item.enabled) palette.textPrimary else palette.textSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
-                    text = item.name,
-                    color = if (item.enabled) palette.textPrimary else palette.textSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = if (item.lastError.isNotBlank()) {
+                        "Sync error: ${item.lastError}"
+                    } else {
+                        "Filters: ${numberFmt.format(item.filterCount)}  •  Size: $sizeText  •  $updatedText"
+                    },
+                    color = if (item.lastError.isNotBlank()) Color(0xFFFBBF24) else palette.textMuted,
+                    fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = if (item.lastError.isNotBlank()) {
-                    "Sync error: ${item.lastError}"
-                } else {
-                    "Filters: ${numberFmt.format(item.filterCount)}  •  Size: $sizeText  •  $updatedText"
-                },
-                color = if (item.lastError.isNotBlank()) Color(0xFFFBBF24) else palette.textMuted,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (onRemoveCustom != null) {
-                ShieldModalPill(
-                    label = "Delete",
-                    selected = false,
-                    accent = Color(0xFFF87171),
-                    palette = palette,
-                    onClick = onRemoveCustom
-                )
-            }
             Switch(
                 checked = item.enabled,
                 onCheckedChange = { onToggle() },
@@ -589,6 +583,16 @@ private fun FilterListGlassRow(
                     checkedThumbColor = Color.Black,
                     checkedTrackColor = palette.accent
                 )
+            )
+        }
+
+        if (onRemoveCustom != null) {
+            ShieldModalPill(
+                label = "Delete",
+                selected = false,
+                accent = Color(0xFFF87171),
+                palette = palette,
+                onClick = onRemoveCustom
             )
         }
     }

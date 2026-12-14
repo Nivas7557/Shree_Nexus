@@ -7,6 +7,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,7 +22,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -48,7 +56,6 @@ fun CrashLogViewerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
     val scope = rememberCoroutineScope()
     val closeFocus = remember { FocusRequester() }
@@ -84,7 +91,8 @@ fun CrashLogViewerDialog(
         BackHandler {
             if (showQrTransfer) showQrTransfer = false else onDismiss()
         }
-        TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, showQrTransfer)
+        // Anchor focus once when dialog opens so toggling Phone QR does not yank focus back to Close.
+        TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf("crashLogDialog"))
 
         Box(
             modifier = Modifier
@@ -292,14 +300,40 @@ fun CrashLogViewerDialog(
                             }
                         }
 
-                        // Right pane: scrollable monospace stack trace viewer
+                        // Right pane: TV D-Pad focusable & scrollable monospace stack trace viewer.
+                        val traceScrollState = rememberScrollState()
+                        var traceFocused by remember { mutableStateOf(false) }
                         Box(
                             modifier = Modifier
                                 .weight(0.66f)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color(0x55000000))
-                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(12.dp))
+                                .border(
+                                    width = if (traceFocused) 1.4.dp else 0.75.dp,
+                                    color = if (traceFocused) palette.accent else palette.glassHairline,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .onFocusChanged { traceFocused = it.isFocused }
+                                .focusable()
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (ev.key) {
+                                        Key.DirectionDown -> {
+                                            if (traceScrollState.value < traceScrollState.maxValue) {
+                                                scope.launch { traceScrollState.animateScrollBy(180f) }
+                                                true
+                                            } else false
+                                        }
+                                        Key.DirectionUp -> {
+                                            if (traceScrollState.value > 0) {
+                                                scope.launch { traceScrollState.animateScrollBy(-180f) }
+                                                true
+                                            } else false
+                                        }
+                                        else -> false
+                                    }
+                                }
                                 .padding(12.dp)
                         ) {
                             Text(
@@ -310,7 +344,7 @@ fun CrashLogViewerDialog(
                                 fontFamily = FontFamily.Monospace,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(traceScrollState)
                             )
                         }
                     }

@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +80,12 @@ fun LiveTvFullscreenControlsOverlay(
     settings: NexusSettingsState,
     palette: NexusPalette,
     playPauseFocusRequester: FocusRequester,
+    anchorRegistry: PopoverAnchorRegistry,
+    channelsButtonFocus: FocusRequester,
+    audioSubButtonFocus: FocusRequester,
+    aiButtonFocus: FocusRequester,
+    qualityButtonFocus: FocusRequester,
+    settingsButtonFocus: FocusRequester,
     onTouchOsd: () -> Unit,
     onHideOsd: () -> Unit,
     onExitFullscreen: () -> Unit,
@@ -340,9 +347,12 @@ fun LiveTvFullscreenControlsOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        // Channels quick-drawer trigger pill with anchor + focus return support.
                         Row(
                             modifier = Modifier
                                 .height(35.dp)
+                                .focusRequester(channelsButtonFocus)
+                                .popoverAnchorTarget(anchorRegistry, "live_channels")
                                 .cinemaCircleFocusable(palette.accent, isActive = showFullscreenDrawer) {
                                     onTouchOsd()
                                     onToggleDrawer()
@@ -379,9 +389,12 @@ fun LiveTvFullscreenControlsOverlay(
                             VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(15.dp))
                         }
 
+                        // Audio / Closed Captions trigger pill anchored so its submenu rolls up directly above it.
                         Box(
                             modifier = Modifier
                                 .height(35.dp)
+                                .focusRequester(audioSubButtonFocus)
+                                .popoverAnchorTarget(anchorRegistry, "live_audio_sub")
                                 .cinemaCircleFocusable(palette.accent, isActive = showAudioSubSheet) {
                                     onTouchOsd()
                                     onToggleAudioSub()
@@ -392,11 +405,14 @@ fun LiveTvFullscreenControlsOverlay(
                             Text("Audio/CC", color = if (showAudioSubSheet) palette.accent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
 
+                        // AI+ picture enhancement trigger pill anchored directly beneath its roll-up popover.
                         val aiMode = settings.effectiveAiEnhanceMode
                         val isAiOn = aiMode != AiEnhanceMode.OFF
                         Row(
                             modifier = Modifier
                                 .height(35.dp)
+                                .focusRequester(aiButtonFocus)
+                                .popoverAnchorTarget(anchorRegistry, "live_ai")
                                 .cinemaCircleFocusable(palette.accent, isActive = isAiOn || showAiMenu) {
                                     onTouchOsd()
                                     onToggleAiMenu()
@@ -409,10 +425,13 @@ fun LiveTvFullscreenControlsOverlay(
                             Text(aiMode.shortLabel, color = if (isAiOn) palette.accent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
 
+                        // Stream quality cap / resolution selector pill anchored directly beneath its roll-up popover.
                         val qBadge = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
                         Box(
                             modifier = Modifier
                                 .height(35.dp)
+                                .focusRequester(qualityButtonFocus)
+                                .popoverAnchorTarget(anchorRegistry, "live_quality")
                                 .cinemaCircleFocusable(palette.accent, isActive = showQualitySheet) {
                                     onTouchOsd()
                                     onToggleQualitySheet()
@@ -450,9 +469,12 @@ fun LiveTvFullscreenControlsOverlay(
                             )
                         }
 
+                        // Live TV Settings gear button anchored directly beneath its roll-up settings popover.
                         Box(
                             modifier = Modifier
                                 .size(35.dp)
+                                .focusRequester(settingsButtonFocus)
+                                .popoverAnchorTarget(anchorRegistry, "live_settings")
                                 .cinemaCircleFocusable(palette.accent, isActive = showLiveSettingsSheet) {
                                     onTouchOsd()
                                     onToggleLiveSettings()
@@ -475,23 +497,32 @@ fun LiveTvFullscreenControlsOverlay(
             )
         }
 
-        // Instant Drop-Up AI+ Super-Res Menu anchored neatly above bottom right HUD
-        AiEnhanceDropUpMenu(
+        // Roll-Up AI+ Super-Res Popover anchored directly above the clicked AI+ pill with a visual pointer caret.
+        AnchoredRollUpPopover(
             visible = showAiMenu,
-            activeMode = settings.effectiveAiEnhanceMode,
-            strength = settings.aiEnhanceStrength,
-            splitCompareEnabled = splitCompareEnabled,
-            dialogueBoostEnabled = settings.dialogueBoostEnabled,
+            registry = anchorRegistry,
+            anchorKey = "live_ai",
+            width = 324.dp,
             palette = palette,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 24.dp, bottom = 106.dp)
-                .zIndex(25f),
-            onSelectMode = onSelectAiMode,
-            onSelectStrength = onSelectAiStrength,
-            onToggleSplitCompare = onToggleSplitCompare,
-            onToggleDialogueBoost = onToggleDialogueBoost,
-            onDismiss = onDismissAiMenu
-        )
+            defaultHorizontalBias = 0.72f,
+            onDismiss = onDismissAiMenu,
+            modifier = Modifier.zIndex(25f)
+        ) {
+            AiEnhanceDropUpMenu(
+                visible = true,
+                activeMode = settings.effectiveAiEnhanceMode,
+                strength = settings.aiEnhanceStrength,
+                splitCompareEnabled = splitCompareEnabled,
+                dialogueBoostEnabled = settings.dialogueBoostEnabled,
+                palette = palette,
+                embeddedInPopover = true,
+                modifier = Modifier.fillMaxWidth(),
+                onSelectMode = onSelectAiMode,
+                onSelectStrength = onSelectAiStrength,
+                onToggleSplitCompare = onToggleSplitCompare,
+                onToggleDialogueBoost = onToggleDialogueBoost,
+                onDismiss = onDismissAiMenu
+            )
+        }
     }
 }

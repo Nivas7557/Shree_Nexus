@@ -24,9 +24,9 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 data class SmartTubeInstallInfo(
     val installed: Boolean,
@@ -83,6 +83,12 @@ object SmartTubeBridge {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloadJob: Job? = null
+    // Tracks open SmartTube APK socket so cancelDownload() interrupts blocked reads instantly
+    private val activeDownloadConn = AtomicReference<HttpURLConnection?>(null)
+    private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+    private val SAFE_VER_REGEX = Regex("[^A-Za-z0-9._-]")
+    private val VERSION_REGEX = Regex("""(\d+\.\d+(?:\.\d+)*)""")
+    private val DIGITS_REGEX = Regex("""\d+""")
 
     private val _updateState = MutableStateFlow<SmartTubeUpdateUiState>(SmartTubeUpdateUiState.Idle)
     val updateState: StateFlow<SmartTubeUpdateUiState> = _updateState.asStateFlow()
@@ -193,7 +199,7 @@ object SmartTubeBridge {
     fun extractYouTubeVideoId(rawUrl: String): String? {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank()) return null
-        if (trimmed.matches(Regex("^[A-Za-z0-9_-]{11}$"))) return trimmed
+        if (trimmed.matches(VIDEO_ID_REGEX)) return trimmed
         val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return null
         val host = uri.host.orEmpty().lowercase(Locale.US)
         if (!host.contains("youtube.com") && !host.contains("youtu.be") && !host.contains("youtube-nocookie.com")) {
@@ -228,14 +234,16 @@ object SmartTubeBridge {
 
         val result = runCatching {
             val apiUrl = "https://api.github.com/repos/$SMARTTUBE_REPO/releases?per_page=10"
-            val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 10_000
-                readTimeout = 12_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
-            }
+            val conn = NexusHttpUtils.openRedirectSafeConnection(
+                initialUrl = apiUrl,
+                headers = mapOf(
+                    "Accept" to "application/vnd.github+json",
+                    "X-GitHub-Api-Version" to "2022-11-28",
+                    "User-Agent" to "ShreeNexus/${BuildConfig.VERSION_NAME}"
+                ),
+                connectTimeoutMs = 10_000,
+                readTimeoutMs = 12_000
+            )
             try {
                 val code = conn.responseCode
                 if (code !in 200..299) error("GitHub returned HTTP $code")
@@ -273,10 +281,19 @@ object SmartTubeBridge {
             val dir = File(appCtx.cacheDir, CACHE_DIR).apply { if (!exists()) mkdirs() }
             cleanupCache(appCtx)
             val partFile = File(dir, "smarttube_dl.apk.part")
-            val finalFile = File(dir, "SmartTube_${release.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk")
+            val finalFile = File(dir, "SmartTube_${release.versionName.replace(SAFE_VER_REGEX, "_")}.apk")
             try {
                 _updateState.value = SmartTubeUpdateUiState.Downloading(release, 0L, release.apkSizeBytes)
-                val conn = openRedirectSafeConnection(release.apkUrl)
+                val conn = NexusHttpUtils.openRedirectSafeConnection(
+                    initialUrl = release.apkUrl,
+                    headers = mapOf(
+                        "User-Agent" to "ShreeNexus/${BuildConfig.VERSION_NAME}",
+                        "Accept" to "application/vnd.android.package-archive,*/*"
+                    ),
+                    connectTimeoutMs = 12_000,
+                    readTimeoutMs = 30_000,
+                    onConnectionOpened = { activeDownloadConn.set(it) }
+                )
                 try {
                     if (conn.responseCode !in 200..299) error("Download returned HTTP ${conn.responseCode}")
                     val total = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes
@@ -300,10 +317,11 @@ object SmartTubeBridge {
                         }
                     }
                 } finally {
+                    activeDownloadConn.compareAndSet(conn, null)
                     conn.disconnect()
                 }
 
-                if (!partFile.exists() || partFile.length() < MIN_APK_BYTES || !isZipMagic(partFile)) {
+                if (!partFile.exists() || partFile.length() < MIN_APK_BYTES || !NexusHttpUtils.isZipMagic(partFile)) {
                     runCatching { partFile.delete() }
                     error("Invalid APK file downloaded")
                 }
@@ -327,7 +345,11 @@ object SmartTubeBridge {
                 throw ce
             } catch (t: Throwable) {
                 runCatching { partFile.delete() }
-                _updateState.value = SmartTubeUpdateUiState.Error(t.message ?: "SmartTube download failed")
+                if (downloadJob?.isCancelled == true) {
+                    _updateState.value = SmartTubeUpdateUiState.UpdateAvailable(release)
+                } else {
+                    _updateState.value = SmartTubeUpdateUiState.Error(t.message ?: "SmartTube download failed")
+                }
             }
         }
     }
@@ -341,9 +363,11 @@ object SmartTubeBridge {
         }
     }
 
+    // Cancel active SmartTube APK download and disconnect any blocked HTTP stream immediately
     fun cancelDownload() {
         downloadJob?.cancel()
         downloadJob = null
+        runCatching { activeDownloadConn.getAndSet(null)?.disconnect() }
     }
 
     fun cleanupCache(context: Context) {
@@ -393,8 +417,8 @@ object SmartTubeBridge {
             } ?: channelFiltered.firstOrNull { it.first.contains("universal", ignoreCase = true) }
                 ?: channelFiltered.first()
 
-            val ver = Regex("""(\d+\.\d+(?:\.\d+)*)""").find(tag)?.groupValues?.getOrNull(1)
-                ?: Regex("""(\d+\.\d+(?:\.\d+)*)""").find(bestApk.first)?.groupValues?.getOrNull(1)
+            val ver = VERSION_REGEX.find(tag)?.groupValues?.getOrNull(1)
+                ?: VERSION_REGEX.find(bestApk.first)?.groupValues?.getOrNull(1)
                 ?: tag
 
             val candidate = SmartTubeRemoteRelease(
@@ -413,9 +437,10 @@ object SmartTubeBridge {
         return fallbackMatch
     }
 
+    // Compare numeric version segments using precompiled regex
     private fun isVersionNewer(remote: String, local: String): Boolean {
-        val r = Regex("""\d+""").findAll(remote).mapNotNull { it.value.toIntOrNull() }.toList()
-        val l = Regex("""\d+""").findAll(local).mapNotNull { it.value.toIntOrNull() }.toList()
+        val r = DIGITS_REGEX.findAll(remote).mapNotNull { it.value.toIntOrNull() }.toList()
+        val l = DIGITS_REGEX.findAll(local).mapNotNull { it.value.toIntOrNull() }.toList()
         if (r.isEmpty() || l.isEmpty()) return remote != local
         val len = maxOf(r.size, l.size)
         for (i in 0 until len) {
@@ -426,37 +451,4 @@ object SmartTubeBridge {
         }
         return false
     }
-
-    private fun openRedirectSafeConnection(initialUrl: String): HttpURLConnection {
-        var current = initialUrl
-        var hops = 0
-        while (hops < 6) {
-            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 12_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "ShreeNexus/${BuildConfig.VERSION_NAME}")
-                setRequestProperty("Accept", "application/vnd.android.package-archive,*/*")
-            }
-            val code = conn.responseCode
-            if (code in listOf(301, 302, 307, 308)) {
-                val loc = conn.getHeaderField("Location").orEmpty().trim()
-                conn.disconnect()
-                if (loc.isBlank()) error("Empty redirect header")
-                current = URL(URL(current), loc).toString()
-                hops++
-            } else {
-                return conn
-            }
-        }
-        error("Too many redirects")
-    }
-
-    private fun isZipMagic(file: File): Boolean = runCatching {
-        file.inputStream().use { input ->
-            val b = ByteArray(4)
-            input.read(b) == 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte() &&
-                b[2] == 0x03.toByte() && b[3] == 0x04.toByte()
-        }
-    }.getOrDefault(false)
 }
