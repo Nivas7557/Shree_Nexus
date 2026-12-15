@@ -67,7 +67,41 @@ fun ShreeSurfStartDashboard(
     val estimatedMbSaved = "%.1f MB".format(lifetimeBlocked * 0.14f)
     val speedDialGridState = rememberLazyGridState()
     val historyRowState = rememberLazyListState()
+    var dialGridCols by remember { mutableIntStateOf(3) }
     val recentHistory = remember(historyItems) { historyItems.take(8) }
+
+    val dashboardLazyRows = remember(bookmarks.size, dialGridCols, recentHistory.size) {
+        buildMap<Int, Int> {
+            if (bookmarks.isNotEmpty()) {
+                val cols = dialGridCols.coerceAtLeast(1)
+                val rowCount = (bookmarks.size + cols - 1) / cols
+                for (r in 0 until rowCount) {
+                    put(100 + r, minOf(cols, bookmarks.size - r * cols))
+                }
+            }
+            if (recentHistory.isNotEmpty()) {
+                put(501, recentHistory.size)
+            }
+        }
+    }
+
+    TvChannelLazySectionEffect(
+        controller = channelController,
+        sectionId = "surf_start_dashboard",
+        rowCounts = dashboardLazyRows,
+        scrollToCell = { targetRowId, targetCol ->
+            when {
+                targetRowId in 100..499 && bookmarks.isNotEmpty() -> {
+                    val idx = ((targetRowId - 100) * dialGridCols.coerceAtLeast(1) + targetCol)
+                        .coerceIn(0, bookmarks.lastIndex)
+                    speedDialGridState.scrollToItem(idx)
+                }
+                targetRowId == 501 && recentHistory.isNotEmpty() -> {
+                    historyRowState.scrollToItem(targetCol.coerceIn(0, recentHistory.lastIndex))
+                }
+            }
+        }
+    )
 
     BackHandler(enabled = showAddPin || menuBookmark != null) {
         if (menuBookmark != null) {
@@ -374,6 +408,7 @@ fun ShreeSurfStartDashboard(
                     .fillMaxWidth()
             ) {
                 val dialCols = metrics.gridColumnsFor(maxWidth, targetCardWidth = 195.dp, minCols = 2, maxCols = 4)
+                SideEffect { if (dialGridCols != dialCols) dialGridCols = dialCols }
                 LazyVerticalGrid(
                     state = speedDialGridState,
                     columns = GridCells.Fixed(dialCols),

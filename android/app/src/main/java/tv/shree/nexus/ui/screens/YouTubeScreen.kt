@@ -81,6 +81,7 @@ import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusDialogProperties
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
+import tv.shree.nexus.ui.components.TvChannelLazySectionEffect
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
@@ -513,6 +514,65 @@ fun YouTubeScreen(
     val hasOpenStChip = hasClearSearchChip && isSmartTubeMode && installInfo.installed && searchQuery.isNotBlank()
     val showRecentStrip = recentSearches.isNotEmpty() && activeSearchLabel.isBlank()
     val cwPreviewList = remember(recentWatches) { recentWatches.take(6) }
+
+    val ytLazyRows = remember(
+        hasClearSearchChip, hasOpenStChip, pinnedChannels.size,
+        showRecentStrip, recentSearches.size, isLoadingFeed,
+        videos.size, cwPreviewList.size, isHomeStartPage
+    ) {
+        buildMap<Int, Int> {
+            val pillCount = (if (hasClearSearchChip) 1 else 0) +
+                (if (hasOpenStChip) 1 else 0) +
+                (if (pinnedChannels.isNotEmpty()) 1 + pinnedChannels.size else 0) +
+                YOURTUBE_DISCOVERY_PILLS.size
+            if (pillCount > 0) put(10, pillCount)
+            if (showRecentStrip) put(20, recentSearches.size + 1)
+            if (!isLoadingFeed) {
+                if (isHomeStartPage && cwPreviewList.isNotEmpty()) {
+                    val cwRows = (cwPreviewList.size + 2) / 3
+                    for (r in 0 until cwRows) {
+                        put(100 + r, minOf(3, cwPreviewList.size - r * 3))
+                    }
+                }
+                if (videos.isNotEmpty()) {
+                    val vidRows = (videos.size + 2) / 3
+                    for (r in 0 until vidRows) {
+                        put(200 + r, minOf(3, videos.size - r * 3))
+                    }
+                }
+            }
+        }
+    }
+
+    TvChannelLazySectionEffect(
+        controller = channelController,
+        sectionId = "youtube_hub",
+        rowCounts = ytLazyRows,
+        scrollToCell = { targetRowId, targetCol ->
+            when {
+                targetRowId == 10 -> pillsRowState.scrollToItem(targetCol.coerceAtLeast(0))
+                targetRowId == 20 -> recentRowState.scrollToItem((targetCol + 1).coerceAtLeast(0))
+                !isLoadingFeed && videos.isEmpty() && cwPreviewList.isNotEmpty() && isHomeStartPage && targetRowId in 100..199 -> {
+                    val idx = ((targetRowId - 100) * 3 + targetCol).coerceIn(0, cwPreviewList.lastIndex)
+                    cwOnlyGridState.scrollToItem(idx)
+                }
+                !isLoadingFeed && videos.isNotEmpty() -> {
+                    val hasCwBlock = isHomeStartPage && cwPreviewList.isNotEmpty()
+                    when {
+                        targetRowId in 100..199 && hasCwBlock -> {
+                            val cwIdx = ((targetRowId - 100) * 3 + targetCol).coerceIn(0, cwPreviewList.lastIndex)
+                            resultsGridState.scrollToItem(1 + cwIdx)
+                        }
+                        targetRowId >= 200 -> {
+                            val offset = if (hasCwBlock) 2 + cwPreviewList.size else 0
+                            val vidIdx = ((targetRowId - 200) * 3 + targetCol).coerceIn(0, videos.lastIndex)
+                            resultsGridState.scrollToItem(offset + vidIdx)
+                        }
+                    }
+                }
+            }
+        }
+    )
 
     Column(
         modifier = Modifier

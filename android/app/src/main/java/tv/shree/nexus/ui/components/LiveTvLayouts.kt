@@ -168,6 +168,29 @@ fun LiveTvCinemaStageLayout(
     val hasRefresh = activeSource != null
     val sourceColBase = 1 + (if (hasClear) 1 else 0)
     val hasRecentCat = recentChannels.isNotEmpty()
+    val stageCatCount = (if (hasRecentCat) 1 else 0) + categories.size
+    val stageLazyRows = remember(stageCatCount, displayChannels.size) {
+        buildMap<Int, Int> {
+            if (stageCatCount > 0) put(20, stageCatCount)
+            if (displayChannels.isNotEmpty()) put(30, displayChannels.size)
+        }
+    }
+
+    TvChannelLazySectionEffect(
+        controller = channel,
+        sectionId = "live_cinema_stage",
+        rowCounts = stageLazyRows,
+        scrollToCell = { targetRowId, targetCol ->
+            when {
+                targetRowId == 20 && stageCatCount > 0 -> {
+                    catRowState.scrollToItem(targetCol.coerceIn(0, stageCatCount - 1))
+                }
+                targetRowId == 30 && displayChannels.isNotEmpty() -> {
+                    ribbonRowState.scrollToItem(targetCol.coerceIn(0, displayChannels.lastIndex))
+                }
+            }
+        }
+    )
 
     Column(
         modifier = Modifier
@@ -1351,6 +1374,34 @@ fun LiveTvZenTwoPaneLayout(
     val hasSources = sources.size > 1
     val hasRefresh = activeSource != null
     val sourceColBase = 1 + (if (hasClear) 1 else 0)
+    val zenLazyRows = remember(categories.size, recentTop5.size, filteredChannels.size) {
+        buildMap<Int, Int> {
+            if (categories.isNotEmpty()) put(10, categories.size)
+            if (recentTop5.isNotEmpty()) put(20, recentTop5.size)
+            for (idx in filteredChannels.indices) {
+                put(100 + idx, 1)
+            }
+        }
+    }
+
+    TvChannelLazySectionEffect(
+        controller = channel,
+        sectionId = "live_zen_theater",
+        rowCounts = zenLazyRows,
+        scrollToCell = { targetRowId, targetCol ->
+            when {
+                targetRowId == 10 && categories.isNotEmpty() -> {
+                    catRowState.scrollToItem(targetCol.coerceIn(0, categories.lastIndex))
+                }
+                targetRowId == 20 && recentTop5.isNotEmpty() -> {
+                    recentRowState.scrollToItem(targetCol.coerceIn(0, recentTop5.lastIndex))
+                }
+                targetRowId in 100..899 && filteredChannels.isNotEmpty() -> {
+                    channelListState.scrollToItem((targetRowId - 100).coerceIn(0, filteredChannels.lastIndex))
+                }
+            }
+        }
+    )
 
     Column(
         modifier = Modifier
@@ -1690,7 +1741,19 @@ fun LiveTvZenTwoPaneLayout(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .tvChannelNode(channel, rowId = 900, colIndex = 0)
+                        .tvChannelNode(
+                        controller = channel,
+                        rowId = 900,
+                        colIndex = 0,
+                        onEdgeOverride = { key ->
+                            if (key == Key.DirectionLeft && filteredChannels.isNotEmpty()) {
+                                channel.focusAt(rowId = 100, colIndex = 0)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    )
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.Black)
                         .tvGlassFocusable(

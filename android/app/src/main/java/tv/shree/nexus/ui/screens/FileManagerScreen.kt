@@ -47,6 +47,7 @@ import tv.shree.nexus.ui.components.CinemaTelemetryPill
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.TvActionMenuItem
+import tv.shree.nexus.ui.components.TvChannelLazySectionEffect
 import tv.shree.nexus.ui.components.TvConfirmDeleteDialog
 import tv.shree.nexus.ui.components.TvItemActionMenuDialog
 import tv.shree.nexus.ui.components.TvItemInfoDialog
@@ -307,6 +308,45 @@ fun FileManagerScreen(
         val canGoUp = selectedCategory != "DOWNLOADS" &&
             currentDir.parentFile != null &&
             currentDir.absolutePath != internalRoot.absolutePath
+
+        val fmLazyRows = remember(storageRoots.size, isLoading, files.size, isGridView, gridCols) {
+            buildMap<Int, Int> {
+                if (storageRoots.isNotEmpty()) put(0, storageRoots.size)
+                if (!isLoading && files.isNotEmpty()) {
+                    if (isGridView) {
+                        val rowCount = (files.size + gridCols - 1) / gridCols
+                        for (r in 0 until rowCount) {
+                            put(100 + r, minOf(gridCols, files.size - r * gridCols))
+                        }
+                    } else {
+                        for (idx in files.indices) {
+                            put(100 + idx, 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        TvChannelLazySectionEffect(
+            controller = channel,
+            sectionId = "file_manager",
+            rowCounts = fmLazyRows,
+            scrollToCell = { targetRowId, targetCol ->
+                when {
+                    targetRowId == 0 && storageRoots.isNotEmpty() -> {
+                        driveRowState.scrollToItem(targetCol.coerceIn(0, storageRoots.lastIndex))
+                    }
+                    targetRowId >= 100 && files.isNotEmpty() -> {
+                        if (isGridView) {
+                            val idx = ((targetRowId - 100) * gridCols + targetCol).coerceIn(0, files.lastIndex)
+                            fileGridState.scrollToItem(idx)
+                        } else {
+                            fileListState.scrollToItem((targetRowId - 100).coerceIn(0, files.lastIndex))
+                        }
+                    }
+                }
+            }
+        )
 
         val activeVolumeLabel = if (currentDir.absolutePath.startsWith(internalRoot.absolutePath)) "Storage" else "Drive"
         val mem = systemMemory

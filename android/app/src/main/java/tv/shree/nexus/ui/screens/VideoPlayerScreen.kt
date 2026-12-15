@@ -127,6 +127,7 @@ import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvRenameItemDialog
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.ShreePlaybackOverlay
+import tv.shree.nexus.ui.components.TvChannelLazySectionEffect
 import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
 import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.rememberTvChannelController
@@ -983,6 +984,84 @@ fun VideoPlayerScreen(
             val activeFolderList = remember(folderVideos, selectedFolder) {
                 selectedFolder?.let { folderVideos[it].orEmpty() }.orEmpty()
             }
+            var classicFolderCols by remember { mutableIntStateOf(3) }
+            var classicVideoCols by remember { mutableIntStateOf(3) }
+
+            val classicRowCounts = remember(
+                activeSubSection,
+                selectedFolder,
+                folderKeyList,
+                activeFolderList,
+                savedStreams,
+                watchHistory,
+                classicFolderCols,
+                classicVideoCols
+            ) {
+                buildMap<Int, Int> {
+                    when (activeSubSection) {
+                        VideoSubSection.LOCAL_VIDEOS -> {
+                            if (selectedFolder == null && folderKeyList.isNotEmpty()) {
+                                val cols = classicFolderCols.coerceAtLeast(1)
+                                val rows = (folderKeyList.size + cols - 1) / cols
+                                for (r in 0 until rows) {
+                                    val count = minOf(cols, folderKeyList.size - r * cols)
+                                    if (count > 0) put(100 + r, count)
+                                }
+                            } else if (selectedFolder != null && activeFolderList.isNotEmpty()) {
+                                val cols = classicVideoCols.coerceAtLeast(1)
+                                val rows = (activeFolderList.size + cols - 1) / cols
+                                for (r in 0 until rows) {
+                                    val count = minOf(cols, activeFolderList.size - r * cols)
+                                    if (count > 0) put(200 + r, count)
+                                }
+                            }
+                        }
+                        VideoSubSection.SAVED_STREAMS -> {
+                            savedStreams.forEachIndexed { idx, stream ->
+                                val offlineRec = downloadManager.findOfflineRecord(stream.url)
+                                val canRefresh = offlineRec == null && (
+                                    stream.originPageUrl.isNotBlank() || TelegramStreamProxy.isLocalTelegramProxyUrl(stream.url)
+                                )
+                                put(300 + idx, if (canRefresh) 4 else 3)
+                            }
+                        }
+                        VideoSubSection.RECENT -> {
+                            watchHistory.forEachIndexed { idx, _ ->
+                                put(400 + idx, 2)
+                            }
+                        }
+                        VideoSubSection.CAST_URL -> Unit
+                    }
+                }
+            }
+
+            TvChannelLazySectionEffect(
+                controller = classicChannel,
+                sectionId = "video_classic_hub",
+                rowCounts = classicRowCounts,
+                scrollToCell = { rowId, colIndex ->
+                    when {
+                        rowId in 100..199 -> {
+                            val idx = ((rowId - 100) * classicFolderCols.coerceAtLeast(1) + colIndex)
+                                .coerceIn(0, (folderKeyList.size - 1).coerceAtLeast(0))
+                            classicFolderGridState.scrollToItem(idx)
+                        }
+                        rowId in 200..299 -> {
+                            val idx = ((rowId - 200) * classicVideoCols.coerceAtLeast(1) + colIndex)
+                                .coerceIn(0, (activeFolderList.size - 1).coerceAtLeast(0))
+                            classicVideoGridState.scrollToItem(idx)
+                        }
+                        rowId in 300..399 -> {
+                            val idx = (rowId - 300).coerceIn(0, (savedStreams.size - 1).coerceAtLeast(0))
+                            classicSavedListState.scrollToItem(idx)
+                        }
+                        rowId in 400..499 -> {
+                            val idx = (rowId - 400).coerceIn(0, (watchHistory.size - 1).coerceAtLeast(0))
+                            classicHistoryListState.scrollToItem(idx)
+                        }
+                    }
+                }
+            )
 
             TvWorkspaceEntryFocusEffect(
                 controller = classicChannel,
@@ -1078,6 +1157,7 @@ fun VideoPlayerScreen(
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val gridMetrics = LocalNexusMetrics.current
                             val folderCols = gridMetrics.gridColumnsFor(maxWidth, targetCardWidth = 200.dp, minCols = 2, maxCols = 4)
+                            SideEffect { classicFolderCols = folderCols }
                             LazyVerticalGrid(
                                 state = classicFolderGridState,
                                 columns = GridCells.Fixed(folderCols),
@@ -1147,6 +1227,7 @@ fun VideoPlayerScreen(
                         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                             val gridMetrics = LocalNexusMetrics.current
                             val videoCols = gridMetrics.gridColumnsFor(maxWidth, targetCardWidth = 205.dp, minCols = 2, maxCols = 4)
+                            SideEffect { classicVideoCols = videoCols }
                             LazyVerticalGrid(
                                 state = classicVideoGridState,
                                 columns = GridCells.Fixed(videoCols),
@@ -2334,6 +2415,67 @@ private fun LeanbackVideoLibraryHub(
     TvWorkspaceEntryFocusEffect(
         controller = channel,
         isScreenActive = isScreenActive
+    )
+
+    val leanbackLayout = remember(watchHistory.size, savedStreams.size, isScanning, folderEntries, hasStoragePermission) {
+        val counts = LinkedHashMap<Int, Int>()
+        val rowToColumnIndex = LinkedHashMap<Int, Int>()
+        var nextLazyIndex = 1 // 0 = hero banner
+        if (watchHistory.isNotEmpty()) {
+            rowToColumnIndex[10] = nextLazyIndex++
+            counts[10] = watchHistory.size + 1 // cards + Clear All
+        }
+        if (savedStreams.isNotEmpty()) {
+            rowToColumnIndex[20] = nextLazyIndex++
+            counts[20] = savedStreams.size
+        }
+        if (isScanning) {
+            nextLazyIndex++
+        } else if (folderEntries.isEmpty()) {
+            val emptyIdx = nextLazyIndex++
+            if (!hasStoragePermission) {
+                rowToColumnIndex[800] = emptyIdx
+                counts[800] = 1
+            }
+        } else {
+            folderEntries.forEachIndexed { fIdx, (_, list) ->
+                val rowId = 100 + fIdx
+                rowToColumnIndex[rowId] = nextLazyIndex++
+                counts[rowId] = list.size
+            }
+        }
+        rowToColumnIndex[900] = nextLazyIndex
+        counts[900] = 2
+        counts to rowToColumnIndex
+    }
+
+    TvChannelLazySectionEffect(
+        controller = channel,
+        sectionId = "video_leanback_hub",
+        rowCounts = leanbackLayout.first,
+        scrollToCell = { targetRowId, targetCol ->
+            leanbackLayout.second[targetRowId]?.let { colIdx ->
+                if (columnState.layoutInfo.visibleItemsInfo.none { it.index == colIdx }) {
+                    columnState.scrollToItem(colIdx)
+                }
+            }
+            when {
+                targetRowId == 10 && targetCol < watchHistory.size -> {
+                    continueRowState.scrollToItem(targetCol.coerceIn(0, watchHistory.lastIndex))
+                }
+                targetRowId == 20 && savedStreams.isNotEmpty() -> {
+                    savedRowState.scrollToItem(targetCol.coerceIn(0, savedStreams.lastIndex))
+                }
+                targetRowId in 100..799 -> {
+                    val fIdx = targetRowId - 100
+                    folderEntries.getOrNull(fIdx)?.let { (folderName, list) ->
+                        if (list.isNotEmpty()) {
+                            folderRowStates[folderName]?.scrollToItem(targetCol.coerceIn(0, list.lastIndex))
+                        }
+                    }
+                }
+            }
+        }
     )
 
     val defaultSpotlight = remember(watchHistory.size, savedStreams.size, folderVideos.size) {

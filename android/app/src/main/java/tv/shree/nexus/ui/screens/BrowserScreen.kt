@@ -115,6 +115,7 @@ import tv.shree.nexus.ui.components.ShreeSurfDrawerDialog
 import tv.shree.nexus.ui.components.ShreeSurfPointerOverlay
 import tv.shree.nexus.ui.components.ShreeSurfStartDashboard
 import tv.shree.nexus.ui.components.StreamRadarDockHandle
+import tv.shree.nexus.ui.components.TvChannelLazySectionEffect
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
@@ -1904,6 +1905,19 @@ fun BrowserScreen(
     val showClearBtn = (isAddressBarFocused || isClearBtnFocused) && urlInput.isNotEmpty()
     val showBookmarkBtn = !isStartPage
     val row0TabsCols = if (tabs.size > 1) tabs.size * 2 else tabs.size
+    val tabLazyRows = remember(row0TabsCols) { mapOf(0 to (row0TabsCols + 2)) }
+
+    TvChannelLazySectionEffect(
+        controller = browserChannel,
+        sectionId = "surf_tab_strip",
+        rowCounts = tabLazyRows,
+        scrollToCell = { targetRowId, targetCol ->
+            if (targetRowId == 0 && tabs.isNotEmpty() && targetCol < row0TabsCols) {
+                val tabIdx = if (tabs.size > 1) targetCol / 2 else targetCol
+                tabStripState.scrollToItem(tabIdx.coerceIn(0, tabs.lastIndex))
+            }
+        }
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
