@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
@@ -438,7 +439,7 @@ fun ShreeShieldSettingsDialog(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    items(shieldState.manualRules, key = { it }) { rule ->
+                                    itemsIndexed(shieldState.manualRules, key = { idx, rule -> "shield_rule_${idx}_$rule" }) { _, rule ->
                                         val isAllow = rule.startsWith("@@")
                                         Row(
                                             modifier = Modifier

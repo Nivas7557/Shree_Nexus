@@ -208,22 +208,23 @@ fun BrowserVpnPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            val info = exitInfo
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = when {
                         checkingExitIp -> "Verifying exit IP..."
-                        exitInfo != null -> "${exitInfo!!.ip} • ${exitInfo!!.locationLabel}"
+                        info != null -> "${info.ip} • ${info.locationLabel}"
                         else -> "Tap Verify IP to check real exit country"
                     },
-                    color = if (exitInfo?.viaTunnel == true) Color(0xFF4ADE80) else palette.textSecondary,
+                    color = if (info?.viaTunnel == true) Color(0xFF4ADE80) else palette.textSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (exitInfo != null) {
+                if (info != null) {
                     Text(
-                        text = if (exitInfo!!.viaTunnel) "Tunnel verified (${exitInfo!!.latencyMs}ms)" else "Direct ISP IP (${exitInfo!!.latencyMs}ms)",
+                        text = if (info.viaTunnel) "Tunnel verified (${info.latencyMs}ms)" else "Direct ISP IP (${info.latencyMs}ms)",
                         color = palette.textMuted,
                         fontSize = 9.sp
                     )

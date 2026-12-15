@@ -1247,9 +1247,10 @@ fun ShreePlaybackOverlay(
 
                                     // 5. Download (for streams / saved offline copies) -> rolls up above Download pill
                                     if (isDownloadableStream || downloadedRecord != null) {
-                                        val isDownloading = activeDownload != null && activeDownload.errorMessage == null
+                                        val dl = activeDownload
+                                        val isDownloading = dl != null && dl.errorMessage == null
                                         val dlLabel = when {
-                                            isDownloading -> "${(activeDownload!!.fraction * 100).roundToInt()}%"
+                                            dl != null && dl.errorMessage == null -> "${(dl.fraction * 100).roundToInt()}%"
                                             downloadedRecord != null -> "Saved"
                                             else -> "Download"
                                         }

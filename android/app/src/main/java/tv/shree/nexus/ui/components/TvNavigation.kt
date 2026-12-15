@@ -84,14 +84,6 @@ fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean {
 fun Modifier.tvFocusMemory(): Modifier = this.focusGroup()
 
 /**
- * Recycled LazyRow / LazyColumn / LazyVerticalGrid modifier.
- * Intentionally avoids nested `focusGroup()` wrappers on recycled viewports because Compose 1.7
- * nested focusGroups trap the first D-Pad Down press between horizontal shelves (causing double-down stalls).
- * Deterministic traversal is handled by [TvChannelController] instead.
- */
-fun Modifier.tvLazyFocusMemory(): Modifier = this
-
-/**
  * Excludes decorative, non-interactive, or touch-only elements from TV D-Pad traversal.
  */
 fun Modifier.tvSkipFocus(): Modifier = this.focusProperties { canFocus = false }

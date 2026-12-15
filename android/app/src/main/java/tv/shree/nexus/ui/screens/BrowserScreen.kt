@@ -43,6 +43,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,7 +115,6 @@ import tv.shree.nexus.ui.components.ShreeSurfDrawerDialog
 import tv.shree.nexus.ui.components.ShreeSurfPointerOverlay
 import tv.shree.nexus.ui.components.ShreeSurfStartDashboard
 import tv.shree.nexus.ui.components.StreamRadarDockHandle
-import tv.shree.nexus.ui.components.TvChannelRowSpec
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
@@ -122,7 +123,6 @@ import tv.shree.nexus.ui.components.rememberTvChannelController
 import tv.shree.nexus.ui.components.tvChannelNode
 import tv.shree.nexus.ui.components.tvFocusTrap
 import tv.shree.nexus.ui.components.tvGlassFocusable
-import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
 import java.io.File
@@ -1828,8 +1828,7 @@ fun BrowserScreen(
         }
     }
 
-    val toolbarChannel = rememberTvChannelController()
-    val dashboardChannel = rememberTvChannelController()
+    val browserChannel = rememberTvChannelController()
     val tabStripState = rememberLazyListState()
     var isPointerFocused by remember { mutableStateOf(false) }
 
@@ -1877,67 +1876,34 @@ fun BrowserScreen(
         fullscreenVideoView != null
 
     TvWorkspaceEntryFocusEffect(
-        controller = toolbarChannel,
+        controller = browserChannel,
         isScreenActive = isScreenActive,
         enabled = !isDialogModalOpen
     )
 
-    // Unified Down-from-Toolbar router:
-    // - On ShreeSurf Home: focus Speed Dial tiles (or Hero Search if no pins exist)
-    // - On Live Webpages: auto-enable & focus the high-visibility TV Virtual Cursor
-    fun moveDownFromToolbar(): Boolean {
-        if (isStartPage) {
-            if (bookmarks.isNotEmpty()) {
-                dashboardChannel.focusAt(rowId = 100, colIndex = 0)
+    // On live webpages, Down from toolbar enters the Virtual Cursor; on Start Page, native 2D focus moves naturally into dashboard
+    val toolbarDownOverride: ((Key) -> Boolean)? = if (!isStartPage) {
+        { key ->
+            if (key == Key.DirectionDown) {
+                if (!settings.virtualCursorEnabled) {
+                    onToggleCursor()
+                    scope.launch {
+                        delay(60L)
+                        runCatching { pointerFocus.requestFocus() }
+                    }
+                } else {
+                    runCatching { pointerFocus.requestFocus() }
+                }
+                true
             } else {
-                dashboardChannel.focusAt(rowId = 1, colIndex = 0)
+                false
             }
-            return true
         }
-        if (!settings.virtualCursorEnabled) {
-            onToggleCursor()
-            scope.launch {
-                delay(65L)
-                runCatching { pointerFocus.requestFocus() }
-            }
-        } else {
-            runCatching { pointerFocus.requestFocus() }
-        }
-        return true
-    }
+    } else null
 
-    val toolbarDownOverride: (Key) -> Boolean = { key ->
-        if (key == Key.DirectionDown) {
-            moveDownFromToolbar()
-        } else {
-            false
-        }
-    }
-
-    // Keep Row 0 (Tab Strip + Cursor + New Tab) and Row 1 (Toolbar) specs synced with dynamic controls
     val showClearBtn = (isAddressBarFocused || isClearBtnFocused) && urlInput.isNotEmpty()
     val showBookmarkBtn = !isStartPage
     val row0TabsCols = if (tabs.size > 1) tabs.size * 2 else tabs.size
-    val row0TotalCols = row0TabsCols + 2 // + Cursor Toggle + New Tab
-    val row1TotalCols = 5 + (if (showClearBtn) 1 else 0) + (if (showBookmarkBtn) 1 else 0) + 7
-    SideEffect {
-        toolbarChannel.setRowSpecs(
-            specs = listOf(
-                TvChannelRowSpec(
-                    rowId = 0,
-                    itemCount = row0TotalCols,
-                    sectionGroup = 0,
-                    scrollToItem = { col ->
-                        val tabIdx = if (tabs.size > 1) col / 2 else col
-                        if (tabIdx in tabs.indices && tabStripState.layoutInfo.visibleItemsInfo.none { it.index == tabIdx }) {
-                            tabStripState.scrollToItem(tabIdx)
-                        }
-                    }
-                ),
-                TvChannelRowSpec(rowId = 1, itemCount = row1TotalCols, sectionGroup = 1)
-            )
-        )
-    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -1953,19 +1919,18 @@ fun BrowserScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(palette.bgTop.copy(alpha = 0.92f))
-                    .padding(horizontal = barPadH, vertical = metrics.browserBarPadV),
+                    .padding(horizontal = barPadH, vertical = metrics.browserBarPadV)
+                    .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(barGap)
             ) {
                 LazyRow(
                     state = tabStripState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .tvLazyFocusMemory(),
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(barGap),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(tabs, key = { _, tab -> "tab_${tab.id}" }) { tabIdx, tab ->
+                    itemsIndexed(tabs, key = { idx, tab -> "surf_tab_${tab.id}_$idx" }) { tabIdx, tab ->
                         val selected = tab.id == activeTabId
                         val tabColBase = if (tabs.size > 1) tabIdx * 2 else tabIdx
                         Row(
@@ -1986,7 +1951,8 @@ fun BrowserScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .tvChannelNode(toolbarChannel, rowId = 0, colIndex = tabColBase)
+                                    .testTag("surf_tab_$tabIdx")
+                                    .tvChannelNode(browserChannel, rowId = 0, colIndex = tabColBase)
                                     .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
                                         if (activeTabId != tab.id) {
                                             activeTabId = tab.id
@@ -2017,7 +1983,8 @@ fun BrowserScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(tabCloseBtnH)
-                                        .tvChannelNode(toolbarChannel, rowId = 0, colIndex = tabColBase + 1)
+                                        .testTag("surf_tab_${tabIdx}_close")
+                                        .tvChannelNode(browserChannel, rowId = 0, colIndex = tabColBase + 1)
                                         .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
                                             destroyTabResources(tab.id)
                                             val remaining = tabs.filterNot { it.id == tab.id }
@@ -2040,7 +2007,8 @@ fun BrowserScreen(
                 Box(
                     modifier = Modifier
                         .height(tabBarBtnH)
-                        .tvChannelNode(toolbarChannel, rowId = 0, colIndex = row0TabsCols)
+                        .testTag("surf_cursor_toggle")
+                        .tvChannelNode(browserChannel, rowId = 0, colIndex = row0TabsCols)
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = settings.virtualCursorEnabled,
@@ -2070,7 +2038,8 @@ fun BrowserScreen(
                 Box(
                     modifier = Modifier
                         .size(tabBarBtnH)
-                        .tvChannelNode(toolbarChannel, rowId = 0, colIndex = row0TabsCols + 1)
+                        .testTag("surf_new_tab")
+                        .tvChannelNode(browserChannel, rowId = 0, colIndex = row0TabsCols + 1)
                         .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
                             var currentTabs = tabs
                             if (currentTabs.size >= maxAllowedTabs) {
@@ -2091,13 +2060,14 @@ fun BrowserScreen(
                 }
             }
 
-            // 2. Navigation, Address & Quick Tools Toolbar (Row 1 — Down from ANY button enters Speed Dial or Virtual Cursor!)
+            // 2. Navigation, Address & Quick Tools Toolbar (Row 1)
             var row1Col = 0
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(palette.cardSurfaceBase.copy(alpha = 0.94f))
-                    .padding(horizontal = barPadH, vertical = metrics.browserBarPadV),
+                    .padding(horizontal = barPadH, vertical = metrics.browserBarPadV)
+                    .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(barGap)
             ) {
@@ -2105,7 +2075,9 @@ fun BrowserScreen(
                     icon = "BACK",
                     palette = palette,
                     enabledTint = !isStartPage,
-                    modifier = Modifier.tvChannelNode(toolbarChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
+                    modifier = Modifier
+                        .testTag("surf_nav_back")
+                        .tvChannelNode(browserChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
                 ) {
                     if (!isStartPage && activeWebView?.canGoBack() == true) {
                         resetSnifferForNewNavigation()
@@ -2118,7 +2090,9 @@ fun BrowserScreen(
                     icon = "FORWARD",
                     palette = palette,
                     enabledTint = canGoForward,
-                    modifier = Modifier.tvChannelNode(toolbarChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
+                    modifier = Modifier
+                        .testTag("surf_nav_forward")
+                        .tvChannelNode(browserChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
                 ) {
                     if (!isStartPage && activeWebView?.canGoForward() == true) {
                         resetSnifferForNewNavigation()
@@ -2129,7 +2103,9 @@ fun BrowserScreen(
                 SurfToolbarIcon(
                     icon = if (isLoadingPage) "CLOSE" else "REFRESH",
                     palette = palette,
-                    modifier = Modifier.tvChannelNode(toolbarChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
+                    modifier = Modifier
+                        .testTag("surf_nav_refresh")
+                        .tvChannelNode(browserChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
                 ) {
                     if (!isStartPage) {
                         if (isLoadingPage) {
@@ -2145,7 +2121,9 @@ fun BrowserScreen(
                     icon = "HOME",
                     palette = palette,
                     isActive = isStartPage,
-                    modifier = Modifier.tvChannelNode(toolbarChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
+                    modifier = Modifier
+                        .testTag("surf_nav_home")
+                        .tvChannelNode(browserChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
                 ) {
                     navigateTo(BrowserTab.START_PAGE_URL)
                 }
@@ -2181,15 +2159,15 @@ fun BrowserScreen(
                         imeAction = ImeAction.Go,
                         focusRequester = omniboxFocus,
                         focusModifier = Modifier.tvChannelNode(
-                            controller = toolbarChannel,
+                            controller = browserChannel,
                             rowId = 1,
                             colIndex = omniboxCol,
-                            externalRequester = omniboxFocus,
                             onEdgeOverride = toolbarDownOverride
                         ),
                         onSubmitText = { submitted -> if (submitted.isNotBlank()) navigateTo(submitted) },
                         modifier = Modifier
                             .weight(1f)
+                            .testTag("surf_omnibox_input")
                             .onFocusChanged { isAddressBarFocused = it.hasFocus }
                     )
                     // Keep Clear (X) mounted while either the Omnibox or the Clear button itself has D-Pad focus
@@ -2198,7 +2176,8 @@ fun BrowserScreen(
                         Box(
                             modifier = Modifier
                                 .size((navBtnH - 8.dp).coerceAtLeast(20.dp))
-                                .tvChannelNode(toolbarChannel, rowId = 1, colIndex = clearCol, onEdgeOverride = toolbarDownOverride)
+                                .testTag("surf_omnibox_clear")
+                                .tvChannelNode(browserChannel, rowId = 1, colIndex = clearCol, onEdgeOverride = toolbarDownOverride)
                                 .onFocusChanged { isClearBtnFocused = it.isFocused }
                                 .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
                                     urlInput = ""
@@ -2216,7 +2195,8 @@ fun BrowserScreen(
                         Box(
                             modifier = Modifier
                                 .size((navBtnH - 6.dp).coerceAtLeast(22.dp))
-                                .tvChannelNode(toolbarChannel, rowId = 1, colIndex = bmCol, onEdgeOverride = toolbarDownOverride)
+                                .testTag("surf_omnibox_bookmark")
+                                .tvChannelNode(browserChannel, rowId = 1, colIndex = bmCol, onEdgeOverride = toolbarDownOverride)
                                 .tvGlassFocusable(palette = palette, isSelected = bookmarked, cornerRadius = 6.dp, borderlessWhenIdle = true) {
                                     if (!bookmarked) {
                                         onAddBookmark(activeTab.title, activeTab.url, settings.browserVpnEnabled)
@@ -2234,7 +2214,8 @@ fun BrowserScreen(
                 Box(
                     modifier = Modifier
                         .size(navBtnH)
-                        .tvChannelNode(toolbarChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
+                        .testTag("surf_toolbar_qr")
+                        .tvChannelNode(browserChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
                         .tvGlassFocusable(palette = palette, isSelected = showQrDialog, cornerRadius = 8.dp) {
                             qrDialogMode = QrRemoteInputMode.BROWSER_URL
                             showQrDialog = true
@@ -2248,7 +2229,8 @@ fun BrowserScreen(
                 Box(
                     modifier = Modifier
                         .height(navBtnH)
-                        .tvChannelNode(toolbarChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
+                        .testTag("surf_toolbar_go")
+                        .tvChannelNode(browserChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
                         .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
                             navigateTo(urlInput)
                         }
@@ -2263,7 +2245,9 @@ fun BrowserScreen(
                     icon = "HISTORY",
                     palette = palette,
                     isActive = showHistoryDialog,
-                    modifier = Modifier.tvChannelNode(toolbarChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
+                    modifier = Modifier
+                        .testTag("surf_toolbar_history")
+                        .tvChannelNode(browserChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
                 ) {
                     historyItems = store.getBrowserHistory()
                     showHistoryDialog = true
@@ -2282,7 +2266,8 @@ fun BrowserScreen(
                 Row(
                     modifier = Modifier
                         .height(navBtnH)
-                        .tvChannelNode(toolbarChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
+                        .testTag("surf_toolbar_vpn")
+                        .tvChannelNode(browserChannel, rowId = 1, colIndex = row1Col++, onEdgeOverride = toolbarDownOverride)
                         .tvGlassFocusable(palette = palette, isSelected = showVpnPanel || vpnGlowing, cornerRadius = 8.dp) {
                             isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
                             showVpnPanel = !showVpnPanel
@@ -2305,8 +2290,9 @@ fun BrowserScreen(
                 Row(
                     modifier = Modifier
                         .height(navBtnH)
+                        .testTag("surf_toolbar_shield")
                         .tvChannelNode(
-                            controller = toolbarChannel,
+                            controller = browserChannel,
                             rowId = 1,
                             colIndex = row1Col++,
                             externalRequester = toolbarShieldFocus,
@@ -2337,8 +2323,9 @@ fun BrowserScreen(
                 Row(
                     modifier = Modifier
                         .height(navBtnH)
+                        .testTag("surf_toolbar_radar")
                         .tvChannelNode(
-                            controller = toolbarChannel,
+                            controller = browserChannel,
                             rowId = 1,
                             colIndex = row1Col++,
                             externalRequester = toolbarStreamRadarFocus,
@@ -2357,23 +2344,19 @@ fun BrowserScreen(
                     Text("${detectedMedia.size}", color = palette.textPrimary, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
                 }
 
-                // Full-Width Browse Toggle (Right past final toolbar button wraps seamlessly to Speed Dial / Cursor!)
+                // Full-Width Browse Toggle
                 SurfToolbarIcon(
                     icon = if (isBrowserFullWidth) "EXIT_FULLSCREEN" else "FULLSCREEN",
                     palette = palette,
                     isActive = isBrowserFullWidth,
-                    modifier = Modifier.tvChannelNode(
-                        controller = toolbarChannel,
-                        rowId = 1,
-                        colIndex = row1Col++,
-                        onEdgeOverride = { key ->
-                            if (key == Key.DirectionDown || key == Key.DirectionRight) {
-                                moveDownFromToolbar()
-                            } else {
-                                false
-                            }
-                        }
-                    )
+                    modifier = Modifier
+                        .testTag("surf_toolbar_fullwidth")
+                        .tvChannelNode(
+                            controller = browserChannel,
+                            rowId = 1,
+                            colIndex = row1Col++,
+                            onEdgeOverride = toolbarDownOverride
+                        )
                 ) {
                     onToggleFullWidth()
                 }
@@ -2419,8 +2402,7 @@ fun BrowserScreen(
                             qrDialogMode = mode
                             showQrDialog = true
                         },
-                        channelController = dashboardChannel,
-                        onExitUpToToolbar = { runCatching { omniboxFocus.requestFocus() } }
+                        channelController = browserChannel
                     )
                 } else {
                     val blockWebViewFocus = !isScreenActive || isDialogModalOpen || loadErrorMessage != null
@@ -2433,7 +2415,6 @@ fun BrowserScreen(
                         focusRequester = pointerFocus,
                         onExitTop = { runCatching { omniboxFocus.requestFocus() } },
                         onExitRight = { runCatching { dockFocus.requestFocus() } },
-                        onExitLeft = { /* Keep focus inside browser workspace; Back returns to Toolbar/Sidebar */ },
                         onFocusStateChanged = { isPointerFocused = it },
                         onLongPressAt = { x, y -> inspectCursorTargetForContextMenu(x, y) }
                     ) {

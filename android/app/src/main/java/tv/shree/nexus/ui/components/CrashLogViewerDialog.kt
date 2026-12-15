@@ -216,12 +216,15 @@ fun CrashLogViewerDialog(
                         }
                     }
                 } else if (showQrTransfer && selectedEntry != null) {
-                    CrashLogQrTransferPane(
-                        entry = selectedEntry!!,
-                        content = selectedContent,
-                        palette = palette,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    val activeEntry = selectedEntry
+                    if (activeEntry != null) {
+                        CrashLogQrTransferPane(
+                            entry = activeEntry,
+                            content = selectedContent,
+                            palette = palette,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 } else {
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -379,47 +382,50 @@ private fun CrashLogQrTransferPane(
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (!serverReady) {
             Text("Starting local Wi-Fi log viewer...", color = palette.textSecondary, fontSize = 13.sp)
-        } else if (lanUrl == null) {
-            Text(
-                text = "Connect TV and Phone to the same Wi-Fi network to scan and download this crash log.",
-                color = Color(0xFFFBBF24),
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(max = 420.dp)
-            )
         } else {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TvQrCodeCard(data = lanUrl!!, size = metrics.qrBoxSize)
-                Column(
-                    modifier = Modifier.widthIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            val activeLanUrl = lanUrl
+            if (activeLanUrl == null) {
+                Text(
+                    text = "Connect TV and Phone to the same Wi-Fi network to scan and download this crash log.",
+                    color = Color(0xFFFBBF24),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(max = 420.dp)
+                )
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Scan with Phone Camera",
-                        color = palette.accent,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Opens ${entry.name} in your phone browser over local Wi-Fi with one-tap Copy & Download .txt buttons. Zero internet required.",
-                        color = palette.textSecondary,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
-                    )
-                    Text(
-                        text = lanUrl!!,
-                        color = palette.textPrimary,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x44000000))
-                            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    TvQrCodeCard(data = activeLanUrl, size = metrics.qrBoxSize)
+                    Column(
+                        modifier = Modifier.widthIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Scan with Phone Camera",
+                            color = palette.accent,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Opens ${entry.name} in your phone browser over local Wi-Fi with one-tap Copy & Download .txt buttons. Zero internet required.",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                        Text(
+                            text = activeLanUrl,
+                            color = palette.textPrimary,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x44000000))
+                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }

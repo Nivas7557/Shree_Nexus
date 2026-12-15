@@ -701,9 +701,9 @@ object EasyListEngine {
                 var lineCount = 0
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                     tmpFile.bufferedWriter(Charsets.UTF_8).use { writer ->
-                        var line: String?
-                        while (reader.readLine().also { line = it } != null) {
-                            val t = line!!.trim()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            val t = line.trim()
                             if (t.isEmpty() || t.startsWith("!") || t.startsWith("# ") || t.startsWith("[Adblock")) {
                                 continue
                             }
@@ -863,9 +863,9 @@ object EasyListEngine {
             if (!file.exists()) continue
             runCatching {
                 file.bufferedReader(Charsets.UTF_8).use { reader ->
-                    var line: String?
-                    while (reader.readLine().also { line = it } != null) {
-                        ingestLine(line!!, forceUnbreakList = item.isUnbreakList)
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        ingestLine(line, forceUnbreakList = item.isUnbreakList)
                     }
                 }
             }

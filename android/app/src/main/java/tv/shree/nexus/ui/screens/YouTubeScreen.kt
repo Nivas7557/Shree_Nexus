@@ -17,6 +17,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -80,7 +81,6 @@ import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusDialogProperties
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
-import tv.shree.nexus.ui.components.TvChannelRowSpec
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
@@ -92,7 +92,6 @@ import tv.shree.nexus.ui.components.rememberTvChannelController
 import tv.shree.nexus.ui.components.tvChannelNode
 import tv.shree.nexus.ui.components.tvFocusTrap
 import tv.shree.nexus.ui.components.tvGlassFocusable
-import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
 
@@ -512,101 +511,8 @@ fun YouTubeScreen(
     val isHomeStartPage = activeSearchLabel.isBlank() && selectedChannelId == null
     val hasClearSearchChip = activeSearchLabel.isNotBlank()
     val hasOpenStChip = hasClearSearchChip && isSmartTubeMode && installInfo.installed && searchQuery.isNotBlank()
-    val pillCount = (if (hasClearSearchChip) 1 else 0) +
-        (if (hasOpenStChip) 1 else 0) +
-        (if (pinnedChannels.isNotEmpty()) 1 + pinnedChannels.size else 0) +
-        YOURTUBE_DISCOVERY_PILLS.size
     val showRecentStrip = recentSearches.isNotEmpty() && activeSearchLabel.isBlank()
     val cwPreviewList = remember(recentWatches) { recentWatches.take(6) }
-
-    SideEffect {
-        val specs = mutableListOf<TvChannelRowSpec>()
-        // Row 0: Search Bar (0) -> [Go] -> QR -> Pin -> Mode -> Engine
-        val row0Count = 5 + if (searchQuery.isNotBlank()) 1 else 0
-        specs.add(TvChannelRowSpec(rowId = 0, itemCount = row0Count, sectionGroup = 0))
-        if (showPinBar) {
-            specs.add(TvChannelRowSpec(rowId = 5, itemCount = 2, sectionGroup = 5))
-        }
-        if (pillCount > 0) {
-            specs.add(
-                TvChannelRowSpec(
-                    rowId = 10,
-                    itemCount = pillCount,
-                    sectionGroup = 10,
-                    scrollToItem = { col -> pillsRowState.scrollToItem(col.coerceIn(0, (pillCount - 1).coerceAtLeast(0))) }
-                )
-            )
-        }
-        if (showRecentStrip) {
-            val recentFocusCount = recentSearches.size + 1 // chips + Clear
-            specs.add(
-                TvChannelRowSpec(
-                    rowId = 20,
-                    itemCount = recentFocusCount,
-                    sectionGroup = 20,
-                    scrollToItem = { col -> recentRowState.scrollToItem((col + 1).coerceAtLeast(0)) }
-                )
-            )
-        }
-        if (errorBanner != null) {
-            specs.add(TvChannelRowSpec(rowId = 25, itemCount = 1, sectionGroup = 25))
-        }
-        if (!isLoadingFeed) {
-            when {
-                videos.isEmpty() && cwPreviewList.isNotEmpty() && isHomeStartPage -> {
-                    specs.add(TvChannelRowSpec(rowId = 30, itemCount = 1, sectionGroup = 30))
-                    val cwRows = (cwPreviewList.size + 2) / 3
-                    for (r in 0 until cwRows) {
-                        val colsInRow = minOf(3, cwPreviewList.size - r * 3)
-                        specs.add(TvChannelRowSpec(rowId = 100 + r, itemCount = colsInRow, sectionGroup = 100))
-                    }
-                }
-                videos.isEmpty() -> {
-                    specs.add(TvChannelRowSpec(rowId = 30, itemCount = 3, sectionGroup = 30))
-                }
-                else -> {
-                    if (isHomeStartPage && cwPreviewList.isNotEmpty()) {
-                        specs.add(TvChannelRowSpec(rowId = 30, itemCount = 1, sectionGroup = 30))
-                        val cwRows = (cwPreviewList.size + 2) / 3
-                        for (r in 0 until cwRows) {
-                            val colsInRow = minOf(3, cwPreviewList.size - r * 3)
-                            specs.add(TvChannelRowSpec(rowId = 100 + r, itemCount = colsInRow, sectionGroup = 100))
-                        }
-                    }
-                    val vidRows = (videos.size + 2) / 3
-                    for (r in 0 until vidRows) {
-                        val colsInRow = minOf(3, videos.size - r * 3)
-                        specs.add(TvChannelRowSpec(rowId = 200 + r, itemCount = colsInRow, sectionGroup = 200))
-                    }
-                }
-            }
-        }
-        channelController.setRowSpecs(
-            specs = specs,
-            onScrollToRow = { targetRowId, targetCol ->
-                if (!isLoadingFeed) {
-                    if (videos.isEmpty() && cwPreviewList.isNotEmpty() && isHomeStartPage && targetRowId >= 100) {
-                        val idx = ((targetRowId - 100) * 3 + targetCol).coerceIn(0, (cwPreviewList.size - 1).coerceAtLeast(0))
-                        cwOnlyGridState.scrollToItem(idx)
-                    } else if (videos.isNotEmpty()) {
-                        val hasCwBlock = isHomeStartPage && cwPreviewList.isNotEmpty()
-                        when {
-                            targetRowId == 30 && hasCwBlock -> resultsGridState.scrollToItem(0)
-                            targetRowId in 100..199 && hasCwBlock -> {
-                                val cwIdx = ((targetRowId - 100) * 3 + targetCol).coerceIn(0, cwPreviewList.size - 1)
-                                resultsGridState.scrollToItem(1 + cwIdx)
-                            }
-                            targetRowId >= 200 -> {
-                                val offset = if (hasCwBlock) 2 + cwPreviewList.size else 0
-                                val vidIdx = ((targetRowId - 200) * 3 + targetCol).coerceIn(0, (videos.size - 1).coerceAtLeast(0))
-                                resultsGridState.scrollToItem(offset + vidIdx)
-                            }
-                        }
-                    }
-                }
-            }
-        )
-    }
 
     Column(
         modifier = Modifier
@@ -621,7 +527,8 @@ fun YouTubeScreen(
                 .clip(RoundedCornerShape(16.dp))
                 .background(palette.cardSurfaceBase.copy(alpha = 0.86f))
                 .border(0.85.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {

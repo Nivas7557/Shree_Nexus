@@ -128,7 +128,6 @@ import tv.shree.nexus.ui.components.cinemaCircleFocusable
 import tv.shree.nexus.ui.components.rememberTvChannelController
 import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.components.tvGlassFocusable
-import tv.shree.nexus.ui.components.tvLazyFocusMemory
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
 import java.util.Locale
@@ -1308,9 +1307,7 @@ fun LiveTvScreen(
                             if (recentChannels.isNotEmpty()) {
                                 LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .tvLazyFocusMemory()
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     itemsIndexed(recentChannels, key = { idx, rec -> "drawer_rec_${rec.id}_$idx" }) { _, rec ->
                                         val isCur = rec.id == activeChannel?.id
@@ -1337,7 +1334,6 @@ fun LiveTvScreen(
                             LazyColumn(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .tvLazyFocusMemory()
                                     .onPreviewKeyEvent { ev ->
                                         if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
                                             showFullscreenDrawer = false
@@ -1701,9 +1697,7 @@ fun LiveTvScreen(
                 // Quick Playlist Chips (when multiple playlists are saved)
                 if (sources.size > 1) {
                     LazyRow(
-                        modifier = Modifier
-                            .weight(1f)
-                            .tvLazyFocusMemory(),
+                        modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         itemsIndexed(sources, key = { idx, src -> "classic_src_${src.id}_$idx" }) { idx, src ->
@@ -1892,9 +1886,7 @@ fun LiveTvScreen(
                             )
                         }
                         LazyRow(
-                            modifier = Modifier
-                                .weight(1f)
-                                .tvLazyFocusMemory(),
+                            modifier = Modifier.weight(1f),
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             itemsIndexed(recentChannels, key = { idx, rec -> "recent_${rec.id}_$idx" }) { _, rec ->
@@ -2041,10 +2033,9 @@ fun LiveTvScreen(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                         LazyColumn(
-                            modifier = Modifier.tvLazyFocusMemory(),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            items(categories, key = { it }) { cat ->
+                            itemsIndexed(categories, key = { idx, cat -> "classic_cat_${cat}_$idx" }) { _, cat ->
                                 val isSelected = selectedCategory == cat
                                 val count = when (cat) {
                                     "All" -> categoryCounts["all"] ?: 0
@@ -2111,10 +2102,9 @@ fun LiveTvScreen(
                             }
                         } else {
                             LazyColumn(
-                                modifier = Modifier.tvLazyFocusMemory(),
                                 verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                itemsIndexed(filteredChannels, key = { _, channel -> "classic_ch_${channel.id}" }) { _, channel ->
+                                itemsIndexed(filteredChannels, key = { idx, channel -> "classic_ch_${channel.id}_$idx" }) { _, channel ->
                                     val isCurrent = activeChannel?.id == channel.id
                                     val isFav = channel.streamUrl in favorites
                                     val (nowProg, _) = resolveNowNext(channel)
@@ -3262,11 +3252,10 @@ private fun IptvSourcesManagerSheet(
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 280.dp)
-                                    .tvLazyFocusMemory(),
+                                    .heightIn(max = 280.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                itemsIndexed(sources, key = { _, src -> src.id }) { idx, src ->
+                                itemsIndexed(sources, key = { idx, src -> "saved_src_${src.id}_$idx" }) { idx, src ->
                                     val isCurrentSource = src.id == activeSourceId
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),

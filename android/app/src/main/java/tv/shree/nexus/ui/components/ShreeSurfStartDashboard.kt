@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -20,7 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,8 +55,7 @@ fun ShreeSurfStartDashboard(
     onAddBookmark: (title: String, url: String, useVpn: Boolean) -> Unit,
     onRemoveBookmark: (String) -> Unit,
     onOpenQrDialog: (QrRemoteInputMode) -> Unit,
-    channelController: TvChannelController = rememberTvChannelController(),
-    onExitUpToToolbar: () -> Unit = {}
+    channelController: TvChannelController = rememberTvChannelController()
 ) {
     val metrics = LocalNexusMetrics.current
     var query by remember { mutableStateOf("") }
@@ -67,54 +67,15 @@ fun ShreeSurfStartDashboard(
     val estimatedMbSaved = "%.1f MB".format(lifetimeBlocked * 0.14f)
     val speedDialGridState = rememberLazyGridState()
     val historyRowState = rememberLazyListState()
-    var dialGridCols by remember { mutableIntStateOf(3) }
     val recentHistory = remember(historyItems) { historyItems.take(8) }
 
     BackHandler(enabled = showAddPin || menuBookmark != null) {
-        if (menuBookmark != null) menuBookmark = null else showAddPin = false
-    }
-
-    // Keep row specs synchronized for Speed Dial grid and Recent History ribbon scroll-ahead
-    SideEffect {
-        val specs = mutableListOf<TvChannelRowSpec>()
-        specs += TvChannelRowSpec(rowId = 0, itemCount = 1, sectionGroup = 0)
-        specs += TvChannelRowSpec(rowId = 1, itemCount = 3, sectionGroup = 1)
-        specs += TvChannelRowSpec(rowId = 2, itemCount = 3, sectionGroup = 2)
-        if (showAddPin) {
-            specs += TvChannelRowSpec(rowId = 3, itemCount = 4, sectionGroup = 3)
+        if (menuBookmark != null) {
+            menuBookmark = null
+        } else {
+            showAddPin = false
+            channelController.focusAtDeferred(rowId = 4, colIndex = 2)
         }
-        if (bookmarks.isNotEmpty()) {
-            val cols = dialGridCols.coerceAtLeast(1)
-            val rowsCount = (bookmarks.size + cols - 1) / cols
-            for (r in 0 until rowsCount) {
-                val itemsInRow = minOf(cols, bookmarks.size - r * cols)
-                specs += TvChannelRowSpec(rowId = 100 + r, itemCount = itemsInRow, sectionGroup = 100)
-            }
-        }
-        if (recentHistory.isNotEmpty()) {
-            specs += TvChannelRowSpec(
-                rowId = 500,
-                itemCount = recentHistory.size + 1,
-                sectionGroup = 500,
-                scrollToItem = { col ->
-                    if (col < recentHistory.size && historyRowState.layoutInfo.visibleItemsInfo.none { it.index == col }) {
-                        historyRowState.scrollToItem(col)
-                    }
-                }
-            )
-        }
-        channelController.setRowSpecs(
-            specs = specs,
-            onScrollToRow = { targetRowId, targetCol ->
-                if (targetRowId in 100..499 && bookmarks.isNotEmpty()) {
-                    val idx = ((targetRowId - 100) * dialGridCols.coerceAtLeast(1) + targetCol)
-                        .coerceIn(0, bookmarks.lastIndex)
-                    if (speedDialGridState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
-                        speedDialGridState.scrollToItem(idx)
-                    }
-                }
-            }
-        )
     }
 
     Column(
@@ -125,7 +86,7 @@ fun ShreeSurfStartDashboard(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Sleek Cinema Brand + Live Privacy Telemetry Header
-        CinemaCommandBar(palette = palette) {
+        CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -184,18 +145,11 @@ fun ShreeSurfStartDashboard(
                 )
                 Row(
                     modifier = Modifier
+                        .testTag("surf_dashboard_vpn_tunnel")
                         .tvChannelNode(
                             controller = channelController,
-                            rowId = 0,
-                            colIndex = 0,
-                            onEdgeOverride = { key ->
-                                if (key == Key.DirectionUp) {
-                                    onExitUpToToolbar()
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
+                            rowId = 2,
+                            colIndex = 0
                         )
                         .tvGlassFocusable(palette = palette, isSelected = isVpnActive, cornerRadius = 10.dp) {
                             onOpenVpnPanel()
@@ -215,8 +169,8 @@ fun ShreeSurfStartDashboard(
             }
         }
 
-        // 2. Hero Obsidian Search & URL Bar with Mobile QR Input
-        CinemaCommandBar(palette = palette, cornerRadius = 14.dp, verticalPadding = 8.dp) {
+        // 2. Hero Obsidian Search & URL Bar with Mobile QR Input (Row 3)
+        CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup(), cornerRadius = 14.dp, verticalPadding = 8.dp) {
             VectorIcon("SEARCH", palette.accent, Modifier.size(16.dp))
             TvGlassTextField(
                 value = query,
@@ -232,12 +186,15 @@ fun ShreeSurfStartDashboard(
                 onSubmitText = { submitted ->
                     if (submitted.isNotBlank()) onSearchOrNavigate(submitted)
                 },
-                modifier = Modifier.weight(1f),
-                focusModifier = Modifier.tvChannelNode(channelController, rowId = 1, colIndex = 0)
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("surf_hero_search_input"),
+                focusModifier = Modifier.tvChannelNode(channelController, rowId = 3, colIndex = 0)
             )
             Box(
                 modifier = Modifier
-                    .tvChannelNode(channelController, rowId = 1, colIndex = 1)
+                    .testTag("surf_hero_go")
+                    .tvChannelNode(channelController, rowId = 3, colIndex = 1)
                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
                         if (query.isNotBlank()) onSearchOrNavigate(query)
                     }
@@ -247,7 +204,8 @@ fun ShreeSurfStartDashboard(
             }
             Row(
                 modifier = Modifier
-                    .tvChannelNode(channelController, rowId = 1, colIndex = 2)
+                    .testTag("surf_hero_qr")
+                    .tvChannelNode(channelController, rowId = 3, colIndex = 2)
                     .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                         onOpenQrDialog(QrRemoteInputMode.BROWSER_URL)
                     }
@@ -268,11 +226,13 @@ fun ShreeSurfStartDashboard(
             trailingAction = {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.focusGroup()
                 ) {
                     Row(
                         modifier = Modifier
-                            .tvChannelNode(channelController, rowId = 2, colIndex = 0)
+                            .testTag("surf_sd_history_btn")
+                            .tvChannelNode(channelController, rowId = 4, colIndex = 0)
                             .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                                 onOpenHistory()
                             }
@@ -290,7 +250,8 @@ fun ShreeSurfStartDashboard(
                     }
                     Row(
                         modifier = Modifier
-                            .tvChannelNode(channelController, rowId = 2, colIndex = 1)
+                            .testTag("surf_sd_qr_pin_btn")
+                            .tvChannelNode(channelController, rowId = 4, colIndex = 1)
                             .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                                 onOpenQrDialog(QrRemoteInputMode.BROWSER_QUICK_SITE)
                             }
@@ -303,9 +264,14 @@ fun ShreeSurfStartDashboard(
                     }
                     Row(
                         modifier = Modifier
-                            .tvChannelNode(channelController, rowId = 2, colIndex = 2)
+                            .testTag("surf_sd_add_site_btn")
+                            .tvChannelNode(channelController, rowId = 4, colIndex = 2)
                             .tvGlassFocusable(palette = palette, isSelected = showAddPin, cornerRadius = 9.dp) {
-                                showAddPin = !showAddPin
+                                val nextOpen = !showAddPin
+                                showAddPin = nextOpen
+                                if (nextOpen) {
+                                    channelController.focusAtDeferred(rowId = 5, colIndex = 0)
+                                }
                             }
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -323,26 +289,31 @@ fun ShreeSurfStartDashboard(
             }
         )
 
-        // Inline Add Quick Site Bar
+        // Inline Add Quick Site Bar (Row 5)
         if (showAddPin) {
-            CinemaCommandBar(palette = palette, cornerRadius = 12.dp, verticalPadding = 8.dp) {
+            CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup(), cornerRadius = 12.dp, verticalPadding = 8.dp) {
                 StartInlineField(
                     value = newPinTitle,
                     placeholder = "Title (e.g. Movies)",
                     palette = palette,
-                    modifier = Modifier.weight(0.28f),
-                    focusModifier = Modifier.tvChannelNode(channelController, rowId = 3, colIndex = 0)
+                    modifier = Modifier
+                        .weight(0.28f)
+                        .testTag("surf_add_site_title"),
+                    focusModifier = Modifier.tvChannelNode(channelController, rowId = 5, colIndex = 0)
                 ) { newPinTitle = it }
                 StartInlineField(
                     value = newPinUrl,
                     placeholder = "URL (e.g. example.com)",
                     palette = palette,
-                    modifier = Modifier.weight(0.46f),
-                    focusModifier = Modifier.tvChannelNode(channelController, rowId = 3, colIndex = 1)
+                    modifier = Modifier
+                        .weight(0.46f)
+                        .testTag("surf_add_site_url"),
+                    focusModifier = Modifier.tvChannelNode(channelController, rowId = 5, colIndex = 1)
                 ) { newPinUrl = it }
                 Row(
                     modifier = Modifier
-                        .tvChannelNode(channelController, rowId = 3, colIndex = 2)
+                        .testTag("surf_add_site_vpn_toggle")
+                        .tvChannelNode(channelController, rowId = 5, colIndex = 2)
                         .tvGlassFocusable(palette = palette, isSelected = newPinUseVpn, cornerRadius = 8.dp) {
                             newPinUseVpn = !newPinUseVpn
                         }
@@ -360,7 +331,8 @@ fun ShreeSurfStartDashboard(
                 }
                 Box(
                     modifier = Modifier
-                        .tvChannelNode(channelController, rowId = 3, colIndex = 3)
+                        .testTag("surf_add_site_pin_btn")
+                        .tvChannelNode(channelController, rowId = 5, colIndex = 3)
                         .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
                             val cleanUrl = newPinUrl.trim()
                             if (cleanUrl.isNotBlank()) {
@@ -376,6 +348,7 @@ fun ShreeSurfStartDashboard(
                                 newPinTitle = ""
                                 newPinUrl = ""
                                 showAddPin = false
+                                channelController.focusAtDeferred(rowId = 100, colIndex = 0)
                             }
                         }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -385,7 +358,7 @@ fun ShreeSurfStartDashboard(
             }
         }
 
-        // 4. Clean 1-Focus-Stop Speed Dial Grid
+        // 4. Clean 1-Focus-Stop Speed Dial Grid (Rows 100+)
         if (bookmarks.isEmpty()) {
             CinemaEmptyStateCard(
                 iconType = "BOOKMARK",
@@ -401,18 +374,15 @@ fun ShreeSurfStartDashboard(
                     .fillMaxWidth()
             ) {
                 val dialCols = metrics.gridColumnsFor(maxWidth, targetCardWidth = 195.dp, minCols = 2, maxCols = 4)
-                SideEffect { dialGridCols = dialCols }
                 LazyVerticalGrid(
                     state = speedDialGridState,
                     columns = GridCells.Fixed(dialCols),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .tvLazyFocusMemory()
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    gridItemsIndexed(bookmarks, key = { _, bm -> bm.id }) { bmIdx, bm ->
+                    gridItemsIndexed(bookmarks, key = { idx, bm -> "surf_sd_${bm.id.ifBlank { bm.url }}_$idx" }) { bmIdx, bm ->
                         val cleanDomain = remember(bm.url) {
                             runCatching { Uri.parse(bm.url).host.orEmpty().removePrefix("www.") }
                                 .getOrDefault(bm.url.removePrefix("https://").removePrefix("http://"))
@@ -422,6 +392,7 @@ fun ShreeSurfStartDashboard(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .testTag("surf_speed_dial_card_$bmIdx")
                                 .tvChannelNode(channelController, rowId = 100 + r, colIndex = c)
                                 .tvGlassFocusable(
                                     palette = palette,
@@ -498,7 +469,8 @@ fun ShreeSurfStartDashboard(
                     trailingAction = {
                         Box(
                             modifier = Modifier
-                                .tvChannelNode(channelController, rowId = 500, colIndex = recentHistory.size)
+                                .testTag("surf_history_view_all_btn")
+                                .tvChannelNode(channelController, rowId = 500, colIndex = 0)
                                 .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
                                     onOpenHistory()
                                 }
@@ -518,11 +490,9 @@ fun ShreeSurfStartDashboard(
                     state = historyRowState,
                     horizontalArrangement = Arrangement.spacedBy(11.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvLazyFocusMemory()
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    itemsIndexed(recentHistory, key = { _, it -> it.id }) { histIdx, item ->
+                    itemsIndexed(recentHistory, key = { idx, item -> "surf_hist_${item.id.ifBlank { item.url }}_$idx" }) { histIdx, item ->
                         val host = remember(item.url) {
                             runCatching { Uri.parse(item.url).host.orEmpty().removePrefix("www.") }.getOrDefault(item.url)
                         }
@@ -530,7 +500,8 @@ fun ShreeSurfStartDashboard(
                         Row(
                             modifier = Modifier
                                 .width(metrics.pctW(0.20f, min = 144.dp, max = 216.dp))
-                                .tvChannelNode(channelController, rowId = 500, colIndex = histIdx)
+                                .testTag("surf_history_card_$histIdx")
+                                .tvChannelNode(channelController, rowId = 501, colIndex = histIdx)
                                 .tvGlassFocusable(palette = palette, cornerRadius = 11.dp) {
                                     onSearchOrNavigate(item.url)
                                 }

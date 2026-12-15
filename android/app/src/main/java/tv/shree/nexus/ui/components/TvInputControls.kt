@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -262,6 +263,7 @@ fun TvGlassTextField(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        CompositionLocalProvider(LocalTvInputDisplayRequester provides displayRequester) {
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -426,6 +428,7 @@ fun TvGlassTextField(
                     }
                 )
             }
+        }
         }
         }
 

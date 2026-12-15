@@ -71,7 +71,7 @@ fun ShreeSurfPointerOverlay(
     focusRequester: FocusRequester,
     onExitTop: () -> Unit,
     onExitRight: () -> Unit,
-    onExitLeft: () -> Unit,
+    onExitLeft: () -> Unit = {},
     onFocusStateChanged: (Boolean) -> Unit = {},
     onLongPressAt: (x: Float, y: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,

@@ -270,11 +270,10 @@ fun BrowserHistoryDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .tvLazyFocusMemory(),
+                        .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    itemsIndexed(filtered, key = { _, item -> "${item.id.ifBlank { item.url }}_${item.timestamp}" }) { _, item ->
+                    itemsIndexed(filtered, key = { idx, item -> "hist_${item.id.ifBlank { item.url }}_${item.timestamp}_$idx" }) { _, item ->
                         HistoryRowItem(
                             item = item,
                             formattedTime = timeFormatter.format(Date(item.timestamp)),

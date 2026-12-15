@@ -346,7 +346,7 @@ fun ShreeSurfDrawerDialog(
                                     .fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                itemsIndexed(detectedMediaList, key = { _, item -> item.url }) { idx, media ->
+                                itemsIndexed(detectedMediaList, key = { idx, item -> "radar_${item.url}_$idx" }) { idx, media ->
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()

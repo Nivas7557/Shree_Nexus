@@ -268,7 +268,8 @@ object ShreePrivacyRulesEngine {
                 else -> return null
             }
             val parsed = runCatching { Uri.parse(rest) }.getOrNull() ?: return null
-            if (!parsed.host.isNullOrBlank() && parsed.host!!.contains(".")) {
+            val parsedHost = parsed.host
+            if (!parsedHost.isNullOrBlank() && parsedHost.contains(".")) {
                 return rest
             }
         }

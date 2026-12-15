@@ -79,7 +79,6 @@ import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.PluginRepositoryListSection
-import tv.shree.nexus.ui.components.TvChannelRowSpec
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
 import tv.shree.nexus.ui.components.VectorIcon
@@ -197,14 +196,6 @@ fun SettingsScreen(
             }.getOrDefault(false)
         }
     )
-
-    SideEffect {
-        railChannel.setRowSpecs(
-            specs = SettingsCategory.entries.indices.map { idx ->
-                TvChannelRowSpec(rowId = idx, itemCount = 1, sectionGroup = 0)
-            }
-        )
-    }
 
     // Smooth Google TV style focus-dwell auto-switch (85ms debounce prevents rapid D-Pad flicks from thrashing layouts)
     LaunchedEffect(focusedCategory) {

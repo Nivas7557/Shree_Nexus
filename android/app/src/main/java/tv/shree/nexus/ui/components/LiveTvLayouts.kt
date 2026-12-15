@@ -10,6 +10,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -166,54 +167,7 @@ fun LiveTvCinemaStageLayout(
     val hasSources = sources.size > 1
     val hasRefresh = activeSource != null
     val sourceColBase = 1 + (if (hasClear) 1 else 0)
-    val row0Total = sourceColBase + (if (hasSources) sources.size else 0) + (if (hasRefresh) 1 else 0) + 2
     val hasRecentCat = recentChannels.isNotEmpty()
-    val catRowCount = (if (hasRecentCat) 1 else 0) + categories.size
-
-    SideEffect {
-        val specs = mutableListOf<TvChannelRowSpec>()
-        specs += TvChannelRowSpec(
-            rowId = 0,
-            itemCount = row0Total,
-            sectionGroup = 0,
-            scrollToItem = if (hasSources) {
-                { col ->
-                    val sIdx = col - sourceColBase
-                    if (sIdx in sources.indices && sourceRowState.layoutInfo.visibleItemsInfo.none { it.index == sIdx }) {
-                        sourceRowState.scrollToItem(sIdx)
-                    }
-                }
-            } else null
-        )
-        if (ch != null) {
-            specs += TvChannelRowSpec(rowId = 10, itemCount = 4, sectionGroup = 10)
-        }
-        if (catRowCount > 0) {
-            specs += TvChannelRowSpec(
-                rowId = 20,
-                itemCount = catRowCount,
-                sectionGroup = 20,
-                scrollToItem = { col ->
-                    if (catRowState.layoutInfo.visibleItemsInfo.none { it.index == col }) {
-                        catRowState.scrollToItem(col.coerceIn(0, (catRowCount - 1).coerceAtLeast(0)))
-                    }
-                }
-            )
-        }
-        if (displayChannels.isNotEmpty()) {
-            specs += TvChannelRowSpec(
-                rowId = 30,
-                itemCount = displayChannels.size,
-                sectionGroup = 30,
-                scrollToItem = { col ->
-                    if (ribbonRowState.layoutInfo.visibleItemsInfo.none { it.index == col }) {
-                        ribbonRowState.scrollToItem(col.coerceIn(0, displayChannels.lastIndex))
-                    }
-                }
-            )
-        }
-        channel.setRowSpecs(specs)
-    }
 
     Column(
         modifier = Modifier
@@ -222,7 +176,7 @@ fun LiveTvCinemaStageLayout(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Unified Cinema Obsidian Top Command Bar (Live Identity + Search + Playlist Chips + Actions)
-        CinemaCommandBar(palette = palette) {
+        CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -295,12 +249,10 @@ fun LiveTvCinemaStageLayout(
             if (hasSources) {
                 LazyRow(
                     state = sourceRowState,
-                    modifier = Modifier
-                        .widthIn(max = 200.dp)
-                        .tvLazyFocusMemory(),
+                    modifier = Modifier.widthIn(max = 200.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    itemsIndexed(sources, key = { _, src -> "stage_src_${src.id}" }) { sIdx, src ->
+                    itemsIndexed(sources, key = { idx, src -> "stage_src_${src.id}_$idx" }) { sIdx, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
@@ -598,9 +550,7 @@ fun LiveTvCinemaStageLayout(
             // Single sleek Category & Quick Filter Strip
             LazyRow(
                 state = catRowState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tvLazyFocusMemory(),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -695,14 +645,12 @@ fun LiveTvCinemaStageLayout(
                 val ribbonMetrics = LocalNexusMetrics.current
                 LazyRow(
                     state = ribbonRowState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .tvLazyFocusMemory(),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(ribbonMetrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(displayChannels, key = { _, item -> "ribbon_${item.id}" }) { ribbonIdx, item ->
+                    itemsIndexed(displayChannels, key = { idx, item -> "ribbon_${item.id}_$idx" }) { ribbonIdx, item ->
                         val isCurrent = activeChannel?.id == item.id
                         val isFav = item.streamUrl in favorites
                         val isDead = item.streamUrl in deadChannelUrls
@@ -1117,12 +1065,10 @@ fun LiveTvAmbientCurtainLayout(
 
                 // Horizontal Category Chips docked right inside the Curtain
                 LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvLazyFocusMemory(),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    itemsIndexed(categories, key = { _, cat -> "curtain_cat_$cat" }) { _, cat ->
+                    itemsIndexed(categories, key = { idx, cat -> "curtain_cat_${cat}_$idx" }) { _, cat ->
                         val isSel = (cat == "Favorites" && (favoritesOnlyTab || selectedCategory == "Favorites")) ||
                             (!favoritesOnlyTab && selectedCategory == cat)
                         Box(
@@ -1157,12 +1103,10 @@ fun LiveTvAmbientCurtainLayout(
                 // Compact Recent Strip inside Curtain
                 if (recentChannels.isNotEmpty()) {
                     LazyRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .tvLazyFocusMemory(),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        itemsIndexed(recentChannels, key = { _, rec -> "curtain_rec_${rec.id}" }) { _, rec ->
+                        itemsIndexed(recentChannels, key = { idx, rec -> "curtain_rec_${rec.id}_$idx" }) { _, rec ->
                             val isCur = activeChannel?.id == rec.id
                             Box(
                                 modifier = Modifier
@@ -1186,12 +1130,10 @@ fun LiveTvAmbientCurtainLayout(
 
                 // Vertical Channel Stack inside Curtain
                 LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .tvLazyFocusMemory(),
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    itemsIndexed(filteredChannels, key = { _, item -> "curtain_ch_${item.id}" }) { _, item ->
+                    itemsIndexed(filteredChannels, key = { idx, item -> "curtain_ch_${item.id}_$idx" }) { _, item ->
                         val isCurrent = activeChannel?.id == item.id
                         val isFav = item.streamUrl in favorites
                         val isDead = item.streamUrl in deadChannelUrls
@@ -1409,64 +1351,6 @@ fun LiveTvZenTwoPaneLayout(
     val hasSources = sources.size > 1
     val hasRefresh = activeSource != null
     val sourceColBase = 1 + (if (hasClear) 1 else 0)
-    val row0Total = sourceColBase + (if (hasSources) sources.size else 0) + (if (hasRefresh) 1 else 0) + 2
-
-    SideEffect {
-        val specs = mutableListOf<TvChannelRowSpec>()
-        specs += TvChannelRowSpec(
-            rowId = 0,
-            itemCount = row0Total,
-            sectionGroup = 0,
-            scrollToItem = if (hasSources) {
-                { col ->
-                    val sIdx = col - sourceColBase
-                    if (sIdx in sources.indices && sourceRowState.layoutInfo.visibleItemsInfo.none { it.index == sIdx }) {
-                        sourceRowState.scrollToItem(sIdx)
-                    }
-                }
-            } else null
-        )
-        if (categories.isNotEmpty()) {
-            specs += TvChannelRowSpec(
-                rowId = 10,
-                itemCount = categories.size,
-                sectionGroup = 10,
-                scrollToItem = { col ->
-                    if (catRowState.layoutInfo.visibleItemsInfo.none { it.index == col }) {
-                        catRowState.scrollToItem(col.coerceIn(0, categories.lastIndex))
-                    }
-                }
-            )
-        }
-        if (recentTop5.isNotEmpty()) {
-            specs += TvChannelRowSpec(
-                rowId = 20,
-                itemCount = recentTop5.size,
-                sectionGroup = 20,
-                scrollToItem = { col ->
-                    if (recentRowState.layoutInfo.visibleItemsInfo.none { it.index == col }) {
-                        recentRowState.scrollToItem(col.coerceIn(0, recentTop5.lastIndex))
-                    }
-                }
-            )
-        }
-        filteredChannels.forEachIndexed { idx, _ ->
-            specs += TvChannelRowSpec(rowId = 100 + idx, itemCount = 1, sectionGroup = 100)
-        }
-        specs += TvChannelRowSpec(rowId = 900, itemCount = if (ch != null) 3 else 1, sectionGroup = 900)
-
-        channel.setRowSpecs(
-            specs = specs,
-            onScrollToRow = { targetRowId, _ ->
-                if (targetRowId in 100..899 && filteredChannels.isNotEmpty()) {
-                    val idx = (targetRowId - 100).coerceIn(0, filteredChannels.lastIndex)
-                    if (channelListState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
-                        channelListState.scrollToItem(idx)
-                    }
-                }
-            }
-        )
-    }
 
     Column(
         modifier = Modifier
@@ -1475,7 +1359,7 @@ fun LiveTvZenTwoPaneLayout(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Unified Cinema Command Bar for Zen Theater mode
-        CinemaCommandBar(palette = palette) {
+        CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1540,12 +1424,10 @@ fun LiveTvZenTwoPaneLayout(
             if (hasSources) {
                 LazyRow(
                     state = sourceRowState,
-                    modifier = Modifier
-                        .widthIn(max = 180.dp)
-                        .tvLazyFocusMemory(),
+                    modifier = Modifier.widthIn(max = 180.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    itemsIndexed(sources, key = { _, src -> "zen_src_${src.id}" }) { sIdx, src ->
+                    itemsIndexed(sources, key = { idx, src -> "zen_src_${src.id}_$idx" }) { sIdx, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
@@ -1606,13 +1488,11 @@ fun LiveTvZenTwoPaneLayout(
         // Top Horizontal Category Tabs (replaces cramped 3rd column!)
         LazyRow(
             state = catRowState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .tvLazyFocusMemory(),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            itemsIndexed(categories, key = { _, cat -> "zen_cat_$cat" }) { catIdx, cat ->
+            itemsIndexed(categories, key = { idx, cat -> "zen_cat_${cat}_$idx" }) { catIdx, cat ->
                 val isSelected = (cat == "Favorites" && (favoritesOnlyTab || selectedCategory == "Favorites")) ||
                     (!favoritesOnlyTab && selectedCategory == cat)
                 val count = when (cat) {
@@ -1671,12 +1551,10 @@ fun LiveTvZenTwoPaneLayout(
                 if (recentTop5.isNotEmpty()) {
                     LazyRow(
                         state = recentRowState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .tvLazyFocusMemory(),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        itemsIndexed(recentTop5, key = { _, rec -> "zen_rec_${rec.id}" }) { rIdx, rec ->
+                        itemsIndexed(recentTop5, key = { idx, rec -> "zen_rec_${rec.id}_$idx" }) { rIdx, rec ->
                             val isCur = activeChannel?.id == rec.id
                             Box(
                                 modifier = Modifier
@@ -1700,12 +1578,10 @@ fun LiveTvZenTwoPaneLayout(
 
                 LazyColumn(
                     state = channelListState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .tvLazyFocusMemory(),
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    itemsIndexed(filteredChannels, key = { _, item -> "zen_ch_${item.id}" }) { chIdx, item ->
+                    itemsIndexed(filteredChannels, key = { idx, item -> "zen_ch_${item.id}_$idx" }) { chIdx, item ->
                         val isCurrent = activeChannel?.id == item.id
                         val isFav = item.streamUrl in favorites
                         val isDead = item.streamUrl in deadChannelUrls

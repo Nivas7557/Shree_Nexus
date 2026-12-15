@@ -563,15 +563,16 @@ fun TvQrRemoteInputDialog(
                     textAlign = TextAlign.Center
                 )
 
+                val activeLanUrl = lanUrl
                 when {
-                    lanUrl != null -> {
+                    activeLanUrl != null -> {
                         TvQrCodeCard(
-                            data = lanUrl!!,
+                            data = activeLanUrl,
                             size = metrics.qrBoxSize,
                             quietZonePadding = tokens.qrQuietZonePadding
                         )
                         Text(
-                            text = lanUrl!!,
+                            text = activeLanUrl,
                             color = palette.accent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
