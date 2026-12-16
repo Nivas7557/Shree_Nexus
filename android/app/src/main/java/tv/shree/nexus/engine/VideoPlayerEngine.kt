@@ -98,13 +98,10 @@ object VideoPlayerEngine {
 
         val dataSourceFactory = DefaultDataSource.Factory(appCtx, httpFactory)
         val extractorsFactory = DefaultExtractorsFactory().apply {
+            setConstantBitrateSeekingEnabled(true)
             if (isTelegramProgressiveOnly) {
                 // Progressive-only fallback: start decoding Cluster 0 immediately without seeking to EOF Cues
                 setMatroskaExtractorFlags(MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES)
-                setConstantBitrateSeekingEnabled(true)
-            } else if (isTelegramLiveProxy) {
-                // Range-seekable local Telegram proxy: keep full Matroska Cues seeking enabled
-                setConstantBitrateSeekingEnabled(true)
             }
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)

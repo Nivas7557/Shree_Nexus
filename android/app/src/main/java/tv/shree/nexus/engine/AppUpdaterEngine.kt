@@ -362,18 +362,14 @@ object AppUpdaterEngine {
     }
 
     // Fetch latest release metadata from GitHub Releases REST API (zero auth required for public repos)
-    // - includeBeta == false: fetches /releases/latest (Stable releases only)
-    // - includeBeta == true: fetches /releases?per_page=20 and picks newest non-draft Stable or Beta APK release
+    // - includeBeta == false: queries releases list and picks newest non-draft Stable release with valid APK
+    // - includeBeta == true: queries releases list and picks newest non-draft Stable or Beta release with valid APK
     private fun fetchLatestReleaseFromGitHub(
         repoSlug: String,
         includeBeta: Boolean
     ): Result<ReleaseUpdateInfo> {
         return runCatching {
-            val apiUrl = if (includeBeta) {
-                "https://api.github.com/repos/$repoSlug/releases?per_page=20"
-            } else {
-                "https://api.github.com/repos/$repoSlug/releases/latest"
-            }
+            val apiUrl = "https://api.github.com/repos/$repoSlug/releases?per_page=15"
             val conn = NexusHttpUtils.openRedirectSafeConnection(
                 initialUrl = apiUrl,
                 headers = mapOf(
@@ -396,22 +392,16 @@ object AppUpdaterEngine {
                     error("GitHub Releases returned HTTP $code")
                 }
                 val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                if (includeBeta) {
-                    val arr = JSONArray(raw)
-                    for (i in 0 until arr.length()) {
-                        val entry = arr.optJSONObject(i) ?: continue
-                        val parsed = parseReleaseJson(entry)
-                        if (parsed != null) return@runCatching parsed
-                    }
-                    error("No Stable or Beta APK releases found for $repoSlug")
-                } else {
-                    val json = JSONObject(raw)
-                    if (json.optBoolean("draft", false)) {
-                        error("Latest release is marked as draft")
-                    }
-                    parseReleaseJson(json)
-                        ?: error("Latest stable release has no downloadable .apk asset")
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val entry = arr.optJSONObject(i) ?: continue
+                    if (entry.optBoolean("draft", false)) continue
+                    val isPre = entry.optBoolean("prerelease", false)
+                    if (!includeBeta && isPre) continue
+                    val parsed = parseReleaseJson(entry)
+                    if (parsed != null) return@runCatching parsed
                 }
+                error(if (includeBeta) "No Stable or Beta APK releases found for $repoSlug" else "No Stable APK releases found for $repoSlug")
             } finally {
                 conn.disconnect()
             }
@@ -491,14 +481,14 @@ object AppUpdaterEngine {
         return match?.groupValues?.getOrNull(1).orEmpty()
     }
 
-    // Compare release versions: prioritizes explicit +build suffix, legacy CI v1.0.{BUILD} vs 0.x.y, and standard SemVer
+    // Compare release versions: prioritizes explicit +build suffix, repo CI v{M}.{m}.{BUILD} vs local versionCode, and standard SemVer
     internal fun isRemoteVersionNewer(
         remoteVersion: String,
         remoteTag: String,
         localVersion: String,
         localVersionCode: Int
     ): Boolean {
-        // 1. Explicit "+123" / "build123" suffix takes precedence when present
+        // 1. Explicit "+123" / "build123" / "_b123" suffix takes precedence when present
         val buildMatch = BUILD_TAG_REGEX.find(remoteTag)
         val explicitRemoteBuild = buildMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (explicitRemoteBuild != null && localVersionCode > 0) {
@@ -508,16 +498,29 @@ object AppUpdaterEngine {
         val remoteParts = parseSemVerParts(remoteVersion)
         val localParts = parseSemVerParts(localVersion)
 
-        // 2. Legacy CI release scheme: v1.0.{MAIN_BUILD} vs local 0.x.y (prevents update loops on same CI run)
-        //    Standard major/minor bumps like v2.0.1 vs localVersionCode=15 bypass this guard and use SemVer below.
-        val isLegacyCiScheme = remoteParts.size == 3 &&
-            remoteParts[0] == 1 &&
-            remoteParts[1] == 0 &&
-            remoteParts[2] > 0 &&
-            localParts.firstOrNull() == 0 &&
-            localVersionCode > 0
-        if (isLegacyCiScheme) {
-            return remoteParts[2] > localVersionCode
+        if (remoteParts.isEmpty()) return false
+
+        // 2. Repository CI release scheme: v{MAJOR}.{MINOR}.{BUILD_NUM} (from publish-release.yml)
+        // In this project, releases are tagged with the APK's monotonic build number in the 3rd component.
+        // When local is a development/main APK (versionName 0.x.y where localVersionCode is the monotonic build number),
+        // or when comparing release builds:
+        if (remoteParts.size >= 3 && localVersionCode > 0) {
+            val remoteBuild = remoteParts[2]
+            // If local is 0.x.y (build-apk.yml format for build < 100):
+            if (localParts.firstOrNull() == 0) {
+                // If the remote release's build number is less than or equal to local build code,
+                // it is an older or same build (e.g. remote v2.0.30 vs local v0.3.9 • Build 39).
+                return remoteBuild > localVersionCode
+            }
+            // If both local and remote have the same major & minor release version, compare the build component:
+            if (localParts.size >= 3 && remoteParts[0] == localParts[0] && remoteParts[1] == localParts[1]) {
+                return remoteBuild > maxOf(localParts[2], localVersionCode)
+            }
+            // Guard against downgrade: if remote build is strictly less than or equal to local build code,
+            // never trigger an update prompt (Android PackageInstaller will reject lower versionCodes).
+            if (remoteBuild in 1..localVersionCode) {
+                return false
+            }
         }
 
         // 3. Standard SemVer comparison (major.minor.patch)

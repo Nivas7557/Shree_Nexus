@@ -157,12 +157,12 @@ dependencies {
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
 
-    // Lightweight Media3 ExoPlayer + HLS (.m3u8) + DASH (.mpd) + FFmpeg Software Audio (DD+ 5.1 / AC3 / DTS)
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
-    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.4.0+1")
+    // Universal Media3 ExoPlayer + HLS (.m3u8) + DASH (.mpd) + FFmpeg Universal Audio (DD+ 5.1 / AC3 / DTS / TrueHD / FLAC / Opus / ALAC)
+    implementation("androidx.media3:media3-exoplayer:1.5.0")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.0")
+    implementation("androidx.media3:media3-exoplayer-dash:1.5.0")
+    implementation("androidx.media3:media3-ui:1.5.0")
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
 
     // AndroidX WebKit for real per-browser WebView ProxyController VPN/Proxy tunnel routing
     implementation("androidx.webkit:webkit:1.12.1")
