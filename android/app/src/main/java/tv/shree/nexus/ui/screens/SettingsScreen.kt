@@ -61,6 +61,7 @@ import tv.shree.nexus.engine.SystemMemorySnapshot
 import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.engine.YourTubePluginLoader
 import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
@@ -834,6 +835,67 @@ fun SettingsScreen(
                                                 }
                                             }
                                             repeat(aiCols - chunk.size) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                SettingsSubLabel("AUDIO AI+ DSP PRESET (SPEAKER-SAFE)", palette)
+                                val audioCols = if (isCompactDetail) 2 else 3
+                                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                    AudioEnhanceMode.entries.chunked(audioCols).forEach { chunk ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        ) {
+                                            chunk.forEach { audioMode ->
+                                                val active = settings.audioEnhanceMode == audioMode
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .settingsInteractiveSurface(
+                                                            palette = palette,
+                                                            isSelected = active,
+                                                            cornerRadius = metrics.radiusMd,
+                                                            idleFill = Color(0x14FFFFFF)
+                                                        ) {
+                                                            onUpdateSettings(
+                                                                settings.copy(
+                                                                    audioEnhanceModeId = audioMode.id,
+                                                                    dialogueBoostEnabled = audioMode == AudioEnhanceMode.VOICE_CLARITY
+                                                                )
+                                                            )
+                                                        }
+                                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = audioMode.label,
+                                                            color = if (active) palette.accent else palette.textPrimary,
+                                                            fontSize = metrics.bodySp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        ActiveSelectionDot(isSelected = active, accent = palette.accent)
+                                                    }
+                                                    Text(
+                                                        text = audioMode.subtitle,
+                                                        color = palette.textMuted,
+                                                        fontSize = metrics.captionSp,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            repeat(audioCols - chunk.size) {
                                                 Spacer(Modifier.weight(1f))
                                             }
                                         }

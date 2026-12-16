@@ -332,7 +332,7 @@ enum class AiEnhanceMode(
     }
 }
 
-// Hardware-safe native Android AudioEffect DSP profiles (DynamicsProcessing Limiter + LoudnessEnhancer + EQ + Bass + Spatial)
+// Hardware-safe native Android AudioEffect DSP profiles (PreEQ + 3-Band Multi-Band Compressor + Excursion Limiter)
 enum class AudioEnhanceMode(
     val id: String,
     val label: String,
@@ -351,7 +351,7 @@ enum class AudioEnhanceMode(
         id = "off",
         label = "Off",
         shortLabel = "Off",
-        subtitle = "100% pure untouched native audio pass-through",
+        subtitle = "100% bit-exact native audio pass-through",
         baseGainMb = 0,
         bassStrength = 0,
         virtualizerStrength = 0,
@@ -363,78 +363,95 @@ enum class AudioEnhanceMode(
     ),
     AUTO(
         id = "auto",
-        label = "Auto Smart",
+        label = "AI Auto",
         shortLabel = "Auto",
-        subtitle = "Adaptive studio clarity, warm fullness & transparent leveling",
-        baseGainMb = 480,
+        subtitle = "Real-time acoustic AI adapts DSP to live audio",
+        baseGainMb = 80,
+        bassStrength = 100,
+        virtualizerStrength = 0,
+        eqLowMb = 80,
+        eqMidLowMb = 40,
+        eqMidMb = 120,
+        eqMidHighMb = 160,
+        eqHighMb = 140
+    ),
+    STUDIO_HIFI(
+        id = "studio_hifi",
+        label = "Pure Hi-Fi",
+        shortLabel = "Hi-Fi",
+        subtitle = "Spectrum air restore & balanced studio fidelity (0 dB bloat)",
+        baseGainMb = 0,
+        bassStrength = 80,
+        virtualizerStrength = 0,
+        eqLowMb = 40,
+        eqMidLowMb = 0,
+        eqMidMb = 30,
+        eqMidHighMb = 120,
+        eqHighMb = 200
+    ),
+    CINEMA_SURROUND(
+        id = "cinema_surround",
+        label = "Cinema Surround",
+        shortLabel = "Cinema",
+        subtitle = "Wide theater soundstage, dynamic punch & clear dialogue",
+        baseGainMb = 120,
         bassStrength = 180,
         virtualizerStrength = 0,
-        eqLowMb = 140,
-        eqMidLowMb = 80,
-        eqMidMb = 180,
-        eqMidHighMb = 220,
-        eqHighMb = 160
-    ),
-    DOLBY_PLUS(
-        id = "dolby_plus",
-        label = "Dolby Digital+",
-        shortLabel = "Dolby+",
-        subtitle = "Full cinema depth, shimmering detail & rich theatrical punch",
-        baseGainMb = 600,
-        bassStrength = 280,
-        virtualizerStrength = 0,
-        eqLowMb = 240,
-        eqMidLowMb = 100,
-        eqMidMb = 180,
-        eqMidHighMb = 280,
-        eqHighMb = 300
+        eqLowMb = 160,
+        eqMidLowMb = 60,
+        eqMidMb = 140,
+        eqMidHighMb = 200,
+        eqHighMb = 220
     ),
     VOICE_CLARITY(
         id = "voice_clarity",
-        label = "Voice Boost",
-        shortLabel = "Voice",
-        subtitle = "Forward crystal dialogue while preserving natural warmth",
-        baseGainMb = 700,
+        label = "Vocal Clarity",
+        shortLabel = "Vocal",
+        subtitle = "Forward crystal dialogue with zero speaker rattle",
+        baseGainMb = 140,
         bassStrength = 0,
         virtualizerStrength = 0,
-        eqLowMb = -60,
-        eqMidLowMb = 40,
-        eqMidMb = 340,
-        eqMidHighMb = 380,
-        eqHighMb = 180
+        eqLowMb = -120,
+        eqMidLowMb = 20,
+        eqMidMb = 260,
+        eqMidHighMb = 280,
+        eqHighMb = 100
     ),
     CINEMA_BASS(
         id = "cinema_bass",
-        label = "Cinema Bass",
-        shortLabel = "Bass+",
-        subtitle = "Deep warm low-end punch with speaker excursion protection",
-        baseGainMb = 500,
-        bassStrength = 420,
+        label = "Deep Bass Pro",
+        shortLabel = "Bass Pro",
+        subtitle = "Tight sub-harmonic punch with excursion protection",
+        baseGainMb = 80,
+        bassStrength = 300,
         virtualizerStrength = 0,
-        eqLowMb = 360,
-        eqMidLowMb = 220,
-        eqMidMb = 80,
-        eqMidHighMb = 160,
-        eqHighMb = 200
+        eqLowMb = 260,
+        eqMidLowMb = 140,
+        eqMidMb = 40,
+        eqMidHighMb = 120,
+        eqHighMb = 160
     ),
     NIGHT_LOUDNESS(
         id = "night_loudness",
-        label = "Night Loudness",
+        label = "Night Dynamic",
         shortLabel = "Night",
-        subtitle = "Clear whispers & gentle soft-limited explosions for late viewing",
-        baseGainMb = 750,
+        subtitle = "Soft-limited peaks & whisper clarity for late viewing",
+        baseGainMb = 180,
         bassStrength = 0,
         virtualizerStrength = 0,
-        eqLowMb = -80,
-        eqMidLowMb = 100,
-        eqMidMb = 280,
-        eqMidHighMb = 260,
-        eqHighMb = 100
+        eqLowMb = -120,
+        eqMidLowMb = 80,
+        eqMidMb = 220,
+        eqMidHighMb = 200,
+        eqHighMb = 80
     );
 
     companion object {
-        // Resolve persisted audio DSP preset safely with OFF fallback
-        fun fromId(id: String?): AudioEnhanceMode = entries.find { it.id == id } ?: OFF
+        // Resolve persisted audio DSP preset safely (maps legacy IDs cleanly)
+        fun fromId(id: String?): AudioEnhanceMode = when (id) {
+            "dolby_plus" -> CINEMA_SURROUND
+            else -> entries.find { it.id == id } ?: OFF
+        }
     }
 }
 

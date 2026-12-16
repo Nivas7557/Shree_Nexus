@@ -15,6 +15,8 @@ import androidx.media3.exoplayer.DefaultLivePlaybackSpeedControl
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -228,7 +230,19 @@ object ExoPlayerPool {
         }
         val dataSourceFactory = DefaultDataSource.Factory(appContext, dynamicHttpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-        val renderersFactory = DefaultRenderersFactory(appContext).apply {
+        val renderersFactory = object : DefaultRenderersFactory(appContext) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(AudioAiEngine.createExoAudioProcessor()))
+                    .build()
+            }
+        }.apply {
             setEnableDecoderFallback(true)
             // Keep DecoderPriority mapping consistent with VideoPlayerEngine (HW_FIRST skips SW extension decoders)
             val extMode = when (config.decoderPriority) {

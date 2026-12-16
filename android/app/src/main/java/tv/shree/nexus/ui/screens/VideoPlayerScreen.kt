@@ -105,6 +105,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
+import tv.shree.nexus.engine.AudioAiEngine
 import tv.shree.nexus.engine.AudioEnhancerEffect
 import tv.shree.nexus.ui.components.CinemaCommandBar
 import tv.shree.nexus.ui.components.CinemaSectionHeader
@@ -537,8 +538,12 @@ fun VideoPlayerScreen(
         var videoIsPlaying by remember { mutableStateOf(true) }
         var videoAudioSessionId by remember { mutableIntStateOf(0) }
 
+        LaunchedEffect(activeSession.uri, activeSession.title, activeSession.playerFlavor) {
+            AudioAiEngine.setContextHint(activeSession.playerFlavor, activeSession.title)
+        }
+
         KeepScreenOnEffect(keepOn = videoIsPlaying)
-        // Attach native Android AudioEffect DSP (Dolby Digital+, Voice Boost, Cinema Bass, Night Loudness + Boost dB)
+        // Attach native speaker-safe AudioEffect DSP (AI Auto, Pure Hi-Fi, Cinema Surround, Vocal Clarity, Deep Bass Pro, Night Dynamic + Boost dB)
         AudioEnhancerEffect(
             audioSessionId = videoAudioSessionId,
             mode = settings.audioEnhanceMode,

@@ -97,8 +97,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.ui.components.AnchoredRollUpPopover
+import tv.shree.nexus.engine.AudioAiEngine
 import tv.shree.nexus.engine.AudioEnhancerEffect
 import tv.shree.nexus.model.AudioEnhanceMode
+import tv.shree.nexus.model.CentralPlayerFlavor
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
 import tv.shree.nexus.ui.components.LiveTvAmbientCurtainLayout
 import tv.shree.nexus.ui.components.LiveTvCinemaStageLayout
@@ -689,9 +691,16 @@ fun LiveTvScreen(
     var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
     var aiSurfaceRef by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
 
-    // Keep Android TV screen awake while Live TV is actively playing + apply native Dialogue Boost
+    LaunchedEffect(activeChannel?.id, activeChannel?.name, activeChannel?.groupTitle) {
+        val ch = activeChannel
+        if (ch != null) {
+            AudioAiEngine.setContextHint(CentralPlayerFlavor.LIVE_TV, "${ch.name} ${ch.groupTitle}")
+        }
+    }
+
+    // Keep Android TV screen awake while Live TV is actively playing + apply native AudioEffect DSP
     KeepScreenOnEffect(keepOn = isScreenActive && isPlaying)
-    // Attach native Android AudioEffect DSP (Dolby+, Voice Boost, Cinema Bass, Night Loudness + Boost dB) to Live TV audio
+    // Attach speaker-safe AudioEffect DSP (AI Auto, Pure Hi-Fi, Cinema Surround, Vocal Clarity, Deep Bass Pro, Night Dynamic + Boost dB) to Live TV audio
     AudioEnhancerEffect(
         audioSessionId = liveAudioSessionId,
         mode = settings.audioEnhanceMode,

@@ -46,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import tv.shree.nexus.engine.AudioAiEngine
 import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
@@ -933,8 +935,8 @@ fun AiEnhanceDropUpMenu(
 }
 
 /**
- * Dedicated Audio Enhancer Drop-Up Menu powered by native Android AudioEffect DSP
- * (Dolby Digital+ spatial virtualizer, Voice Boost, Cinema Bass, Night Loudness + 0..+12 dB Boost).
+ * Dedicated Audio Enhancer Drop-Up Menu powered by native speaker-safe AudioEffect DSP
+ * (AI Auto live acoustic profiling + Pure Hi-Fi, Cinema Surround, Vocal Clarity, Deep Bass Pro, Night Dynamic + 0..+6 dB Trim).
  */
 @Composable
 fun AudioEnhancerDropUpMenu(
@@ -952,17 +954,35 @@ fun AudioEnhancerDropUpMenu(
     val tokens = LocalNexusTokens.current
     val firstPresetFocus = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = firstPresetFocus, enabled = visible)
+    val aiTelemetry by AudioAiEngine.telemetry.collectAsStateWithLifecycle()
+    val resolvedAutoMode = aiTelemetry.resolvedMode
     val topRowModes = remember { listOf(AudioEnhanceMode.OFF, AudioEnhanceMode.AUTO) }
     val coreModes = remember {
         listOf(
-            AudioEnhanceMode.DOLBY_PLUS,
+            AudioEnhanceMode.STUDIO_HIFI,
+            AudioEnhanceMode.CINEMA_SURROUND,
             AudioEnhanceMode.VOICE_CLARITY,
             AudioEnhanceMode.CINEMA_BASS,
             AudioEnhanceMode.NIGHT_LOUDNESS
         )
     }
-    // Speaker-safe boost increments protected by DynamicsProcessing peak limiter (max +6 dB)
+    // Speaker-safe trim increments protected by DynamicsProcessing peak limiter (max +6 dB)
     val boostLevels = remember { listOf(0, 2, 4, 6) }
+    val headerSubtitle = when {
+        activeMode == AudioEnhanceMode.AUTO -> {
+            val tag = if (aiTelemetry.isLiveAnalyzed) "AI Live" else "AI Ready"
+            val trimNote = if (aiTelemetry.headroomTrimDb > 0f) " • Limiter Trim" else ""
+            "$tag • ${aiTelemetry.sceneLabel} (${resolvedAutoMode.shortLabel})$trimNote"
+        }
+        boostDb > 0 && activeMode != AudioEnhanceMode.OFF ->
+            "Safe Limiter • ${activeMode.shortLabel} +${boostDb} dB"
+        boostDb > 0 ->
+            "Safe Limiter • +${boostDb} dB"
+        activeMode != AudioEnhanceMode.OFF ->
+            "${activeMode.shortLabel} • Zero Clipping Limiter"
+        else ->
+            "Bit-Exact Pass-Through • Zero Speaker Load"
+    }
 
     val menuBody: @Composable () -> Unit = {
         Column(
@@ -998,7 +1018,7 @@ fun AudioEnhancerDropUpMenu(
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     VectorIcon(
-                        type = "VOLUME",
+                        type = if (activeMode == AudioEnhanceMode.AUTO) "SPARKLE" else "VOLUME",
                         tint = palette.accent,
                         modifier = Modifier.size(metrics.iconSm)
                     )
@@ -1010,8 +1030,7 @@ fun AudioEnhancerDropUpMenu(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (boostDb > 0) "Safe Limiter • ${activeMode.shortLabel} +${boostDb} dB"
-                            else "Speaker-Safe DSP • Zero Clipping Limiter",
+                            text = headerSubtitle,
                             color = if (activeMode != AudioEnhanceMode.OFF || boostDb > 0) palette.accent else palette.textMuted,
                             fontSize = metrics.captionSp,
                             maxLines = 1,
@@ -1029,7 +1048,7 @@ fun AudioEnhancerDropUpMenu(
                 }
             }
 
-            // Top Primary Switch Row: Off + Auto Smart
+            // Top Primary Switch Row: Off + AI Auto
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -1051,6 +1070,14 @@ fun AudioEnhancerDropUpMenu(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
+                        if (mode == AudioEnhanceMode.AUTO) {
+                            VectorIcon(
+                                type = "SPARKLE",
+                                tint = if (selected) palette.accent else Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.size(metrics.iconSm)
+                            )
+                            Spacer(modifier = Modifier.width(metrics.gapXs))
+                        }
                         Text(
                             text = mode.label,
                             color = if (selected) palette.accent else Color.White,
@@ -1066,7 +1093,7 @@ fun AudioEnhancerDropUpMenu(
                 }
             }
 
-            // 4 Distinct Audio DSP Modes (Dolby Digital+, Voice Boost, Cinema Bass, Night Loudness)
+            // 5 Distinct Speaker-Safe Audio DSP Profiles
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1076,6 +1103,7 @@ fun AudioEnhancerDropUpMenu(
             ) {
                 coreModes.forEach { mode ->
                     val selected = activeMode == mode
+                    val autoPicked = activeMode == AudioEnhanceMode.AUTO && resolvedAutoMode == mode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1091,14 +1119,31 @@ fun AudioEnhancerDropUpMenu(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mode.label,
-                                color = if (selected) palette.accent else Color.White,
-                                fontSize = metrics.bodySp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    color = if (selected) palette.accent else Color.White,
+                                    fontSize = metrics.bodySp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (autoPicked) {
+                                    Text(
+                                        text = "AUTO",
+                                        color = palette.accent,
+                                        fontSize = metrics.microSp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(tokens.radiusSm))
+                                            .background(palette.accent.copy(alpha = 0.16f))
+                                            .padding(horizontal = metrics.gapXs, vertical = tokens.spaceXs * 0.25f)
+                                    )
+                                }
+                            }
                             Text(
                                 text = mode.subtitle,
                                 color = palette.textMuted,
