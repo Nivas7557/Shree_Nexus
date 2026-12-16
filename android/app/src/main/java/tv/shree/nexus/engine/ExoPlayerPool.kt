@@ -244,9 +244,9 @@ object ExoPlayerPool {
             }
         }.apply {
             setEnableDecoderFallback(true)
-            // Keep DecoderPriority mapping consistent with VideoPlayerEngine (HW_FIRST skips SW extension decoders)
+            // Keep HW MediaCodec first while allowing FFmpeg audio fallback for DD+ 5.1 / AC3 / DTS Live streams
             val extMode = when (config.decoderPriority) {
-                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             }

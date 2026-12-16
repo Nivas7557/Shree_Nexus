@@ -123,8 +123,9 @@ object VideoPlayerEngine {
             }
         }.apply {
             setEnableDecoderFallback(true)
+            // Keep HW MediaCodec first in HW_FIRST/AUTO while allowing FFmpeg audio fallback for DD+ 5.1 / AC3 / DTS
             val extMode = when (settings.decoderPriority) {
-                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             }

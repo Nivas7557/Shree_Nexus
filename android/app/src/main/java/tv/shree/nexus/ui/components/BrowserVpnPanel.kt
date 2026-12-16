@@ -798,6 +798,8 @@ private fun VpnRightWorkspacePane(
                             horizontalPadding = tokens.spaceSm,
                             verticalPadding = tokens.spaceSm,
                             imeAction = ImeAction.Done,
+                            qrButtonLabel = "QR",
+                            qrFieldLabel = "Proxy Port",
                             modifier = Modifier.weight(0.32f)
                         )
                     }

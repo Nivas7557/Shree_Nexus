@@ -36,12 +36,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -93,10 +95,12 @@ fun TvGlassTextField(
     leadingIcon: String? = null,
     enableQrInput: Boolean = true,
     qrFieldLabel: String = "",
+    qrButtonLabel: String = "QR Input Text",
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
+    val inputMode = LocalInputModeManager.current.inputMode
     val resolvedFontSize = if (fontSize != TextUnit.Unspecified) fontSize else metrics.bodySp
     val resolvedCornerRadius = if (cornerRadius != Dp.Unspecified) cornerRadius else tokens.radiusMd
     val resolvedHorizontalPadding = if (horizontalPadding != Dp.Unspecified) horizontalPadding else metrics.padH * 0.72f
@@ -198,22 +202,23 @@ fun TvGlassTextField(
     }
 
     val isEmbeddedTransparent = backgroundColor == Color.Transparent
+    val isDpadDisplayFocused = isDisplayFocused && inputMode != InputMode.Touch
     val shape = remember(resolvedCornerRadius) { RoundedCornerShape(resolvedCornerRadius) }
     val activeBorder = when {
         isEditing -> palette.accent
-        isDisplayFocused -> palette.accent.copy(alpha = 0.92f)
+        isDpadDisplayFocused -> palette.accent.copy(alpha = 0.92f)
         isEmbeddedTransparent -> Color.Transparent
         else -> palette.glassHairline
     }
     val activeBorderWidth = when {
         isEditing -> tokens.focusBorderWidth
-        isDisplayFocused -> tokens.focusBorderWidth * 0.9f
+        isDpadDisplayFocused -> tokens.focusBorderWidth * 0.9f
         isEmbeddedTransparent -> 0.dp
         else -> metrics.hairlineWidth
     }
     val effectiveBg = when {
         isEditing -> if (isEmbeddedTransparent) Color(0x55081617) else Color(0xEA081617)
-        isDisplayFocused -> if (isEmbeddedTransparent) palette.accent.copy(alpha = 0.14f) else backgroundColor
+        isDpadDisplayFocused -> if (isEmbeddedTransparent) palette.accent.copy(alpha = 0.14f) else backgroundColor
         else -> backgroundColor
     }
 
@@ -331,27 +336,27 @@ fun TvGlassTextField(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (isDisplayFocused) {
+                    if (isDpadDisplayFocused) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs),
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.7f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(tokens.radiusSm))
-                                .background(palette.accent.copy(alpha = 0.22f))
-                                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusSm))
-                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs * 0.5f)
+                                .background(palette.accent.copy(alpha = 0.18f))
+                                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(tokens.radiusSm))
+                                .padding(horizontal = tokens.spaceXs, vertical = tokens.spaceXs * 0.35f)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(metrics.statusDotSize)
+                                    .size(metrics.statusDotSize * 0.8f)
                                     .clip(CircleShape)
                                     .background(palette.accent)
                             )
                             Text(
-                                text = "OK Type",
+                                text = "OK",
                                 color = palette.accent,
                                 fontSize = metrics.microSp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -451,26 +456,41 @@ fun TvGlassTextField(
         }
         }
 
-        // Universal Phone QR typing button embedded as a crisp D-Pad sibling inside every text box
+        // Interactive QR Input Text pill embedded as a crisp D-Pad sibling inside text boxes
         if (enableQrInput && !isEditing) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(metrics.qrInlineTriggerSize)
                     .tvGlassFocusable(
                         palette = palette,
                         isSelected = showQrRemoteDialog,
-                        cornerRadius = tokens.radiusSm,
-                        borderlessWhenIdle = true
+                        cornerRadius = tokens.radiusSm
                     ) {
                         showQrRemoteDialog = true
-                    },
-                contentAlignment = Alignment.Center
+                    }
+                    .background(palette.accent.copy(alpha = 0.14f), RoundedCornerShape(tokens.radiusSm))
+                    .border(
+                        metrics.hairlineWidth,
+                        palette.accent.copy(alpha = 0.36f),
+                        RoundedCornerShape(tokens.radiusSm)
+                    )
+                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs * 0.85f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
             ) {
                 VectorIcon(
                     type = "QR_CODE",
                     tint = palette.accent,
-                    modifier = Modifier.size(metrics.iconSm)
+                    modifier = Modifier.size(metrics.iconXs)
                 )
+                if (qrButtonLabel.isNotBlank()) {
+                    Text(
+                        text = qrButtonLabel,
+                        color = palette.accent,
+                        fontSize = metrics.microSp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
             }
         }
 

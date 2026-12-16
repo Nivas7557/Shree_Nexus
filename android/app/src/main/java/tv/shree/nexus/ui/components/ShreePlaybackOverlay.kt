@@ -445,7 +445,7 @@ fun ShreePlaybackOverlay(
         }
     }
 
-    // Extract all supported audio or subtitle tracks safely from the current ExoPlayer MediaItem
+    // Extract all audio or subtitle tracks safely from the current ExoPlayer MediaItem
     fun collectTracks(trackType: Int): List<SelectableTrack> {
         val out = mutableListOf<SelectableTrack>()
         runCatching {
@@ -453,12 +453,53 @@ fun ShreePlaybackOverlay(
             groups.forEachIndexed { gIdx, group ->
                 if (group.type == trackType) {
                     for (tIdx in 0 until group.length) {
-                        if (group.isTrackSupported(tIdx)) {
+                        val supported = group.isTrackSupported(tIdx)
+                        if (supported || trackType == C.TRACK_TYPE_AUDIO) {
                             val fmt = group.getTrackFormat(tIdx)
-                            val lang = fmt.language?.uppercase() ?: "UND"
-                            val labelPart = fmt.label?.takeIf { it.isNotBlank() }
-                            val channels = if (trackType == C.TRACK_TYPE_AUDIO && fmt.channelCount > 0) " • ${fmt.channelCount}ch" else ""
-                            val name = if (labelPart != null) "$labelPart ($lang)$channels" else "Track ${out.size + 1} ($lang)$channels"
+                            val rawLang = fmt.language?.trim().orEmpty()
+                            val langLabel = if (rawLang.isBlank() || rawLang.equals("und", ignoreCase = true)) {
+                                null
+                            } else {
+                                runCatching {
+                                    java.util.Locale.forLanguageTag(rawLang)
+                                        .getDisplayLanguage(java.util.Locale.ENGLISH)
+                                        .takeIf { it.isNotBlank() && !it.equals(rawLang, ignoreCase = true) }
+                                        ?: rawLang.uppercase(java.util.Locale.US)
+                                }.getOrDefault(rawLang.uppercase(java.util.Locale.US))
+                            }
+                            val labelPart = fmt.label?.trim()?.takeIf {
+                                it.isNotBlank() && !it.equals(langLabel, ignoreCase = true)
+                            }
+                            val codecTag = when (fmt.sampleMimeType?.lowercase(java.util.Locale.US)) {
+                                "audio/eac3", "audio/eac3-joc" -> "DD+"
+                                "audio/ac3" -> "DD"
+                                "audio/vnd.dts", "audio/vnd.dts.hd", "audio/vnd.dts.uhd" -> "DTS"
+                                "audio/true-hd" -> "TrueHD"
+                                "audio/mp4a-latm" -> "AAC"
+                                "audio/opus" -> "Opus"
+                                "audio/vorbis" -> "Vorbis"
+                                "audio/flac" -> "FLAC"
+                                "audio/mpeg" -> "MP3"
+                                else -> ""
+                            }
+                            val chTag = if (trackType == C.TRACK_TYPE_AUDIO && fmt.channelCount > 0) {
+                                when (fmt.channelCount) {
+                                    1 -> "Mono"
+                                    2 -> "Stereo"
+                                    6 -> "5.1"
+                                    8 -> "7.1"
+                                    else -> "${fmt.channelCount}ch"
+                                }
+                            } else ""
+                            val baseName = when {
+                                labelPart != null && langLabel != null -> "$labelPart ($langLabel)"
+                                labelPart != null -> labelPart
+                                langLabel != null -> langLabel
+                                else -> if (trackType == C.TRACK_TYPE_AUDIO) "Audio ${out.size + 1}" else "Subtitle ${out.size + 1}"
+                            }
+                            val techInfo = listOf(codecTag, chTag).filter { it.isNotBlank() }.joinToString(" ")
+                            val unsupportedTag = if (!supported) " [Unsupported]" else ""
+                            val name = if (techInfo.isNotBlank()) "$baseName • $techInfo$unsupportedTag" else "$baseName$unsupportedTag"
                             out.add(SelectableTrack(name, gIdx, tIdx, group.isTrackSelected(tIdx)))
                         }
                     }
@@ -478,6 +519,7 @@ fun ShreePlaybackOverlay(
                 .setOverrideForType(TrackSelectionOverride(targetGroup.mediaTrackGroup, trackIndex))
                 .build()
             player.trackSelectionParameters = params
+            tracksRevision++
         }
         panelMode = OverlayPanelMode.NONE
         touchOsd()

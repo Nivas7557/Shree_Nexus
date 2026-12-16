@@ -24,12 +24,14 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -242,10 +244,12 @@ fun Modifier.tvGlassFocusable(
     onClick: () -> Unit
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
+    val inputMode = LocalInputModeManager.current.inputMode
     var isFocused by remember { mutableStateOf(false) }
+    val isDpadFocused = isFocused && inputMode != InputMode.Touch
     val hoverInteractionSource = remember { MutableInteractionSource() }
     val isHovered by hoverInteractionSource.collectIsHoveredAsState()
-    val isHighlighted = isFocused || isHovered
+    val isHighlighted = isDpadFocused || isHovered
 
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val targetFocusedScale = (scaleOnFocus ?: tokens.focusScaleCard).coerceIn(1.0f, 1.055f)
@@ -258,7 +262,7 @@ fun Modifier.tvGlassFocusable(
     // Snappy single-pass GPU scale + lift spring (zero wobble, zero HWUI shadow-map thrashing)
     val scale by animateFloatAsState(
         targetValue = when {
-            isFocused -> targetFocusedScale
+            isDpadFocused -> targetFocusedScale
             isHovered -> targetHoverScale
             else -> tokens.idleScaleCard
         },
@@ -267,7 +271,7 @@ fun Modifier.tvGlassFocusable(
     )
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -2.5f
+            isDpadFocused -> -2.5f
             isHovered -> -1.5f
             else -> 0f
         },
@@ -277,7 +281,7 @@ fun Modifier.tvGlassFocusable(
 
     val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
     val borderWidth = when {
-        isFocused -> tokens.focusBorderWidth
+        isDpadFocused -> tokens.focusBorderWidth
         isHovered -> (tokens.focusBorderWidth * 0.85f).coerceAtLeast(1.35.dp)
         isSelected -> tokens.selectedBorderWidth
         !borderlessWhenIdle -> tokens.idleBorderWidth
@@ -285,7 +289,7 @@ fun Modifier.tvGlassFocusable(
     }
 
     val baseModifier = this
-        .zIndex(if (isFocused) 7f else if (isHovered) 5f else if (isSelected) 1f else 0f)
+        .zIndex(if (isDpadFocused) 7f else if (isHovered) 5f else if (isSelected) 1f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
@@ -337,14 +341,16 @@ fun Modifier.cinemaCircleFocusable(
     onClick: () -> Unit
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
+    val inputMode = LocalInputModeManager.current.inputMode
     var isFocused by remember { mutableStateOf(false) }
+    val isDpadFocused = isFocused && inputMode != InputMode.Touch
     val hoverInteractionSource = remember { MutableInteractionSource() }
     val isHovered by hoverInteractionSource.collectIsHoveredAsState()
-    val isHighlighted = isFocused || isHovered
+    val isHighlighted = isDpadFocused || isHovered
 
     val scale by animateFloatAsState(
         targetValue = when {
-            isFocused -> tokens.focusScaleCircle
+            isDpadFocused -> tokens.focusScaleCircle
             isHovered -> (1.0f + (tokens.focusScaleCircle - 1.0f) * 0.65f).coerceAtLeast(1.04f)
             isActive -> 1.02f
             else -> tokens.idleScaleCircle
@@ -354,7 +360,7 @@ fun Modifier.cinemaCircleFocusable(
     )
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -2.5f
+            isDpadFocused -> -2.5f
             isHovered -> -1.5f
             else -> 0f
         },
@@ -363,14 +369,14 @@ fun Modifier.cinemaCircleFocusable(
     )
 
     val bgColor = when {
-        isFocused -> accentColor.copy(alpha = 0.36f)
+        isDpadFocused -> accentColor.copy(alpha = 0.36f)
         isHovered -> accentColor.copy(alpha = 0.28f)
         isActive -> accentColor.copy(alpha = 0.22f)
         else -> Color(0x780A1114)
     }
 
     val borderColor = when {
-        isFocused -> Color.White
+        isDpadFocused -> Color.White
         isHovered -> Color.White.copy(alpha = 0.88f)
         isActive -> accentColor.copy(alpha = 0.85f)
         else -> Color(0x3DFFFFFF)
@@ -379,7 +385,7 @@ fun Modifier.cinemaCircleFocusable(
     val borderWidth = if (isHighlighted) tokens.focusBorderWidth else if (isActive) 1.25.dp else 0.9.dp
 
     this
-        .zIndex(if (isFocused) 8f else if (isHovered) 6f else if (isActive) 2f else 0f)
+        .zIndex(if (isDpadFocused) 8f else if (isHovered) 6f else if (isActive) 2f else 0f)
         .graphicsLayer {
             scaleX = scale
             scaleY = scale

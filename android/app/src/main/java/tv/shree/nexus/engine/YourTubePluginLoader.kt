@@ -18,7 +18,7 @@ import tv.shree.nexus.model.CentralPlayerFlavor
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.VideoQualityVariant
 import tv.shree.nexus.model.YourTubeVideoItem
-import tv.shree.nexus.plugin.YourTubeExtractorPlugin
+import tv.shree.nexus.plugin.YouTubeExtractorPlugin
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -57,7 +57,7 @@ object YourTubePluginLoader {
     private val mutex = Mutex()
 
     @Volatile
-    private var activePlugin: YourTubeExtractorPlugin? = null
+    private var activePlugin: YouTubeExtractorPlugin? = null
 
     @Volatile
     private var activeClassLoader: DexClassLoader? = null
@@ -97,7 +97,7 @@ object YourTubePluginLoader {
         store: NexusStore,
         repoSlugRaw: String,
         force: Boolean = false
-    ): Result<YourTubeExtractorPlugin> = withContext(Dispatchers.IO) {
+    ): Result<YouTubeExtractorPlugin> = withContext(Dispatchers.IO) {
         mutex.withLock {
             val appCtx = context.applicationContext
             val localPlugin = resolveInstalledPluginFile(appCtx)
@@ -530,7 +530,7 @@ object YourTubePluginLoader {
         )
     }
 
-    private fun loadIntoMemoryLocked(appCtx: Context, store: NexusStore): Result<YourTubeExtractorPlugin> {
+    private fun loadIntoMemoryLocked(appCtx: Context, store: NexusStore): Result<YouTubeExtractorPlugin> {
         activePlugin?.let { return Result.success(it) }
         val target = resolveInstalledPluginFile(appCtx)
             ?: return Result.failure(IllegalStateException("YourTube plugin not installed"))
@@ -548,7 +548,7 @@ object YourTubePluginLoader {
                 entryClassFile(appCtx).readText().trim().ifBlank { DEFAULT_ENTRY_CLASS }
             }.getOrDefault(DEFAULT_ENTRY_CLASS)
             val clazz = loader.loadClass(className)
-            val instance = clazz.getDeclaredConstructor().newInstance() as YourTubeExtractorPlugin
+            val instance = clazz.getDeclaredConstructor().newInstance() as YouTubeExtractorPlugin
             activeClassLoader = loader
             activePlugin = instance
             val ver = runCatching { instance.getPluginVersion() }.getOrDefault(store.getYouTubePluginVersion())
@@ -562,9 +562,10 @@ object YourTubePluginLoader {
         }.onFailure { err ->
             activePlugin = null
             activeClassLoader = null
+            val detail = err.cause?.message?.takeIf { it.isNotBlank() } ?: err.message ?: err.javaClass.simpleName
             _status.value = _status.value.copy(
                 isSyncing = false,
-                statusMessage = "Plugin load failed: ${err.message}"
+                statusMessage = "Plugin load failed: $detail"
             )
         }
     }
@@ -601,7 +602,8 @@ object YourTubePluginLoader {
         }
 
         private fun isParentFirstClass(name: String): Boolean {
-            return name == YourTubeExtractorPlugin::class.java.name ||
+            return name == YouTubeExtractorPlugin::class.java.name ||
+                name == "tv.shree.nexus.plugin.YouTubeExtractorPlugin" ||
                 name.startsWith("java.") ||
                 name.startsWith("javax.") ||
                 name.startsWith("android.") ||

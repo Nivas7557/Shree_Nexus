@@ -1324,7 +1324,7 @@ private fun BrowserStartWorkspace(
                     horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                 ) {
                     VectorIcon("QR_CODE", palette.accent, Modifier.size(metrics.iconSm))
-                    Text("Phone QR", color = palette.textPrimary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
+                    Text("QR Search", color = palette.textPrimary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
                 }
 
                 // ShreeVPN Pro quick toggle/panel launcher beside Search

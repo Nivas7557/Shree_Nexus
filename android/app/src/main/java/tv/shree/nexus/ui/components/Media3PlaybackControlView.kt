@@ -651,8 +651,20 @@ fun AiEnhanceDropUpMenu(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val firstPresetFocus = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = firstPresetFocus, enabled = visible)
+    val topRowModes = remember { listOf(AiEnhanceMode.OFF, AiEnhanceMode.AI_AUTO) }
+    val coreModes = remember {
+        listOf(
+            AiEnhanceMode.CINEMA_HDR,
+            AiEnhanceMode.VIVID_OLED,
+            AiEnhanceMode.CRISP_4K,
+            AiEnhanceMode.NIGHT_CLARITY
+        )
+    }
+    val modeFocusRequesters = remember {
+        AiEnhanceMode.entries.associateWith { FocusRequester() }
+    }
+    val initialModeFocus = modeFocusRequesters[activeMode] ?: modeFocusRequesters.getValue(AiEnhanceMode.OFF)
+    TvModalFocusAnchor(focusRequester = initialModeFocus, enabled = visible, keys = arrayOf(visible))
     val resolvedAutoMode = remember(activeMode, videoHeight) {
         resolveAdaptiveAiEnhanceMode(activeMode, videoHeight)
     }
@@ -665,15 +677,6 @@ fun AiEnhanceDropUpMenu(
             "Original native video • Tap a mode to enhance"
         else ->
             "On-device GPU • Zero extra data"
-    }
-    val topRowModes = remember { listOf(AiEnhanceMode.OFF, AiEnhanceMode.AI_AUTO) }
-    val coreModes = remember {
-        listOf(
-            AiEnhanceMode.CINEMA_HDR,
-            AiEnhanceMode.VIVID_OLED,
-            AiEnhanceMode.CRISP_4K,
-            AiEnhanceMode.NIGHT_CLARITY
-        )
     }
 
     // Reusable inner content so embedded AnchoredRollUpPopover mode avoids double borders and duplicate focus traps.
@@ -746,18 +749,22 @@ fun AiEnhanceDropUpMenu(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                topRowModes.forEachIndexed { idx, mode ->
+                topRowModes.forEach { mode ->
                     val selected = activeMode == mode
+                    val modeRequester = modeFocusRequesters.getValue(mode)
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .then(if (idx == 1) Modifier.focusRequester(firstPresetFocus) else Modifier)
+                            .focusRequester(modeRequester)
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = selected,
                                 cornerRadius = tokens.radiusMd,
                                 scaleOnFocus = 1.02f,
-                                onClick = { onSelectMode(mode) }
+                                onClick = {
+                                    runCatching { modeRequester.requestFocus() }
+                                    onSelectMode(mode)
+                                }
                             )
                             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
@@ -797,15 +804,20 @@ fun AiEnhanceDropUpMenu(
                 coreModes.forEach { mode ->
                     val selected = activeMode == mode
                     val autoPicked = activeMode == AiEnhanceMode.AI_AUTO && resolvedAutoMode == mode
+                    val modeRequester = modeFocusRequesters.getValue(mode)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(modeRequester)
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = selected,
                                 cornerRadius = tokens.radiusMd,
                                 scaleOnFocus = 1.02f,
-                                onClick = { onSelectMode(mode) }
+                                onClick = {
+                                    runCatching { modeRequester.requestFocus() }
+                                    onSelectMode(mode)
+                                }
                             )
                             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
@@ -952,10 +964,6 @@ fun AudioEnhancerDropUpMenu(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val firstPresetFocus = remember { FocusRequester() }
-    TvModalFocusAnchor(focusRequester = firstPresetFocus, enabled = visible)
-    val aiTelemetry by AudioAiEngine.telemetry.collectAsStateWithLifecycle()
-    val resolvedAutoMode = aiTelemetry.resolvedMode
     val topRowModes = remember { listOf(AudioEnhanceMode.OFF, AudioEnhanceMode.AUTO) }
     val coreModes = remember {
         listOf(
@@ -966,6 +974,13 @@ fun AudioEnhancerDropUpMenu(
             AudioEnhanceMode.NIGHT_LOUDNESS
         )
     }
+    val modeFocusRequesters = remember {
+        AudioEnhanceMode.entries.associateWith { FocusRequester() }
+    }
+    val initialModeFocus = modeFocusRequesters[activeMode] ?: modeFocusRequesters.getValue(AudioEnhanceMode.OFF)
+    TvModalFocusAnchor(focusRequester = initialModeFocus, enabled = visible, keys = arrayOf(visible))
+    val aiTelemetry by AudioAiEngine.telemetry.collectAsStateWithLifecycle()
+    val resolvedAutoMode = aiTelemetry.resolvedMode
     // Speaker-safe trim increments protected by DynamicsProcessing peak limiter (max +6 dB)
     val boostLevels = remember { listOf(0, 2, 4, 6) }
     val headerSubtitle = when {
@@ -1053,18 +1068,22 @@ fun AudioEnhancerDropUpMenu(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                topRowModes.forEachIndexed { idx, mode ->
+                topRowModes.forEach { mode ->
                     val selected = activeMode == mode
+                    val modeRequester = modeFocusRequesters.getValue(mode)
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .then(if (idx == 1) Modifier.focusRequester(firstPresetFocus) else Modifier)
+                            .focusRequester(modeRequester)
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = selected,
                                 cornerRadius = tokens.radiusMd,
                                 scaleOnFocus = 1.02f,
-                                onClick = { onSelectMode(mode) }
+                                onClick = {
+                                    runCatching { modeRequester.requestFocus() }
+                                    onSelectMode(mode)
+                                }
                             )
                             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1104,15 +1123,20 @@ fun AudioEnhancerDropUpMenu(
                 coreModes.forEach { mode ->
                     val selected = activeMode == mode
                     val autoPicked = activeMode == AudioEnhanceMode.AUTO && resolvedAutoMode == mode
+                    val modeRequester = modeFocusRequesters.getValue(mode)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(modeRequester)
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = selected,
                                 cornerRadius = tokens.radiusMd,
                                 scaleOnFocus = 1.02f,
-                                onClick = { onSelectMode(mode) }
+                                onClick = {
+                                    runCatching { modeRequester.requestFocus() }
+                                    onSelectMode(mode)
+                                }
                             )
                             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,

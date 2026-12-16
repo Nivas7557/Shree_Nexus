@@ -2613,12 +2613,33 @@ private fun BoxScope.LiveAudioSubtitleSheet(
             player.currentTracks.groups.forEachIndexed { gIdx, grp ->
                 if (grp.type == C.TRACK_TYPE_AUDIO) {
                     for (tIdx in 0 until grp.length) {
-                        if (grp.isTrackSupported(tIdx)) {
-                            val fmt = grp.getTrackFormat(tIdx)
-                            val lang = fmt.label ?: fmt.language?.uppercase(Locale.US) ?: "Audio Track ${size + 1}"
-                            val ch = if (fmt.channelCount > 0) " (${fmt.channelCount}ch)" else ""
-                            add(Triple("$lang$ch", gIdx to tIdx, grp.isTrackSelected(tIdx)))
+                        val supported = grp.isTrackSupported(tIdx)
+                        val fmt = grp.getTrackFormat(tIdx)
+                        val rawLang = fmt.language?.trim().orEmpty()
+                        val langName = if (rawLang.isBlank() || rawLang.equals("und", ignoreCase = true)) {
+                            null
+                        } else {
+                            runCatching {
+                                Locale.forLanguageTag(rawLang).getDisplayLanguage(Locale.ENGLISH)
+                                    .takeIf { it.isNotBlank() && !it.equals(rawLang, ignoreCase = true) }
+                                    ?: rawLang.uppercase(Locale.US)
+                            }.getOrDefault(rawLang.uppercase(Locale.US))
                         }
+                        val labelPart = fmt.label?.trim()?.takeIf { it.isNotBlank() && !it.equals(langName, ignoreCase = true) }
+                        val base = when {
+                            labelPart != null && langName != null -> "$labelPart ($langName)"
+                            labelPart != null -> labelPart
+                            langName != null -> langName
+                            else -> "Audio Track ${size + 1}"
+                        }
+                        val ch = when (fmt.channelCount) {
+                            6 -> " • 5.1"
+                            8 -> " • 7.1"
+                            in 1..5, 7 -> " • ${fmt.channelCount}ch"
+                            else -> ""
+                        }
+                        val suffix = if (!supported) " [Unsupported]" else ""
+                        add(Triple("$base$ch$suffix", gIdx to tIdx, grp.isTrackSelected(tIdx)))
                     }
                 }
             }
@@ -2801,7 +2822,7 @@ private fun BoxScope.LiveAudioSubtitleSheet(
 
 // Redesigned Cinema-Grade Live TV Setup Hub (Phone QR pairing, Remote M3U/Xtream forms, Local file picker, and Playlist manager)
 private enum class LiveTvSetupHubTab(val label: String, val icon: String) {
-    PHONE_QR("Phone QR", "QR_CODE"),
+    PHONE_QR("QR Setup", "QR_CODE"),
     M3U_URL("M3U URL", "LINK"),
     XTREAM("Xtream Codes", "CLOUD"),
     LOCAL_FILE("Local File", "FOLDER"),

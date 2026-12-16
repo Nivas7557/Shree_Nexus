@@ -538,6 +538,7 @@ fun YourTubeScreen(
                         verticalPadding = metrics.gapXs,
                         backgroundColor = Color.Transparent,
                         imeAction = ImeAction.Search,
+                        enableQrInput = false,
                         onSubmitText = { runSearch(it) },
                         modifier = Modifier.weight(1f)
                     )
@@ -553,9 +554,9 @@ fun YourTubeScreen(
                     }
                 }
 
-                // Phone QR Input Button (Type from Phone via WiFi)
+                // QR Search Button (Type or paste from Phone via WiFi)
                 YourTubeActionChip(
-                    label = "QR",
+                    label = "QR Search",
                     icon = "QR_CODE",
                     palette = palette,
                     highlighted = false
@@ -696,6 +697,7 @@ fun YourTubeScreen(
                         verticalPadding = metrics.gapSm,
                         backgroundColor = Color(0x4A000000),
                         imeAction = ImeAction.Done,
+                        qrFieldLabel = "YourTube Channel",
                         onSubmitText = { raw -> pinChannelByInput(raw, closePinBar = true) },
                         modifier = Modifier.weight(1f)
                     )

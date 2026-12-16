@@ -153,7 +153,7 @@ fun CrashLogViewerDialog(
                                 }
                             }
                             CrashActionButton(
-                                label = if (showQrTransfer) "Hide QR" else "Phone QR",
+                                label = if (showQrTransfer) "Hide QR" else "QR Share",
                                 accent = Color(0xFF38BDF8),
                                 palette = palette
                             ) {
