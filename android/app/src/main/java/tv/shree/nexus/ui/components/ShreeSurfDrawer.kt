@@ -21,6 +21,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,12 +56,15 @@ fun StreamRadarDockHandle(
     focusRequester: FocusRequester,
     upTarget: FocusRequester,
     leftTarget: FocusRequester,
+    pointerEnabled: Boolean = true,
     onOpenTab: (RightPanelTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val active = streamCount > 0 || pageHasVideoTag
+    val shieldDockRequester = remember { FocusRequester() }
     Column(
         modifier = modifier
+            .tvDpadIsolate()
             .padding(end = 6.dp)
             .clip(RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp, topEnd = 10.dp, bottomEnd = 10.dp))
             .background(palette.cardSurfaceBase.copy(alpha = if (streamCount > 0) 0.96f else 0.88f))
@@ -69,13 +77,40 @@ fun StreamRadarDockHandle(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Focusable Radar dock pill: let D-Pad Left follow focusProperties back to WebView instead of trapping
+        // Focusable Radar dock pill: let D-Pad Left follow focusProperties back to WebView and Up return to Toolbar
         Column(
             modifier = Modifier
                 .focusRequester(focusRequester)
                 .focusProperties {
                     up = upTarget
+                    down = shieldDockRequester
                     left = leftTarget
+                    right = FocusRequester.Cancel
+                }
+                .onPreviewKeyEvent { ev ->
+                    val isArrow = ev.key == Key.DirectionLeft || ev.key == Key.DirectionUp ||
+                        ev.key == Key.DirectionDown || ev.key == Key.DirectionRight
+                    if (!isArrow) return@onPreviewKeyEvent false
+                    if (ev.type == KeyEventType.KeyUp) return@onPreviewKeyEvent true
+                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (ev.key) {
+                        Key.DirectionLeft -> {
+                            runCatching {
+                                if (pointerEnabled) leftTarget.requestFocus() else upTarget.requestFocus()
+                            }
+                            true
+                        }
+                        Key.DirectionUp -> {
+                            runCatching { upTarget.requestFocus() }
+                            true
+                        }
+                        Key.DirectionDown -> {
+                            runCatching { shieldDockRequester.requestFocus() }
+                            true
+                        }
+                        Key.DirectionRight -> true
+                        else -> false
+                    }
                 }
                 .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 10.dp) {
                     onOpenTab(RightPanelTab.STREAM_RADAR)
@@ -95,9 +130,33 @@ fun StreamRadarDockHandle(
 
         Column(
             modifier = Modifier
+                .focusRequester(shieldDockRequester)
                 .focusProperties {
                     up = focusRequester
                     left = leftTarget
+                    down = FocusRequester.Cancel
+                    right = FocusRequester.Cancel
+                }
+                .onPreviewKeyEvent { ev ->
+                    val isArrow = ev.key == Key.DirectionLeft || ev.key == Key.DirectionUp ||
+                        ev.key == Key.DirectionDown || ev.key == Key.DirectionRight
+                    if (!isArrow) return@onPreviewKeyEvent false
+                    if (ev.type == KeyEventType.KeyUp) return@onPreviewKeyEvent true
+                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (ev.key) {
+                        Key.DirectionLeft -> {
+                            runCatching {
+                                if (pointerEnabled) leftTarget.requestFocus() else upTarget.requestFocus()
+                            }
+                            true
+                        }
+                        Key.DirectionUp -> {
+                            runCatching { focusRequester.requestFocus() }
+                            true
+                        }
+                        Key.DirectionDown, Key.DirectionRight -> true
+                        else -> false
+                    }
                 }
                 .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
                     onOpenTab(RightPanelTab.SHREE_SHIELD)

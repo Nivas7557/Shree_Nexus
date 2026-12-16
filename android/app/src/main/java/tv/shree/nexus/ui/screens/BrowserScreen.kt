@@ -107,6 +107,7 @@ import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusDialogProperties
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
+import tv.shree.nexus.ui.components.LocalReturnToSidebar
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
 import tv.shree.nexus.ui.components.RightPanelTab
 import tv.shree.nexus.ui.components.ShreeShieldSettingsDialog
@@ -1876,6 +1877,8 @@ fun BrowserScreen(
     val showClearBtn = (isAddressBarFocused || isClearBtnFocused) && urlInput.isNotEmpty()
     val showBookmarkBtn = !isStartPage
 
+    val returnToSidebar = LocalReturnToSidebar.current
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1883,18 +1886,28 @@ fun BrowserScreen(
                 layerId = "browser_workspace",
                 isScreenActive = isScreenActive && !isDialogModalOpen,
                 entryEnabled = !isDialogModalOpen,
+                exitLeftToSidebar = !isBrowserFullWidth,
                 onEdgeOverflow = { dir ->
-                    if (!isStartPage && (dir == TvDpadDirection.DOWN || dir == TvDpadDirection.RIGHT)) {
-                        if (!settings.virtualCursorEnabled) {
-                            onToggleCursor()
-                            scope.launch {
-                                delay(60L)
-                                runCatching { pointerFocus.requestFocus() }
+                    if (!isStartPage) {
+                        when (dir) {
+                            TvDpadDirection.DOWN -> {
+                                if (!settings.virtualCursorEnabled) {
+                                    onToggleCursor()
+                                    scope.launch {
+                                        delay(60L)
+                                        runCatching { pointerFocus.requestFocus() }
+                                    }
+                                } else {
+                                    runCatching { pointerFocus.requestFocus() }
+                                }
+                                true
                             }
-                        } else {
-                            runCatching { pointerFocus.requestFocus() }
+                            TvDpadDirection.RIGHT -> {
+                                runCatching { dockFocus.requestFocus() }
+                                true
+                            }
+                            else -> false
                         }
-                        true
                     } else {
                         false
                     }
@@ -2360,6 +2373,7 @@ fun BrowserScreen(
                         focusRequester = pointerFocus,
                         onExitTop = { runCatching { omniboxFocus.requestFocus() } },
                         onExitRight = { runCatching { dockFocus.requestFocus() } },
+                        onExitLeft = { if (!isBrowserFullWidth) returnToSidebar() },
                         onFocusStateChanged = { isPointerFocused = it },
                         onLongPressAt = { x, y -> inspectCursorTargetForContextMenu(x, y) }
                     ) {
@@ -2431,6 +2445,7 @@ fun BrowserScreen(
                         focusRequester = dockFocus,
                         upTarget = toolbarStreamRadarFocus,
                         leftTarget = pointerFocus,
+                        pointerEnabled = settings.virtualCursorEnabled,
                         onOpenTab = { tab ->
                             showVpnPanel = false
                             activeRightTab = tab

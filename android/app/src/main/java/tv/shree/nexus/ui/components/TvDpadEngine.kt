@@ -23,6 +23,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -316,12 +317,18 @@ class TvDpadLayer(
         if (enclosing != null && if (forward) enclosing.canScrollForward() else enclosing.canScrollBackward()) {
             return enclosing
         }
-        // Fallback: check any vertical container in this layer that still has scrollable content in that direction
+        // Fallback: only consider vertical containers positioned in the travel direction (never scroll a grid below Row 0 on Up/Left!)
         return scrollContainers.values
             .filter { c ->
+                val inDirection = if (forward) {
+                    c.bounds.top >= node.bounds.bottom - 24f
+                } else {
+                    c.bounds.bottom <= node.bounds.top + 24f
+                }
                 c.isVertical &&
                     c.bounds.width > 1f &&
                     c.bounds.height > 1f &&
+                    inDirection &&
                     if (forward) c.canScrollForward() else c.canScrollBackward()
             }
             .minByOrNull { abs(it.bounds.center.y - node.bounds.center.y) }
@@ -534,6 +541,13 @@ class TvDpadLayer(
         if (liveIdx - 1 >= 0) {
             // Option 1 Reverse Wrap: jump straight to the previous row's dynamic LAST item!
             if (requestRowFocus(rows[liveIdx - 1], reverseOrder = true)) return
+        }
+        if (liveIdx == 0) {
+            val enclosingVertical = findEnclosingContainer(fromNode, isVertical = true)
+            if (enclosingVertical == null || !enclosingVertical.canScrollBackward()) {
+                handleTopLeftOriginExit(fromNode)
+                return
+            }
         }
         val vContainer = findVerticalContainerForDirection(fromNode, forward = false)
         if (vContainer != null) {
@@ -1070,8 +1084,8 @@ fun Modifier.tvWorkspaceFocusLock(
     .focusGroup()
     .focusProperties {
         if (enabled) {
-            exit = {
-                if (focusGate?.allowSidebarExitOnce == true) {
+            exit = { dir ->
+                if (dir == FocusDirection.Exit || focusGate?.allowSidebarExitOnce == true) {
                     FocusRequester.Default
                 } else {
                     FocusRequester.Cancel
