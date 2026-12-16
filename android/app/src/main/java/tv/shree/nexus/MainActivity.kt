@@ -101,10 +101,12 @@ import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
 import tv.shree.nexus.ui.components.LiveConnectionStatusBadge
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.LocalReturnToSidebar
+import tv.shree.nexus.ui.components.LocalTvDpadDirector
 import tv.shree.nexus.ui.components.LocalUiIconStyle
 import tv.shree.nexus.ui.components.LocalWorkspaceEntryNonce
 import tv.shree.nexus.ui.components.NexusSidebar
 import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
+import tv.shree.nexus.ui.components.TvDpadDirector
 import tv.shree.nexus.ui.components.WarmBrowserHost
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
@@ -553,9 +555,12 @@ fun ShreeNexusApp() {
         currentDestination != NavDestination.BROWSER &&
         !(currentDestination == NavDestination.VIDEO && activeSession != null)
 
+    val dpadDirector = remember { TvDpadDirector() }
+
     ProvideNexusDesignTokens(isLeanbackMode = isLeanbackMode) {
     CompositionLocalProvider(
         LocalUiIconStyle provides settings.uiIconStyle,
+        LocalTvDpadDirector provides dpadDirector,
         LocalWorkspaceEntryNonce provides workspaceEntryNonce,
         LocalReturnToSidebar provides {
             if (showSidebar) {

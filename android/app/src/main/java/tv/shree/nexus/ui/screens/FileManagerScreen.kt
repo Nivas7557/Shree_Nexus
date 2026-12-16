@@ -47,15 +47,13 @@ import tv.shree.nexus.ui.components.CinemaTelemetryPill
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.TvActionMenuItem
-import tv.shree.nexus.ui.components.TvChannelLazySectionEffect
 import tv.shree.nexus.ui.components.TvConfirmDeleteDialog
 import tv.shree.nexus.ui.components.TvItemActionMenuDialog
 import tv.shree.nexus.ui.components.TvItemInfoDialog
 import tv.shree.nexus.ui.components.TvRenameItemDialog
-import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
 import tv.shree.nexus.ui.components.VectorIcon
-import tv.shree.nexus.ui.components.rememberTvChannelController
-import tv.shree.nexus.ui.components.tvChannelNode
+import tv.shree.nexus.ui.components.tvDpadScrollContainer
+import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import java.io.File
 import java.text.SimpleDateFormat
@@ -284,18 +282,19 @@ fun FileManagerScreen(
     }
 
     val metrics = LocalNexusMetrics.current
-    val channel = rememberTvChannelController()
     val driveRowState = rememberLazyListState()
     val fileGridState = rememberLazyGridState()
     val fileListState = rememberLazyListState()
 
-    TvWorkspaceEntryFocusEffect(
-        controller = channel,
-        isScreenActive = isScreenActive,
-        enabled = !hasActiveDialog
-    )
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .tvDpadWorkspaceLayer(
+                layerId = "file_manager_workspace",
+                isScreenActive = isScreenActive && !hasActiveDialog,
+                entryEnabled = !hasActiveDialog
+            )
+    ) {
         val padH = (maxWidth * 0.024f).coerceIn(12.dp, 22.dp)
         val padV = (maxHeight * 0.026f).coerceIn(10.dp, 18.dp)
         val isWideHeader = maxWidth >= 660.dp
@@ -308,45 +307,6 @@ fun FileManagerScreen(
         val canGoUp = selectedCategory != "DOWNLOADS" &&
             currentDir.parentFile != null &&
             currentDir.absolutePath != internalRoot.absolutePath
-
-        val fmLazyRows = remember(storageRoots.size, isLoading, files.size, isGridView, gridCols) {
-            buildMap<Int, Int> {
-                if (storageRoots.isNotEmpty()) put(0, storageRoots.size)
-                if (!isLoading && files.isNotEmpty()) {
-                    if (isGridView) {
-                        val rowCount = (files.size + gridCols - 1) / gridCols
-                        for (r in 0 until rowCount) {
-                            put(100 + r, minOf(gridCols, files.size - r * gridCols))
-                        }
-                    } else {
-                        for (idx in files.indices) {
-                            put(100 + idx, 1)
-                        }
-                    }
-                }
-            }
-        }
-
-        TvChannelLazySectionEffect(
-            controller = channel,
-            sectionId = "file_manager",
-            rowCounts = fmLazyRows,
-            scrollToCell = { targetRowId, targetCol ->
-                when {
-                    targetRowId == 0 && storageRoots.isNotEmpty() -> {
-                        driveRowState.scrollToItem(targetCol.coerceIn(0, storageRoots.lastIndex))
-                    }
-                    targetRowId >= 100 && files.isNotEmpty() -> {
-                        if (isGridView) {
-                            val idx = ((targetRowId - 100) * gridCols + targetCol).coerceIn(0, files.lastIndex)
-                            fileGridState.scrollToItem(idx)
-                        } else {
-                            fileListState.scrollToItem((targetRowId - 100).coerceIn(0, files.lastIndex))
-                        }
-                    }
-                }
-            }
-        )
 
         val activeVolumeLabel = if (currentDir.absolutePath.startsWith(internalRoot.absolutePath)) "Storage" else "Drive"
         val mem = systemMemory
@@ -397,16 +357,17 @@ fun FileManagerScreen(
                 // Drive Switcher Pills
                 LazyRow(
                     state = driveRowState,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvDpadScrollContainer(driveRowState, isVertical = false),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(storageRoots, key = { idx, (_, f) -> "fm_drive_${f.absolutePath}_$idx" }) { driveIdx, (label, rootFile) ->
+                    itemsIndexed(storageRoots, key = { idx, (_, f) -> "fm_drive_${f.absolutePath}_$idx" }) { _, (label, rootFile) ->
                         val active = currentDir.absolutePath.startsWith(rootFile.absolutePath)
                         Row(
                             modifier = Modifier
-                                .tvChannelNode(channel, rowId = 0, colIndex = driveIdx)
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = active,
@@ -458,7 +419,6 @@ fun FileManagerScreen(
 
             // Storage permission banner (shown cleanly only when needed)
             if (!hasStoragePermission || needsAllFilesGrant) {
-                var permCol = 0
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -483,7 +443,6 @@ fun FileManagerScreen(
                     if (needsAllFilesGrant) {
                         Box(
                             modifier = Modifier
-                                .tvChannelNode(channel, rowId = 5, colIndex = permCol++)
                                 .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
                                     onRequestAllFilesAccess()
                                 }
@@ -495,7 +454,6 @@ fun FileManagerScreen(
                     if (!hasStoragePermission) {
                         Box(
                             modifier = Modifier
-                                .tvChannelNode(channel, rowId = 5, colIndex = permCol++)
                                 .tvGlassFocusable(palette = palette, isSelected = !needsAllFilesGrant, cornerRadius = 9.dp) {
                                     onRequestStoragePermission()
                                 }
@@ -508,7 +466,6 @@ fun FileManagerScreen(
             }
 
             // 2. Slim Filter, Breadcrumb, Sort & View Strip
-            var filterCol = 0
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -519,7 +476,6 @@ fun FileManagerScreen(
                 if (canGoUp) {
                     Row(
                         modifier = Modifier
-                            .tvChannelNode(channel, rowId = 10, colIndex = filterCol++)
                             .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                                 currentDir.parentFile?.let { currentDir = it }
                             }
@@ -536,7 +492,6 @@ fun FileManagerScreen(
                     val isActive = selectedCategory == key
                     Box(
                         modifier = Modifier
-                            .tvChannelNode(channel, rowId = 10, colIndex = filterCol++)
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = isActive,
@@ -572,7 +527,6 @@ fun FileManagerScreen(
 
                 Box(
                     modifier = Modifier
-                        .tvChannelNode(channel, rowId = 10, colIndex = filterCol++)
                         .tvGlassFocusable(palette = palette, cornerRadius = 9.dp, borderlessWhenIdle = true) {
                             val all = FileSortMode.entries
                             sortMode = all[(all.indexOf(sortMode) + 1) % all.size]
@@ -584,7 +538,6 @@ fun FileManagerScreen(
 
                 Box(
                     modifier = Modifier
-                        .tvChannelNode(channel, rowId = 10, colIndex = filterCol++)
                         .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
                             isGridView = !isGridView
                         }
@@ -632,15 +585,14 @@ fun FileManagerScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 18.dp),
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .tvDpadScrollContainer(fileGridState)
                                 ) {
-                                    itemsIndexed(files, key = { idx, entry -> "fm_grid_${entry.path}_$idx" }) { fileIdx, entry ->
-                                        val r = fileIdx / gridCols.coerceAtLeast(1)
-                                        val c = fileIdx % gridCols.coerceAtLeast(1)
+                                    itemsIndexed(files, key = { idx, entry -> "fm_grid_${entry.path}_$idx" }) { _, entry ->
                                         CinemaFileGridCard(
                                             entry = entry,
                                             palette = palette,
-                                            modifier = Modifier.tvChannelNode(channel, rowId = 100 + r, colIndex = c),
                                             onFocused = { focusedEntry = entry },
                                             onOpen = { openEntry(entry) },
                                             onOpenMenu = { actionMenuEntry = entry }
@@ -652,13 +604,14 @@ fun FileManagerScreen(
                                     state = fileListState,
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 18.dp),
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .tvDpadScrollContainer(fileListState, isVertical = true)
                                 ) {
-                                    itemsIndexed(files, key = { idx, entry -> "fm_list_${entry.path}_$idx" }) { fileIdx, entry ->
+                                    itemsIndexed(files, key = { idx, entry -> "fm_list_${entry.path}_$idx" }) { _, entry ->
                                         CinemaFileListRow(
                                             entry = entry,
                                             palette = palette,
-                                            modifier = Modifier.tvChannelNode(channel, rowId = 100 + fileIdx, colIndex = 0),
                                             onFocused = { focusedEntry = entry },
                                             onOpen = { openEntry(entry) },
                                             onOpenMenu = { actionMenuEntry = entry }

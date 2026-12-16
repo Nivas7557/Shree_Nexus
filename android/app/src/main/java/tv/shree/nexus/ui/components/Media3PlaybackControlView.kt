@@ -481,6 +481,7 @@ fun Media3SeekBar(
                         onUserInteraction()
                     }
                 }
+                .tvDpadAutoNode(consumeHorizontal = false)
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyUp &&

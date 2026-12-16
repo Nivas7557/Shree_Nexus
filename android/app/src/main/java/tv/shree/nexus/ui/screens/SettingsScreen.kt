@@ -79,11 +79,13 @@ import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.PluginRepositoryListSection
+import tv.shree.nexus.ui.components.TvDpadDirection
 import tv.shree.nexus.ui.components.TvGlassTextField
-import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
 import tv.shree.nexus.ui.components.VectorIcon
-import tv.shree.nexus.ui.components.rememberTvChannelController
-import tv.shree.nexus.ui.components.tvChannelNode
+import tv.shree.nexus.ui.components.rememberTvDpadLayer
+import tv.shree.nexus.ui.components.tvDpadPaneLayer
+import tv.shree.nexus.ui.components.tvDpadScrollContainer
+import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
 import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.components.tvInteractive
 import tv.shree.nexus.ui.components.tvSkipFocus
@@ -176,26 +178,15 @@ fun SettingsScreen(
     }
 
     val isCompactDetail = metrics.viewportWidth < 700.dp
-    val focusManager = LocalFocusManager.current
-    val railChannel = rememberTvChannelController()
-    // Track right-pane focus & per-category requesters so pressing Back from any setting returns cleanly to the category rail
+    val railLayer = rememberTvDpadLayer("settings_rail")
+    val detailLayer = rememberTvDpadLayer("settings_detail")
+    val railScrollState = rememberScrollState()
+    // Track right-pane focus & per-category requesters so pressing Back or Left at (0,0) returns cleanly to the category rail
     var isRightDetailFocused by remember { mutableStateOf(false) }
     var focusedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     val categoryFocusRequesters = remember {
         SettingsCategory.entries.associateWith { FocusRequester() }
     }
-
-    TvWorkspaceEntryFocusEffect(
-        controller = railChannel,
-        isScreenActive = isScreenActive,
-        enabled = !showCrashLogsDialog,
-        onEnterOverride = {
-            runCatching {
-                categoryFocusRequesters[selectedCategory]?.requestFocus()
-                true
-            }.getOrDefault(false)
-        }
-    )
 
     // Smooth Google TV style focus-dwell auto-switch (85ms debounce prevents rapid D-Pad flicks from thrashing layouts)
     LaunchedEffect(focusedCategory) {
@@ -276,11 +267,34 @@ fun SettingsScreen(
                 modifier = Modifier
                     .width(railWidth)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
+                    .tvDpadWorkspaceLayer(
+                        layerId = "settings_rail",
+                        externalLayer = railLayer,
+                        isScreenActive = isScreenActive && !showCrashLogsDialog,
+                        entryEnabled = !showCrashLogsDialog,
+                        wrapRightToNextRow = false,
+                        onEnterOverride = {
+                            runCatching {
+                                categoryFocusRequesters[selectedCategory]?.requestFocus()
+                                true
+                            }.getOrDefault(false)
+                        },
+                        onEdgeOverflow = { dir ->
+                            if (dir == TvDpadDirection.RIGHT) {
+                                focusedCategory?.let { selectedCategory = it }
+                                detailLayer.focusFirstItem()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    )
+                    .tvDpadScrollContainer(railScrollState, isVertical = true)
+                    .verticalScroll(railScrollState)
                     .padding(vertical = 2.dp, horizontal = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                SettingsCategory.entries.forEachIndexed { catIdx, category ->
+                SettingsCategory.entries.forEach { category ->
                     val isSelected = selectedCategory == category
                     val badgeText = when (category) {
                         SettingsCategory.APPEARANCE -> settings.theme.label.substringBefore(" ")
@@ -296,24 +310,7 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvChannelNode(
-                                controller = railChannel,
-                                rowId = catIdx,
-                                colIndex = 0,
-                                externalRequester = categoryFocusRequesters.getValue(category),
-                                onEdgeOverride = { key ->
-                                    if (key == Key.DirectionRight) {
-                                        selectedCategory = category
-                                        scope.launch {
-                                            delay(30L)
-                                            focusManager.moveFocus(FocusDirection.Right)
-                                        }
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                            )
+                            .focusRequester(categoryFocusRequesters.getValue(category))
                             .settingsInteractiveSurface(
                                 palette = palette,
                                 isSelected = isSelected,
@@ -325,10 +322,7 @@ fun SettingsScreen(
                                 }
                             ) {
                                 selectedCategory = category
-                                scope.launch {
-                                    delay(30L)
-                                    focusManager.moveFocus(FocusDirection.Right)
-                                }
+                                detailLayer.focusFirstItem()
                             }
                             .padding(horizontal = 13.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -376,6 +370,19 @@ fun SettingsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .tvDpadPaneLayer(
+                        layer = detailLayer,
+                        isActive = isScreenActive && !showCrashLogsDialog,
+                        exitLeftToSidebar = false,
+                        onEdgeOverflow = { dir ->
+                            if (dir == TvDpadDirection.LEFT) {
+                                runCatching { categoryFocusRequesters[selectedCategory]?.requestFocus() }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    )
                     .onFocusChanged { isRightDetailFocused = it.hasFocus }
             ) {
             Crossfade(
@@ -383,10 +390,12 @@ fun SettingsScreen(
                 animationSpec = tween(durationMillis = 175),
                 label = "settings_category_crossfade"
             ) { activeCategory ->
+                val detailScrollState = rememberScrollState()
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
+                        .tvDpadScrollContainer(detailScrollState, isVertical = true)
+                        .verticalScroll(detailScrollState)
                         .padding(end = 4.dp, bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
                 ) {

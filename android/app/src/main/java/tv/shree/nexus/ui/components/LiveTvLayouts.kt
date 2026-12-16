@@ -153,48 +153,22 @@ fun LiveTvCinemaStageLayout(
         if (showRecentFilter && recentChannels.isNotEmpty()) recentChannels else filteredChannels
     }
 
-    val channel = rememberTvChannelController()
     val sourceRowState = rememberLazyListState()
     val catRowState = rememberLazyListState()
     val ribbonRowState = rememberLazyListState()
 
-    TvWorkspaceEntryFocusEffect(
-        controller = channel,
-        isScreenActive = isScreenActive
-    )
-
     val hasClear = searchQuery.isNotEmpty()
     val hasSources = sources.size > 1
     val hasRefresh = activeSource != null
-    val sourceColBase = 1 + (if (hasClear) 1 else 0)
     val hasRecentCat = recentChannels.isNotEmpty()
-    val stageCatCount = (if (hasRecentCat) 1 else 0) + categories.size
-    val stageLazyRows = remember(stageCatCount, displayChannels.size) {
-        buildMap<Int, Int> {
-            if (stageCatCount > 0) put(20, stageCatCount)
-            if (displayChannels.isNotEmpty()) put(30, displayChannels.size)
-        }
-    }
-
-    TvChannelLazySectionEffect(
-        controller = channel,
-        sectionId = "live_cinema_stage",
-        rowCounts = stageLazyRows,
-        scrollToCell = { targetRowId, targetCol ->
-            when {
-                targetRowId == 20 && stageCatCount > 0 -> {
-                    catRowState.scrollToItem(targetCol.coerceIn(0, stageCatCount - 1))
-                }
-                targetRowId == 30 && displayChannels.isNotEmpty() -> {
-                    ribbonRowState.scrollToItem(targetCol.coerceIn(0, displayChannels.lastIndex))
-                }
-            }
-        }
-    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .tvDpadWorkspaceLayer(
+                layerId = "live_cinema_stage",
+                isScreenActive = isScreenActive
+            )
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -252,13 +226,11 @@ fun LiveTvCinemaStageLayout(
                     verticalPadding = 2.dp,
                     backgroundColor = Color.Transparent,
                     imeAction = ImeAction.Search,
-                    modifier = Modifier.weight(1f),
-                    focusModifier = Modifier.tvChannelNode(channel, rowId = 0, colIndex = 0)
+                    modifier = Modifier.weight(1f)
                 )
                 if (hasClear) {
                     Box(
                         modifier = Modifier
-                            .tvChannelNode(channel, rowId = 0, colIndex = 1)
                             .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
                                 onSearchChange("")
                             }
@@ -272,14 +244,15 @@ fun LiveTvCinemaStageLayout(
             if (hasSources) {
                 LazyRow(
                     state = sourceRowState,
-                    modifier = Modifier.widthIn(max = 200.dp),
+                    modifier = Modifier
+                        .widthIn(max = 200.dp)
+                        .tvDpadScrollContainer(sourceRowState, isVertical = false),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    itemsIndexed(sources, key = { idx, src -> "stage_src_${src.id}_$idx" }) { sIdx, src ->
+                    itemsIndexed(sources, key = { idx, src -> "stage_src_${src.id}_$idx" }) { _, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
-                                .tvChannelNode(channel, rowId = 0, colIndex = sourceColBase + sIdx)
                                 .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 8.dp) {
                                     onSelectSource(src.id)
                                 }
@@ -297,21 +270,17 @@ fun LiveTvCinemaStageLayout(
                 }
             }
 
-            val afterSourcesCol = sourceColBase + (if (hasSources) sources.size else 0)
             if (hasRefresh) {
                 Box(
                     modifier = Modifier
-                        .tvChannelNode(channel, rowId = 0, colIndex = afterSourcesCol)
                         .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onRefreshSource() }
                         .padding(8.dp)
                 ) {
                     VectorIcon("REFRESH", palette.accent, Modifier.size(14.dp))
                 }
             }
-            val gearCol = afterSourcesCol + (if (hasRefresh) 1 else 0)
             Box(
                 modifier = Modifier
-                    .tvChannelNode(channel, rowId = 0, colIndex = gearCol)
                     .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onOpenSettings() }
                     .padding(8.dp)
             ) {
@@ -319,7 +288,6 @@ fun LiveTvCinemaStageLayout(
             }
             Row(
                 modifier = Modifier
-                    .tvChannelNode(channel, rowId = 0, colIndex = gearCol + 1)
                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onOpenSources() }
                     .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -459,7 +427,6 @@ fun LiveTvCinemaStageLayout(
                 ) {
                     Row(
                         modifier = Modifier
-                            .tvChannelNode(channel, rowId = 10, colIndex = 0)
                             .clip(RoundedCornerShape(9.dp))
                             .background(Color(0x96000000))
                             .tvGlassFocusable(palette = palette, isSelected = sleepRemainingMin > 0, cornerRadius = 9.dp) {
@@ -479,7 +446,6 @@ fun LiveTvCinemaStageLayout(
                     }
                     Box(
                         modifier = Modifier
-                            .tvChannelNode(channel, rowId = 10, colIndex = 1)
                             .clip(RoundedCornerShape(9.dp))
                             .background(Color(0x96000000))
                             .tvGlassFocusable(palette = palette, isSelected = isMuted, cornerRadius = 9.dp) { onToggleMute() }
@@ -489,7 +455,6 @@ fun LiveTvCinemaStageLayout(
                     }
                     Row(
                         modifier = Modifier
-                            .tvChannelNode(channel, rowId = 10, colIndex = 2)
                             .clip(RoundedCornerShape(9.dp))
                             .background(Color(0xB8000000))
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onEnterFullscreen() }
@@ -508,7 +473,6 @@ fun LiveTvCinemaStageLayout(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .tvChannelNode(channel, rowId = 10, colIndex = 3)
                         .clip(RoundedCornerShape(14.dp))
                         .tvGlassFocusable(
                             palette = palette,
@@ -573,7 +537,9 @@ fun LiveTvCinemaStageLayout(
             // Single sleek Category & Quick Filter Strip
             LazyRow(
                 state = catRowState,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvDpadScrollContainer(catRowState, isVertical = false),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -581,7 +547,6 @@ fun LiveTvCinemaStageLayout(
                     item(key = "cat_recent") {
                         Row(
                             modifier = Modifier
-                                .tvChannelNode(channel, rowId = 20, colIndex = 0)
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = showRecentFilter,
@@ -604,7 +569,7 @@ fun LiveTvCinemaStageLayout(
                         }
                     }
                 }
-                itemsIndexed(categories, key = { _, cat -> "stage_cat_$cat" }) { catIdx, cat ->
+                itemsIndexed(categories, key = { _, cat -> "stage_cat_$cat" }) { _, cat ->
                     val isSelected = !showRecentFilter && (
                         (cat == "Favorites" && (favoritesOnlyTab || selectedCategory == "Favorites")) ||
                             (!favoritesOnlyTab && selectedCategory == cat)
@@ -612,7 +577,6 @@ fun LiveTvCinemaStageLayout(
                     val isFavCat = cat == "Favorites"
                     Row(
                         modifier = Modifier
-                            .tvChannelNode(channel, rowId = 20, colIndex = (if (hasRecentCat) 1 else 0) + catIdx)
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = isSelected,
@@ -668,12 +632,14 @@ fun LiveTvCinemaStageLayout(
                 val ribbonMetrics = LocalNexusMetrics.current
                 LazyRow(
                     state = ribbonRowState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvDpadScrollContainer(ribbonRowState, isVertical = false),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(ribbonMetrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(displayChannels, key = { idx, item -> "ribbon_${item.id}_$idx" }) { ribbonIdx, item ->
+                    itemsIndexed(displayChannels, key = { idx, item -> "ribbon_${item.id}_$idx" }) { _, item ->
                         val isCurrent = activeChannel?.id == item.id
                         val isFav = item.streamUrl in favorites
                         val isDead = item.streamUrl in deadChannelUrls
@@ -683,7 +649,6 @@ fun LiveTvCinemaStageLayout(
                             modifier = Modifier
                                 .width(ribbonMetrics.liveChannelCardWidth)
                                 .fillMaxHeight()
-                                .tvChannelNode(channel, rowId = 30, colIndex = ribbonIdx)
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = isCurrent,
@@ -821,20 +786,11 @@ fun LiveTvAmbientCurtainLayout(
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val summonPillRequester = remember { FocusRequester() }
     val curtainFocusRequester = remember { FocusRequester() }
-    val curtainChannel = rememberTvChannelController()
-
-    TvWorkspaceEntryFocusEffect(
-        controller = curtainChannel,
-        isScreenActive = isScreenActive,
-        onEnterOverride = {
-            lastInteractionMs = System.currentTimeMillis()
-            val target = if (curtainVisible) curtainFocusRequester else summonPillRequester
-            runCatching {
-                target.requestFocus()
-                true
-            }.getOrDefault(false)
-        }
-    )
+    val curtainCatRowState = rememberLazyListState()
+    val curtainRecentRowState = rememberLazyListState()
+    val curtainChannelListState = rememberLazyListState()
+    val curtainLeftLayer = rememberTvDpadLayer("live_curtain_left")
+    val curtainRightLayer = rememberTvDpadLayer("live_curtain_right")
 
     TvModalFocusAnchor(
         focusRequester = summonPillRequester,
@@ -873,6 +829,22 @@ fun LiveTvAmbientCurtainLayout(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .tvDpadWorkspaceLayer(
+                layerId = "live_ambient_curtain",
+                isScreenActive = isScreenActive,
+                onEnterOverride = {
+                    lastInteractionMs = System.currentTimeMillis()
+                    if (curtainVisible) {
+                        curtainLeftLayer.focusFirstItem()
+                        true
+                    } else {
+                        runCatching {
+                            summonPillRequester.requestFocus()
+                            true
+                        }.getOrDefault(false)
+                    }
+                }
+            )
             .background(Color(0xFF03070A))
             .pointerInput(curtainVisible) {
                 detectTapGestures {
@@ -970,13 +942,26 @@ fun LiveTvAmbientCurtainLayout(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .tvDpadPaneLayer(
+                        layer = curtainLeftLayer,
+                        isActive = isScreenActive && curtainVisible,
+                        exitLeftToSidebar = true,
+                        wrapRightToNextRow = false,
+                        onEdgeOverflow = { dir ->
+                            if (dir == TvDpadDirection.RIGHT && ch != null) {
+                                curtainRightLayer.focusFirstItem()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    )
                     .background(
                         Brush.horizontalGradient(
                             listOf(Color(0xE8050D12), Color(0xD4061117), Color(0xA6061117))
                         )
                     )
                     .border(0.75.dp, palette.glassHairline)
-                    .tvFocusMemory()
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown) {
                             lastInteractionMs = System.currentTimeMillis()
@@ -1088,7 +1073,10 @@ fun LiveTvAmbientCurtainLayout(
 
                 // Horizontal Category Chips docked right inside the Curtain
                 LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    state = curtainCatRowState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvDpadScrollContainer(curtainCatRowState, isVertical = false),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     itemsIndexed(categories, key = { idx, cat -> "curtain_cat_${cat}_$idx" }) { _, cat ->
@@ -1126,7 +1114,10 @@ fun LiveTvAmbientCurtainLayout(
                 // Compact Recent Strip inside Curtain
                 if (recentChannels.isNotEmpty()) {
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
+                        state = curtainRecentRowState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvDpadScrollContainer(curtainRecentRowState, isVertical = false),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         itemsIndexed(recentChannels, key = { idx, rec -> "curtain_rec_${rec.id}_$idx" }) { _, rec ->
@@ -1153,7 +1144,10 @@ fun LiveTvAmbientCurtainLayout(
 
                 // Vertical Channel Stack inside Curtain
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    state = curtainChannelListState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvDpadScrollContainer(curtainChannelListState, isVertical = true),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     itemsIndexed(filteredChannels, key = { idx, item -> "curtain_ch_${item.id}_$idx" }) { _, item ->
@@ -1238,6 +1232,19 @@ fun LiveTvAmbientCurtainLayout(
                 Column(
                     modifier = Modifier
                         .width(curtainMetrics.drawerWidthMedium)
+                        .tvDpadPaneLayer(
+                            layer = curtainRightLayer,
+                            isActive = isScreenActive && curtainVisible,
+                            exitLeftToSidebar = false,
+                            onEdgeOverflow = { dir ->
+                                if (dir == TvDpadDirection.LEFT) {
+                                    curtainLeftLayer.restoreLastOrFirstFocus()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        )
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xD0061015))
                         .border(0.85.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
@@ -1358,54 +1365,40 @@ fun LiveTvZenTwoPaneLayout(
 ) {
     val ch = activeChannel
     val (nowProg, nextProg) = resolveNowNext(ch)
-    val channel = rememberTvChannelController()
+    val zenTopLayer = rememberTvDpadLayer("live_zen_top")
+    val zenLeftLayer = rememberTvDpadLayer("live_zen_left")
+    val zenRightLayer = rememberTvDpadLayer("live_zen_right")
+    val returnToSidebar = LocalReturnToSidebar.current
     val sourceRowState = rememberLazyListState()
     val catRowState = rememberLazyListState()
     val recentRowState = rememberLazyListState()
     val channelListState = rememberLazyListState()
     val recentTop5 = remember(recentChannels) { recentChannels.take(5) }
 
-    TvWorkspaceEntryFocusEffect(
-        controller = channel,
-        isScreenActive = isScreenActive
-    )
-
     val hasClear = searchQuery.isNotEmpty()
     val hasSources = sources.size > 1
     val hasRefresh = activeSource != null
-    val sourceColBase = 1 + (if (hasClear) 1 else 0)
-    val zenLazyRows = remember(categories.size, recentTop5.size, filteredChannels.size) {
-        buildMap<Int, Int> {
-            if (categories.isNotEmpty()) put(10, categories.size)
-            if (recentTop5.isNotEmpty()) put(20, recentTop5.size)
-            for (idx in filteredChannels.indices) {
-                put(100 + idx, 1)
-            }
-        }
-    }
-
-    TvChannelLazySectionEffect(
-        controller = channel,
-        sectionId = "live_zen_theater",
-        rowCounts = zenLazyRows,
-        scrollToCell = { targetRowId, targetCol ->
-            when {
-                targetRowId == 10 && categories.isNotEmpty() -> {
-                    catRowState.scrollToItem(targetCol.coerceIn(0, categories.lastIndex))
-                }
-                targetRowId == 20 && recentTop5.isNotEmpty() -> {
-                    recentRowState.scrollToItem(targetCol.coerceIn(0, recentTop5.lastIndex))
-                }
-                targetRowId in 100..899 && filteredChannels.isNotEmpty() -> {
-                    channelListState.scrollToItem((targetRowId - 100).coerceIn(0, filteredChannels.lastIndex))
-                }
-            }
-        }
-    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .tvDpadWorkspaceLayer(
+                layerId = "live_zen_top",
+                isScreenActive = isScreenActive,
+                externalLayer = zenTopLayer,
+                onEdgeOverflow = { dir ->
+                    if (dir == TvDpadDirection.DOWN || dir == TvDpadDirection.RIGHT) {
+                        if (filteredChannels.isNotEmpty() || recentTop5.isNotEmpty()) {
+                            zenLeftLayer.focusFirstItem()
+                        } else {
+                            zenRightLayer.focusFirstItem()
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+            )
             .padding(horizontal = 18.dp, vertical = 13.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1456,13 +1449,11 @@ fun LiveTvZenTwoPaneLayout(
                     verticalPadding = 2.dp,
                     backgroundColor = Color.Transparent,
                     imeAction = ImeAction.Search,
-                    modifier = Modifier.weight(1f),
-                    focusModifier = Modifier.tvChannelNode(channel, rowId = 0, colIndex = 0)
+                    modifier = Modifier.weight(1f)
                 )
                 if (hasClear) {
                     Box(
                         modifier = Modifier
-                            .tvChannelNode(channel, rowId = 0, colIndex = 1)
                             .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
                                 onSearchChange("")
                             }
@@ -1475,14 +1466,15 @@ fun LiveTvZenTwoPaneLayout(
             if (hasSources) {
                 LazyRow(
                     state = sourceRowState,
-                    modifier = Modifier.widthIn(max = 180.dp),
+                    modifier = Modifier
+                        .widthIn(max = 180.dp)
+                        .tvDpadScrollContainer(sourceRowState, isVertical = false),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    itemsIndexed(sources, key = { idx, src -> "zen_src_${src.id}_$idx" }) { sIdx, src ->
+                    itemsIndexed(sources, key = { idx, src -> "zen_src_${src.id}_$idx" }) { _, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
-                                .tvChannelNode(channel, rowId = 0, colIndex = sourceColBase + sIdx)
                                 .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 8.dp) {
                                     onSelectSource(src.id)
                                 }
@@ -1493,25 +1485,20 @@ fun LiveTvZenTwoPaneLayout(
                     }
                 }
             }
-            val afterSourcesCol = sourceColBase + (if (hasSources) sources.size else 0)
             if (hasRefresh) {
                 Box(
                     modifier = Modifier
-                        .tvChannelNode(channel, rowId = 0, colIndex = afterSourcesCol)
                         .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onRefreshSource() }
                         .padding(8.dp)
                 ) { VectorIcon("REFRESH", palette.accent, Modifier.size(14.dp)) }
             }
-            val gearCol = afterSourcesCol + (if (hasRefresh) 1 else 0)
             Box(
                 modifier = Modifier
-                    .tvChannelNode(channel, rowId = 0, colIndex = gearCol)
                     .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onOpenSettings() }
                     .padding(8.dp)
             ) { VectorIcon("GEAR", palette.accent, Modifier.size(15.dp)) }
             Row(
                 modifier = Modifier
-                    .tvChannelNode(channel, rowId = 0, colIndex = gearCol + 1)
                     .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onOpenSources() }
                     .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1539,11 +1526,13 @@ fun LiveTvZenTwoPaneLayout(
         // Top Horizontal Category Tabs (replaces cramped 3rd column!)
         LazyRow(
             state = catRowState,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvDpadScrollContainer(catRowState, isVertical = false),
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            itemsIndexed(categories, key = { idx, cat -> "zen_cat_${cat}_$idx" }) { catIdx, cat ->
+            itemsIndexed(categories, key = { idx, cat -> "zen_cat_${cat}_$idx" }) { _, cat ->
                 val isSelected = (cat == "Favorites" && (favoritesOnlyTab || selectedCategory == "Favorites")) ||
                     (!favoritesOnlyTab && selectedCategory == cat)
                 val count = when (cat) {
@@ -1553,7 +1542,6 @@ fun LiveTvZenTwoPaneLayout(
                 }
                 Row(
                     modifier = Modifier
-                        .tvChannelNode(channel, rowId = 10, colIndex = catIdx)
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = isSelected,
@@ -1596,20 +1584,44 @@ fun LiveTvZenTwoPaneLayout(
             Column(
                 modifier = Modifier
                     .weight(0.42f)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .tvDpadPaneLayer(
+                        layer = zenLeftLayer,
+                        isActive = isScreenActive,
+                        exitLeftToSidebar = false,
+                        wrapRightToNextRow = false,
+                        onEdgeOverflow = { dir ->
+                            when (dir) {
+                                TvDpadDirection.UP -> {
+                                    zenTopLayer.restoreLastOrFirstFocus()
+                                    true
+                                }
+                                TvDpadDirection.RIGHT -> {
+                                    zenRightLayer.focusFirstItem()
+                                    true
+                                }
+                                TvDpadDirection.LEFT -> {
+                                    returnToSidebar()
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                    ),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 if (recentTop5.isNotEmpty()) {
                     LazyRow(
                         state = recentRowState,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvDpadScrollContainer(recentRowState, isVertical = false),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        itemsIndexed(recentTop5, key = { idx, rec -> "zen_rec_${rec.id}_$idx" }) { rIdx, rec ->
+                        itemsIndexed(recentTop5, key = { idx, rec -> "zen_rec_${rec.id}_$idx" }) { _, rec ->
                             val isCur = activeChannel?.id == rec.id
                             Box(
                                 modifier = Modifier
-                                    .tvChannelNode(channel, rowId = 20, colIndex = rIdx)
                                     .tvGlassFocusable(palette = palette, isSelected = isCur, cornerRadius = 8.dp) {
                                         onSelectChannel(rec, isCur)
                                     }
@@ -1629,10 +1641,12 @@ fun LiveTvZenTwoPaneLayout(
 
                 LazyColumn(
                     state = channelListState,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .tvDpadScrollContainer(channelListState, isVertical = true),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    itemsIndexed(filteredChannels, key = { idx, item -> "zen_ch_${item.id}_$idx" }) { chIdx, item ->
+                    itemsIndexed(filteredChannels, key = { idx, item -> "zen_ch_${item.id}_$idx" }) { _, item ->
                         val isCurrent = activeChannel?.id == item.id
                         val isFav = item.streamUrl in favorites
                         val isDead = item.streamUrl in deadChannelUrls
@@ -1641,19 +1655,6 @@ fun LiveTvZenTwoPaneLayout(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvChannelNode(
-                                    controller = channel,
-                                    rowId = 100 + chIdx,
-                                    colIndex = 0,
-                                    onEdgeOverride = { key ->
-                                        if (key == Key.DirectionRight) {
-                                            channel.focusAt(rowId = 900, colIndex = 0)
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    }
-                                )
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = isCurrent,
@@ -1726,6 +1727,28 @@ fun LiveTvZenTwoPaneLayout(
                 modifier = Modifier
                     .weight(0.58f)
                     .fillMaxHeight()
+                    .tvDpadPaneLayer(
+                        layer = zenRightLayer,
+                        isActive = isScreenActive,
+                        exitLeftToSidebar = false,
+                        onEdgeOverflow = { dir ->
+                            when (dir) {
+                                TvDpadDirection.UP -> {
+                                    zenTopLayer.restoreLastOrFirstFocus()
+                                    true
+                                }
+                                TvDpadDirection.LEFT -> {
+                                    if (filteredChannels.isNotEmpty() || recentTop5.isNotEmpty()) {
+                                        zenLeftLayer.restoreLastOrFirstFocus()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                else -> false
+                            }
+                        }
+                    )
                     .clip(RoundedCornerShape(18.dp))
                     .background(palette.cardSurfaceBase.copy(alpha = 0.94f))
                     .border(
@@ -1741,19 +1764,6 @@ fun LiveTvZenTwoPaneLayout(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .tvChannelNode(
-                        controller = channel,
-                        rowId = 900,
-                        colIndex = 0,
-                        onEdgeOverride = { key ->
-                            if (key == Key.DirectionLeft && filteredChannels.isNotEmpty()) {
-                                channel.focusAt(rowId = 100, colIndex = 0)
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    )
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color.Black)
                         .tvGlassFocusable(
@@ -1838,13 +1848,11 @@ fun LiveTvZenTwoPaneLayout(
                             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                 Box(
                                     modifier = Modifier
-                                        .tvChannelNode(channel, rowId = 900, colIndex = 1)
                                         .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onToggleMute() }
                                         .padding(8.dp)
                                 ) { VectorIcon(if (isMuted) "MUTE" else "VOLUME", palette.accent, Modifier.size(15.dp)) }
                                 Row(
                                     modifier = Modifier
-                                        .tvChannelNode(channel, rowId = 900, colIndex = 2)
                                         .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onEnterFullscreen() }
                                         .padding(horizontal = 13.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,

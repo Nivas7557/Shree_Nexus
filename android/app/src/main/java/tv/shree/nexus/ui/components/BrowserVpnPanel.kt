@@ -83,6 +83,7 @@ fun BrowserVpnPanel(
             keys = arrayOf("vpnPanel")
         )
 
+        val vpnScrollState = rememberScrollState()
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -99,7 +100,8 @@ fun BrowserVpnPanel(
                     .cinemaDialogSurface(palette = palette, cornerRadius = safeMetrics.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
                     .tvModalSurface(onDismiss = onClose)
                     .padding(safeMetrics.gapMd)
-                    .verticalScroll(rememberScrollState()),
+                    .tvDpadScrollContainer(vpnScrollState, isVertical = true)
+                    .verticalScroll(vpnScrollState),
                 verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
             ) {
         // Header with crisp Vector VPN icon & Close button

@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -267,10 +268,13 @@ fun BrowserHistoryDialog(
                     }
                 }
             } else {
+                val historyListState = rememberLazyListState()
                 LazyColumn(
+                    state = historyListState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .tvDpadScrollContainer(historyListState, isVertical = true),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     itemsIndexed(filtered, key = { idx, item -> "hist_${item.id.ifBlank { item.url }}_${item.timestamp}_$idx" }) { _, item ->

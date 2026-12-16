@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -234,7 +235,18 @@ fun BoxScope.AnchoredRollUpPopover(
             .zIndex(zIndexOrder)
             .then(modifier)
     ) {
+        val popoverPrimaryLayer = rememberTvDpadLayer("popover_primary_$anchorKey")
+        val popoverSecondaryLayer = rememberTvDpadLayer("popover_secondary_$anchorKey")
+        LaunchedEffect(visible, canShowSideBySide, secondaryContent != null) {
+            if (visible && secondaryContent != null && canShowSideBySide) {
+                kotlinx.coroutines.delay(32L)
+                if (!popoverPrimaryLayer.hasFocusedNode() && !popoverSecondaryLayer.hasFocusedNode()) {
+                    popoverPrimaryLayer.focusFirstItem()
+                }
+            }
+        }
         androidx.compose.foundation.layout.Row(
+            modifier = Modifier.tvModalSurface(onDismiss = onDismiss, lockFocusExit = true),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(secondaryGapDp)
         ) {
@@ -250,7 +262,26 @@ fun BoxScope.AnchoredRollUpPopover(
                         .clip(RoundedCornerShape(cornerRadius))
                         .background(containerColor)
                         .border(0.95.dp, palette.accent.copy(alpha = 0.48f), RoundedCornerShape(cornerRadius))
-                        .tvModalSurface(onDismiss = onDismiss, lockFocusExit = !canShowSideBySide)
+                        .then(
+                            if (secondaryContent != null && canShowSideBySide) {
+                                Modifier.tvDpadPaneLayer(
+                                    layer = popoverPrimaryLayer,
+                                    isActive = true,
+                                    exitLeftToSidebar = false,
+                                    wrapRightToNextRow = false,
+                                    onEdgeOverflow = { dir ->
+                                        if (dir == TvDpadDirection.RIGHT) {
+                                            popoverSecondaryLayer.focusFirstItem()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
                         .padding(LocalNexusMetrics.current.gapMd),
                     content = if (secondaryContent != null && secondaryVisible && !canShowSideBySide) {
                         secondaryContent
@@ -300,7 +331,19 @@ fun BoxScope.AnchoredRollUpPopover(
                         .clip(RoundedCornerShape(cornerRadius))
                         .background(containerColor)
                         .border(1.0.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(cornerRadius))
-                        .tvModalSurface(onDismiss = onDismiss, lockFocusExit = false)
+                        .tvDpadPaneLayer(
+                            layer = popoverSecondaryLayer,
+                            isActive = true,
+                            exitLeftToSidebar = false,
+                            onEdgeOverflow = { dir ->
+                                if (dir == TvDpadDirection.LEFT) {
+                                    popoverPrimaryLayer.restoreLastOrFirstFocus()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        )
                         .padding(LocalNexusMetrics.current.gapMd),
                     content = secondaryContent
                 )

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -340,10 +341,13 @@ fun ShreeSurfDrawerDialog(
                                 }
                             }
                         } else {
+                            val radarListState = rememberLazyListState()
                             LazyColumn(
+                                state = radarListState,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxWidth(),
+                                    .fillMaxWidth()
+                                    .tvDpadScrollContainer(radarListState, isVertical = true),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 itemsIndexed(detectedMediaList, key = { idx, item -> "radar_${item.url}_$idx" }) { idx, media ->
@@ -478,11 +482,13 @@ fun ShreeSurfDrawerDialog(
                     }
 
                     RightPanelTab.SHREE_SHIELD -> {
+                        val shieldScrollState = rememberScrollState()
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .verticalScroll(rememberScrollState()),
+                                .tvDpadScrollContainer(shieldScrollState, isVertical = true)
+                                .verticalScroll(shieldScrollState),
                             verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
                             DrawerToggleRow(

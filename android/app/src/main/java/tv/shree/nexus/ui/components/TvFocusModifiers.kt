@@ -145,6 +145,7 @@ fun Modifier.tvInteractive(
     val hasLongPress = onLongClick != null
 
     this
+        .tvDpadAutoNode(enabled = enabled)
         .onFocusChanged { state ->
             val focused = state.isFocused
             if (!focused) {

@@ -67,6 +67,7 @@ fun NexusSidebar(
 
     BoxWithConstraints(
         modifier = modifier
+            .tvDpadIsolate()
             .background(Color(0x66040709))
             .onFocusChanged { state -> onFocusWithinChanged(state.hasFocus) }
     ) {

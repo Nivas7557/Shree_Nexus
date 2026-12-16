@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -120,12 +121,16 @@ import tv.shree.nexus.ui.components.popoverAnchorHost
 import tv.shree.nexus.ui.components.rememberPopoverAnchorRegistry
 import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.StreamQualitySheet
+import tv.shree.nexus.ui.components.LocalReturnToSidebar
+import tv.shree.nexus.ui.components.TvDpadDirection
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
-import tv.shree.nexus.ui.components.TvWorkspaceEntryFocusEffect
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
-import tv.shree.nexus.ui.components.rememberTvChannelController
+import tv.shree.nexus.ui.components.rememberTvDpadLayer
+import tv.shree.nexus.ui.components.tvDpadPaneLayer
+import tv.shree.nexus.ui.components.tvDpadScrollContainer
+import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
 import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvModalSurface
@@ -1653,21 +1658,32 @@ fun LiveTvScreen(
                 }
             }
         } else {
-            val classicEntryFocus = remember { FocusRequester() }
-            val classicLiveChannel = rememberTvChannelController()
-            TvWorkspaceEntryFocusEffect(
-                controller = classicLiveChannel,
-                isScreenActive = isLiveWorkspaceActive,
-                onEnterOverride = {
-                    runCatching {
-                        classicEntryFocus.requestFocus()
-                        true
-                    }.getOrDefault(false)
-                }
-            )
+            val classicTopLayer = rememberTvDpadLayer("live_classic_top")
+            val classicCatLayer = rememberTvDpadLayer("live_classic_cat")
+            val classicChannelLayer = rememberTvDpadLayer("live_classic_ch")
+            val classicPreviewLayer = rememberTvDpadLayer("live_classic_preview")
+            val classicReturnToSidebar = LocalReturnToSidebar.current
+            val classicSourceRowState = rememberLazyListState()
+            val classicRecentRowState = rememberLazyListState()
+            val classicCatListState = rememberLazyListState()
+            val classicChListState = rememberLazyListState()
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .tvDpadWorkspaceLayer(
+                        layerId = "live_classic_top",
+                        isScreenActive = isLiveWorkspaceActive,
+                        externalLayer = classicTopLayer,
+                        onEdgeOverflow = { dir ->
+                            if ((dir == TvDpadDirection.DOWN || dir == TvDpadDirection.RIGHT) && sources.isNotEmpty()) {
+                                classicCatLayer.focusFirstItem()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    )
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -1697,14 +1713,16 @@ fun LiveTvScreen(
                 // Quick Playlist Chips (when multiple playlists are saved)
                 if (sources.size > 1) {
                     LazyRow(
-                        modifier = Modifier.weight(1f),
+                        state = classicSourceRowState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvDpadScrollContainer(classicSourceRowState, isVertical = false),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        itemsIndexed(sources, key = { idx, src -> "classic_src_${src.id}_$idx" }) { idx, src ->
+                        itemsIndexed(sources, key = { idx, src -> "classic_src_${src.id}_$idx" }) { _, src ->
                             val selected = src.id == activeSource?.id
                             Box(
                                 modifier = Modifier
-                                    .then(if (idx == 0) Modifier.focusRequester(classicEntryFocus) else Modifier)
                                     .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 9.dp) {
                                         activeSourceId = src.id
                                     }
@@ -1728,7 +1746,6 @@ fun LiveTvScreen(
                 if (activeSource != null) {
                     Box(
                         modifier = Modifier
-                            .then(if (sources.size <= 1) Modifier.focusRequester(classicEntryFocus) else Modifier)
                             .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
                                 loadActiveSource(activeSource, forceNetworkBanner = true)
                             }
@@ -1741,7 +1758,6 @@ fun LiveTvScreen(
                 // Live TV Custom Settings Button (Crisp Vector Gear drawn in Canvas)
                 Box(
                     modifier = Modifier
-                        .then(if (sources.size <= 1 && activeSource == null) Modifier.focusRequester(classicEntryFocus) else Modifier)
                         .tvGlassFocusable(palette = palette, isSelected = showLiveSettingsSheet, cornerRadius = 10.dp) {
                             showLiveSettingsSheet = true
                         }
@@ -1886,7 +1902,10 @@ fun LiveTvScreen(
                             )
                         }
                         LazyRow(
-                            modifier = Modifier.weight(1f),
+                            state = classicRecentRowState,
+                            modifier = Modifier
+                                .weight(1f)
+                                .tvDpadScrollContainer(classicRecentRowState, isVertical = false),
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             itemsIndexed(recentChannels, key = { idx, rec -> "recent_${rec.id}_$idx" }) { _, rec ->
@@ -2018,6 +2037,33 @@ fun LiveTvScreen(
                         modifier = Modifier
                             .width(152.dp)
                             .fillMaxHeight()
+                            .tvDpadPaneLayer(
+                                layer = classicCatLayer,
+                                isActive = isLiveWorkspaceActive,
+                                exitLeftToSidebar = false,
+                                wrapRightToNextRow = false,
+                                onEdgeOverflow = { dir ->
+                                    when (dir) {
+                                        TvDpadDirection.UP -> {
+                                            classicTopLayer.restoreLastOrFirstFocus()
+                                            true
+                                        }
+                                        TvDpadDirection.RIGHT -> {
+                                            if (filteredChannels.isNotEmpty()) {
+                                                classicChannelLayer.focusFirstItem()
+                                            } else {
+                                                classicPreviewLayer.focusFirstItem()
+                                            }
+                                            true
+                                        }
+                                        TvDpadDirection.LEFT -> {
+                                            classicReturnToSidebar()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                            )
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color(0x28000000))
                             .border(0.75.dp, palette.glassHairline, RoundedCornerShape(14.dp))
@@ -2033,6 +2079,8 @@ fun LiveTvScreen(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                         LazyColumn(
+                            state = classicCatListState,
+                            modifier = Modifier.tvDpadScrollContainer(classicCatListState, isVertical = true),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             itemsIndexed(categories, key = { idx, cat -> "classic_cat_${cat}_$idx" }) { _, cat ->
@@ -2078,7 +2126,30 @@ fun LiveTvScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .tvDpadPaneLayer(
+                                layer = classicChannelLayer,
+                                isActive = isLiveWorkspaceActive,
+                                exitLeftToSidebar = false,
+                                wrapRightToNextRow = false,
+                                onEdgeOverflow = { dir ->
+                                    when (dir) {
+                                        TvDpadDirection.UP -> {
+                                            classicTopLayer.restoreLastOrFirstFocus()
+                                            true
+                                        }
+                                        TvDpadDirection.LEFT -> {
+                                            classicCatLayer.restoreLastOrFirstFocus()
+                                            true
+                                        }
+                                        TvDpadDirection.RIGHT -> {
+                                            classicPreviewLayer.focusFirstItem()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                            ),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (filteredChannels.isEmpty()) {
@@ -2102,6 +2173,8 @@ fun LiveTvScreen(
                             }
                         } else {
                             LazyColumn(
+                                state = classicChListState,
+                                modifier = Modifier.tvDpadScrollContainer(classicChListState, isVertical = true),
                                 verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 itemsIndexed(filteredChannels, key = { idx, channel -> "classic_ch_${channel.id}_$idx" }) { _, channel ->
@@ -2206,6 +2279,28 @@ fun LiveTvScreen(
                         modifier = Modifier
                             .weight(1.05f)
                             .fillMaxHeight()
+                            .tvDpadPaneLayer(
+                                layer = classicPreviewLayer,
+                                isActive = isLiveWorkspaceActive,
+                                exitLeftToSidebar = false,
+                                onEdgeOverflow = { dir ->
+                                    when (dir) {
+                                        TvDpadDirection.UP -> {
+                                            classicTopLayer.restoreLastOrFirstFocus()
+                                            true
+                                        }
+                                        TvDpadDirection.LEFT -> {
+                                            if (filteredChannels.isNotEmpty()) {
+                                                classicChannelLayer.restoreLastOrFirstFocus()
+                                            } else {
+                                                classicCatLayer.restoreLastOrFirstFocus()
+                                            }
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                            )
                             .clip(RoundedCornerShape(16.dp))
                             .background(palette.glossyCardBrush(false, false))
                             .border(0.8.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))

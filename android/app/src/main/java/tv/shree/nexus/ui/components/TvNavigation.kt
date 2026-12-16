@@ -106,6 +106,7 @@ fun Modifier.tvFocusTrap(
     var backArmed by remember { mutableStateOf(false) }
 
     this
+        .tvDpadModalLayer(enabled = enabled)
         .focusProperties {
             if (enabled) {
                 exit = { FocusRequester.Cancel }
