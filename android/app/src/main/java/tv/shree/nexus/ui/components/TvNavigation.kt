@@ -39,6 +39,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -220,9 +221,14 @@ fun WarmBrowserHost(
 ) {
     Box(
         modifier = modifier
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) {
+                    placeable.placeRelative(if (isVisible) 0 else -20_000, 0)
+                }
+            }
             .graphicsLayer {
                 alpha = if (isVisible) 1f else 0f
-                translationX = if (isVisible) 0f else -20_000f
             }
             .focusProperties {
                 canFocus = isVisible

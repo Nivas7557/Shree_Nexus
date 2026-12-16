@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -84,7 +83,7 @@ fun ShreeSurfStartDashboard(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Sleek Cinema Brand + Live Privacy Telemetry Header
-        CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
+        CinemaCommandBar(palette = palette) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -163,7 +162,7 @@ fun ShreeSurfStartDashboard(
         }
 
         // 2. Hero Obsidian Search & URL Bar with Mobile QR Input (Row 3)
-        CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup(), cornerRadius = 14.dp, verticalPadding = 8.dp) {
+        CinemaCommandBar(palette = palette, cornerRadius = 14.dp, verticalPadding = 8.dp) {
             VectorIcon("SEARCH", palette.accent, Modifier.size(16.dp))
             TvGlassTextField(
                 value = query,
@@ -216,8 +215,7 @@ fun ShreeSurfStartDashboard(
             trailingAction = {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.focusGroup()
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         modifier = Modifier
@@ -274,7 +272,7 @@ fun ShreeSurfStartDashboard(
 
         // Inline Add Quick Site Bar
         if (showAddPin) {
-            CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup(), cornerRadius = 12.dp, verticalPadding = 8.dp) {
+            CinemaCommandBar(palette = palette, cornerRadius = 12.dp, verticalPadding = 8.dp) {
                 StartInlineField(
                     value = newPinTitle,
                     placeholder = "Title (e.g. Movies)",

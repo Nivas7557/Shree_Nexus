@@ -101,6 +101,16 @@ val LocalTvInputDisplayRequester = compositionLocalOf<FocusRequester?> { null }
 /** Root Layer Stack Director provided at MainActivity root and inherited by all screens & Dialogs. */
 val LocalTvDpadDirector = compositionLocalOf<TvDpadDirector?> { null }
 
+/**
+ * Coordinates intentional workspace-to-sidebar focus returns so [tvWorkspaceFocusLock]
+ * never blocks [LocalReturnToSidebar], Back, or Menu focus transfers in Compose 1.7+.
+ */
+class TvWorkspaceFocusGate {
+    var allowSidebarExitOnce: Boolean = false
+}
+
+val LocalTvWorkspaceFocusGate = compositionLocalOf<TvWorkspaceFocusGate?> { null }
+
 /** Ambient ModifierLocal carrying the active [TvDpadLayer] down to all descendant focusable items. */
 @OptIn(ExperimentalComposeUiApi::class)
 val ModifierLocalTvDpadLayer = modifierLocalOf<TvDpadLayer?> { null }
@@ -331,10 +341,27 @@ class TvDpadLayer(
     }
 
     private fun requestNodeFocus(target: TvDpadNodeEntry): Boolean {
-        return runCatching {
+        val invoked = runCatching {
             target.requester.requestFocus()
             true
         }.getOrDefault(false)
+        return invoked && target.isFocused
+    }
+
+    private fun requestRowFocus(
+        row: List<TvDpadNodeEntry>,
+        preferredFrom: TvDpadNodeEntry? = null,
+        reverseOrder: Boolean = false
+    ): Boolean {
+        val ordered = when {
+            preferredFrom != null -> row.sortedBy { abs(it.bounds.center.x - preferredFrom.bounds.center.x) }
+            reverseOrder -> row.asReversed()
+            else -> row
+        }
+        for (candidate in ordered) {
+            if (requestNodeFocus(candidate)) return true
+        }
+        return false
     }
 
     /**
@@ -415,8 +442,11 @@ class TvDpadLayer(
             Key.DirectionDown -> {
                 if (rIdx + 1 < rows.size) {
                     val nextRow = rows[rIdx + 1]
-                    val target = pickVerticalTarget(fromNode, nextRow)
-                    requestNodeFocus(target)
+                    if (!requestRowFocus(nextRow, preferredFrom = fromNode)) {
+                        for (lookAhead in (rIdx + 2) until rows.size) {
+                            if (requestRowFocus(rows[lookAhead], preferredFrom = fromNode)) break
+                        }
+                    }
                 } else {
                     val vContainer = findVerticalContainerForDirection(fromNode, forward = true)
                     if (vContainer != null) {
@@ -442,8 +472,11 @@ class TvDpadLayer(
             Key.DirectionUp -> {
                 if (rIdx - 1 >= 0) {
                     val prevRow = rows[rIdx - 1]
-                    val target = pickVerticalTarget(fromNode, prevRow)
-                    requestNodeFocus(target)
+                    if (!requestRowFocus(prevRow, preferredFrom = fromNode)) {
+                        for (lookBack in (rIdx - 2) downTo 0) {
+                            if (requestRowFocus(rows[lookBack], preferredFrom = fromNode)) break
+                        }
+                    }
                 } else {
                     val vContainer = findVerticalContainerForDirection(fromNode, forward = false)
                     if (vContainer != null) {
@@ -474,8 +507,7 @@ class TvDpadLayer(
         val rows = computeDynamicRows()
         val liveIdx = locateNode(rows, fromNode.id)?.first ?: currentRowIdx
         if (liveIdx + 1 < rows.size) {
-            requestNodeFocus(rows[liveIdx + 1].first())
-            return
+            if (requestRowFocus(rows[liveIdx + 1])) return
         }
         val vContainer = findVerticalContainerForDirection(fromNode, forward = true)
         if (vContainer != null) {
@@ -501,8 +533,7 @@ class TvDpadLayer(
         val liveIdx = locateNode(rows, fromNode.id)?.first ?: currentRowIdx
         if (liveIdx - 1 >= 0) {
             // Option 1 Reverse Wrap: jump straight to the previous row's dynamic LAST item!
-            requestNodeFocus(rows[liveIdx - 1].last())
-            return
+            if (requestRowFocus(rows[liveIdx - 1], reverseOrder = true)) return
         }
         val vContainer = findVerticalContainerForDirection(fromNode, forward = false)
         if (vContainer != null) {
@@ -611,6 +642,9 @@ class TvDpadLayer(
                     if (forward) freshRows.getOrNull(fr + 1) else freshRows.getOrNull(fr - 1)
                 } else {
                     if (forward) freshRows.lastOrNull() else freshRows.firstOrNull()
+                }
+                if (!forward && freshPos != null && freshPos.first == 0 && attempt >= 1) {
+                    break
                 }
                 if (targetRow != null && targetRow.isNotEmpty()) {
                     val target = when {
@@ -1025,14 +1059,23 @@ fun Modifier.tvDpadScrollContainer(
 
 /**
  * Workspace-level directional lock: prevents Compose's raw 2D spatial finder from leaking focus
- * out of the workspace on unhandled directional keys (all sidebar exits go cleanly via the
- * centralized TvDpadEngine at (0, 0) + Left or via Back).
+ * out of the workspace on unhandled directional keys, while permitting intentional sidebar returns
+ * dispatched through [TvWorkspaceFocusGate].
  */
 @OptIn(ExperimentalComposeUiApi::class)
-fun Modifier.tvWorkspaceFocusLock(enabled: Boolean = true): Modifier = this
+fun Modifier.tvWorkspaceFocusLock(
+    enabled: Boolean = true,
+    focusGate: TvWorkspaceFocusGate? = null
+): Modifier = this
     .focusGroup()
     .focusProperties {
         if (enabled) {
-            exit = { FocusRequester.Cancel }
+            exit = {
+                if (focusGate?.allowSidebarExitOnce == true) {
+                    FocusRequester.Default
+                } else {
+                    FocusRequester.Cancel
+                }
+            }
         }
     }

@@ -102,11 +102,13 @@ import tv.shree.nexus.ui.components.LiveConnectionStatusBadge
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.LocalReturnToSidebar
 import tv.shree.nexus.ui.components.LocalTvDpadDirector
+import tv.shree.nexus.ui.components.LocalTvWorkspaceFocusGate
 import tv.shree.nexus.ui.components.LocalUiIconStyle
 import tv.shree.nexus.ui.components.LocalWorkspaceEntryNonce
 import tv.shree.nexus.ui.components.NexusSidebar
 import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
 import tv.shree.nexus.ui.components.TvDpadDirector
+import tv.shree.nexus.ui.components.TvWorkspaceFocusGate
 import tv.shree.nexus.ui.components.WarmBrowserHost
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
@@ -349,7 +351,14 @@ fun ShreeNexusApp() {
     var isSidebarFocused by remember(isLeanbackMode) { mutableStateOf(isLeanbackMode) }
     var workspaceEntryNonce by remember { mutableIntStateOf(0) }
     val sidebarFocusRequester = remember { FocusRequester() }
+    val workspaceFocusGate = remember { TvWorkspaceFocusGate() }
     val inputModeManager = LocalInputModeManager.current
+
+    fun returnFocusToSidebar() {
+        workspaceFocusGate.allowSidebarExitOnce = true
+        runCatching { sidebarFocusRequester.requestFocus() }
+        workspaceFocusGate.allowSidebarExitOnce = false
+    }
 
     var videoReturnDestination by remember { mutableStateOf(NavDestination.VIDEO) }
 
@@ -393,7 +402,7 @@ fun ShreeNexusApp() {
     LaunchedEffect(Unit) {
         if (isLeanbackMode) {
             withFrameNanos { }
-            runCatching { sidebarFocusRequester.requestFocus() }
+            returnFocusToSidebar()
         }
     }
 
@@ -414,7 +423,7 @@ fun ShreeNexusApp() {
     BackHandler(enabled = isAtRootLevel) {
         if (isLeanbackMode && !isSidebarFocused) {
             // Standard Android TV Leanback behavior: Back from content jumps cleanly to the left navigation rail first!
-            runCatching { sidebarFocusRequester.requestFocus() }
+            returnFocusToSidebar()
             return@BackHandler
         }
         val now = System.currentTimeMillis()
@@ -561,10 +570,11 @@ fun ShreeNexusApp() {
     CompositionLocalProvider(
         LocalUiIconStyle provides settings.uiIconStyle,
         LocalTvDpadDirector provides dpadDirector,
+        LocalTvWorkspaceFocusGate provides workspaceFocusGate,
         LocalWorkspaceEntryNonce provides workspaceEntryNonce,
         LocalReturnToSidebar provides {
             if (showSidebar) {
-                runCatching { sidebarFocusRequester.requestFocus() }
+                returnFocusToSidebar()
             }
         }
     ) {
@@ -578,7 +588,7 @@ fun ShreeNexusApp() {
             .onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu || event.key == Key.Guide)) {
                     if (showSidebar) {
-                        runCatching { sidebarFocusRequester.requestFocus() }
+                        returnFocusToSidebar()
                         true
                     } else {
                         false
@@ -625,7 +635,7 @@ fun ShreeNexusApp() {
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(start = workspaceStartPad)
-                        .tvWorkspaceFocusLock(enabled = showSidebar)
+                        .tvWorkspaceFocusLock(enabled = showSidebar, focusGate = workspaceFocusGate)
                 ) {
                     if (currentDestination != NavDestination.BROWSER) {
                         // Smooth 60fps GPU crossfade + subtle slide transition between top-level TV workspaces
