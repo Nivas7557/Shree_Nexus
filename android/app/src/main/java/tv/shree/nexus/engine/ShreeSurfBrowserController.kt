@@ -1,4 +1,4 @@
-package tv.shree.nexus.ui.screens.browser
+package tv.shree.nexus.engine
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
@@ -59,15 +59,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tv.shree.nexus.data.NexusStore
-import tv.shree.nexus.engine.BrowserVpnManager
-import tv.shree.nexus.engine.EasyListEngine
-import tv.shree.nexus.engine.MediaSnifferEngine
-import tv.shree.nexus.engine.QrRemoteInputMode
-import tv.shree.nexus.engine.ShieldFilterPreset
-import tv.shree.nexus.engine.ShreePrivacyRulesEngine
-import tv.shree.nexus.engine.ShreeSurfCoreEngine
-import tv.shree.nexus.engine.StorageHygieneEngine
-import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserHistoryItem
 import tv.shree.nexus.model.BrowserTab
@@ -87,6 +78,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
+/** Represents a long-pressed link or image target captured from the live WebView DOM. */
 data class SurfContextTarget(
     val linkUrl: String = "",
     val imageUrl: String = "",
@@ -94,10 +86,10 @@ data class SurfContextTarget(
 )
 
 /**
- * Clean state and engine controller for ShreeSurf Browser.
- * Encapsulates multi-tab WebView pool management, ShreeShield network/DOM blocking,
- * StreamRadar live capture & HLS variant parsing, Telegram progressive stream proxy,
- * DownloadManager integration, Element Picker, and ShreeVPN ProxyController orchestration.
+ * Centralized browser engine controller for ShreeSurf.
+ * Manages WebView tab pooling, ShreeShield request/DOM blocking, StreamRadar stream capture,
+ * Telegram Web progressive streaming, Android DownloadManager integration, interactive element
+ * picking, and ShreeVPN ProxyController routing.
  */
 @Stable
 class ShreeSurfSession(
@@ -109,13 +101,13 @@ class ShreeSurfSession(
 ) {
     val mainHandler = Handler(Looper.getMainLooper())
 
-    // Multi-tab state (strictly capped 1..3 for TV RAM stability)
+    // Multi-tab state capped cleanly between 1 and 3 tabs to keep Android TV RAM usage low.
     var tabs by mutableStateOf(listOf(BrowserTab()))
     var activeTabId by mutableStateOf(tabs.first().id)
     val activeTab: BrowserTab get() = tabs.find { it.id == activeTabId } ?: tabs.first()
     val isStartPage: Boolean get() = activeTab.url == BrowserTab.START_PAGE_URL
 
-    // WebView pool & background tracking
+    // WebView pool, pending deferred navigations, and active network probe tracking.
     val tabWebViews = mutableStateMapOf<String, WebView>()
     private val tabDocStartHandlers = mutableStateMapOf<String, MutableList<ScriptHandler>>()
     private val pendingLoadUrls = ConcurrentHashMap<String, String>()
@@ -129,7 +121,7 @@ class ShreeSurfSession(
         WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
     }.getOrDefault(false)
 
-    // Address bar & navigation state
+    // Address bar, navigation button enablement, host identity, and page load error state.
     var urlInput by mutableStateOf("")
     var isAddressBarFocused by mutableStateOf(false)
     var isClearBtnFocused by mutableStateOf(false)
@@ -139,7 +131,7 @@ class ShreeSurfSession(
     var currentHost by mutableStateOf("")
     var loadErrorMessage by mutableStateOf<String?>(null)
 
-    // History, Shield & StreamRadar stats
+    // Browsing history, ShreeShield counters, and per-host pause controls.
     var historyItems by mutableStateOf<List<BrowserHistoryItem>>(store.getBrowserHistory())
     var sessionBlockedCount by mutableIntStateOf(0)
     private val pendingBlockedFlush = AtomicInteger(0)
@@ -157,7 +149,7 @@ class ShreeSurfSession(
     val customBlockedCountForHost: Int
         get() = store.getBlockedSelectors(currentHost).size
 
-    // StreamRadar captured media & Drawer state
+    // StreamRadar captured media list and side-drawer coordination.
     var detectedMedia by mutableStateOf<List<DetectedMedia>>(emptyList())
     private val probedUrls = Collections.synchronizedSet(HashSet<String>())
     private val expandedHlsUrls = Collections.synchronizedSet(HashSet<String>())
@@ -166,7 +158,7 @@ class ShreeSurfSession(
     var isRightPanelExpanded by mutableStateOf(false)
     var activeRightTab by mutableStateOf(RightPanelTab.STREAM_RADAR)
 
-    // Modal dialogs & prompts
+    // Modal visibility states for VPN, History, Phone QR input, Filter settings, and popup prompts.
     var showVpnPanel by mutableStateOf(false)
     var showHistoryDialog by mutableStateOf(false)
     var showQrDialog by mutableStateOf(false)
@@ -174,7 +166,7 @@ class ShreeSurfSession(
     var showShieldSettingsDialog by mutableStateOf(false)
     var blockedPopupPrompt by mutableStateOf<Pair<String, String>?>(null)
 
-    // ShreeVPN Pro state
+    // ShreeVPN Pro relay discovery, ping telemetry, and system VPN detection.
     var isSystemVpnActive by mutableStateOf(BrowserVpnManager.isSystemVpnActive(context))
     var vpnNodes by mutableStateOf(BrowserVpnManager.cachedNodes)
     var isPingingVpnNodes by mutableStateOf(false)
@@ -183,7 +175,7 @@ class ShreeSurfSession(
     var hasSyncedInitialProxy by mutableStateOf(false)
     var lastAppliedDesktopMode by mutableStateOf(true)
 
-    // Element Picker, Long-Press Context Menu, Fullscreen HTML5 Video & Blob Downloads
+    // Interactive element picker, context menus, HTML5 fullscreen video, and Telegram blob saves.
     var pickerSelector by mutableStateOf("")
     var pickerTagLabel by mutableStateOf("")
     var pickerMatchCount by mutableIntStateOf(0)
@@ -195,7 +187,7 @@ class ShreeSurfSession(
     var savedLocalFileBanner by mutableStateOf<Pair<String, String>?>(null)
     private val activeBlobStreams = ConcurrentHashMap<String, Pair<File, FileOutputStream>>()
 
-    // Live reactive mirrors synced from Compose state on each composition
+    // Volatile mirrors keep background WebViewClient threads synchronized with latest Compose settings.
     @Volatile var latestSettings: NexusSettingsState = NexusSettingsState()
     @Volatile var latestOnUpdateSettings: (NexusSettingsState) -> Unit = {}
     @Volatile var latestPendingRecapture: PendingRecaptureRequest? = null
@@ -214,12 +206,14 @@ class ShreeSurfSession(
         @Volatile var desktopUserAgent: Boolean = true
         @Volatile var isChallengePage: Boolean = false
 
+        // Checks whether ShreeShield is temporarily paused for the given host domain.
         fun isHostPaused(host: String?): Boolean {
             val clean = host.orEmpty().lowercase(Locale.US).removePrefix("www.")
             return clean.isNotBlank() && clean in pausedHosts
         }
     }
 
+    // Mirrors latest immutable Compose parameters into thread-safe volatile state for WebView callbacks.
     fun syncComposeState(
         settings: NexusSettingsState,
         onUpdateSettings: (NexusSettingsState) -> Unit,
@@ -243,9 +237,11 @@ class ShreeSurfSession(
         webIoState.desktopUserAgent = settings.desktopUserAgent
     }
 
+    // Resolves the currently active Desktop or Mobile User-Agent string.
     fun currentResolvedUa(): String =
         ShreeSurfCoreEngine.resolveUserAgent(context, latestSettings.desktopUserAgent)
 
+    // Persists buffered ad-block increments to permanent storage without hitting disk on every request.
     fun flushBlockedStats() {
         val delta = pendingBlockedFlush.getAndSet(0)
         if (delta > 0) {
@@ -253,6 +249,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Increments session/lifetime ad-block counts and batches UI state updates at 250ms cadence.
     fun recordBlock() {
         pendingBlockedFlush.incrementAndGet()
         sessionBlockedAtomic.incrementAndGet()
@@ -267,11 +264,13 @@ class ShreeSurfSession(
         }
     }
 
+    // Refreshes Back/Forward button states from the active WebView history stack.
     fun syncNavButtons(wv: WebView? = tabWebViews[activeTabId]) {
         canGoBack = wv?.canGoBack() == true
         canGoForward = wv?.canGoForward() == true
     }
 
+    // Cancels all ongoing background HLS/stream inspection coroutines when navigating away.
     fun cancelActiveMediaProbes() {
         synchronized(activeProbeJobs) {
             activeProbeJobs.forEach { it.cancel() }
@@ -279,12 +278,14 @@ class ShreeSurfSession(
         }
     }
 
+    // Launches and tracks a background IO coroutine for media sniffing so tab switches clean it up.
     private fun launchTrackedMediaProbe(block: suspend CoroutineScope.() -> Unit) {
         val job = scope.launch(Dispatchers.IO, block = block)
         activeProbeJobs.add(job)
         job.invokeOnCompletion { activeProbeJobs.remove(job) }
     }
 
+    // Clears previous page sniffer matches and error cards before loading a new URL.
     fun resetSnifferForNewNavigation() {
         cancelActiveMediaProbes()
         detectedMedia = emptyList()
@@ -298,6 +299,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Installs document-start JS hooks (StreamRadar sniffer, ShreeShield adblock, WebRTC VPN guard).
     fun syncDocumentStartScripts(tabId: String, wv: WebView) {
         if (!docStartSupported) return
         tabDocStartHandlers.remove(tabId)?.forEach { runCatching { it.remove() } }
@@ -341,6 +343,7 @@ class ShreeSurfSession(
         tabDocStartHandlers[tabId] = handlers
     }
 
+    // Deduplicates and registers detected streams in StreamRadar, triggers auto-recapture, and expands HLS variants.
     fun registerDetectedMedia(media: DetectedMedia, expandHls: Boolean = true, autoExpand: Boolean = true) {
         val isPassiveTgLink = media.format.equals("TG", ignoreCase = true)
         val enrichedMedia = media.let { m ->
@@ -391,6 +394,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Discovers live country relay servers, measures latency, and optionally connects the WebView proxy.
     fun refreshVpnNodesAndConnect(autoConnectIfEnabled: Boolean = true) {
         if (isPingingVpnNodes) return
         isPingingVpnNodes = true
@@ -415,6 +419,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Rotates to the next available relay node for the selected country if current tunnel is slow or blocked.
     fun failoverVpnNode() {
         val st = latestSettings
         val next = BrowserVpnManager.failoverNextNode(st.browserVpnCountryCode)
@@ -432,6 +437,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Disables ShreeVPN and reloads the active page directly when recovering from a proxy error.
     fun turnOffVpnAndReload() {
         loadErrorMessage = null
         activeVpnNode = null
@@ -445,6 +451,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Toggles ShreeShield pause status for the current domain and refreshes document-start hooks.
     fun toggleCurrentSitePause() {
         if (currentHost.isBlank()) return
         val nowPaused = store.toggleShieldPausedForHost(currentHost)
@@ -461,6 +468,7 @@ class ShreeSurfSession(
         ).show()
     }
 
+    // Pauses ShreeShield on load error so sites incompatible with ad filtering can reload cleanly.
     fun pauseShieldOnErrorAndReload(onToggleGlobalShield: () -> Unit) {
         loadErrorMessage = null
         if (currentHost.isNotBlank()) {
@@ -474,12 +482,14 @@ class ShreeSurfSession(
         activeWebView?.reload()
     }
 
+    // Removes all user-picked CSS selectors blocked on the current site and reloads.
     fun clearCustomBlocksForCurrentHost() {
         store.clearBlockedSelectors(currentHost)
         customBlockVersion++
         activeWebView?.reload()
     }
 
+    // Applies Balanced/Maximum/Custom EasyList filter presets and updates settings accordingly.
     fun applyShieldPreset(preset: ShieldFilterPreset) {
         val st = latestSettings
         val updatedSettings = when (preset) {
@@ -504,6 +514,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Enqueues a detected stream or media asset into Android's DownloadManager with auth headers.
     fun downloadDetectedMedia(media: DetectedMedia) {
         runCatching {
             val ext = media.format.lowercase(Locale.US).let {
@@ -529,6 +540,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Enqueues standard file downloads triggered by WebView's DownloadListener.
     private fun enqueueSystemDownload(
         dlUrl: String,
         contentDisposition: String?,
@@ -551,6 +563,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Routes WebView download triggers to Telegram Proxy, StreamRadar capture, or Android DownloadManager.
     private fun handleDownloadTrigger(
         dlUrl: String?,
         userAgent: String?,
@@ -626,6 +639,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Receives hit-tested href targets after native WebView long-press queries.
     private val hrefMsgHandler = object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
             val fallbackHref = (msg.obj as? String).orEmpty()
@@ -643,6 +657,7 @@ class ShreeSurfSession(
         }
     }
 
+    // JavaScript bridge receiving DOM sniffer hits, Telegram progressive chunks, blob saves, and element picker events.
     private val jsBridge = object {
         @JavascriptInterface
         fun onCursorLongPressResult(href: String, imgSrc: String, label: String) {
@@ -855,11 +870,13 @@ class ShreeSurfSession(
         }
     }
 
+    // Loads a URL into the WebView with privacy/DNT headers when ShreeVPN is active.
     private fun issueLoadUrl(wv: WebView, target: String) {
         val headers = BrowserVpnManager.privacyRequestHeaders(latestSettings.browserVpnEnabled)
         if (headers.isNotEmpty()) wv.loadUrl(target, headers) else wv.loadUrl(target)
     }
 
+    // Inspects the DOM element directly beneath the TV virtual cursor during a long-OK press.
     fun inspectCursorTargetForContextMenu(cursorX: Float, cursorY: Float) {
         val wv = activeWebView ?: return
         val js = """
@@ -882,6 +899,7 @@ class ShreeSurfSession(
         wv.evaluateJavascript(js, null)
     }
 
+    // Creates and configures a hardware-accelerated WebView instance bound to a specific tab ID.
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebViewForTab(tabId: String, viewContext: Context): WebView {
         StorageHygieneEngine.markWebViewProcessActive()
@@ -955,9 +973,7 @@ class ShreeSurfSession(
 
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    if (tabId == activeTabId) {
-                        pageProgress = newProgress
-                    }
+                    if (tabId == activeTabId) pageProgress = newProgress
                 }
 
                 override fun onReceivedTitle(view: WebView?, title: String?) {
@@ -1487,10 +1503,12 @@ class ShreeSurfSession(
         }
     }
 
+    // Returns the cached WebView for a tab or provisions a new one if absent.
     fun getOrCreateWebView(tabId: String, viewContext: Context): WebView {
         return tabWebViews[tabId] ?: createWebViewForTab(tabId, viewContext).also { tabWebViews[tabId] = it }
     }
 
+    // Safely detaches, pauses, and destroys WebView and JS handlers belonging to a closed or evicted tab.
     fun destroyTabResources(tabId: String) {
         pendingLoadUrls.remove(tabId)
         initiatedLoadUrls.remove(tabId)
@@ -1505,6 +1523,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Selects the oldest non-active tab eligible for recycling (avoiding active Telegram stream tabs).
     fun findEvictableTab(currentTabs: List<BrowserTab>, keepTabId: String): BrowserTab? {
         val candidates = currentTabs.filterNot { it.id == keepTabId }
         if (candidates.isEmpty()) return null
@@ -1514,6 +1533,7 @@ class ShreeSurfSession(
         } ?: candidates.first()
     }
 
+    // Resolves search terms vs URLs, strips tracking params via ShreePrivacyRulesEngine, and starts loading in a tab.
     fun navigateInTab(tabId: String, raw: String) {
         if (!isTvDevice) {
             focusManager.clearFocus()
@@ -1568,8 +1588,10 @@ class ShreeSurfSession(
         }
     }
 
+    // Convenience helper navigating the currently active tab.
     fun navigateTo(raw: String) = navigateInTab(activeTabId, raw)
 
+    // Opens a link in a new tab (recycling oldest tab if quota is reached) or reuses active tab when maxTabs == 1.
     fun openUrlInNewTab(rawUrl: String, switchToNewTab: Boolean) {
         val maxAllowedTabs = latestSettings.browserMaxTabs.coerceIn(1, 3)
         if (maxAllowedTabs <= 1) {
@@ -1597,6 +1619,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Spawns a fresh Start Page tab within the allowed tab limit and switches focus to it.
     fun createNewStartTab() {
         val maxAllowedTabs = latestSettings.browserMaxTabs.coerceIn(1, 3)
         var currentTabs = tabs
@@ -1613,6 +1636,7 @@ class ShreeSurfSession(
         resetSnifferForNewNavigation()
     }
 
+    // Switches active tab and updates omnibox and sniffer state accordingly.
     fun selectTab(tab: BrowserTab) {
         if (activeTabId != tab.id) {
             activeTabId = tab.id
@@ -1621,6 +1645,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Closes a tab, destroys its native WebView resources, and falls back to the neighboring tab.
     fun closeTab(tabId: String) {
         if (tabs.size <= 1) return
         destroyTabResources(tabId)
@@ -1634,6 +1659,7 @@ class ShreeSurfSession(
         }
     }
 
+    // Opens a bookmark, automatically enabling ShreeVPN Pro if flagged for VPN or global bookmark routing.
     fun openBookmarkSmart(bookmark: BrowserBookmark) {
         val st = latestSettings
         val shouldAutoVpn = bookmark.useVpn || st.browserVpnAutoBookmarks
@@ -1660,6 +1686,7 @@ class ShreeSurfSession(
         navigateTo(bookmark.url)
     }
 
+    // Mounts the active tab's WebView inside the Compose viewport container and dispatches any pending load URL.
     fun attachActiveWebViewToContainer(container: FrameLayout, blockWebViewFocus: Boolean) {
         val wv = activeWebView ?: return
         container.descendantFocusability = if (blockWebViewFocus) {
@@ -1706,21 +1733,25 @@ class ShreeSurfSession(
         }
     }
 
+    // Re-syncs document-start JavaScript injectors across every live tab after setting changes.
     fun syncScriptsForAllTabs() {
         if (tabWebViews.isEmpty()) return
         tabWebViews.forEach { (id, wv) -> syncDocumentStartScripts(id, wv) }
     }
 
+    // Reloads browsing history snapshot from persistent store.
     fun refreshHistory() {
         historyItems = store.getBrowserHistory()
     }
 
+    // Exits HTML5 fullscreen video mode cleanly and notifies WebChromeClient callback.
     fun dismissFullscreenVideo() {
         fullscreenVideoView = null
         fullscreenViewCallback?.onCustomViewHidden()
         fullscreenViewCallback = null
     }
 
+    // Releases all WebViews, handlers, probes, cookies, and temporary blob streams on screen teardown.
     fun disposeAll() {
         mainHandler.removeCallbacksAndMessages(null)
         cancelActiveMediaProbes()
@@ -1762,6 +1793,10 @@ class ShreeSurfSession(
     }
 }
 
+/**
+ * Remembers and binds a [ShreeSurfSession] lifecycle-safely to the active browser screen,
+ * keeping WebView instances, ShreeVPN ProxyController, EasyList filters, and auto-recapture synced.
+ */
 @Composable
 fun rememberShreeSurfSession(
     isScreenActive: Boolean,
@@ -1801,6 +1836,7 @@ fun rememberShreeSurfSession(
         )
     }
 
+    // Auto-dismiss cross-domain popup prompt after a brief window.
     LaunchedEffect(session.blockedPopupPrompt) {
         if (session.blockedPopupPrompt != null) {
             delay(4_500L)
@@ -1808,6 +1844,7 @@ fun rememberShreeSurfSession(
         }
     }
 
+    // Handles expired-stream auto re-capture handoffs coming from the Video Player.
     LaunchedEffect(pendingRecapture?.requestId) {
         val req = pendingRecapture ?: return@LaunchedEffect
         val targetUrl = req.originPageUrl.ifBlank { "https://web.telegram.org/k/" }
@@ -1833,6 +1870,7 @@ fun rememberShreeSurfSession(
         }
     }
 
+    // Syncs filter lists & debounce rules whenever ShreeShield is enabled.
     LaunchedEffect(settings.shieldEnabled) {
         if (settings.shieldEnabled) {
             launch { EasyListEngine.syncEasyListLight(context) }
@@ -1840,6 +1878,7 @@ fun rememberShreeSurfSession(
         }
     }
 
+    // Re-injects document-start scripts across tabs when shield or VPN WebRTC settings change.
     LaunchedEffect(
         settings.shieldEnabled,
         settings.popupBlockEnabled,
@@ -1851,6 +1890,7 @@ fun rememberShreeSurfSession(
         session.syncScriptsForAllTabs()
     }
 
+    // Synchronizes ProxyController with ShreeVPN mode, selected country, or custom relay settings.
     LaunchedEffect(
         settings.browserVpnEnabled,
         settings.browserVpnModeId,
@@ -1885,12 +1925,14 @@ fun rememberShreeSurfSession(
         }
     }
 
+    // Auto-pings country relays the first time the user opens the ShreeVPN dialog.
     LaunchedEffect(session.showVpnPanel) {
         if (session.showVpnPanel && session.vpnNodes.isEmpty() && !session.isPingingVpnNodes) {
             session.refreshVpnNodesAndConnect(autoConnectIfEnabled = settings.browserVpnEnabled)
         }
     }
 
+    // Ensures the active tab's WebView and toolbar indicators stay aligned on tab switches.
     LaunchedEffect(session.activeTabId, session.isStartPage) {
         if (!session.isStartPage) {
             val active = session.getOrCreateWebView(session.activeTabId, context)
@@ -1907,6 +1949,7 @@ fun rememberShreeSurfSession(
         }
     }
 
+    // Watchdog prevents stalled progress bars when pages finish asynchronously.
     val isActiveTabLoading = !session.isStartPage && session.pageProgress in 1..99
     LaunchedEffect(session.activeTabId, isActiveTabLoading) {
         if (isActiveTabLoading) {
@@ -1920,6 +1963,7 @@ fun rememberShreeSurfSession(
         }
     }
 
+    // Enforces user-configured max tab count when Settings reduces browserMaxTabs.
     val maxAllowedTabs = settings.browserMaxTabs.coerceIn(1, 3)
     LaunchedEffect(maxAllowedTabs) {
         if (session.tabs.size > maxAllowedTabs) {
@@ -1933,12 +1977,14 @@ fun rememberShreeSurfSession(
         }
     }
 
+    // Clears WebView HTTP cache safely when triggered from Storage Hygiene settings.
     LaunchedEffect(cacheClearNonce) {
         if (cacheClearNonce > 0) {
             StorageHygieneEngine.clearWebViewHttpCacheSafe(session.tabWebViews.values.firstOrNull())
         }
     }
 
+    // Applies Desktop vs Mobile User-Agent switches across all mounted tabs and reloads live page.
     LaunchedEffect(settings.desktopUserAgent) {
         if (settings.desktopUserAgent == session.lastAppliedDesktopMode) return@LaunchedEffect
         session.lastAppliedDesktopMode = settings.desktopUserAgent
@@ -1952,6 +1998,7 @@ fun rememberShreeSurfSession(
         }
     }
 
+    // Pauses inactive background tabs (preserving Telegram keep-alive streams) to conserve TV CPU/RAM.
     LaunchedEffect(isScreenActive, session.activeTabId, settings.browserPauseInactiveTabs) {
         session.tabWebViews.forEach { (id, wv) ->
             val shouldBeActive = isScreenActive && id == session.activeTabId && !session.isStartPage
@@ -1966,6 +2013,7 @@ fun rememberShreeSurfSession(
         }
     }
 
+    // Syncs interactive DOM Element Picker highlight overlays on live pages.
     LaunchedEffect(settings.elementBlockMode, session.activeTabId) {
         if (settings.elementBlockMode) {
             session.isRightPanelExpanded = false

@@ -120,13 +120,29 @@ data class NexusResponsiveMetrics(
     val radiusLg: Dp get() = pctH(0.026f, min = 13.dp, max = 16.dp)
     val radiusXl: Dp get() = pctH(0.032f, min = 16.dp, max = 20.dp)
 
-    // Dynamic Browser chrome sizing
+    // Dynamic Browser chrome & workspace sizing (zero hardcoded dp/sp values)
     val browserTabHeight: Dp get() = pctH(0.050f, min = 24.dp, max = 30.dp)
     val browserControlHeight: Dp get() = pctH(0.048f, min = 22.dp, max = 28.dp)
     val browserNavBtnHeight: Dp get() = pctH(0.058f, min = 28.dp, max = 34.dp)
     val browserNavIconSize: Dp get() = pctH(0.028f, min = 13.dp, max = 17.dp)
     val browserBarPadV: Dp get() = pctH(0.007f, min = 3.dp, max = 5.dp)
     val browserGap: Dp get() = pctW(0.0055f, min = 4.dp, max = 7.dp)
+    val browserTabMinWidth: Dp get() = pctW(0.14f, min = 104.dp, max = 165.dp)
+    val browserTabMaxWidth: Dp get() = pctW(0.28f, min = 175.dp, max = 280.dp)
+    val browserWorkspaceMaxWidth: Dp get() = pctW(0.92f, min = 320.dp, max = 1080.dp)
+    val browserEmptyStateHeight: Dp get() = pctH(0.24f, min = 120.dp, max = 168.dp)
+    val browserTileTargetWidth: Dp get() = pctW(0.20f, min = 160.dp, max = 220.dp)
+
+    // Viewport-proportional icon, status dot, badge, hairline & dialog padding scale
+    val iconXs: Dp get() = pctH(0.021f, min = 11.dp, max = 14.dp)
+    val iconSm: Dp get() = pctH(0.026f, min = 13.dp, max = 16.dp)
+    val iconMd: Dp get() = pctH(0.032f, min = 16.dp, max = 20.dp)
+    val iconLg: Dp get() = pctH(0.048f, min = 24.dp, max = 30.dp)
+    val statusDotSize: Dp get() = pctH(0.011f, min = 5.5.dp, max = 7.5.dp)
+    val badgeSquareSize: Dp get() = pctH(0.060f, min = 30.dp, max = 38.dp)
+    val hairlineWidth: Dp get() = pctH(0.0014f, min = 0.75.dp, max = 1.1.dp)
+    val progressBarHeight: Dp get() = pctH(0.004f, min = 2.dp, max = 3.dp)
+    val dialogInnerPad: Dp get() = pctW(0.016f, min = 12.dp, max = 20.dp)
 
     // Calibrated viewport-proportional typography scale
     val titleSp: TextUnit get() = (viewportHeight.value * 0.036f).coerceIn(16f, 22f).sp

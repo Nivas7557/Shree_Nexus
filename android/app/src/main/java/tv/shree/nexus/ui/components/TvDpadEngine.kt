@@ -116,6 +116,13 @@ val LocalTvWorkspaceFocusGate = compositionLocalOf<TvWorkspaceFocusGate?> { null
 @OptIn(ExperimentalComposeUiApi::class)
 val ModifierLocalTvDpadLayer = modifierLocalOf<TvDpadLayer?> { null }
 
+/** Ambient ModifierLocals tracking the exact enclosing vertical and horizontal scroll containers. */
+@OptIn(ExperimentalComposeUiApi::class)
+internal val ModifierLocalTvDpadVerticalScroll = modifierLocalOf<TvDpadScrollContainerEntry?> { null }
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal val ModifierLocalTvDpadHorizontalScroll = modifierLocalOf<TvDpadScrollContainerEntry?> { null }
+
 private val globalDpadNodeIdGen = AtomicLong(1L)
 private val globalScrollContainerIdGen = AtomicLong(1L)
 
@@ -128,6 +135,8 @@ internal class TvDpadNodeEntry(
     var isEnabled: Boolean = true
     var isFocused: Boolean = false
     var consumeHorizontal: Boolean = true
+    var verticalScrollContainer: TvDpadScrollContainerEntry? = null
+    var horizontalScrollContainer: TvDpadScrollContainerEntry? = null
     var onElasticBump: ((TvDpadDirection) -> Unit)? = null
     var onEdgeOverride: ((Key) -> Boolean)? = null
 }
@@ -224,20 +233,49 @@ class TvDpadLayer(
     /**
      * Dynamically builds visual rows sorted top-to-bottom and items within each row sorted
      * left-to-right based on live boundsInRoot(). Zero hardcoded row/col IDs.
+     * Filters out unfocused items clipped outside their enclosing scroll container so scrolled
+     * children never sort above fixed headers like the browser toolbar or tab strip.
      */
     internal fun computeDynamicRows(): List<List<TvDpadNodeEntry>> {
         val candidates = nodes.values.filter { node ->
-            node.isEnabled &&
-                node.isVisible &&
-                node.bounds.width > 1f &&
-                node.bounds.height > 1f &&
-                node.bounds.right > -400f &&
-                node.bounds.bottom > -400f
+            if (!node.isEnabled || !node.isVisible ||
+                node.bounds.width <= 1f || node.bounds.height <= 1f ||
+                node.bounds.right <= -400f || node.bounds.bottom <= -400f
+            ) {
+                return@filter false
+            }
+            if (!node.isFocused) {
+                val vc = node.verticalScrollContainer
+                if (vc != null && vc.bounds.height > 1f) {
+                    val cy = node.bounds.center.y
+                    if (cy < vc.bounds.top - 2f || cy > vc.bounds.bottom + 2f) {
+                        return@filter false
+                    }
+                }
+                val hc = node.horizontalScrollContainer
+                if (hc != null && hc.bounds.width > 1f) {
+                    val cx = node.bounds.center.x
+                    if (cx < hc.bounds.left - 2f || cx > hc.bounds.right + 2f) {
+                        return@filter false
+                    }
+                }
+            }
+            true
         }
         if (candidates.isEmpty()) return emptyList()
 
+        // Clamp a focused node's sort Y inside its vertical scroll viewport so it never sorts above fixed headers
+        fun sortY(node: TvDpadNodeEntry): Float {
+            val vc = node.verticalScrollContainer
+            return if (vc != null && vc.bounds.height > 2f) {
+                node.bounds.center.y.coerceIn(vc.bounds.top + 1f, vc.bounds.bottom - 1f)
+            } else {
+                node.bounds.center.y
+            }
+        }
+
         val sortedByY = candidates.sortedWith(
-            compareBy<TvDpadNodeEntry>({ it.bounds.center.y }, { it.bounds.center.x })
+            compareBy<TvDpadNodeEntry>({ sortY(it) }, { it.bounds.center.x })
         )
 
         data class RowBucket(
@@ -257,13 +295,13 @@ class TvDpadLayer(
                 current.items.add(item)
                 current.minTop = minOf(current.minTop, b.top)
                 current.maxBottom = maxOf(current.maxBottom, b.bottom)
-                current.sumCenterY += b.center.y
+                current.sumCenterY += sortY(item)
             } else {
                 buckets.add(
                     RowBucket(
                         minTop = b.top,
                         maxBottom = b.bottom,
-                        sumCenterY = b.center.y,
+                        sumCenterY = sortY(item),
                         items = mutableListOf(item)
                     )
                 )
@@ -293,6 +331,10 @@ class TvDpadLayer(
         node: TvDpadNodeEntry,
         isVertical: Boolean
     ): TvDpadScrollContainerEntry? {
+        val explicit = if (isVertical) node.verticalScrollContainer else node.horizontalScrollContainer
+        if (explicit != null && explicit.bounds.width > 1f && explicit.bounds.height > 1f) {
+            return explicit
+        }
         val cx = node.bounds.center.x
         val cy = node.bounds.center.y
         return scrollContainers.values
@@ -447,13 +489,38 @@ class TvDpadLayer(
             }
 
             Key.DirectionDown -> {
-                if (rIdx + 1 < rows.size) {
-                    val nextRow = rows[rIdx + 1]
+                val enclosingVertical = findEnclosingContainer(fromNode, isVertical = true)
+                val nextRow = rows.getOrNull(rIdx + 1)
+                val nextInsideSameContainer = nextRow != null &&
+                    (enclosingVertical == null || nextRow.any { it.verticalScrollContainer === enclosingVertical })
+
+                if (nextRow != null && nextInsideSameContainer) {
                     if (!requestRowFocus(nextRow, preferredFrom = fromNode)) {
                         for (lookAhead in (rIdx + 2) until rows.size) {
                             if (requestRowFocus(rows[lookAhead], preferredFrom = fromNode)) break
                         }
                     }
+                } else if (enclosingVertical != null && enclosingVertical.canScrollForward()) {
+                    scrollVerticalAndFocus(
+                        fromNode = fromNode,
+                        container = enclosingVertical,
+                        forward = true,
+                        pickFirstCol = false,
+                        pickLastCol = false,
+                        onEdgeReached = {
+                            val postRows = computeDynamicRows()
+                            val postIdx = locateNode(postRows, fromNode.id)?.first
+                            val fallbackNext = if (postIdx != null) postRows.getOrNull(postIdx + 1) else null
+                            if (fallbackNext != null && requestRowFocus(fallbackNext, preferredFrom = fromNode)) {
+                                return@scrollVerticalAndFocus
+                            }
+                            if (onEdgeOverflow?.invoke(TvDpadDirection.DOWN) != true) {
+                                fromNode.onElasticBump?.invoke(TvDpadDirection.DOWN)
+                            }
+                        }
+                    )
+                } else if (nextRow != null) {
+                    requestRowFocus(nextRow, preferredFrom = fromNode)
                 } else {
                     val vContainer = findVerticalContainerForDirection(fromNode, forward = true)
                     if (vContainer != null) {
@@ -477,13 +544,38 @@ class TvDpadLayer(
             }
 
             Key.DirectionUp -> {
-                if (rIdx - 1 >= 0) {
-                    val prevRow = rows[rIdx - 1]
+                val enclosingVertical = findEnclosingContainer(fromNode, isVertical = true)
+                val prevRow = if (rIdx - 1 >= 0) rows[rIdx - 1] else null
+                val prevInsideSameContainer = prevRow != null &&
+                    (enclosingVertical == null || prevRow.any { it.verticalScrollContainer === enclosingVertical })
+
+                if (prevRow != null && prevInsideSameContainer) {
                     if (!requestRowFocus(prevRow, preferredFrom = fromNode)) {
                         for (lookBack in (rIdx - 2) downTo 0) {
                             if (requestRowFocus(rows[lookBack], preferredFrom = fromNode)) break
                         }
                     }
+                } else if (enclosingVertical != null && enclosingVertical.canScrollBackward()) {
+                    scrollVerticalAndFocus(
+                        fromNode = fromNode,
+                        container = enclosingVertical,
+                        forward = false,
+                        pickFirstCol = false,
+                        pickLastCol = false,
+                        onEdgeReached = {
+                            val postRows = computeDynamicRows()
+                            val postIdx = locateNode(postRows, fromNode.id)?.first
+                            val fallbackPrev = if (postIdx != null && postIdx - 1 >= 0) postRows[postIdx - 1] else null
+                            if (fallbackPrev != null && requestRowFocus(fallbackPrev, preferredFrom = fromNode)) {
+                                return@scrollVerticalAndFocus
+                            }
+                            if (onEdgeOverflow?.invoke(TvDpadDirection.UP) != true) {
+                                fromNode.onElasticBump?.invoke(TvDpadDirection.UP)
+                            }
+                        }
+                    )
+                } else if (prevRow != null) {
+                    requestRowFocus(prevRow, preferredFrom = fromNode)
                 } else {
                     val vContainer = findVerticalContainerForDirection(fromNode, forward = false)
                     if (vContainer != null) {
@@ -513,8 +605,13 @@ class TvDpadLayer(
     private fun wrapRightToNextRowOrBounce(fromNode: TvDpadNodeEntry, currentRowIdx: Int) {
         val rows = computeDynamicRows()
         val liveIdx = locateNode(rows, fromNode.id)?.first ?: currentRowIdx
-        if (liveIdx + 1 < rows.size) {
-            if (requestRowFocus(rows[liveIdx + 1])) return
+        val enclosingVertical = findEnclosingContainer(fromNode, isVertical = true)
+        val nextRow = rows.getOrNull(liveIdx + 1)
+        val nextInsideSameContainer = nextRow != null &&
+            (enclosingVertical == null || nextRow.any { it.verticalScrollContainer === enclosingVertical })
+
+        if (nextRow != null && nextInsideSameContainer) {
+            if (requestRowFocus(nextRow)) return
         }
         val vContainer = findVerticalContainerForDirection(fromNode, forward = true)
         if (vContainer != null) {
@@ -525,11 +622,19 @@ class TvDpadLayer(
                 pickFirstCol = true,
                 pickLastCol = false,
                 onEdgeReached = {
+                    val postRows = computeDynamicRows()
+                    val postIdx = locateNode(postRows, fromNode.id)?.first
+                    val fallbackNext = if (postIdx != null) postRows.getOrNull(postIdx + 1) else null
+                    if (fallbackNext != null && requestRowFocus(fallbackNext)) {
+                        return@scrollVerticalAndFocus
+                    }
                     if (onEdgeOverflow?.invoke(TvDpadDirection.RIGHT) != true) {
                         fromNode.onElasticBump?.invoke(TvDpadDirection.RIGHT)
                     }
                 }
             )
+        } else if (nextRow != null && requestRowFocus(nextRow)) {
+            return
         } else if (onEdgeOverflow?.invoke(TvDpadDirection.RIGHT) != true) {
             fromNode.onElasticBump?.invoke(TvDpadDirection.RIGHT)
         }
@@ -538,22 +643,50 @@ class TvDpadLayer(
     private fun wrapLeftToPrevRowOrExit(fromNode: TvDpadNodeEntry, currentRowIdx: Int) {
         val rows = computeDynamicRows()
         val liveIdx = locateNode(rows, fromNode.id)?.first ?: currentRowIdx
-        if (liveIdx - 1 >= 0) {
-            // Option 1 Reverse Wrap: jump straight to the previous row's dynamic LAST item!
-            if (requestRowFocus(rows[liveIdx - 1], reverseOrder = true)) return
+        val enclosingVertical = findEnclosingContainer(fromNode, isVertical = true)
+        val prevRow = if (liveIdx - 1 >= 0) rows[liveIdx - 1] else null
+        val prevInsideSameContainer = prevRow != null &&
+            (enclosingVertical == null || prevRow.any { it.verticalScrollContainer === enclosingVertical })
+
+        if (prevRow != null && prevInsideSameContainer) {
+            // Option 1 Reverse Wrap: jump straight to the previous row's dynamic LAST item inside same region
+            if (requestRowFocus(prevRow, reverseOrder = true)) return
         }
-        if (liveIdx == 0) {
-            val enclosingVertical = findEnclosingContainer(fromNode, isVertical = true)
-            if (enclosingVertical == null || !enclosingVertical.canScrollBackward()) {
-                handleTopLeftOriginExit(fromNode)
-                return
-            }
-        }
-        val vContainer = findVerticalContainerForDirection(fromNode, forward = false)
-        if (vContainer != null) {
+
+        // If the current scroll container still has hidden items above, scroll upward FIRST before stepping out to fixed chrome
+        if (enclosingVertical != null && enclosingVertical.canScrollBackward()) {
             scrollVerticalAndFocus(
                 fromNode = fromNode,
-                container = vContainer,
+                container = enclosingVertical,
+                forward = false,
+                pickFirstCol = false,
+                pickLastCol = true,
+                onEdgeReached = {
+                    val postRows = computeDynamicRows()
+                    val postIdx = locateNode(postRows, fromNode.id)?.first
+                    val headerRow = if (postIdx != null && postIdx - 1 >= 0) postRows[postIdx - 1] else null
+                    if (headerRow != null && requestRowFocus(headerRow, reverseOrder = true)) {
+                        return@scrollVerticalAndFocus
+                    }
+                    handleTopLeftOriginExit(fromNode)
+                }
+            )
+            return
+        }
+
+        // No more hidden items inside enclosing container: step upward to any fixed row above (e.g., Toolbar / Tabs)
+        if (prevRow != null) {
+            for (lookBack in (liveIdx - 1) downTo 0) {
+                if (requestRowFocus(rows[lookBack], reverseOrder = true)) return
+            }
+        }
+
+        // Otherwise check if an unentered vertical container exists above
+        val vContainerAbove = findVerticalContainerForDirection(fromNode, forward = false)
+        if (vContainerAbove != null) {
+            scrollVerticalAndFocus(
+                fromNode = fromNode,
+                container = vContainerAbove,
                 forward = false,
                 pickFirstCol = false,
                 pickLastCol = true,
@@ -642,7 +775,7 @@ class TvDpadLayer(
         pendingFocusJob = scope.launch {
             val baseStep = maxOf(fromNode.bounds.height + 36f, container.bounds.height * 0.34f).coerceAtLeast(120f)
             val deltaPx = if (forward) baseStep else -baseStep
-            for (attempt in 0 until 3) {
+            for (attempt in 0 until 8) {
                 val canMore = if (forward) container.canScrollForward() else container.canScrollBackward()
                 if (!canMore) break
                 runCatching { container.scrollByPx(deltaPx) }
@@ -653,12 +786,12 @@ class TvDpadLayer(
                 val freshPos = locateNode(freshRows, fromNode.id)
                 val targetRow: List<TvDpadNodeEntry>? = if (freshPos != null) {
                     val fr = freshPos.first
-                    if (forward) freshRows.getOrNull(fr + 1) else freshRows.getOrNull(fr - 1)
+                    val candidateRow = if (forward) freshRows.getOrNull(fr + 1) else freshRows.getOrNull(fr - 1)
+                    // Prefer rows inside this same container while scrolling inside it
+                    candidateRow?.takeIf { row -> row.any { it.verticalScrollContainer === container } }
                 } else {
-                    if (forward) freshRows.lastOrNull() else freshRows.firstOrNull()
-                }
-                if (!forward && freshPos != null && freshPos.first == 0 && attempt >= 1) {
-                    break
+                    val insideContainerRows = freshRows.filter { row -> row.any { it.verticalScrollContainer === container } }
+                    if (forward) insideContainerRows.lastOrNull() else insideContainerRows.firstOrNull()
                 }
                 if (targetRow != null && targetRow.isNotEmpty()) {
                     val target = when {
@@ -933,6 +1066,8 @@ fun Modifier.tvDpadAutoNode(
     this
         .modifierLocalConsumer {
             currentLayer = ModifierLocalTvDpadLayer.current
+            nodeEntry.verticalScrollContainer = ModifierLocalTvDpadVerticalScroll.current
+            nodeEntry.horizontalScrollContainer = ModifierLocalTvDpadHorizontalScroll.current
         }
         .onGloballyPositioned { coords ->
             if (coords.isAttached) {
@@ -996,8 +1131,10 @@ fun Modifier.tvDpadScrollContainer(
         }
     }
 
+    val localScrollKey = if (isVertical) ModifierLocalTvDpadVerticalScroll else ModifierLocalTvDpadHorizontalScroll
     this
         .modifierLocalConsumer { currentLayer = ModifierLocalTvDpadLayer.current }
+        .modifierLocalProvider(localScrollKey) { entry }
         .onGloballyPositioned { coords ->
             entry.bounds = if (coords.isAttached) coords.boundsInRoot() else Rect.Zero
         }
@@ -1030,8 +1167,10 @@ fun Modifier.tvDpadScrollContainer(
         }
     }
 
+    val localScrollKey = if (isVertical) ModifierLocalTvDpadVerticalScroll else ModifierLocalTvDpadHorizontalScroll
     this
         .modifierLocalConsumer { currentLayer = ModifierLocalTvDpadLayer.current }
+        .modifierLocalProvider(localScrollKey) { entry }
         .onGloballyPositioned { coords ->
             entry.bounds = if (coords.isAttached) coords.boundsInRoot() else Rect.Zero
         }
@@ -1064,8 +1203,10 @@ fun Modifier.tvDpadScrollContainer(
         }
     }
 
+    val localScrollKey = if (isVertical) ModifierLocalTvDpadVerticalScroll else ModifierLocalTvDpadHorizontalScroll
     this
         .modifierLocalConsumer { currentLayer = ModifierLocalTvDpadLayer.current }
+        .modifierLocalProvider(localScrollKey) { entry }
         .onGloballyPositioned { coords ->
             entry.bounds = if (coords.isAttached) coords.boundsInRoot() else Rect.Zero
         }
