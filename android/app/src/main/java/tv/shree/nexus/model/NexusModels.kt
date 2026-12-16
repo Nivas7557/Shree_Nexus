@@ -366,7 +366,7 @@ enum class AudioEnhanceMode(
         label = "Auto Smart",
         shortLabel = "Auto",
         subtitle = "Adaptive studio clarity, warm fullness & transparent leveling",
-        baseGainMb = 240,
+        baseGainMb = 480,
         bassStrength = 180,
         virtualizerStrength = 0,
         eqLowMb = 140,
@@ -380,7 +380,7 @@ enum class AudioEnhanceMode(
         label = "Dolby Digital+",
         shortLabel = "Dolby+",
         subtitle = "Full cinema depth, shimmering detail & rich theatrical punch",
-        baseGainMb = 280,
+        baseGainMb = 600,
         bassStrength = 280,
         virtualizerStrength = 0,
         eqLowMb = 240,
@@ -394,7 +394,7 @@ enum class AudioEnhanceMode(
         label = "Voice Boost",
         shortLabel = "Voice",
         subtitle = "Forward crystal dialogue while preserving natural warmth",
-        baseGainMb = 300,
+        baseGainMb = 700,
         bassStrength = 0,
         virtualizerStrength = 0,
         eqLowMb = -60,
@@ -408,7 +408,7 @@ enum class AudioEnhanceMode(
         label = "Cinema Bass",
         shortLabel = "Bass+",
         subtitle = "Deep warm low-end punch with speaker excursion protection",
-        baseGainMb = 250,
+        baseGainMb = 500,
         bassStrength = 420,
         virtualizerStrength = 0,
         eqLowMb = 360,
@@ -422,7 +422,7 @@ enum class AudioEnhanceMode(
         label = "Night Loudness",
         shortLabel = "Night",
         subtitle = "Clear whispers & gentle soft-limited explosions for late viewing",
-        baseGainMb = 340,
+        baseGainMb = 750,
         bassStrength = 0,
         virtualizerStrength = 0,
         eqLowMb = -80,
@@ -752,7 +752,7 @@ data class NexusSettingsState(
     val contentSyncIntervalHours: Int = 24,
     val contentSyncWifiOnly: Boolean = true,
     // YourTube Workspace Mode + decoupled companion extension repos (Option B: kept strictly separate from main releases)
-    val youtubeModeId: String = YouTubeMode.SMARTTUBE_HYBRID.id,
+    val youtubeModeId: String = YourTubeMode.SMARTTUBE_HYBRID.id,
     val smartTubeChannelId: String = SmartTubeChannel.STABLE.id,
     val mediaPluginRepo: String = "Nivas7557/Shree_Media_Plugins",
     val savedPluginRepos: List<String> = listOf("Nivas7557/Shree_Media_Plugins")
@@ -775,12 +775,13 @@ data class NexusSettingsState(
     val tvUiMode: TvUiMode get() = TvUiMode.fromId(tvUiModeId)
     val uiIconStyle: UiIconStyle get() = UiIconStyle.fromId(uiIconStyleId)
     val liveTvUiMode: LiveTvUiMode get() = LiveTvUiMode.fromId(liveTvUiModeId)
-    val youtubeMode: YouTubeMode get() = YouTubeMode.fromId(youtubeModeId)
+    val yourTubeMode: YourTubeMode get() = YourTubeMode.fromId(youtubeModeId)
+    val youtubeMode: YourTubeMode get() = yourTubeMode
     val smartTubeChannel: SmartTubeChannel get() = SmartTubeChannel.fromId(smartTubeChannelId)
 }
 
-// YouTube Hub execution architecture selectable live in Settings -> YouTube Mode
-enum class YouTubeMode(
+// YourTube Hub execution architecture selectable live in Settings -> YourTube Mode
+enum class YourTubeMode(
     val id: String,
     val label: String,
     val subtitle: String
@@ -797,9 +798,10 @@ enum class YouTubeMode(
     );
 
     companion object {
-        fun fromId(id: String?): YouTubeMode = entries.firstOrNull { it.id == id } ?: SMARTTUBE_HYBRID
+        fun fromId(id: String?): YourTubeMode = entries.firstOrNull { it.id == id } ?: SMARTTUBE_HYBRID
     }
 }
+typealias YouTubeMode = YourTubeMode
 
 // Official SmartTube GitHub Release channel for companion install/auto-update checks
 enum class SmartTubeChannel(
@@ -815,16 +817,17 @@ enum class SmartTubeChannel(
     }
 }
 
-// User-pinned YouTube channel stored cleanly for zero-RAM official RSS feeds
-data class YouTubeChannelPin(
+// User-pinned YourTube channel stored cleanly for zero-RAM official RSS feeds
+data class YourTubeChannelPin(
     val channelId: String,
     val title: String,
     val handle: String = "",
     val addedAtMs: Long = System.currentTimeMillis()
 )
+typealias YouTubeChannelPin = YourTubeChannelPin
 
 // Lightweight YourTube video card item returned by RSS feeds, public search, or dynamic .dex extractor
-data class YouTubeVideoItem(
+data class YourTubeVideoItem(
     val videoId: String,
     val title: String,
     val channelName: String,
@@ -837,6 +840,7 @@ data class YouTubeVideoItem(
 ) {
     val watchUrl: String get() = "https://www.youtube.com/watch?v=$videoId"
 }
+typealias YouTubeVideoItem = YourTubeVideoItem
 
 // Creative Live TV Workspace UI Layouts selectable live in Main Settings & Live TV Settings
 enum class LiveTvUiMode(
@@ -1002,6 +1006,13 @@ data class VideoQualityVariant(
     val format: String = ""
 )
 
+// Central video player UI and behavior flavor
+enum class CentralPlayerFlavor(val id: String, val label: String) {
+    STANDARD_VOD("vod", "Cinema VOD"),
+    YOURTUBE("yourtube", "YourTube"),
+    LIVE_TV("live_tv", "Live TV")
+}
+
 // Active playback session handed to the unified ExoPlayer (local file, saved stream, or live URL)
 data class ActiveMediaSession(
     val uri: String,
@@ -1013,8 +1024,22 @@ data class ActiveMediaSession(
     val originPageUrl: String = "",
     val telegramSourceUrl: String = "",
     val audioUri: String = "",
-    val qualityVariants: List<VideoQualityVariant> = emptyList()
-)
+    val qualityVariants: List<VideoQualityVariant> = emptyList(),
+    val playerFlavor: CentralPlayerFlavor = CentralPlayerFlavor.STANDARD_VOD
+) {
+    val isYourTube: Boolean
+        get() = playerFlavor == CentralPlayerFlavor.YOURTUBE ||
+            format.equals("YOURTUBE", ignoreCase = true) ||
+            format.equals("YOUTUBE", ignoreCase = true) ||
+            originPageUrl.contains("youtube.com", ignoreCase = true) ||
+            originPageUrl.contains("youtu.be", ignoreCase = true) ||
+            uri.contains("googlevideo.com", ignoreCase = true)
+
+    val isLiveTv: Boolean
+        get() = playerFlavor == CentralPlayerFlavor.LIVE_TV ||
+            format.equals("LIVE", ignoreCase = true) ||
+            format.equals("IPTV", ignoreCase = true)
+}
 
 // 1DM-style stream refresh / auto re-capture request passed from Video Player -> ShreeSurf Browser
 data class PendingRecaptureRequest(

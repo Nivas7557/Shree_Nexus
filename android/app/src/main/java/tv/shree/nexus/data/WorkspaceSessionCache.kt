@@ -2,7 +2,7 @@ package tv.shree.nexus.data
 
 import tv.shree.nexus.model.EpgProgram
 import tv.shree.nexus.model.LiveTvChannel
-import tv.shree.nexus.model.YouTubeVideoItem
+import tv.shree.nexus.model.YourTubeVideoItem
 import tv.shree.nexus.ui.screens.FileEntryUi
 import tv.shree.nexus.ui.screens.FileSortMode
 import tv.shree.nexus.ui.screens.LocalVideoEntry
@@ -37,7 +37,7 @@ object WorkspaceSessionCache {
     // YourTube natural back-navigation session state (restores exact search, results & scroll on Back)
     @Volatile var yourTubeSearchQuery: String = ""
     @Volatile var yourTubeActiveSearchLabel: String = ""
-    @Volatile var yourTubeVideos: List<YouTubeVideoItem> = emptyList()
+    @Volatile var yourTubeVideos: List<YourTubeVideoItem> = emptyList()
     @Volatile var yourTubeSelectedChannelId: String? = null
     @Volatile var yourTubeScrollIndex: Int = 0
     @Volatile var yourTubeScrollOffset: Int = 0

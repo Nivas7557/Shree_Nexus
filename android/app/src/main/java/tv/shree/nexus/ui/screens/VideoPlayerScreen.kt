@@ -799,7 +799,10 @@ fun VideoPlayerScreen(
                     { variant -> switchQualityVariant(variant) }
                 } else {
                     null
-                }
+                },
+                playerFlavor = activeSession.playerFlavor,
+                isYourTube = activeSession.isYourTube,
+                isLiveTv = activeSession.isLiveTv
             )
 
             // Non-stuck Stream Expired / Failed Recovery Card (1DM-style Auto Re-Capture, Retry, or Back to Library)

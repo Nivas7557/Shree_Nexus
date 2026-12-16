@@ -286,10 +286,10 @@ private class NativeAudioDspSession(audioSessionId: Int) {
     )
 
     companion object {
-        const val MAX_SAFE_BOOST_DB = 6
-        private const val MAX_UNIFIED_DRIVE_DB = 8.5f
-        private const val MAX_LEGACY_GAIN_MB = 650
-        private const val MAX_SAFE_BASS_STRENGTH: Short = 420
+        const val MAX_SAFE_BOOST_DB = 12
+        private const val MAX_UNIFIED_DRIVE_DB = 14.0f
+        private const val MAX_LEGACY_GAIN_MB = 1200
+        private const val MAX_SAFE_BASS_STRENGTH: Short = 500
     }
 }
 
@@ -301,7 +301,7 @@ fun AudioEnhancerEffect(
     mode: AudioEnhanceMode,
     boostDb: Int
 ) {
-    val safeBoostDb = boostDb.coerceIn(0, 6)
+    val safeBoostDb = boostDb.coerceIn(0, NativeAudioDspSession.MAX_SAFE_BOOST_DB)
     val shouldEngageDsp = audioSessionId > 0 && (mode != AudioEnhanceMode.OFF || safeBoostDb > 0)
 
     val session = remember(audioSessionId, shouldEngageDsp) {

@@ -11,17 +11,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import tv.shree.nexus.model.NexusUserAgents
-import tv.shree.nexus.model.YouTubeChannelPin
-import tv.shree.nexus.model.YouTubeVideoItem
+import tv.shree.nexus.model.YourTubeChannelPin
+import tv.shree.nexus.model.YourTubeVideoItem
 import java.io.StringReader
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Zero-RAM Official YouTube RSS Feed, Handle Resolver, Light HTML Search & Thumbnail Cache.
+ * Zero-RAM Official YourTube RSS Feed, Handle Resolver, Light HTML Search & Thumbnail Cache.
  * Runs cleanly without any WebView or heavy dependency footprint so ShreeNexus idle RAM stays near 0 MB.
  */
-object YouTubeHubEngine {
+object YourTubeHubEngine {
 
     private const val MAX_JSON_WALK_DEPTH = 40
     private val DIRECT_UC_REGEX = Regex("""(UC[A-Za-z0-9_-]{22})""")
@@ -99,7 +99,7 @@ object YouTubeHubEngine {
     }
 
     // Resolve channel ID (UC...) and human title from @handle, channel URL, or raw UC ID
-    suspend fun resolveChannelPin(rawInput: String): Result<YouTubeChannelPin> = withContext(Dispatchers.IO) {
+    suspend fun resolveChannelPin(rawInput: String): Result<YourTubeChannelPin> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = rawInput.trim()
             if (clean.isBlank()) error("Enter a YourTube @handle, channel URL, or UC... ID")
@@ -108,7 +108,7 @@ object YouTubeHubEngine {
             if (directUc != null) {
                 val feedVideos = fetchChannelFeed(directUc).getOrDefault(emptyList())
                 val title = feedVideos.firstOrNull()?.channelName?.takeIf { it.isNotBlank() } ?: directUc
-                return@runCatching YouTubeChannelPin(channelId = directUc, title = title)
+                return@runCatching YourTubeChannelPin(channelId = directUc, title = title)
             }
 
             val pageUrl = when {
@@ -128,7 +128,7 @@ object YouTubeHubEngine {
                 ?: fetchChannelFeed(channelId).getOrNull()?.firstOrNull()?.channelName
                 ?: clean
 
-            YouTubeChannelPin(
+            YourTubeChannelPin(
                 channelId = channelId,
                 title = decodeBasicHtml(title),
                 handle = if (clean.startsWith("@")) clean else ""
@@ -136,18 +136,18 @@ object YouTubeHubEngine {
         }
     }
 
-    // Fetch latest uploads from official public YouTube Atom XML feed (0 BotGuard blocking)
-    suspend fun fetchChannelFeed(channelId: String): Result<List<YouTubeVideoItem>> = withContext(Dispatchers.IO) {
+    // Fetch latest uploads from official public YourTube Atom XML feed (0 BotGuard blocking)
+    suspend fun fetchChannelFeed(channelId: String): Result<List<YourTubeVideoItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanId = channelId.trim()
             if (!cleanId.startsWith("UC")) error("Invalid channel ID")
             val xml = fetchText("https://www.youtube.com/feeds/videos.xml?channel_id=$cleanId")
-            parseYouTubeAtomFeed(xml, cleanId)
+            parseYourTubeAtomFeed(xml, cleanId)
         }
     }
 
-    // Zero-RAM lightweight search using public YouTube results ytInitialData (zero WebView)
-    suspend fun searchLight(query: String): Result<List<YouTubeVideoItem>> = withContext(Dispatchers.IO) {
+    // Zero-RAM lightweight search using public results ytInitialData (zero WebView)
+    suspend fun searchLight(query: String): Result<List<YourTubeVideoItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val q = query.trim()
             if (q.isBlank()) return@runCatching emptyList()
@@ -163,19 +163,19 @@ object YouTubeHubEngine {
             val end = html.indexOf(";</script>", startIndex = start).takeIf { it > start }
                 ?: error("Malformed search response")
             val json = JSONObject(html.substring(start, end))
-            val results = mutableListOf<YouTubeVideoItem>()
+            val results = mutableListOf<YourTubeVideoItem>()
             collectVideoRenderers(json, results, maxItems = 24)
             results.distinctBy { it.videoId }
         }
     }
 
-    private fun parseYouTubeAtomFeed(xml: String, fallbackChannelId: String): List<YouTubeVideoItem> {
+    private fun parseYourTubeAtomFeed(xml: String, fallbackChannelId: String): List<YourTubeVideoItem> {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(StringReader(xml))
 
         var feedAuthor = ""
-        val items = mutableListOf<YouTubeVideoItem>()
+        val items = mutableListOf<YourTubeVideoItem>()
         var inEntry = false
         var currentTag = ""
         var videoId = ""
@@ -216,7 +216,7 @@ object YouTubeHubEngine {
                         inEntry = false
                         if (videoId.isNotBlank() && title.isNotBlank()) {
                             items.add(
-                                YouTubeVideoItem(
+                                YourTubeVideoItem(
                                     videoId = videoId,
                                     title = title,
                                     channelName = author.ifBlank { "YourTube" },
@@ -237,7 +237,7 @@ object YouTubeHubEngine {
     // Recursively walk ytInitialData JSON with explicit depth cap to prevent stack overflow on malformed payloads
     private fun collectVideoRenderers(
         node: Any?,
-        out: MutableList<YouTubeVideoItem>,
+        out: MutableList<YourTubeVideoItem>,
         maxItems: Int,
         depth: Int = 0
     ) {
@@ -255,7 +255,7 @@ object YouTubeHubEngine {
                         val duration = readTextRuns(renderer.optJSONObject("lengthText"))
                         val published = readTextRuns(renderer.optJSONObject("publishedTimeText"))
                         out.add(
-                            YouTubeVideoItem(
+                            YourTubeVideoItem(
                                 videoId = vid,
                                 title = title,
                                 channelName = channel,
@@ -318,3 +318,6 @@ object YouTubeHubEngine {
         .replace("&lt;", "<")
         .replace("&gt;", ">")
 }
+
+// Backward-compatibility alias
+typealias YouTubeHubEngine = YourTubeHubEngine

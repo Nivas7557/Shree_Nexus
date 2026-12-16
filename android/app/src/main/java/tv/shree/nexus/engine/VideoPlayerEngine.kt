@@ -267,14 +267,16 @@ object VideoPlayerEngine {
             (settings.maxBufferSec.coerceIn(15, if (isConstrained) 60 else 300) * 1000).coerceAtLeast(minBufMs + 5_000)
         }
         val startBufMs = if (isTelegramLiveProxy) {
-            settings.startBufferMs.coerceIn(1_000, 2_500)
+            settings.startBufferMs.coerceIn(1_200, 2_500)
         } else {
-            settings.startBufferMs.coerceIn(500, minBufMs)
+            // Android TV requires at least 1500ms initial buffer to prevent immediate stall and flickering
+            settings.startBufferMs.coerceIn(1_500, minBufMs)
         }
         val rebufMs = if (isTelegramLiveProxy) {
             settings.rebufferMs.coerceIn(startBufMs, 3_500)
         } else {
-            settings.rebufferMs.coerceIn(startBufMs, minBufMs)
+            // Minimum 2500ms rebuffer prevents cyclic buffering jitter on Android TV devices
+            settings.rebufferMs.coerceIn(2_500.coerceAtLeast(startBufMs), minBufMs)
         }
 
         builder.setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)

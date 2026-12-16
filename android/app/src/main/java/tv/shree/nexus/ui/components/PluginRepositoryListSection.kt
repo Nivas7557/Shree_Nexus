@@ -38,7 +38,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import tv.shree.nexus.engine.YouTubePluginStatus
+import tv.shree.nexus.engine.YourTubePluginStatus
 
 private const val OFFICIAL_MEDIA_PLUGIN_REPO = "Nivas7557/Shree_Media_Plugins"
 
@@ -52,7 +52,7 @@ private const val OFFICIAL_MEDIA_PLUGIN_REPO = "Nivas7557/Shree_Media_Plugins"
 fun PluginRepositoryListSection(
     activeRepo: String,
     savedRepos: List<String>,
-    pluginStatus: YouTubePluginStatus,
+    pluginStatus: YourTubePluginStatus,
     palette: NexusPalette,
     onSelectRepo: (String) -> Unit,
     onAddRepo: (String) -> Unit,
@@ -259,7 +259,7 @@ private fun PluginRepositoryListCard(
     repoSlug: String,
     isOfficial: Boolean,
     isActive: Boolean,
-    pluginStatus: YouTubePluginStatus,
+    pluginStatus: YourTubePluginStatus,
     palette: NexusPalette,
     onSelect: () -> Unit,
     onRemove: (() -> Unit)?

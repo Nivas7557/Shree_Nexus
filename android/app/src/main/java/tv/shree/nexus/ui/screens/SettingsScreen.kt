@@ -59,7 +59,7 @@ import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.StorageUsageSnapshot
 import tv.shree.nexus.engine.SystemMemorySnapshot
 import tv.shree.nexus.engine.TelegramStreamProxy
-import tv.shree.nexus.engine.YouTubePluginLoader
+import tv.shree.nexus.engine.YourTubePluginLoader
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.NexusSettingsState
@@ -70,7 +70,7 @@ import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.TvUiMode
 import tv.shree.nexus.model.UiIconStyle
-import tv.shree.nexus.model.YouTubeMode
+import tv.shree.nexus.model.YourTubeMode
 import tv.shree.nexus.ui.components.CinemaCommandBar
 import tv.shree.nexus.ui.components.CrashLogViewerDialog
 import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
@@ -161,7 +161,7 @@ fun SettingsScreen(
     var lastApkCheckMs by remember { mutableLongStateOf(store.getLastApkCheckAtMs()) }
     val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
     val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
-    val ytPluginStatus by YouTubePluginLoader.status.collectAsStateWithLifecycle()
+    val ytPluginStatus by YourTubePluginLoader.status.collectAsStateWithLifecycle()
     var smartTubeInfo by remember { mutableStateOf(SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)) }
 
     LaunchedEffect(isScreenActive, settings.smartTubeChannel, settings.youtubeModeId) {
@@ -172,7 +172,7 @@ fun SettingsScreen(
             lastApkCheckMs = store.getLastApkCheckAtMs()
             BackgroundSyncEngine.refreshSnapshotFromStore(store)
             smartTubeInfo = SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)
-            YouTubePluginLoader.refreshLocalStatus(context, store)
+            YourTubePluginLoader.refreshLocalStatus(context, store)
         }
     }
 
@@ -300,7 +300,7 @@ fun SettingsScreen(
                         SettingsCategory.APPEARANCE -> settings.theme.label.substringBefore(" ")
                         SettingsCategory.TV_CONTROLS -> settings.tvUiMode.label.substringBefore(" ")
                         SettingsCategory.VIDEO_AI -> settings.effectiveAiEnhanceMode.shortLabel
-                        SettingsCategory.YOURTUBE -> if (settings.youtubeMode == YouTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
+                        SettingsCategory.YOURTUBE -> if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
                         SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
                         SettingsCategory.BETA_LABS -> if (settings.transcoderEnabled) "Active" else "Off"
                         SettingsCategory.UPDATES_SYNC -> if (settings.joinBetaUpdates) "Beta" else "Stable"
@@ -866,8 +866,8 @@ fun SettingsScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                 ) {
-                                    YouTubeMode.entries.forEach { mode ->
-                                        val isSelected = settings.youtubeMode == mode
+                                    YourTubeMode.entries.forEach { mode ->
+                                        val isSelected = settings.yourTubeMode == mode
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -897,7 +897,7 @@ fun SettingsScreen(
                                                     modifier = Modifier.weight(1f).padding(end = metrics.gapSm)
                                                 )
                                                 Text(
-                                                    text = if (mode == YouTubeMode.SMARTTUBE_HYBRID) "0 MB RAM" else "~15 MB ACTIVE",
+                                                    text = if (mode == YourTubeMode.SMARTTUBE_HYBRID) "0 MB RAM" else "~15 MB ACTIVE",
                                                     color = Color.Black,
                                                     fontSize = metrics.microSp,
                                                     fontWeight = FontWeight.ExtraBold,
@@ -918,7 +918,7 @@ fun SettingsScreen(
                                     }
                                 }
 
-                                if (settings.youtubeMode == YouTubeMode.SMARTTUBE_HYBRID) {
+                                if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) {
                                     SettingsSubLabel("SMARTTUBE RELEASE CHANNEL", palette)
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
@@ -987,7 +987,7 @@ fun SettingsScreen(
                                         onSyncActiveRepo = {
                                             if (!ytPluginStatus.isSyncing) {
                                                 scope.launch {
-                                                    val res = YouTubePluginLoader.ensurePluginSynced(
+                                                    val res = YourTubePluginLoader.ensurePluginSynced(
                                                         context = context,
                                                         store = store,
                                                         repoSlugRaw = settings.mediaPluginRepo,

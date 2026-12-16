@@ -14,10 +14,11 @@ import org.json.JSONObject
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.model.ActiveMediaSession
+import tv.shree.nexus.model.CentralPlayerFlavor
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.VideoQualityVariant
-import tv.shree.nexus.model.YouTubeVideoItem
-import tv.shree.nexus.plugin.YouTubeExtractorPlugin
+import tv.shree.nexus.model.YourTubeVideoItem
+import tv.shree.nexus.plugin.YourTubeExtractorPlugin
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -25,13 +26,14 @@ import java.net.HttpURLConnection
 import java.security.MessageDigest
 import java.util.Locale
 
-data class YouTubePluginStatus(
+data class YourTubePluginStatus(
     val isInstalled: Boolean = false,
     val installedVersion: String = "",
     val latestRemoteVersion: String = "",
     val isSyncing: Boolean = false,
     val statusMessage: String = "Plugin not loaded (0 MB RAM used)"
 )
+typealias YouTubePluginStatus = YourTubePluginStatus
 
 /**
  * CloudStream-style Dynamic .dex Hot-Swap Loader (~15 MB active RAM, 0 MB idle):
@@ -39,7 +41,7 @@ data class YouTubePluginStatus(
  * - Verifies DEX/JAR magic header + SHA-256 checksum and enforces read-only permissions (Android 14+).
  * - Releases extension instances cleanly whenever user switches back to 0 MB SmartTube Hybrid mode.
  */
-object YouTubePluginLoader {
+object YourTubePluginLoader {
 
     private val PLUGIN_RELEASE_TAGS = listOf("media-plugin-latest", "yt-plugin-latest")
     private val MANIFEST_FILE_NAMES = listOf("media-plugin-manifest.json", "plugin-manifest.json")
@@ -55,13 +57,13 @@ object YouTubePluginLoader {
     private val mutex = Mutex()
 
     @Volatile
-    private var activePlugin: YouTubeExtractorPlugin? = null
+    private var activePlugin: YourTubeExtractorPlugin? = null
 
     @Volatile
     private var activeClassLoader: DexClassLoader? = null
 
-    private val _status = MutableStateFlow(YouTubePluginStatus())
-    val status: StateFlow<YouTubePluginStatus> = _status.asStateFlow()
+    private val _status = MutableStateFlow(YourTubePluginStatus())
+    val status: StateFlow<YourTubePluginStatus> = _status.asStateFlow()
 
     fun refreshLocalStatus(context: Context, store: NexusStore) {
         val pluginFile = resolveInstalledPluginFile(context)
@@ -95,7 +97,7 @@ object YouTubePluginLoader {
         store: NexusStore,
         repoSlugRaw: String,
         force: Boolean = false
-    ): Result<YouTubeExtractorPlugin> = withContext(Dispatchers.IO) {
+    ): Result<YourTubeExtractorPlugin> = withContext(Dispatchers.IO) {
         mutex.withLock {
             val appCtx = context.applicationContext
             val localPlugin = resolveInstalledPluginFile(appCtx)
@@ -132,7 +134,7 @@ object YouTubePluginLoader {
         store: NexusStore,
         repoSlugRaw: String,
         query: String
-    ): Result<List<YouTubeVideoItem>> = withContext(Dispatchers.IO) {
+    ): Result<List<YourTubeVideoItem>> = withContext(Dispatchers.IO) {
         val pluginRes = ensurePluginSynced(context, store, repoSlugRaw, force = false)
         val plugin = pluginRes.getOrElse { return@withContext Result.failure(it) }
         runCatching {
@@ -149,7 +151,7 @@ object YouTubePluginLoader {
                     val title = item.optString("title").trim()
                     if (videoId.isNotBlank() && title.isNotBlank()) {
                         add(
-                            YouTubeVideoItem(
+                            YourTubeVideoItem(
                                 videoId = videoId,
                                 title = title,
                                 channelName = item.optString("channelName").trim().ifBlank { "YourTube" },
@@ -170,7 +172,7 @@ object YouTubePluginLoader {
         context: Context,
         store: NexusStore,
         repoSlugRaw: String,
-        video: YouTubeVideoItem,
+        video: YourTubeVideoItem,
         qualityCap: StreamQualityCap
     ): Result<ActiveMediaSession> = withContext(Dispatchers.IO) {
         val pluginRes = ensurePluginSynced(context, store, repoSlugRaw, force = false)
@@ -198,7 +200,7 @@ object YouTubePluginLoader {
                 .sortedByDescending { (if (it.format.contains("M4A", true)) 100_000 else 0) + it.bitrate }
                 .firstOrNull()
 
-            // Build deduplicated YouTube resolution variants sorted high -> low (2160p, 1440p, 1080p, 720p, 480p, 360p, 240p, 144p)
+            // Build deduplicated resolution variants sorted high -> low (2160p, 1440p, 1080p, 720p, 480p, 360p, 240p, 144p)
             val variantsByHeight = linkedMapOf<Int, VideoQualityVariant>()
 
             if (bestAudio != null) {
@@ -258,7 +260,8 @@ object YouTubePluginLoader {
                     title = title,
                     format = "YT ${initialVariant.height}p",
                     originPageUrl = video.watchUrl,
-                    qualityVariants = allVariants
+                    qualityVariants = allVariants,
+                    playerFlavor = CentralPlayerFlavor.YOURTUBE
                 )
             }
 
@@ -267,7 +270,8 @@ object YouTubePluginLoader {
                     uri = hlsUrl,
                     title = title,
                     format = "HLS",
-                    originPageUrl = video.watchUrl
+                    originPageUrl = video.watchUrl,
+                    playerFlavor = CentralPlayerFlavor.YOURTUBE
                 )
             }
 
@@ -331,7 +335,7 @@ object YouTubePluginLoader {
         var pluginUrl = ""
         var pluginAssetName = PLUGIN_JAR_NAME
 
-        // 1. Primary path: direct GitHub Release asset download on companion repo (neutral tags first, legacy fallback second)
+        // 1. Primary path: direct GitHub Release asset download on companion repo
         var resolvedManifest: JSONObject? = null
         var resolvedBaseUrl = ""
         outerLoop@ for (tag in PLUGIN_RELEASE_TAGS) {
@@ -526,7 +530,7 @@ object YouTubePluginLoader {
         )
     }
 
-    private fun loadIntoMemoryLocked(appCtx: Context, store: NexusStore): Result<YouTubeExtractorPlugin> {
+    private fun loadIntoMemoryLocked(appCtx: Context, store: NexusStore): Result<YourTubeExtractorPlugin> {
         activePlugin?.let { return Result.success(it) }
         val target = resolveInstalledPluginFile(appCtx)
             ?: return Result.failure(IllegalStateException("YourTube plugin not installed"))
@@ -544,7 +548,7 @@ object YouTubePluginLoader {
                 entryClassFile(appCtx).readText().trim().ifBlank { DEFAULT_ENTRY_CLASS }
             }.getOrDefault(DEFAULT_ENTRY_CLASS)
             val clazz = loader.loadClass(className)
-            val instance = clazz.getDeclaredConstructor().newInstance() as YouTubeExtractorPlugin
+            val instance = clazz.getDeclaredConstructor().newInstance() as YourTubeExtractorPlugin
             activeClassLoader = loader
             activePlugin = instance
             val ver = runCatching { instance.getPluginVersion() }.getOrDefault(store.getYouTubePluginVersion())
@@ -597,7 +601,7 @@ object YouTubePluginLoader {
         }
 
         private fun isParentFirstClass(name: String): Boolean {
-            return name == YouTubeExtractorPlugin::class.java.name ||
+            return name == YourTubeExtractorPlugin::class.java.name ||
                 name.startsWith("java.") ||
                 name.startsWith("javax.") ||
                 name.startsWith("android.") ||
@@ -655,3 +659,6 @@ object YouTubePluginLoader {
         )
     }
 }
+
+// Backward-compatibility alias
+typealias YouTubePluginLoader = YourTubePluginLoader

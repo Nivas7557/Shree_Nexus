@@ -189,8 +189,8 @@ class NexusStore(context: Context) {
             autoSyncContentLists = prefs.getBoolean("updater_auto_sync_content", true),
             contentSyncIntervalHours = prefs.getInt("updater_sync_interval_hours", 24).coerceIn(24, 168),
             contentSyncWifiOnly = prefs.getBoolean("updater_sync_wifi_only", true),
-            youtubeModeId = prefs.getString("youtube_mode_id", tv.shree.nexus.model.YouTubeMode.SMARTTUBE_HYBRID.id)
-                ?: tv.shree.nexus.model.YouTubeMode.SMARTTUBE_HYBRID.id,
+            youtubeModeId = prefs.getString("youtube_mode_id", tv.shree.nexus.model.YourTubeMode.SMARTTUBE_HYBRID.id)
+                ?: tv.shree.nexus.model.YourTubeMode.SMARTTUBE_HYBRID.id,
             smartTubeChannelId = prefs.getString("smarttube_channel_id", tv.shree.nexus.model.SmartTubeChannel.STABLE.id)
                 ?: tv.shree.nexus.model.SmartTubeChannel.STABLE.id,
             mediaPluginRepo = prefs.getString("media_plugin_repo", "Nivas7557/Shree_Media_Plugins")
@@ -1010,8 +1010,8 @@ class NexusStore(context: Context) {
         return result
     }
 
-    // Load & persist pinned YouTube channels for zero-RAM official RSS feeds
-    fun loadYouTubeChannels(): List<tv.shree.nexus.model.YouTubeChannelPin> {
+    // Load & persist pinned YourTube channels for zero-RAM official RSS feeds
+    fun loadYouTubeChannels(): List<tv.shree.nexus.model.YourTubeChannelPin> {
         val raw = prefs.getString("youtube_pinned_channels_json", null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
@@ -1022,7 +1022,7 @@ class NexusStore(context: Context) {
                     val title = obj.optString("title").trim()
                     if (channelId.isNotBlank() && title.isNotBlank()) {
                         add(
-                            tv.shree.nexus.model.YouTubeChannelPin(
+                            tv.shree.nexus.model.YourTubeChannelPin(
                                 channelId = channelId,
                                 title = title,
                                 handle = obj.optString("handle").trim(),
@@ -1035,7 +1035,7 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun saveYouTubeChannels(channels: List<tv.shree.nexus.model.YouTubeChannelPin>) {
+    fun saveYouTubeChannels(channels: List<tv.shree.nexus.model.YourTubeChannelPin>) {
         val arr = JSONArray()
         channels.distinctBy { it.channelId }.take(50).forEach { ch ->
             arr.put(
@@ -1088,7 +1088,7 @@ class NexusStore(context: Context) {
     }
 
     // Lean YourTube watch history for Home Continue Watching (strictly capped at 6 items = 2 rows x 3 thumbnails)
-    fun loadYourTubeWatchHistory(): List<tv.shree.nexus.model.YouTubeVideoItem> {
+    fun loadYourTubeWatchHistory(): List<tv.shree.nexus.model.YourTubeVideoItem> {
         val raw = prefs.getString("yourtube_recent_watches_json", null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
@@ -1099,7 +1099,7 @@ class NexusStore(context: Context) {
                     val title = obj.optString("title").trim()
                     if (videoId.isNotBlank() && title.isNotBlank()) {
                         add(
-                            tv.shree.nexus.model.YouTubeVideoItem(
+                            tv.shree.nexus.model.YourTubeVideoItem(
                                 videoId = videoId,
                                 title = title,
                                 channelName = obj.optString("channelName").trim().ifBlank { "YourTube" },
@@ -1119,7 +1119,7 @@ class NexusStore(context: Context) {
     }
 
     // Internal helper to persist YourTube watch history JSON (must be called under writeLock)
-    private fun writeYourTubeWatchHistoryLocked(items: List<tv.shree.nexus.model.YouTubeVideoItem>) {
+    private fun writeYourTubeWatchHistoryLocked(items: List<tv.shree.nexus.model.YourTubeVideoItem>) {
         val arr = JSONArray()
         items.distinctBy { it.videoId }.take(6).forEach { v ->
             arr.put(
@@ -1140,7 +1140,7 @@ class NexusStore(context: Context) {
     }
 
     // Save YourTube Home Continue Watching items asynchronously on background IO writer
-    fun saveYourTubeWatchHistory(items: List<tv.shree.nexus.model.YouTubeVideoItem>) {
+    fun saveYourTubeWatchHistory(items: List<tv.shree.nexus.model.YourTubeVideoItem>) {
         val snapshot = items.distinctBy { it.videoId }.take(6)
         enqueueWrite { writeYourTubeWatchHistoryLocked(snapshot) }
     }

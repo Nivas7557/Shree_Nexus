@@ -100,7 +100,7 @@ object MemoryGuardEngine {
             initialized = true
             if (detectedLowRamTv) {
                 VideoThumbCache.configureForLowRam(true)
-                YouTubeHubEngine.configureForLowRam(true)
+                YourTubeHubEngine.configureForLowRam(true)
                 CrashLogger.recordEvent(
                     "MEMORY",
                     "Low-RAM TV profile active (total=${snapshot.totalRamMb}MB, avail=${snapshot.availRamMb}MB)"
@@ -253,13 +253,13 @@ object MemoryGuardEngine {
                 MemoryPressureTier.MODERATE -> {
                     ExoPlayerPool.evictIdle()
                     VideoThumbCache.trimHalf()
-                    YouTubeHubEngine.trimThumbCacheHalf()
+                    YourTubeHubEngine.trimThumbCacheHalf()
                     WorkspaceSessionCache.pruneExpiredEpg()
                 }
                 MemoryPressureTier.LOW -> {
                     ExoPlayerPool.evictIdle()
                     VideoThumbCache.clear()
-                    YouTubeHubEngine.clearThumbCache()
+                    YourTubeHubEngine.clearThumbCache()
                     TelegramStreamProxy.trimBlockCaches(evictIdleEntries = false)
                     WorkspaceSessionCache.evictOnLowMemory(keepActiveLiveChannels = keepActiveLiveChannels)
                     _trimEpoch.value = _trimEpoch.value + 1
@@ -267,7 +267,7 @@ object MemoryGuardEngine {
                 MemoryPressureTier.CRITICAL -> {
                     ExoPlayerPool.evictIdle()
                     VideoThumbCache.clear()
-                    YouTubeHubEngine.clearThumbCache()
+                    YourTubeHubEngine.clearThumbCache()
                     TelegramStreamProxy.trimBlockCaches(evictIdleEntries = true)
                     WorkspaceSessionCache.evictOnLowMemory(keepActiveLiveChannels = keepActiveLiveChannels)
                     _trimEpoch.value = _trimEpoch.value + 1

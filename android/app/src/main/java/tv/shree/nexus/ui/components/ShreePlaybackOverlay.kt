@@ -67,6 +67,7 @@ import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.BufferProfile
+import tv.shree.nexus.model.CentralPlayerFlavor
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.DownloadedStreamRecord
@@ -153,7 +154,11 @@ fun ShreePlaybackOverlay(
     onOsdVisibilityChanged: (Boolean) -> Unit,
     qualityVariants: List<VideoQualityVariant> = emptyList(),
     activeVariantUrl: String = "",
-    onSelectVariant: ((VideoQualityVariant) -> Unit)? = null
+    onSelectVariant: ((VideoQualityVariant) -> Unit)? = null,
+    playerFlavor: CentralPlayerFlavor = CentralPlayerFlavor.STANDARD_VOD,
+    isYourTube: Boolean = false,
+    isLiveTv: Boolean = false,
+    channelName: String = ""
 ) {
     val context = LocalContext.current
     val metrics = LocalNexusMetrics.current
@@ -161,6 +166,9 @@ fun ShreePlaybackOverlay(
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
+
+    val isYourTubeStyle = isYourTube || playerFlavor == CentralPlayerFlavor.YOURTUBE
+    val isLiveTvStyle = isLiveTv || playerFlavor == CentralPlayerFlavor.LIVE_TV
 
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(false) }
@@ -316,6 +324,11 @@ fun ShreePlaybackOverlay(
     // Intercept hardware Back whenever an in-player sheet/drawer is open (both Fullscreen and Mini-Mode)
     BackHandler(enabled = panelMode != OverlayPanelMode.NONE) {
         stepBackPanel()
+    }
+
+    // Intercept hardware Back when fullscreen OSD is open to dismiss controls without exiting video
+    BackHandler(enabled = isFullscreen && osdVisible && panelMode == OverlayPanelMode.NONE) {
+        osdVisible = false
     }
 
     // Return D-Pad focus smoothly back to the exact trigger pill that opened the submenu (fallback to Play/Pause)
@@ -641,11 +654,33 @@ fun ShreePlaybackOverlay(
                             touchOsd()
                             true
                         }
-                        Key.DirectionUp, Key.DirectionDown -> {
-                            touchOsd()
+                        Key.DirectionDown -> {
+                            // Down slides up the control menu smoothly without selecting play/pause!
+                            osdVisible = true
+                            lastInteractionMs = System.currentTimeMillis()
+                            true
+                        }
+                        Key.DirectionUp -> {
+                            // Up when hidden keeps video clean
                             true
                         }
                         else -> false
+                    }
+                } else if (isFullscreen && osdVisible && panelMode == OverlayPanelMode.NONE) {
+                    when (event.key) {
+                        Key.DirectionUp -> {
+                            // Up slides the control menu down without selecting play/pause or back buttons!
+                            osdVisible = false
+                            true
+                        }
+                        Key.Back, Key.Escape -> {
+                            osdVisible = false
+                            true
+                        }
+                        else -> {
+                            lastInteractionMs = System.currentTimeMillis()
+                            false
+                        }
                     }
                 } else {
                     lastInteractionMs = System.currentTimeMillis()
@@ -1036,8 +1071,8 @@ fun ShreePlaybackOverlay(
                             }
                         }
 
-                        // CENTER CINEMA TRANSPORT STAGE: Airy frameless Rewind / Hero Play-Pause / Forward on OSD wake
-                        if (panelMode == OverlayPanelMode.NONE) {
+                        // CENTER CINEMA TRANSPORT STAGE: Only shown for standard VOD mode (YourTube uses SmartTube bottom bar)
+                        if (panelMode == OverlayPanelMode.NONE && !isYourTubeStyle && !isLiveTvStyle) {
                             TvModalFocusAnchor(
                                 focusRequester = playPauseRequester,
                                 enabled = isFullscreen && osdVisible && !isLocked && panelMode == OverlayPanelMode.NONE,
@@ -1139,104 +1174,209 @@ fun ShreePlaybackOverlay(
                                 .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
                             verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
                         ) {
-                            // Row 1: Accelerated D-Pad & Touch Media3 Scrub Bar with Live Elapsed / Buffered / Remaining Readout
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(metrics.gapXs / 2)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                                ) {
-                                    Text(
-                                        text = formatTime(displayedPos),
-                                        color = if (scrubPreviewPos != null) palette.accent else Color.White,
-                                        fontSize = metrics.scaledSp(if (isLeanbackMode) 14f else 12.5f),
-                                        fontWeight = FontWeight.Bold,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                        modifier = Modifier.padding(bottom = metrics.gapSm)
-                                    )
-                                    Media3SeekBar(
-                                        positionMs = currentPos,
-                                        durationMs = duration,
-                                        bufferedMs = bufferedPos,
-                                        palette = palette,
-                                        stepSec = settings.seekStepSec,
-                                        seekBarFocusRequester = seekBarRequester,
-                                        upFocusRequester = playPauseRequester,
-                                        modifier = Modifier.weight(1f),
-                                        onSeekTo = { target ->
-                                            touchOsd()
-                                            player.seekTo(target)
-                                        },
-                                        onSeekRelative = { delta ->
-                                            touchOsd()
-                                            val target = (player.currentPosition + delta).coerceIn(0L, duration)
-                                            player.seekTo(target)
-                                            val sec = (delta / 1000L).toInt()
-                                            hudToast = "${if (sec >= 0) "+" else ""}${sec}s  •  ${formatTime(target)}"
-                                        },
-                                        onTogglePlayPause = {
-                                            touchOsd()
-                                            if (player.isPlaying) player.pause() else player.play()
-                                        },
-                                        onPreviewPositionChanged = { scrubPreviewPos = it },
-                                        onUserInteraction = { touchOsd() }
-                                    )
-                                    // Tap to toggle between Remaining (-HH:MM:SS) and Total (HH:MM:SS)
-                                    Text(
-                                        text = if (showRemainingTime) "-${formatTime(remainingMs)}" else formatTime(duration),
-                                        color = if (scrubPreviewPos != null) palette.accent else Color(0xD9FFFFFF),
-                                        fontSize = metrics.scaledSp(if (isLeanbackMode) 14f else 12.5f),
-                                        fontWeight = FontWeight.Bold,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                        modifier = Modifier
-                                            .tvSkipFocus()
-                                            .padding(bottom = metrics.gapSm)
-                                            .clip(RoundedCornerShape(metrics.radiusSm))
-                                            .pointerInput(Unit) {
-                                                detectTapGestures {
-                                                    touchOsd()
-                                                    showRemainingTime = !showRemainingTime
-                                                }
-                                            }
-                                            .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs / 4)
-                                    )
-                                }
-
-                                // Subtle timeline telemetry bar: Total duration + buffered ahead status + Leanback D-Pad hint
+                            // SmartTube / SnapTube video metadata header
+                            if (isYourTubeStyle) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = metrics.gapSm),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f)),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                                 ) {
-                                    Text(
-                                        text = if (isNetworkStream && duration > 1L) {
-                                            if (bufferedAheadSec > 0) {
-                                                "Total ${formatTime(duration)}  •  Buffered +${formatTime(bufferedAheadSec * 1000L)} ($bufferedPct%)"
-                                            } else {
-                                                "Total ${formatTime(duration)}  •  Buffered $bufferedPct%"
-                                            }
-                                        } else {
-                                            "Total ${formatTime(duration)}"
-                                        },
-                                        color = Color(0xA6FFFFFF),
-                                        fontSize = metrics.scaledSp(if (isLeanbackMode) 11f else 10f),
-                                        fontWeight = FontWeight.Medium,
-                                        style = TextStyle(fontFeatureSettings = "tnum")
-                                    )
-                                    if (isLeanbackMode && settings.leanbackShowRemoteHints) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(metrics.scaledDp(32f, 26f, 38f))
+                                            .clip(CircleShape)
+                                            .background(palette.accent.copy(alpha = 0.22f))
+                                            .border(metrics.hairlineWidth, palette.accent, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
                                         Text(
-                                            text = "▲ Center Controls  •  ◄► Seek ${settings.seekStepSec}s  •  OK Play/Pause  •  Back Exit",
-                                            color = palette.accent.copy(alpha = 0.88f),
-                                            fontSize = metrics.captionSp,
+                                            text = if (channelName.isNotBlank()) channelName.take(1).uppercase() else "Y",
+                                            color = palette.accent,
+                                            fontSize = metrics.labelSp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = title,
+                                            color = Color.White,
+                                            fontSize = metrics.headingSp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (channelName.isNotBlank()) {
+                                            Text(
+                                                text = channelName,
+                                                color = palette.accent.copy(alpha = 0.85f),
+                                                fontSize = metrics.captionSp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                    val vHeight = videoHeightState
+                                    val resTag = when {
+                                        vHeight >= 2100 -> "4K UHD"
+                                        vHeight >= 1060 -> "1080p FHD"
+                                        vHeight >= 700 -> "720p HD"
+                                        vHeight > 0 -> "${vHeight}p"
+                                        else -> "Auto"
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(metrics.radiusSm))
+                                            .background(Color(0x66000000))
+                                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.6f), RoundedCornerShape(metrics.radiusSm))
+                                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
+                                    ) {
+                                        Text(
+                                            text = resTag,
+                                            color = palette.accent,
+                                            fontSize = metrics.labelSp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            } else if (isLiveTvStyle) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f)),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(metrics.radiusSm))
+                                                .background(Color(0xFFE53935))
+                                                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
+                                        ) {
+                                            Text("LIVE", color = Color.White, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Text(
+                                            text = title,
+                                            color = Color.White,
+                                            fontSize = metrics.headingSp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = "Linear Live Stream • Low Latency",
+                                        color = palette.accent,
+                                        fontSize = metrics.captionSp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+
+                            // Row 1: Accelerated D-Pad & Touch Media3 Scrub Bar with Live Elapsed / Buffered / Remaining Readout
+                            if (!isLiveTvStyle) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs / 2)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Bottom,
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                                    ) {
+                                        Text(
+                                            text = formatTime(displayedPos),
+                                            color = if (scrubPreviewPos != null) palette.accent else Color.White,
+                                            fontSize = metrics.scaledSp(if (isLeanbackMode) 14f else 12.5f),
+                                            fontWeight = FontWeight.Bold,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            modifier = Modifier.padding(bottom = metrics.gapSm)
+                                        )
+                                        Media3SeekBar(
+                                            positionMs = currentPos,
+                                            durationMs = duration,
+                                            bufferedMs = bufferedPos,
+                                            palette = palette,
+                                            stepSec = settings.seekStepSec,
+                                            seekBarFocusRequester = seekBarRequester,
+                                            downFocusRequester = playPauseRequester,
+                                            modifier = Modifier.weight(1f),
+                                            onSeekTo = { target ->
+                                                touchOsd()
+                                                player.seekTo(target)
+                                            },
+                                            onSeekRelative = { delta ->
+                                                touchOsd()
+                                                val target = (player.currentPosition + delta).coerceIn(0L, duration)
+                                                player.seekTo(target)
+                                                val sec = (delta / 1000L).toInt()
+                                                hudToast = "${if (sec >= 0) "+" else ""}${sec}s  •  ${formatTime(target)}"
+                                            },
+                                            onTogglePlayPause = {
+                                                touchOsd()
+                                                if (player.isPlaying) player.pause() else player.play()
+                                            },
+                                            onPreviewPositionChanged = { scrubPreviewPos = it },
+                                            onUserInteraction = { touchOsd() }
+                                        )
+                                        // Tap to toggle between Remaining (-HH:MM:SS) and Total (HH:MM:SS)
+                                        Text(
+                                            text = if (showRemainingTime) "-${formatTime(remainingMs)}" else formatTime(duration),
+                                            color = if (scrubPreviewPos != null) palette.accent else Color(0xD9FFFFFF),
+                                            fontSize = metrics.scaledSp(if (isLeanbackMode) 14f else 12.5f),
+                                            fontWeight = FontWeight.Bold,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            modifier = Modifier
+                                                .tvSkipFocus()
+                                                .padding(bottom = metrics.gapSm)
+                                                .clip(RoundedCornerShape(metrics.radiusSm))
+                                                .pointerInput(Unit) {
+                                                    detectTapGestures {
+                                                        touchOsd()
+                                                        showRemainingTime = !showRemainingTime
+                                                    }
+                                                }
+                                                .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs / 4)
+                                        )
+                                    }
+
+                                    // Subtle timeline telemetry bar: Total duration + buffered ahead status + Leanback D-Pad hint
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = metrics.gapSm),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isNetworkStream && duration > 1L) {
+                                                if (bufferedAheadSec > 0) {
+                                                    "Total ${formatTime(duration)}  •  Buffered +${formatTime(bufferedAheadSec * 1000L)} ($bufferedPct%)"
+                                                } else {
+                                                    "Total ${formatTime(duration)}  •  Buffered $bufferedPct%"
+                                                }
+                                            } else {
+                                                "Total ${formatTime(duration)}"
+                                            },
+                                            color = Color(0xA6FFFFFF),
+                                            fontSize = metrics.scaledSp(if (isLeanbackMode) 11f else 10f),
+                                            fontWeight = FontWeight.Medium,
+                                            style = TextStyle(fontFeatureSettings = "tnum")
+                                        )
+                                        if (isLeanbackMode && settings.leanbackShowRemoteHints) {
+                                            Text(
+                                                text = "▲ Slide Down  •  ▼ Slide Up  •  ◄► Seek ${settings.seekStepSec}s  •  OK Play/Pause",
+                                                color = palette.accent.copy(alpha = 0.88f),
+                                                fontSize = metrics.captionSp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1251,33 +1391,249 @@ fun ShreePlaybackOverlay(
                                     verticalAlignment = Alignment.Bottom,
                                     horizontalArrangement = if (useScrollCinemaBar) Arrangement.spacedBy(metrics.gapSm) else Arrangement.SpaceBetween
                                 ) {
-                                    // 1. Left-most: Lock
-                                    CinemaActionPill(
-                                        icon = "LOCK",
-                                        label = "Lock",
-                                        accentColor = palette.accent,
-                                        isActive = false
-                                    ) {
-                                        isLocked = true
-                                        activeToolsSubPanel = ToolsSubPanel.NONE
-                                        panelMode = OverlayPanelMode.NONE
-                                        touchOsd()
-                                    }
+                                    if (isYourTubeStyle) {
+                                        // 1. Play/Pause Hero button
+                                        HeroPlayPauseButton(
+                                            isPlaying = isPlaying,
+                                            isBuffering = isBuffering,
+                                            accentColor = palette.accent,
+                                            sizeDp = if (isLeanbackMode) 50 else 44,
+                                            modifier = Modifier
+                                                .focusRequester(playPauseRequester)
+                                                .focusProperties {
+                                                    up = seekBarRequester
+                                                    right = rewindRequester
+                                                }
+                                        ) {
+                                            touchOsd()
+                                            if (player.isPlaying) player.pause() else player.play()
+                                        }
 
-                                    // 2. Tools (opens cascading side-by-side Speed, Aspect, Brightness, Download & Settings sub-panels)
-                                    val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
-                                    CinemaActionPill(
-                                        icon = "SLIDERS",
-                                        label = toolsLabel,
-                                        accentColor = palette.accent,
-                                        isActive = panelMode == OverlayPanelMode.MORE_TOOLS ||
-                                            panelMode == OverlayPanelMode.BRIGHTNESS,
-                                        modifier = Modifier
-                                            .focusRequester(toolsPillRequester)
-                                            .popoverAnchorTarget(anchorRegistry, "tools")
-                                    ) {
-                                        toggleAnchoredPanel(OverlayPanelMode.MORE_TOOLS, "tools", toolsPillRequester)
-                                    }
+                                        // 2. Rewind 10s
+                                        CircleIconControl(
+                                            icon = "REWIND_10",
+                                            accentColor = palette.accent,
+                                            isActive = false,
+                                            sizeDp = if (isLeanbackMode) 44 else 38,
+                                            modifier = Modifier
+                                                .focusRequester(rewindRequester)
+                                                .focusProperties {
+                                                    up = seekBarRequester
+                                                    left = playPauseRequester
+                                                    right = forwardRequester
+                                                }
+                                        ) {
+                                            touchOsd()
+                                            val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
+                                            player.seekTo(target)
+                                            hudToast = "-${settings.seekStepSec}s  •  ${formatTime(target)}"
+                                        }
+
+                                        // 3. Forward 10s
+                                        CircleIconControl(
+                                            icon = "FORWARD_10",
+                                            accentColor = palette.accent,
+                                            isActive = false,
+                                            sizeDp = if (isLeanbackMode) 44 else 38,
+                                            modifier = Modifier
+                                                .focusRequester(forwardRequester)
+                                                .focusProperties {
+                                                    up = seekBarRequester
+                                                    left = rewindRequester
+                                                    right = qualityPillRequester
+                                                }
+                                        ) {
+                                            touchOsd()
+                                            val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
+                                            player.seekTo(target)
+                                            hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
+                                        }
+
+                                        // 4. Quality variant
+                                        val qLabel = if (qualityVariants.isNotEmpty()) {
+                                            qualityVariants.find { it.videoUrl == activeVariantUrl }?.label ?: "Quality"
+                                        } else {
+                                            StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                                        }
+                                        CinemaActionPill(
+                                            icon = "VIDEO",
+                                            label = qLabel,
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.QUALITY,
+                                            modifier = Modifier
+                                                .focusRequester(qualityPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "quality")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.QUALITY, "quality", qualityPillRequester)
+                                        }
+
+                                        // 5. Audio Enhancer & TV Loudness Boost
+                                        val audioMode = settings.audioEnhanceMode
+                                        val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
+                                        val audioBadgeText = when {
+                                            audioMode != AudioEnhanceMode.OFF && settings.audioBoostDb > 0 ->
+                                                "${audioMode.shortLabel} +${settings.audioBoostDb}dB"
+                                            audioMode != AudioEnhanceMode.OFF -> audioMode.shortLabel
+                                            settings.audioBoostDb > 0 -> "+${settings.audioBoostDb} dB"
+                                            else -> "TV Boost"
+                                        }
+                                        FloatingBadgeCinemaPill(
+                                            badgeText = audioBadgeText,
+                                            badgeActive = isAudioDspOn,
+                                            icon = "VOLUME",
+                                            label = "Loudness",
+                                            accentColor = palette.accent,
+                                            isActive = isAudioDspOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
+                                            modifier = Modifier
+                                                .focusRequester(audioEnhancePillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "audio_enhance")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.AUDIO_ENHANCE, "audio_enhance", audioEnhancePillRequester)
+                                        }
+
+                                        // 6. Speed
+                                        CinemaActionPill(
+                                            icon = "SPEED",
+                                            label = speedLabel,
+                                            accentColor = palette.accent,
+                                            isActive = false
+                                        ) { onCycleSpeed() }
+
+                                        // 7. Aspect
+                                        CinemaActionPill(
+                                            icon = "ASPECT",
+                                            label = aspectLabel,
+                                            accentColor = palette.accent,
+                                            isActive = false
+                                        ) { onCycleAspect() }
+
+                                        // 8. Subtitles / CC
+                                        CinemaActionPill(
+                                            icon = "SUBTITLES",
+                                            label = "CC",
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.SUBTITLE,
+                                            modifier = Modifier
+                                                .focusRequester(subtitlePillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "subtitle")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.SUBTITLE, "subtitle", subtitlePillRequester)
+                                        }
+
+                                        // 9. Gear Settings
+                                        CircleIconControl(
+                                            icon = "GEAR",
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
+                                            sizeDp = 38,
+                                            modifier = Modifier
+                                                .focusRequester(playerSettingsPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "player_settings")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
+                                        }
+
+                                        // 10. Exit Fullscreen
+                                        CinemaActionPill(
+                                            icon = "EXIT_FULLSCREEN",
+                                            label = "Exit",
+                                            accentColor = palette.accent,
+                                            isActive = false
+                                        ) {
+                                            activeToolsSubPanel = ToolsSubPanel.NONE
+                                            panelMode = OverlayPanelMode.NONE
+                                            onToggleFullscreen()
+                                        }
+                                    } else if (isLiveTvStyle) {
+                                        // Live TV pills
+                                        val audioMode = settings.audioEnhanceMode
+                                        val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
+                                        val audioBadgeText = when {
+                                            audioMode != AudioEnhanceMode.OFF && settings.audioBoostDb > 0 ->
+                                                "${audioMode.shortLabel} +${settings.audioBoostDb}dB"
+                                            audioMode != AudioEnhanceMode.OFF -> audioMode.shortLabel
+                                            settings.audioBoostDb > 0 -> "+${settings.audioBoostDb} dB"
+                                            else -> "TV Boost"
+                                        }
+                                        FloatingBadgeCinemaPill(
+                                            badgeText = audioBadgeText,
+                                            badgeActive = isAudioDspOn,
+                                            icon = "VOLUME",
+                                            label = "Loudness",
+                                            accentColor = palette.accent,
+                                            isActive = isAudioDspOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
+                                            modifier = Modifier
+                                                .focusRequester(audioEnhancePillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "audio_enhance")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.AUDIO_ENHANCE, "audio_enhance", audioEnhancePillRequester)
+                                        }
+                                        CinemaActionPill(
+                                            icon = "AUDIO_TRACK",
+                                            label = "Audio Tracks",
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.AUDIO,
+                                            modifier = Modifier
+                                                .focusRequester(audioPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "audio")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.AUDIO, "audio", audioPillRequester)
+                                        }
+                                        CinemaActionPill(
+                                            icon = "ASPECT",
+                                            label = aspectLabel,
+                                            accentColor = palette.accent,
+                                            isActive = false
+                                        ) { onCycleAspect() }
+                                        CircleIconControl(
+                                            icon = "GEAR",
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
+                                            sizeDp = 38,
+                                            modifier = Modifier
+                                                .focusRequester(playerSettingsPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "player_settings")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
+                                        }
+                                        CinemaActionPill(
+                                            icon = "EXIT_FULLSCREEN",
+                                            label = "Exit",
+                                            accentColor = palette.accent,
+                                            isActive = false
+                                        ) {
+                                            activeToolsSubPanel = ToolsSubPanel.NONE
+                                            panelMode = OverlayPanelMode.NONE
+                                            onToggleFullscreen()
+                                        }
+                                    } else {
+                                        // 1. Left-most: Lock
+                                        CinemaActionPill(
+                                            icon = "LOCK",
+                                            label = "Lock",
+                                            accentColor = palette.accent,
+                                            isActive = false
+                                        ) {
+                                            isLocked = true
+                                            activeToolsSubPanel = ToolsSubPanel.NONE
+                                            panelMode = OverlayPanelMode.NONE
+                                            touchOsd()
+                                        }
+
+                                        // 2. Tools (opens cascading side-by-side Speed, Aspect, Brightness, Download & Settings sub-panels)
+                                        val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
+                                        CinemaActionPill(
+                                            icon = "SLIDERS",
+                                            label = toolsLabel,
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.MORE_TOOLS ||
+                                                panelMode == OverlayPanelMode.BRIGHTNESS,
+                                            modifier = Modifier
+                                                .focusRequester(toolsPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "tools")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.MORE_TOOLS, "tools", toolsPillRequester)
+                                        }
 
                                     // 3. Video Enhancement with glowing floating badge above showing the currently selected mode
                                     val aiMode = settings.effectiveAiEnhanceMode
@@ -1407,6 +1763,7 @@ fun ShreePlaybackOverlay(
                                         activeToolsSubPanel = ToolsSubPanel.NONE
                                         panelMode = OverlayPanelMode.NONE
                                         onToggleFullscreen()
+                                    }
                                     }
                                 }
                             }
