@@ -34,8 +34,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -88,6 +86,7 @@ fun CrashLogViewerDialog(
     ) {
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
+        val safeTokens = LocalNexusTokens.current
         BackHandler {
             if (showQrTransfer) showQrTransfer = false else onDismiss()
         }
@@ -106,14 +105,14 @@ fun CrashLogViewerDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .width(safeMetrics.pctW(0.90f, 340.dp, 880.dp).coerceAtMost((safeMetrics.viewportWidth - 24.dp).coerceAtLeast(300.dp)))
+                    .width(safeMetrics.pctW(0.90f, safeMetrics.scaledDp(340f, 280f, 380f), safeMetrics.scaledDp(880f, 700f, 980f)).coerceAtMost((safeMetrics.viewportWidth - safeMetrics.padH).coerceAtLeast(safeMetrics.scaledDp(300f, 260f, 340f))))
                     .height(safeMetrics.dialogMaxHeight)
                     .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
                     .tvModalSurface(onDismiss = {
                         if (showQrTransfer) showQrTransfer = false else onDismiss()
                     })
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(safeMetrics.dialogInnerPad),
+                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
             ) {
                 // Header row with title, storage path hint, and action buttons
                 Row(
@@ -122,25 +121,25 @@ fun CrashLogViewerDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
-                        modifier = Modifier.weight(1f).padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier.weight(1f).padding(end = safeMetrics.gapMd),
+                        verticalArrangement = Arrangement.spacedBy(safeTokens.spaceXs * 0.5f)
                     ) {
                         Text(
                             text = "Offline Crash & Exit Logs (${logs.size})",
                             color = palette.textPrimary,
-                            fontSize = 17.sp,
+                            fontSize = safeMetrics.titleSp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = CrashLogger.getDisplayDirectoryPath(context),
                             color = palette.textMuted,
-                            fontSize = 10.sp,
+                            fontSize = safeMetrics.labelSp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)) {
                         if (selectedEntry != null && selectedContent.isNotBlank()) {
                             CrashActionButton(
                                 label = "Copy",
@@ -192,26 +191,26 @@ fun CrashLogViewerDialog(
                 // Body: Loading / Empty / QR Transfer / Split List + Preview
                 if (isLoading) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Loading local crash logs...", color = palette.textSecondary, fontSize = 13.sp)
+                        Text("Loading local crash logs...", color = palette.textSecondary, fontSize = safeMetrics.bodySp)
                     }
                 } else if (logs.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                         ) {
                             Text(
                                 text = "No crashes recorded yet",
                                 color = palette.accent,
-                                fontSize = 16.sp,
+                                fontSize = safeMetrics.headingSp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "If the app ever crashes or gets killed by Android TV OS, the exact log file will appear here automatically.",
                                 color = palette.textMuted,
-                                fontSize = 12.sp,
+                                fontSize = safeMetrics.bodySp,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.widthIn(max = 460.dp)
+                                modifier = Modifier.widthIn(max = safeMetrics.dialogWidthMedium)
                             )
                         }
                     }
@@ -228,18 +227,18 @@ fun CrashLogViewerDialog(
                 } else {
                     Row(
                         modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
                     ) {
                         // Left pane: saved crash & system exit log files
                         LazyColumn(
                             modifier = Modifier
                                 .weight(0.34f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(safeTokens.radiusMd))
                                 .background(Color(0x28000000))
-                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(12.dp))
-                                .padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusMd))
+                                .padding(safeMetrics.gapSm),
+                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                         ) {
                             items(logs, key = { it.file.absolutePath }) { item ->
                                 val isSelected = selectedEntry?.file?.absolutePath == item.file.absolutePath
@@ -255,12 +254,12 @@ fun CrashLogViewerDialog(
                                         .tvGlassFocusable(
                                             palette = palette,
                                             isSelected = isSelected,
-                                            cornerRadius = 10.dp
+                                            cornerRadius = safeTokens.radiusMd
                                         ) {
                                             selectedEntry = item
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        .padding(horizontal = safeMetrics.gapMd, vertical = safeMetrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(safeTokens.spaceXs * 0.75f)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -270,23 +269,23 @@ fun CrashLogViewerDialog(
                                         Text(
                                             text = item.badge,
                                             color = Color.Black,
-                                            fontSize = 9.sp,
+                                            fontSize = safeMetrics.microSp,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(5.dp))
+                                                .clip(RoundedCornerShape(safeTokens.radiusSm))
                                                 .background(badgeColor)
-                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                .padding(horizontal = safeMetrics.gapSm, vertical = safeTokens.spaceXs * 0.25f)
                                         )
                                         Text(
                                             text = "${(item.sizeBytes / 1024L).coerceAtLeast(1L)} KB",
                                             color = palette.textMuted,
-                                            fontSize = 10.sp
+                                            fontSize = safeMetrics.labelSp
                                         )
                                     }
                                     Text(
                                         text = item.name,
                                         color = if (isSelected) palette.accent else palette.textPrimary,
-                                        fontSize = 11.sp,
+                                        fontSize = safeMetrics.bodySp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -294,7 +293,7 @@ fun CrashLogViewerDialog(
                                     Text(
                                         text = item.timestampLabel,
                                         color = palette.textMuted,
-                                        fontSize = 10.sp,
+                                        fontSize = safeMetrics.labelSp,
                                         maxLines = 1
                                     )
                                 }
@@ -308,12 +307,12 @@ fun CrashLogViewerDialog(
                             modifier = Modifier
                                 .weight(0.66f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(safeTokens.radiusMd))
                                 .background(Color(0x55000000))
                                 .border(
-                                    width = if (traceFocused) 1.4.dp else 0.75.dp,
+                                    width = if (traceFocused) safeMetrics.scaledDp(1.4f, 1.1f, 1.8f) else safeMetrics.hairlineWidth,
                                     color = if (traceFocused) palette.accent else palette.glassHairline,
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(safeTokens.radiusMd)
                                 )
                                 .onFocusChanged { traceFocused = it.isFocused }
                                 .focusable()
@@ -335,13 +334,13 @@ fun CrashLogViewerDialog(
                                         else -> false
                                     }
                                 }
-                                .padding(12.dp)
+                                .padding(safeMetrics.gapMd)
                         ) {
                             Text(
                                 text = selectedContent.ifBlank { "Reading report..." },
                                 color = palette.textPrimary,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp,
+                                fontSize = safeMetrics.bodySp,
+                                lineHeight = safeMetrics.headingSp,
                                 fontFamily = FontFamily.Monospace,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -365,6 +364,7 @@ private fun CrashLogQrTransferPane(
     modifier: Modifier = Modifier
 ) {
     val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val server = remember(entry.file.absolutePath, content.length) {
         CrashLogLanServer(fileName = entry.name, logContent = content)
     }
@@ -381,49 +381,49 @@ private fun CrashLogQrTransferPane(
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (!serverReady) {
-            Text("Starting local Wi-Fi log viewer...", color = palette.textSecondary, fontSize = 13.sp)
+            Text("Starting local Wi-Fi log viewer...", color = palette.textSecondary, fontSize = metrics.bodySp)
         } else {
             val activeLanUrl = lanUrl
             if (activeLanUrl == null) {
                 Text(
                     text = "Connect TV and Phone to the same Wi-Fi network to scan and download this crash log.",
                     color = Color(0xFFFBBF24),
-                    fontSize = 13.sp,
+                    fontSize = metrics.bodySp,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 420.dp)
+                    modifier = Modifier.widthIn(max = metrics.dialogWidthMedium)
                 )
             } else {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapLg),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TvQrCodeCard(data = activeLanUrl, size = metrics.qrBoxSize)
                     Column(
-                        modifier = Modifier.widthIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.widthIn(max = metrics.dialogWidthCompact),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         Text(
                             text = "Scan with Phone Camera",
                             color = palette.accent,
-                            fontSize = 16.sp,
+                            fontSize = metrics.headingSp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "Opens ${entry.name} in your phone browser over local Wi-Fi with one-tap Copy & Download .txt buttons. Zero internet required.",
                             color = palette.textSecondary,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp
+                            fontSize = metrics.bodySp,
+                            lineHeight = metrics.headingSp
                         )
                         Text(
                             text = activeLanUrl,
                             color = palette.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = metrics.bodySp,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(tokens.radiusSm))
                                 .background(Color(0x44000000))
-                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusSm))
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs)
                         )
                     }
                 }
@@ -440,16 +440,18 @@ private fun CrashActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     Box(
         modifier = modifier
-            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd, onClick = onClick)
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = accent,
-            fontSize = 12.sp,
+            fontSize = metrics.bodySp,
             fontWeight = FontWeight.Bold
         )
     }

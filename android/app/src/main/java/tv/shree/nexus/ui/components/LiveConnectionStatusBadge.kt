@@ -50,8 +50,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * Snapshot of real Android network connectivity transport & internet validation state.
@@ -155,6 +153,8 @@ fun LiveConnectionStatusBadge(
     isVpnActive: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val network by rememberLiveNetworkSnapshot()
     val hoverSource = remember { MutableInteractionSource() }
     val isHovered by hoverSource.collectIsHoveredAsState()
@@ -212,7 +212,7 @@ fun LiveConnectionStatusBadge(
         label = "statusBadgeScale"
     )
 
-    val pillShape = remember { RoundedCornerShape(99.dp) }
+    val pillShape = remember(tokens.radiusPill) { RoundedCornerShape(tokens.radiusPill) }
 
     Row(
         modifier = modifier
@@ -225,24 +225,24 @@ fun LiveConnectionStatusBadge(
             .clip(pillShape)
             .background(palette.cardSurfaceBase.copy(alpha = 0.92f), pillShape)
             .border(
-                width = if (isHovered || isActivelyStreaming) 1.15.dp else 0.8.dp,
+                width = if (isHovered || isActivelyStreaming) metrics.scaledDp(1.15f, 0.9f, 1.5f) else metrics.hairlineWidth,
                 color = dotColor.copy(alpha = if (isHovered || isActivelyStreaming) 0.62f else 0.35f),
                 shape = pillShape
             )
             .hoverable(interactionSource = hoverSource)
-            .padding(horizontal = 11.dp, vertical = 5.5.dp),
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         // Live pulsing indicator dot with concentric halo ring
         Box(
-            modifier = Modifier.size(12.dp),
+            modifier = Modifier.size(metrics.iconXs),
             contentAlignment = Alignment.Center
         ) {
             if (network.isConnected) {
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
+                        .size(metrics.statusDotSize)
                         .graphicsLayer {
                             scaleX = pulseScale
                             scaleY = pulseScale
@@ -254,7 +254,7 @@ fun LiveConnectionStatusBadge(
             }
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(metrics.statusDotSize)
                     .clip(CircleShape)
                     .background(dotColor)
             )
@@ -264,7 +264,7 @@ fun LiveConnectionStatusBadge(
         Text(
             text = network.transportLabel,
             color = if (network.isConnected) Color.White else Color(0xFFFCA5A5),
-            fontSize = 10.sp,
+            fontSize = metrics.labelSp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -273,8 +273,8 @@ fun LiveConnectionStatusBadge(
         // Subtle separator bar
         Box(
             modifier = Modifier
-                .width(1.dp)
-                .height(10.dp)
+                .width(metrics.hairlineWidth)
+                .height(metrics.scaledDp(10f, 8f, 13f))
                 .background(Color.White.copy(alpha = 0.22f))
         )
 
@@ -287,9 +287,9 @@ fun LiveConnectionStatusBadge(
             Text(
                 text = label,
                 color = dotColor,
-                fontSize = 9.5.sp,
+                fontSize = metrics.captionSp,
                 fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.5.sp,
+                letterSpacing = metrics.scaledSp(0.5f, min = 0.3f, max = 0.8f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

@@ -18,8 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * Clean, smooth collapsible accordion section for side drawers (Live TV Settings, VPN Panel, etc.).
@@ -36,13 +34,14 @@ fun NexusCollapsibleSection(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(metrics.radiusMd))
             .background(if (expanded) Color(0x30000000) else Color(0x1E000000))
             .border(
-                width = if (expanded) 0.9.dp else 0.65.dp,
+                width = metrics.hairlineWidth,
                 color = if (expanded) palette.accent.copy(alpha = 0.45f) else palette.glassHairline,
                 shape = RoundedCornerShape(metrics.radiusMd)
             )
@@ -57,14 +56,14 @@ fun NexusCollapsibleSection(
                     borderlessWhenIdle = true,
                     onClick = onToggle
                 )
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapMd),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             Text(
                 text = title,
                 color = if (expanded) palette.accent else palette.textPrimary,
-                fontSize = 12.sp,
+                fontSize = metrics.bodySp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -74,20 +73,20 @@ fun NexusCollapsibleSection(
                 Text(
                     text = summary,
                     color = if (expanded) palette.accent else palette.textSecondary,
-                    fontSize = 10.sp,
+                    fontSize = metrics.labelSp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(tokens.radiusSm))
                         .background(if (expanded) palette.accent.copy(alpha = 0.16f) else Color(0x28FFFFFF))
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f, 1.5f, 3f))
                 )
             }
             Text(
                 text = if (expanded) "\u25B4" else "\u25BE",
                 color = if (expanded) palette.accent else palette.textMuted,
-                fontSize = 11.sp,
+                fontSize = metrics.bodySp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -100,8 +99,8 @@ fun NexusCollapsibleSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+                    .padding(start = metrics.gapMd, end = metrics.gapMd, top = metrics.scaledDp(2f, 1.5f, 3f), bottom = metrics.gapMd),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
                 content = content
             )
         }

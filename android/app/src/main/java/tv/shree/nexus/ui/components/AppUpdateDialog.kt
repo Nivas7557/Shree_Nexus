@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.engine.AppUpdateUiState
@@ -91,8 +90,8 @@ fun AppUpdateDialog(
                     .tvModalSurface(onDismiss = {
                         if (updateState !is AppUpdateUiState.Downloading) onDismiss()
                     })
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(safeMetrics.dialogInnerPad),
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
             ) {
                 // Header with App Update badge + Version comparison pill
                 Row(
@@ -101,8 +100,8 @@ fun AppUpdateDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
-                        modifier = Modifier.weight(1f).padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        modifier = Modifier.weight(1f).padding(end = tokens.spaceMd),
+                        verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.5f)
                     ) {
                         Text(
                             text = when (updateState) {
@@ -113,14 +112,14 @@ fun AppUpdateDialog(
                                 else -> "New ShreeNexus Release Available"
                             },
                             color = palette.textPrimary,
-                            fontSize = 18.sp,
+                            fontSize = safeMetrics.titleSp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = activeRelease?.title?.ifBlank { "GitHub Release ${activeRelease.tagName}" }
                                 ?: "GitHub Releases Updater",
                             color = palette.textSecondary,
-                            fontSize = 12.sp,
+                            fontSize = safeMetrics.labelSp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -131,12 +130,12 @@ fun AppUpdateDialog(
                         Text(
                             text = "v${BuildConfig.VERSION_NAME}  →  v${activeRelease.versionName}$channelSuffix",
                             color = Color.Black,
-                            fontSize = 11.sp,
+                            fontSize = safeMetrics.captionSp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(tokens.radiusSm))
                                 .background(if (activeRelease.isPrerelease) Color(0xFFFBBF24) else palette.accent)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs)
                         )
                     }
                 }
@@ -151,26 +150,26 @@ fun AppUpdateDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(tokens.radiusMd))
                             .background(Color(0x28FFFFFF))
-                            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
+                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = activeRelease.apkFileName,
                             color = palette.textPrimary,
-                            fontSize = 11.sp,
+                            fontSize = safeMetrics.captionSp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            modifier = Modifier.weight(1f).padding(end = tokens.spaceSm)
                         )
                         Text(
                             text = sizeLabel,
                             color = palette.accent,
-                            fontSize = 11.sp,
+                            fontSize = safeMetrics.captionSp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -192,11 +191,11 @@ fun AppUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(tokens.radiusMd))
                                 .background(Color(0x28000000))
-                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(12.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
+                                .padding(tokens.spaceMd),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -205,12 +204,12 @@ fun AppUpdateDialog(
                                 Text(
                                     text = "$readLabel / $totalLabel",
                                     color = palette.textSecondary,
-                                    fontSize = 12.sp
+                                    fontSize = safeMetrics.labelSp
                                 )
                                 Text(
                                     text = "$pct%",
                                     color = palette.accent,
-                                    fontSize = 12.sp,
+                                    fontSize = safeMetrics.labelSp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -220,13 +219,13 @@ fun AppUpdateDialog(
                                 trackColor = Color(0x33FFFFFF),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .height(safeMetrics.scaledDp(8f, 5f, 10f))
+                                    .clip(RoundedCornerShape(tokens.radiusSm * 0.5f))
                             )
                             Text(
                                 text = "Verifying package signature and preparing Android installer automatically after download...",
                                 color = palette.textMuted,
-                                fontSize = 11.sp
+                                fontSize = safeMetrics.captionSp
                             )
                         }
                     }
@@ -235,23 +234,22 @@ fun AppUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(tokens.radiusMd))
                                 .background(Color(0x30FBBF24))
-                                .border(0.85.dp, Color(0x88FBBF24), RoundedCornerShape(12.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .border(safeMetrics.hairlineWidth, Color(0x88FBBF24), RoundedCornerShape(tokens.radiusMd))
+                                .padding(tokens.spaceMd),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                         ) {
                             Text(
                                 text = "One-Time Unknown App Permission Needed",
                                 color = Color(0xFFFDE68A),
-                                fontSize = 13.sp,
+                                fontSize = safeMetrics.bodySp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "APK downloaded & verified! Toggle ON \"Allow from this source\" for ShreeNexus in Android Settings, then press Back to install immediately.",
                                 color = palette.textPrimary,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp
+                                fontSize = safeMetrics.labelSp
                             )
                         }
                     }
@@ -260,22 +258,22 @@ fun AppUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(tokens.radiusMd))
                                 .background(palette.accent.copy(alpha = 0.14f))
-                                .border(0.85.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                .border(safeMetrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(tokens.radiusMd))
+                                .padding(tokens.spaceMd),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.6f)
                         ) {
                             Text(
                                 text = "Verified APK Ready",
                                 color = palette.accent,
-                                fontSize = 13.sp,
+                                fontSize = safeMetrics.bodySp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "Tap \"Install Now\" if Android's package installer prompt didn't appear automatically.",
                                 color = palette.textSecondary,
-                                fontSize = 12.sp
+                                fontSize = safeMetrics.labelSp
                             )
                         }
                     }
@@ -284,12 +282,12 @@ fun AppUpdateDialog(
                         Text(
                             text = updateState.message,
                             color = Color(0xFFFCA5A5),
-                            fontSize = 12.sp,
+                            fontSize = safeMetrics.labelSp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(tokens.radiusMd))
                                 .background(Color(0x28EF4444))
-                                .padding(12.dp)
+                                .padding(tokens.spaceMd)
                         )
                     }
 
@@ -298,35 +296,33 @@ fun AppUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 76.dp, max = 180.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .heightIn(min = safeMetrics.pctH(0.14f, 64.dp, 96.dp), max = safeMetrics.pctH(0.34f, 120.dp, 210.dp))
+                                .clip(RoundedCornerShape(tokens.radiusMd))
                                 .background(Color(0x26000000))
-                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(12.dp))
+                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
                                 .verticalScroll(rememberScrollState())
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                .padding(tokens.spaceMd),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.6f)
                         ) {
                             Text(
                                 text = "WHAT'S NEW IN ${activeRelease?.tagName.orEmpty()}",
                                 color = palette.accent,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp
+                                fontSize = safeMetrics.microSp,
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = activeRelease?.changelog.orEmpty(),
                                 color = palette.textSecondary,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp
+                                fontSize = safeMetrics.labelSp
                             )
                         }
                     }
                 }
 
-                // Bottom D-Pad friendly action row (all minimum 48dp target height)
+                // Bottom D-Pad friendly action row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     when (updateState) {
@@ -419,23 +415,25 @@ private fun UpdateModalActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = isPrimary,
-                cornerRadius = 11.dp,
+                cornerRadius = tokens.radiusMd,
                 onClick = onClick
             )
             .background(if (isPrimary) palette.accent.copy(alpha = 0.22f) else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = if (isPrimary) palette.accent else palette.textPrimary,
-            fontSize = 13.sp,
+            fontSize = metrics.bodySp,
             fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Medium
         )
     }

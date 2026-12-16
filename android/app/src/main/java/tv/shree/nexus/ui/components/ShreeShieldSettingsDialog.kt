@@ -25,8 +25,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -82,6 +80,7 @@ fun ShreeShieldSettingsDialog(
     ) {
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
+        val safeTokens = LocalNexusTokens.current
         BackHandler { onDismiss() }
         // Anchor modal focus once on open so switching sub-tabs never yanks TV focus back to Close.
         TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf("shieldDialog"))
@@ -96,12 +95,12 @@ fun ShreeShieldSettingsDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .width(safeMetrics.pctW(0.88f, 340.dp, 860.dp).coerceAtMost((safeMetrics.viewportWidth - 24.dp).coerceAtLeast(300.dp)))
+                    .width(safeMetrics.pctW(0.88f, safeMetrics.scaledDp(340f, 280f, 380f), safeMetrics.scaledDp(860f, 680f, 960f)).coerceAtMost((safeMetrics.viewportWidth - safeMetrics.padH).coerceAtLeast(safeMetrics.scaledDp(300f, 260f, 340f))))
                     .height(safeMetrics.dialogMaxHeight)
                     .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
                     .tvModalSurface(onDismiss = onDismiss)
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(safeMetrics.dialogInnerPad),
+                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
             ) {
                 // Header: Title, Total Active Filters badge, Update All & Close buttons
                 Row(
@@ -110,28 +109,28 @@ fun ShreeShieldSettingsDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
-                        modifier = Modifier.weight(1f).padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        modifier = Modifier.weight(1f).padding(end = safeMetrics.gapMd),
+                        verticalArrangement = Arrangement.spacedBy(safeTokens.spaceXs * 0.75f)
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "ShreeShield Filter Engine",
                                 color = palette.textPrimary,
-                                fontSize = 18.sp,
+                                fontSize = safeMetrics.titleSp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "${numberFmt.format(shieldState.totalActiveFilters)} ACTIVE FILTERS",
                                 color = Color.Black,
-                                fontSize = 10.sp,
+                                fontSize = safeMetrics.labelSp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(safeTokens.radiusSm))
                                     .background(palette.accent)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    .padding(horizontal = safeMetrics.gapSm, vertical = safeTokens.spaceXs * 0.5f)
                             )
                         }
                         Text(
@@ -141,13 +140,13 @@ fun ShreeShieldSettingsDialog(
                                 "AdGuard HostlistsRegistry + OISD + HaGeZi + uBlock + EasyList • One-time download, 64-bit TV low-RAM binary index"
                             },
                             color = if (shieldState.isUpdating) palette.accent else palette.textMuted,
-                            fontSize = 11.sp,
+                            fontSize = safeMetrics.labelSp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)) {
                         ShieldModalPill(
                             label = if (shieldState.isUpdating) "Updating..." else "Update All",
                             selected = !shieldState.isUpdating,
@@ -175,8 +174,8 @@ fun ShreeShieldSettingsDialog(
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp)),
+                            .height(safeMetrics.progressBarHeight)
+                            .clip(RoundedCornerShape(safeTokens.radiusSm)),
                         color = palette.accent,
                         trackColor = Color(0x33FFFFFF)
                     )
@@ -188,7 +187,7 @@ fun ShreeShieldSettingsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)) {
                         listOf(ShieldFilterPreset.BALANCED, ShieldFilterPreset.MAXIMUM).forEach { preset ->
                             val isSelected = shieldState.preset == preset
                             ShieldModalPill(
@@ -206,18 +205,18 @@ fun ShreeShieldSettingsDialog(
                             Text(
                                 text = "Custom Mode",
                                 color = palette.secondary,
-                                fontSize = 11.sp,
+                                fontSize = safeMetrics.labelSp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .align(Alignment.CenterVertically)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(safeTokens.radiusSm))
                                     .background(Color(0x28FFFFFF))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = safeMetrics.gapSm, vertical = safeMetrics.gapXs)
                             )
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)) {
                         ShieldModalTab.entries.forEach { tab ->
                             val label = when (tab) {
                                 ShieldModalTab.FILTER_LISTS -> "${tab.label} (${shieldState.lists.count { it.enabled }}/${shieldState.lists.size})"
@@ -251,11 +250,11 @@ fun ShreeShieldSettingsDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(safeTokens.radiusLg))
                                 .background(Color(0x2E000000))
-                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(14.dp))
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusLg))
+                                .padding(safeMetrics.gapMd),
+                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                         ) {
                             items(shieldState.lists.size, key = { idx -> shieldState.lists[idx].id }) { idx ->
                                 val item = shieldState.lists[idx]
@@ -296,30 +295,30 @@ fun ShreeShieldSettingsDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(safeTokens.radiusLg))
                                 .background(Color(0x2E000000))
-                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(14.dp))
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusLg))
+                                .padding(safeMetrics.dialogInnerPad),
+                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
                         ) {
                             Text(
                                 text = "Subscribe to Any Open-Source Hosts or Adblock List URL",
                                 color = palette.textPrimary,
-                                fontSize = 14.sp,
+                                fontSize = safeMetrics.headingSp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "Supports AdGuard DNS lists, Hosts files (0.0.0.0), EasyList, uBlock Origin, HaGeZi, and OISD raw .txt URLs.",
                                 color = palette.textMuted,
-                                fontSize = 11.sp
+                                fontSize = safeMetrics.labelSp
                             )
                             TvGlassTextField(
                                 value = customListName,
                                 onValueChange = { customListName = it },
                                 placeholder = "List Title (e.g. HaGeZi Pop-Up Ads)",
                                 palette = palette,
-                                fontSize = 13.sp,
-                                cornerRadius = 10.dp,
+                                fontSize = safeMetrics.bodySp,
+                                cornerRadius = safeTokens.radiusMd,
                                 backgroundColor = Color(0x55000000),
                                 focusRequester = customNameFocus,
                                 focusModifier = Modifier.focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.ADD_CUSTOM) },
@@ -330,12 +329,12 @@ fun ShreeShieldSettingsDialog(
                                 onValueChange = { customListUrl = it },
                                 placeholder = "https://raw.githubusercontent.com/.../list.txt",
                                 palette = palette,
-                                fontSize = 13.sp,
-                                cornerRadius = 10.dp,
+                                fontSize = safeMetrics.bodySp,
+                                cornerRadius = safeTokens.radiusMd,
                                 backgroundColor = Color(0x55000000),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)) {
                                 ShieldModalPill(
                                     label = "Download & Enable List",
                                     selected = true,
@@ -368,26 +367,26 @@ fun ShreeShieldSettingsDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(safeTokens.radiusLg))
                                 .background(Color(0x2E000000))
-                                .border(0.75.dp, palette.glassHairline, RoundedCornerShape(14.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusLg))
+                                .padding(safeMetrics.dialogInnerPad),
+                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
                         ) {
                             Text(
                                 text = "Manual Block or Allowlist Rules",
                                 color = palette.textPrimary,
-                                fontSize = 14.sp,
+                                fontSize = safeMetrics.headingSp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "Block a domain: swettry.com or ||ads.example.com^   •   Allow/Unbreak a domain: @@||goodsite.com^",
                                 color = palette.textMuted,
-                                fontSize = 11.sp
+                                fontSize = safeMetrics.labelSp
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 TvGlassTextField(
@@ -395,8 +394,8 @@ fun ShreeShieldSettingsDialog(
                                     onValueChange = { manualRuleInput = it },
                                     placeholder = "Enter domain or rule (e.g. swettry.com)",
                                     palette = palette,
-                                    fontSize = 13.sp,
-                                    cornerRadius = 10.dp,
+                                    fontSize = safeMetrics.bodySp,
+                                    cornerRadius = safeTokens.radiusMd,
                                     backgroundColor = Color(0x55000000),
                                     focusRequester = manualRuleFocus,
                                     focusModifier = Modifier.focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.MANUAL_RULES) },
@@ -431,45 +430,45 @@ fun ShreeShieldSettingsDialog(
                                     Text(
                                         text = "No manual rules yet. Add any annoying ad domain above to block it permanently.",
                                         color = palette.textMuted,
-                                        fontSize = 12.sp
+                                        fontSize = safeMetrics.bodySp
                                     )
                                 }
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                                 ) {
                                     itemsIndexed(shieldState.manualRules, key = { idx, rule -> "shield_rule_${idx}_$rule" }) { _, rule ->
                                         val isAllow = rule.startsWith("@@")
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
+                                                .clip(RoundedCornerShape(safeTokens.radiusMd))
                                                 .background(Color(0x33000000))
-                                                .border(0.6.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusMd))
+                                                .padding(horizontal = safeMetrics.gapMd, vertical = safeMetrics.gapSm),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Row(
-                                                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f).padding(end = safeMetrics.gapSm),
+                                                horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
                                                     text = if (isAllow) "ALLOW" else "BLOCK",
                                                     color = Color.Black,
-                                                    fontSize = 9.sp,
+                                                    fontSize = safeMetrics.microSp,
                                                     fontWeight = FontWeight.Bold,
                                                     modifier = Modifier
-                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .clip(RoundedCornerShape(safeTokens.radiusSm))
                                                         .background(if (isAllow) palette.accent else Color(0xFFF87171))
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        .padding(horizontal = safeMetrics.gapSm, vertical = safeTokens.spaceXs * 0.5f)
                                                 )
                                                 Text(
                                                     text = rule,
                                                     color = palette.textPrimary,
-                                                    fontSize = 12.sp,
+                                                    fontSize = safeMetrics.bodySp,
                                                     fontFamily = FontFamily.Monospace,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -508,6 +507,8 @@ private fun FilterListGlassRow(
     onToggle: () -> Unit,
     onRemoveCustom: (() -> Unit)?
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val sizeText = when {
         item.sizeBytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", item.sizeBytes / (1024.0 * 1024.0))
         item.sizeBytes >= 1024L -> "${item.sizeBytes / 1024L} KB"
@@ -518,7 +519,7 @@ private fun FilterListGlassRow(
     // Keep the filter toggle card and custom Delete pill as focus siblings so TV D-Pad never nests focus targets.
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -527,35 +528,35 @@ private fun FilterListGlassRow(
                 .tvGlassFocusable(
                     palette = palette,
                     isSelected = item.enabled,
-                    cornerRadius = 12.dp,
+                    cornerRadius = tokens.radiusMd,
                     onClick = onToggle
                 )
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
-                modifier = Modifier.weight(1f).padding(end = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                modifier = Modifier.weight(1f).padding(end = metrics.gapMd),
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.75f)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = item.category.uppercase(Locale.US),
                         color = Color.Black,
-                        fontSize = 9.sp,
+                        fontSize = metrics.microSp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(RoundedCornerShape(tokens.radiusSm))
                             .background(if (item.enabled) palette.accent else Color(0x66FFFFFF))
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                            .padding(horizontal = metrics.gapSm, vertical = tokens.spaceXs * 0.25f)
                     )
                     Text(
                         text = item.name,
                         color = if (item.enabled) palette.textPrimary else palette.textSecondary,
-                        fontSize = 13.sp,
+                        fontSize = metrics.bodySp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -568,7 +569,7 @@ private fun FilterListGlassRow(
                         "Filters: ${numberFmt.format(item.filterCount)}  •  Size: $sizeText  •  $updatedText"
                     },
                     color = if (item.lastError.isNotBlank()) Color(0xFFFBBF24) else palette.textMuted,
-                    fontSize = 10.sp,
+                    fontSize = metrics.labelSp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -606,21 +607,23 @@ private fun ShieldModalPill(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     Box(
         modifier = modifier
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = selected,
-                cornerRadius = 10.dp,
+                cornerRadius = tokens.radiusMd,
                 onClick = onClick
             )
-            .padding(horizontal = 11.dp, vertical = 6.dp),
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = accent,
-            fontSize = 11.sp,
+            fontSize = metrics.labelSp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )

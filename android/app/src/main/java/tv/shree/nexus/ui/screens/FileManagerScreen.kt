@@ -31,8 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -295,12 +293,13 @@ fun FileManagerScreen(
                 entryEnabled = !hasActiveDialog
             )
     ) {
-        val padH = (maxWidth * 0.024f).coerceIn(12.dp, 22.dp)
-        val padV = (maxHeight * 0.026f).coerceIn(10.dp, 18.dp)
-        val isWideHeader = maxWidth >= 660.dp
+        // Compute responsive spacing, header mode, and column count dynamically from active viewport bounds
+        val padH = metrics.pctW(0.024f, min = metrics.scaledDp(12f), max = metrics.scaledDp(22f))
+        val padV = metrics.pctH(0.026f, min = metrics.scaledDp(10f), max = metrics.scaledDp(18f))
+        val isWideHeader = maxWidth >= metrics.scaledDp(660f)
         val gridCols = when {
-            maxWidth >= 860.dp -> 4
-            maxWidth >= 520.dp -> 3
+            maxWidth >= metrics.scaledDp(860f) -> 4
+            maxWidth >= metrics.scaledDp(520f) -> 3
             else -> 2
         }
         val needsAllFilesGrant = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess
@@ -320,35 +319,35 @@ fun FileManagerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = padH, vertical = padV),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
         ) {
             // 1. Unified Cinema Top Command Bar: Title + Drives + Live Storage & RAM Telemetry
             CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(9.dp))
+                            .size(metrics.badgeSquareSize)
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(palette.accent.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        VectorIcon("FOLDER", palette.accent, Modifier.size(16.dp))
+                        VectorIcon("FOLDER", palette.accent, Modifier.size(metrics.iconMd))
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Column {
                         Text(
                             text = "Files",
                             color = palette.textPrimary,
-                            fontSize = 15.5.sp,
+                            fontSize = metrics.headingSp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                         Text(
                             text = "${files.size} items",
                             color = palette.textMuted,
-                            fontSize = 9.5.sp,
+                            fontSize = metrics.microSp,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -360,8 +359,8 @@ fun FileManagerScreen(
                     modifier = Modifier
                         .weight(1f)
                         .tvDpadScrollContainer(driveRowState, isVertical = false),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     itemsIndexed(storageRoots, key = { idx, (_, f) -> "fm_drive_${f.absolutePath}_$idx" }) { _, (label, rootFile) ->
@@ -371,21 +370,21 @@ fun FileManagerScreen(
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = active,
-                                    cornerRadius = 10.dp,
+                                    cornerRadius = metrics.radiusMd,
                                     borderlessWhenIdle = !active
                                 ) {
                                     selectedCategory = "ALL"
                                     currentDir = rootFile
                                 }
-                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                         ) {
-                            VectorIcon(if (label.startsWith("USB")) "USB" else "FOLDER", if (active) palette.accent else palette.textSecondary, Modifier.size(13.dp))
+                            VectorIcon(if (label.startsWith("USB")) "USB" else "FOLDER", if (active) palette.accent else palette.textSecondary, Modifier.size(metrics.iconSm))
                             Text(
                                 text = label,
                                 color = if (active) palette.accent else palette.textPrimary,
-                                fontSize = 11.5.sp,
+                                fontSize = metrics.labelSp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                             )
                         }
@@ -394,7 +393,7 @@ fun FileManagerScreen(
 
                 if (isWideHeader) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CinemaTelemetryPill(
@@ -403,7 +402,7 @@ fun FileManagerScreen(
                             accentColor = palette.accent,
                             palette = palette,
                             progress = storageStats.third,
-                            modifier = Modifier.width(138.dp)
+                            modifier = Modifier.width(metrics.scaledDp(138f))
                         )
                         CinemaTelemetryPill(
                             label = "RAM",
@@ -411,7 +410,7 @@ fun FileManagerScreen(
                             accentColor = ramColor,
                             palette = palette,
                             progress = mem?.ramUsedRatio ?: 0f,
-                            modifier = Modifier.width(130.dp)
+                            modifier = Modifier.width(metrics.scaledDp(130f))
                         )
                     }
                 }
@@ -422,12 +421,12 @@ fun FileManagerScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(metrics.radiusMd))
                         .background(palette.accent.copy(alpha = 0.13f))
-                        .border(0.8.dp, palette.accent.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.40f), RoundedCornerShape(metrics.radiusMd))
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         .focusGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -437,29 +436,29 @@ fun FileManagerScreen(
                             "Enable All Files Access to rename and delete files across internal & USB storage."
                         },
                         color = palette.textPrimary,
-                        fontSize = 11.5.sp,
+                        fontSize = metrics.labelSp,
                         modifier = Modifier.weight(1f)
                     )
                     if (needsAllFilesGrant) {
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) {
                                     onRequestAllFilesAccess()
                                 }
-                                .padding(horizontal = 13.dp, vertical = 6.dp)
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         ) {
-                            Text("All Files Access", color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text("All Files Access", color = palette.accent, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
                         }
                     }
                     if (!hasStoragePermission) {
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = !needsAllFilesGrant, cornerRadius = 9.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = !needsAllFilesGrant, cornerRadius = metrics.radiusSm) {
                                     onRequestStoragePermission()
                                 }
-                                .padding(horizontal = 13.dp, vertical = 6.dp)
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         ) {
-                            Text("Allow Access", color = palette.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Allow Access", color = palette.textPrimary, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -471,20 +470,20 @@ fun FileManagerScreen(
                     .fillMaxWidth()
                     .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 if (canGoUp) {
                     Row(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                 currentDir.parentFile?.let { currentDir = it }
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        VectorIcon("BACK", palette.accent, Modifier.size(13.dp))
-                        Text("Up", color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        VectorIcon("BACK", palette.accent, Modifier.size(metrics.iconSm))
+                        Text("Up", color = palette.accent, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -495,15 +494,15 @@ fun FileManagerScreen(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = isActive,
-                                cornerRadius = 9.dp,
+                                cornerRadius = metrics.radiusSm,
                                 borderlessWhenIdle = !isActive
                             ) { selectedCategory = key }
-                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                     ) {
                         Text(
                             text = label,
                             color = if (isActive) palette.accent else palette.textSecondary,
-                            fontSize = 11.5.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
                         )
                     }
@@ -517,33 +516,33 @@ fun FileManagerScreen(
                         currentDir.absolutePath.replace(internalRoot.absolutePath, "Internal").replace("/", " › ")
                     },
                     color = palette.textMuted,
-                    fontSize = 10.5.sp,
+                    fontSize = metrics.captionSp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 6.dp)
+                        .padding(horizontal = metrics.gapSm)
                 )
 
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp, borderlessWhenIdle = true) {
+                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                             val all = FileSortMode.entries
                             sortMode = all[(all.indexOf(sortMode) + 1) % all.size]
                         }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm)
                 ) {
-                    Text("Sort: ${sortMode.label}", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Sort: ${sortMode.label}", color = palette.textSecondary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
                 }
 
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                             isGridView = !isGridView
                         }
-                        .padding(7.dp)
+                        .padding(metrics.gapSm)
                 ) {
-                    VectorIcon(if (isGridView) "LIST" else "GRID", palette.accent, Modifier.size(15.dp))
+                    VectorIcon(if (isGridView) "LIST" else "GRID", palette.accent, Modifier.size(metrics.iconSm))
                 }
             }
 
@@ -558,7 +557,7 @@ fun FileManagerScreen(
                         CinemaShimmerGrid(
                             columns = gridCols,
                             itemCount = gridCols * 3,
-                            cardHeight = 96.dp,
+                            cardHeight = metrics.scaledDp(96f),
                             palette = palette,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -582,9 +581,9 @@ fun FileManagerScreen(
                                 LazyVerticalGrid(
                                     state = fileGridState,
                                     columns = GridCells.Fixed(gridCols),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 18.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                                    contentPadding = PaddingValues(start = metrics.gapMd, end = metrics.gapMd, top = metrics.gapMd, bottom = metrics.gapLg),
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .tvDpadScrollContainer(fileGridState)
@@ -602,8 +601,8 @@ fun FileManagerScreen(
                             } else {
                                 LazyColumn(
                                     state = fileListState,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    contentPadding = PaddingValues(start = metrics.gapMd, end = metrics.gapMd, top = metrics.gapSm, bottom = metrics.gapLg),
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .tvDpadScrollContainer(fileListState, isVertical = true)
@@ -633,11 +632,11 @@ fun FileManagerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .height(metrics.rowHeightCompact)
+                    .clip(RoundedCornerShape(metrics.radiusMd))
                     .background(palette.cardSurfaceBase.copy(alpha = 0.86f))
-                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp),
+                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
+                    .padding(horizontal = metrics.gapMd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -650,15 +649,15 @@ fun FileManagerScreen(
                         "Browse storage drives & USB folders"
                     },
                     color = palette.textSecondary,
-                    fontSize = 10.5.sp,
+                    fontSize = metrics.captionSp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    modifier = Modifier.weight(1f).padding(end = metrics.gapMd)
                 )
                 Text(
                     text = "OK Open  •  Hold OK Menu  •  Back Up",
                     color = palette.accent,
-                    fontSize = 10.sp,
+                    fontSize = metrics.captionSp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
@@ -826,6 +825,7 @@ private fun CinemaFileGridCard(
     onOpen: () -> Unit,
     onOpenMenu: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     val isVideo = !entry.isDirectory && entry.extension in videoExtensions
     val isApk = !entry.isDirectory && entry.extension == "apk"
     val iconType = when {
@@ -850,15 +850,15 @@ private fun CinemaFileGridCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(104.dp)
+            .height(metrics.scaledDp(104f))
             .tvGlassFocusable(
                 palette = palette,
-                cornerRadius = 14.dp,
+                cornerRadius = metrics.radiusLg,
                 onFocusStateChanged = { if (it) onFocused() },
                 onLongClick = onOpenMenu,
                 onClick = onOpen
             )
-            .padding(12.dp),
+            .padding(metrics.gapMd),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
@@ -868,31 +868,31 @@ private fun CinemaFileGridCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(metrics.badgeSquareSize)
+                    .clip(RoundedCornerShape(metrics.radiusMd))
                     .background(tint.copy(alpha = 0.16f))
-                    .border(0.8.dp, tint.copy(alpha = 0.40f), RoundedCornerShape(10.dp)),
+                    .border(metrics.hairlineWidth, tint.copy(alpha = 0.40f), RoundedCornerShape(metrics.radiusMd)),
                 contentAlignment = Alignment.Center
             ) {
-                VectorIcon(iconType, tint, Modifier.size(18.dp))
+                VectorIcon(iconType, tint, Modifier.size(metrics.iconMd))
             }
             Text(
                 text = badgeLabel,
                 color = tint,
-                fontSize = 9.sp,
+                fontSize = metrics.microSp,
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(metrics.radiusSm))
                     .background(tint.copy(alpha = 0.14f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
             )
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs / 2)) {
             Text(
                 text = entry.name,
                 color = palette.textPrimary,
-                fontSize = 12.sp,
+                fontSize = metrics.bodySp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -900,7 +900,7 @@ private fun CinemaFileGridCard(
             Text(
                 text = if (entry.isDirectory) "Open directory" else formatFileSize(entry.sizeBytes),
                 color = palette.textMuted,
-                fontSize = 10.sp,
+                fontSize = metrics.captionSp,
                 maxLines = 1
             )
         }
@@ -917,6 +917,7 @@ private fun CinemaFileListRow(
     onOpen: () -> Unit,
     onOpenMenu: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     val isVideo = !entry.isDirectory && entry.extension in videoExtensions
     val isApk = !entry.isDirectory && entry.extension == "apk"
     val iconType = when {
@@ -937,29 +938,29 @@ private fun CinemaFileListRow(
             .fillMaxWidth()
             .tvGlassFocusable(
                 palette = palette,
-                cornerRadius = 11.dp,
+                cornerRadius = metrics.radiusMd,
                 onFocusStateChanged = { if (it) onFocused() },
                 onLongClick = onOpenMenu,
                 onClick = onOpen
             )
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         Box(
             modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(9.dp))
+                .size(metrics.badgeSquareSize)
+                .clip(RoundedCornerShape(metrics.radiusSm))
                 .background(tint.copy(alpha = 0.16f))
-                .border(0.75.dp, tint.copy(alpha = 0.36f), RoundedCornerShape(9.dp)),
+                .border(metrics.hairlineWidth, tint.copy(alpha = 0.36f), RoundedCornerShape(metrics.radiusSm)),
             contentAlignment = Alignment.Center
         ) {
-            VectorIcon(iconType, tint, Modifier.size(16.dp))
+            VectorIcon(iconType, tint, Modifier.size(metrics.iconMd))
         }
         Text(
             text = entry.name,
             color = palette.textPrimary,
-            fontSize = 12.5.sp,
+            fontSize = metrics.bodySp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -968,7 +969,7 @@ private fun CinemaFileListRow(
         Text(
             text = if (entry.isDirectory) "FOLDER" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
             color = palette.textMuted,
-            fontSize = 10.5.sp,
+            fontSize = metrics.captionSp,
             fontWeight = FontWeight.Medium
         )
     }

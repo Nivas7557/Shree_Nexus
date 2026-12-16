@@ -32,7 +32,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.model.NavDestination
 
@@ -59,6 +58,7 @@ fun NexusSidebar(
     onEnterWorkspace: (NavDestination) -> Unit = onSelect
 ) {
     val tokens = LocalNexusTokens.current
+    val metrics = LocalNexusMetrics.current
     val navRequesters = remember {
         NavDestination.entries.associateWith { FocusRequester() }
     }
@@ -71,16 +71,16 @@ fun NexusSidebar(
             .background(Color(0x66040709))
             .onFocusChanged { state -> onFocusWithinChanged(state.hasFocus) }
     ) {
-        val compactRail = isCollapsed || maxWidth < 88.dp
+        val compactRail = isCollapsed || maxWidth < metrics.scaledDp(88f, 72f, 108f)
 
-        val padH = if (compactRail) tokens.spaceSm else (maxWidth * 0.055f).coerceIn(7.dp, 16.dp)
-        val padV = (maxHeight * 0.032f).coerceIn(10.dp, 20.dp)
-        val navGap = (maxHeight * 0.016f).coerceIn(5.dp, 11.dp)
-        val itemPadH = if (compactRail) 0.dp else (maxWidth * 0.052f).coerceIn(7.dp, 14.dp)
-        val iconSize = if (compactRail) 20.dp else (maxWidth * 0.105f).coerceIn(15.dp, 22.dp)
-        val itemSpacing = (maxWidth * 0.048f).coerceIn(6.dp, 12.dp)
-        val labelSp = (maxWidth.value * 0.068f).coerceIn(10.5f, 14.5f).sp
-        val versionSp = (maxWidth.value * 0.052f).coerceIn(8.5f, 11f).sp
+        val padH = if (compactRail) tokens.spaceSm else (maxWidth * 0.055f).coerceIn(metrics.scaledDp(7f, 5f, 10f), metrics.scaledDp(16f, 12f, 22f))
+        val padV = (maxHeight * 0.032f).coerceIn(metrics.scaledDp(10f, 8f, 14f), metrics.scaledDp(20f, 16f, 26f))
+        val navGap = (maxHeight * 0.016f).coerceIn(metrics.scaledDp(5f, 3f, 7f), metrics.scaledDp(11f, 8f, 15f))
+        val itemPadH = if (compactRail) 0.dp else (maxWidth * 0.052f).coerceIn(metrics.scaledDp(7f, 5f, 10f), metrics.scaledDp(14f, 10f, 18f))
+        val iconSize = if (compactRail) metrics.iconMd else (maxWidth * 0.105f).coerceIn(metrics.iconSm, metrics.scaledDp(22f, 18f, 28f))
+        val itemSpacing = (maxWidth * 0.048f).coerceIn(metrics.gapSm, metrics.gapMd)
+        val labelSp = metrics.scaledSp((maxWidth.value * 0.068f).coerceIn(10.5f, 14.5f), min = 9.5f, max = 16.5f)
+        val versionSp = metrics.scaledSp((maxWidth.value * 0.052f).coerceIn(8.5f, 11f), min = 7.5f, max = 12.5f)
 
         Row(modifier = Modifier.fillMaxSize()) {
             Column(
@@ -101,20 +101,20 @@ fun NexusSidebar(
                 if (compactRail) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(metrics.scaledDp(40f, 34f, 48f))
                             .clip(RoundedCornerShape(tokens.radiusMd))
                             .background(
                                 Brush.linearGradient(
                                     listOf(palette.accent.copy(alpha = 0.24f), palette.secondary.copy(alpha = 0.14f))
                                 )
                             )
-                            .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusMd)),
+                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusMd)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "S",
                             color = palette.accent,
-                            fontSize = 19.sp,
+                            fontSize = metrics.titleSp,
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
@@ -245,6 +245,7 @@ private fun SidebarNavItem(
     onEnterWorkspace: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
+    val metrics = LocalNexusMetrics.current
     var isFocused by remember { mutableStateOf(false) }
 
     val slideX by animateDpAsState(
@@ -320,8 +321,8 @@ private fun SidebarNavItem(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 3.dp, y = (-3).dp)
-                        .size(7.dp)
+                        .offset(x = metrics.scaledDp(3f, 2f, 4f), y = -metrics.scaledDp(3f, 2f, 4f))
+                        .size(metrics.statusDotSize)
                         .clip(CircleShape)
                         .background(palette.accent)
                 )
@@ -341,11 +342,11 @@ private fun SidebarNavItem(
                 Text(
                     text = badge,
                     color = Color.Black,
-                    fontSize = 9.sp,
+                    fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .background(palette.accent, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                        .background(palette.accent, RoundedCornerShape(tokens.radiusSm))
+                        .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1.5f, 1f, 2.5f))
                 )
             }
         }

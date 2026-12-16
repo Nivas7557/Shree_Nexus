@@ -41,8 +41,6 @@ import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -77,6 +75,8 @@ fun ShreeSurfPointerOverlay(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var cursorX by remember { mutableFloatStateOf(420f) }
     var cursorY by remember { mutableFloatStateOf(240f) }
@@ -509,26 +509,26 @@ fun ShreeSurfPointerOverlay(
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 10.dp)
+                    .padding(top = metrics.gapMd)
             ) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(tokens.radiusPill))
                         .background(Color(0xD80A1018))
-                        .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                        .border(metrics.hairlineWidth, accentColor.copy(alpha = 0.65f), RoundedCornerShape(tokens.radiusPill))
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(metrics.statusDotSize)
                             .clip(CircleShape)
                             .background(accentColor)
                     )
                     Text(
                         text = "  Cursor Active  •  OK Click  •  Back for Toolbar",
                         color = Color.White,
-                        fontSize = 11.sp,
+                        fontSize = metrics.bodySp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }

@@ -37,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import tv.shree.nexus.engine.YouTubePluginStatus
 
@@ -61,6 +60,8 @@ fun PluginRepositoryListSection(
     onSyncActiveRepo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     var draftRepoSlug by remember { mutableStateOf("") }
 
     // Always ensure the official companion repo and currently active repo appear in the ordered list
@@ -74,11 +75,11 @@ fun PluginRepositoryListSection(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(tokens.radiusLg))
             .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
-            .border(0.8.dp, palette.glossyBorderBrush(focused = false, selected = false), RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .border(metrics.hairlineWidth, palette.glossyBorderBrush(focused = false, selected = false), RoundedCornerShape(tokens.radiusLg))
+            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceMd),
+        verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
     ) {
         // Section header with live .dex extension status and primary Sync/Update trigger
         Row(
@@ -89,35 +90,34 @@ fun PluginRepositoryListSection(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .padding(end = tokens.spaceSm),
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.5f)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "PLUGIN REPOSITORIES (.dex)",
                         color = palette.accent,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp
+                        fontSize = metrics.captionSp,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "${displayRepos.size} SOURCE${if (displayRepos.size == 1) "" else "S"}",
                         color = Color.Black,
-                        fontSize = 8.5.sp,
+                        fontSize = metrics.microSp,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(RoundedCornerShape(tokens.radiusSm * 0.6f))
                             .background(palette.accent)
-                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                            .padding(horizontal = tokens.spaceXs, vertical = tokens.spaceXs * 0.3f)
                     )
                 }
                 Text(
                     text = pluginStatus.statusMessage,
                     color = palette.textSecondary,
-                    fontSize = 10.5.sp,
+                    fontSize = metrics.captionSp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -129,11 +129,11 @@ fun PluginRepositoryListSection(
                     .tvGlassFocusable(
                         palette = palette,
                         isSelected = !pluginStatus.isInstalled || pluginStatus.isSyncing,
-                        cornerRadius = 10.dp
+                        cornerRadius = tokens.radiusMd
                     ) {
                         onSyncActiveRepo()
                     }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -143,7 +143,7 @@ fun PluginRepositoryListSection(
                         else -> "Download .dex"
                     },
                     color = if (!pluginStatus.isInstalled || pluginStatus.isSyncing) palette.accent else palette.textPrimary,
-                    fontSize = 11.sp,
+                    fontSize = metrics.labelSp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -152,7 +152,7 @@ fun PluginRepositoryListSection(
         // Animated TV D-Pad focusable repository list cards
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
             displayRepos.forEach { repoSlug ->
                 val isActive = repoSlug.equals(activeRepo.trim(), ignoreCase = true)
@@ -174,16 +174,16 @@ fun PluginRepositoryListSection(
         }
 
         // Inline Add Custom GitHub Plugin Repository bar (owner/repo)
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)) {
             Text(
                 text = "Add Custom Extension Repository (GitHub owner/repo)",
                 color = palette.textSecondary,
-                fontSize = 10.5.sp,
+                fontSize = metrics.captionSp,
                 fontWeight = FontWeight.Medium
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TvGlassTextField(
@@ -191,8 +191,8 @@ fun PluginRepositoryListSection(
                     onValueChange = { draftRepoSlug = it },
                     placeholder = "owner/Shree_Media_Plugins",
                     palette = palette,
-                    fontSize = 12.sp,
-                    cornerRadius = 10.dp,
+                    fontSize = metrics.labelSp,
+                    cornerRadius = tokens.radiusMd,
                     backgroundColor = Color(0x55000000),
                     imeAction = ImeAction.Done,
                     onSubmitText = { raw ->
@@ -210,7 +210,7 @@ fun PluginRepositoryListSection(
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = draftRepoSlug.contains("/"),
-                            cornerRadius = 10.dp
+                            cornerRadius = tokens.radiusMd
                         ) {
                             val cleaned = sanitizePluginRepoSlug(draftRepoSlug)
                             if (cleaned != null) {
@@ -218,13 +218,13 @@ fun PluginRepositoryListSection(
                                 draftRepoSlug = ""
                             }
                         }
-                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                        .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Add Repo",
                         color = palette.textPrimary,
-                        fontSize = 11.5.sp,
+                        fontSize = metrics.labelSp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -264,11 +264,13 @@ private fun PluginRepositoryListCard(
     onSelect: () -> Unit,
     onRemove: (() -> Unit)?
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
     val hoverSource = remember { MutableInteractionSource() }
     val isHovered by hoverSource.collectIsHoveredAsState()
     val isHighlighted = isFocused || isHovered
-    val cardShape = remember { RoundedCornerShape(13.dp) }
+    val cardShape = remember(tokens.radiusLg) { RoundedCornerShape(tokens.radiusLg) }
 
     // Tight critically-damped 60fps spring animations for Android TV D-Pad focus & hover (zero GPU shadow blur thrashing)
     val cardScale by animateFloatAsState(
@@ -290,17 +292,17 @@ private fun PluginRepositoryListCard(
         label = "pluginRepoLift"
     )
     val borderWidth = when {
-        isFocused -> 2.0.dp
-        isHovered -> 1.5.dp
-        isActive -> 1.2.dp
-        else -> 0.8.dp
+        isFocused -> tokens.focusBorderWidth
+        isHovered -> tokens.focusBorderWidth * 0.8f
+        isActive -> tokens.selectedBorderWidth
+        else -> metrics.hairlineWidth
     }
     val accentBarHeight by animateDpAsState(
         targetValue = when {
-            isFocused -> 30.dp
-            isHovered -> 24.dp
-            isActive -> 20.dp
-            else -> 10.dp
+            isFocused -> metrics.scaledDp(30f, 22f, 36f)
+            isHovered -> metrics.scaledDp(24f, 18f, 28f)
+            isActive -> metrics.scaledDp(20f, 15f, 24f)
+            else -> metrics.scaledDp(10f, 8f, 14f)
         },
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
         label = "pluginRepoBarHeight"
@@ -328,7 +330,7 @@ private fun PluginRepositoryListCard(
         modifier = Modifier
             .fillMaxWidth()
             .zIndex(if (isFocused) 8f else if (isHovered) 5f else if (isActive) 2f else 0f),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Primary 60fps TV D-Pad & Hover animated repository card
@@ -357,14 +359,14 @@ private fun PluginRepositoryListCard(
                     onFocusStateChanged = { isFocused = it },
                     onClick = onSelect
                 )
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
             // Animated leading glow accent bar that expands on TV D-Pad focus
             Box(
                 modifier = Modifier
-                    .width(3.5.dp)
+                    .width(metrics.scaledDp(3.5f, 2.5f, 4.5f))
                     .height(accentBarHeight)
                     .clip(RoundedCornerShape(99.dp))
                     .background(
@@ -379,34 +381,34 @@ private fun PluginRepositoryListCard(
             // Repository icon medallion
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(metrics.badgeSquareSize)
+                    .clip(RoundedCornerShape(tokens.radiusMd))
                     .background(
                         if (isHighlighted || isActive) palette.accent.copy(alpha = 0.22f) else Color(0x1EFFFFFF)
                     )
                     .border(
-                        width = 0.8.dp,
+                        width = metrics.hairlineWidth,
                         color = if (isHighlighted || isActive) palette.accent.copy(alpha = 0.6f) else Color(0x26FFFFFF),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(tokens.radiusMd)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 VectorIcon(
                     type = if (isActive) "CHECK" else "DOWNLOAD",
                     tint = if (isHighlighted || isActive) palette.accent else palette.textSecondary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(metrics.iconSm)
                 )
             }
 
             // Repo name + owner/slug metadata
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.5f)
             ) {
                 Text(
                     text = repoName,
                     color = if (isHighlighted || isActive) Color.White else palette.textPrimary,
-                    fontSize = 12.5.sp,
+                    fontSize = metrics.labelSp,
                     fontWeight = if (isHighlighted || isActive) FontWeight.Bold else FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -414,7 +416,7 @@ private fun PluginRepositoryListCard(
                 Text(
                     text = if (isOfficial) "$ownerName/$repoName • Verified Companion Repo" else "$ownerName/$repoName • Custom GitHub Repo",
                     color = if (isHighlighted) palette.textPrimary.copy(alpha = 0.85f) else palette.textMuted,
-                    fontSize = 10.sp,
+                    fontSize = metrics.microSp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -424,14 +426,13 @@ private fun PluginRepositoryListCard(
             Text(
                 text = statusPillText,
                 color = statusPillFg,
-                fontSize = 9.sp,
+                fontSize = metrics.microSp,
                 fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.4.sp,
                 maxLines = 1,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(tokens.radiusSm))
                     .background(statusPillBg)
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs * 0.6f)
             )
         }
 
@@ -442,17 +443,17 @@ private fun PluginRepositoryListCard(
                     .testTag("plugin_repo_remove_${repoSlug.replace('/', '_')}")
                     .tvGlassFocusable(
                         palette = palette,
-                        cornerRadius = 11.dp
+                        cornerRadius = tokens.radiusMd
                     ) {
                         onRemove()
                     }
-                    .padding(horizontal = 10.dp, vertical = 11.dp),
+                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
                 contentAlignment = Alignment.Center
             ) {
                 VectorIcon(
                     type = "TRASH",
                     tint = palette.danger,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(metrics.iconSm)
                 )
             }
         }

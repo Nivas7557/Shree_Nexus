@@ -28,8 +28,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import tv.shree.nexus.engine.EasyListEngine
@@ -60,21 +58,29 @@ fun StreamRadarDockHandle(
     onOpenTab: (RightPanelTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val active = streamCount > 0 || pageHasVideoTag
     val shieldDockRequester = remember { FocusRequester() }
+    val dockShape = RoundedCornerShape(
+        topStart = tokens.radiusLg,
+        bottomStart = tokens.radiusLg,
+        topEnd = tokens.radiusMd,
+        bottomEnd = tokens.radiusMd
+    )
     Column(
         modifier = modifier
             .tvDpadIsolate()
-            .padding(end = 6.dp)
-            .clip(RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp, topEnd = 10.dp, bottomEnd = 10.dp))
+            .padding(end = metrics.gapXs)
+            .clip(dockShape)
             .background(palette.cardSurfaceBase.copy(alpha = if (streamCount > 0) 0.96f else 0.88f))
             .border(
-                width = if (streamCount > 0) 1.3.dp else 0.8.dp,
+                width = if (streamCount > 0) metrics.scaledDp(1.3f, 1f, 1.7f) else metrics.hairlineWidth,
                 color = if (streamCount > 0) palette.accent else palette.glassHairline,
-                shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+                shape = dockShape
             )
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(metrics.gapXs),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Focusable Radar dock pill: let D-Pad Left follow focusProperties back to WebView and Up return to Toolbar
@@ -112,18 +118,18 @@ fun StreamRadarDockHandle(
                         else -> false
                     }
                 }
-                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 10.dp) {
+                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = tokens.radiusMd) {
                     onOpenTab(RightPanelTab.STREAM_RADAR)
                 }
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = metrics.gapSm, vertical = metrics.gapMd),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
         ) {
-            VectorIcon("STREAM", if (streamCount > 0) palette.accent else palette.textSecondary, Modifier.size(16.dp))
+            VectorIcon("STREAM", if (streamCount > 0) palette.accent else palette.textSecondary, Modifier.size(metrics.iconMd))
             Text(
                 text = if (streamCount > 0) "$streamCount" else "Radar",
                 color = if (streamCount > 0) palette.accent else palette.textPrimary,
-                fontSize = 10.sp,
+                fontSize = metrics.labelSp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -158,18 +164,18 @@ fun StreamRadarDockHandle(
                         else -> false
                     }
                 }
-                .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) {
                     onOpenTab(RightPanelTab.SHREE_SHIELD)
                 }
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.75f)
         ) {
-            VectorIcon("SHIELD", palette.accent, Modifier.size(14.dp))
+            VectorIcon("SHIELD", palette.accent, Modifier.size(metrics.iconSm))
             Text(
                 text = "$shieldBlockedCount",
                 color = palette.textSecondary,
-                fontSize = 9.5.sp,
+                fontSize = metrics.captionSp,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -230,6 +236,7 @@ fun ShreeSurfDrawerDialog(
     ) {
         NexusResponsiveDialogHost {
         val safeMetrics = LocalNexusMetrics.current
+        val safeTokens = LocalNexusTokens.current
         BackHandler { onClose() }
         // Anchor initial focus only on drawer open or tab switch — never yank focus when live streams arrive
         TvModalFocusAnchor(
@@ -264,7 +271,7 @@ fun ShreeSurfDrawerDialog(
                 // Header Tabs + Close (flat Row, no focusGroup/tvFocusMemory so D-Pad Down always enters body)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
@@ -278,18 +285,18 @@ fun ShreeSurfDrawerDialog(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = activeTab == RightPanelTab.STREAM_RADAR,
-                                cornerRadius = 10.dp
+                                cornerRadius = safeTokens.radiusMd
                             ) { onSelectTab(RightPanelTab.STREAM_RADAR) }
-                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                            .padding(horizontal = safeMetrics.gapSm, vertical = safeMetrics.gapSm),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        VectorIcon("STREAM", if (activeTab == RightPanelTab.STREAM_RADAR) palette.accent else palette.textMuted, Modifier.size(14.dp))
-                        Spacer(Modifier.width(5.dp))
+                        VectorIcon("STREAM", if (activeTab == RightPanelTab.STREAM_RADAR) palette.accent else palette.textMuted, Modifier.size(safeMetrics.iconSm))
+                        Spacer(Modifier.width(safeMetrics.gapXs))
                         Text(
                             text = "Radar (${detectedMediaList.size})",
                             color = if (activeTab == RightPanelTab.STREAM_RADAR) palette.accent else palette.textPrimary,
-                            fontSize = 11.5.sp,
+                            fontSize = safeMetrics.bodySp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
@@ -307,18 +314,18 @@ fun ShreeSurfDrawerDialog(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = activeTab == RightPanelTab.SHREE_SHIELD,
-                                cornerRadius = 10.dp
+                                cornerRadius = safeTokens.radiusMd
                             ) { onSelectTab(RightPanelTab.SHREE_SHIELD) }
-                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                            .padding(horizontal = safeMetrics.gapSm, vertical = safeMetrics.gapSm),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        VectorIcon("SHIELD", if (activeTab == RightPanelTab.SHREE_SHIELD) palette.accent else palette.textMuted, Modifier.size(14.dp))
-                        Spacer(Modifier.width(5.dp))
+                        VectorIcon("SHIELD", if (activeTab == RightPanelTab.SHREE_SHIELD) palette.accent else palette.textMuted, Modifier.size(safeMetrics.iconSm))
+                        Spacer(Modifier.width(safeMetrics.gapXs))
                         Text(
                             text = "Shield ($blockedCount)",
                             color = if (activeTab == RightPanelTab.SHREE_SHIELD) palette.accent else palette.textPrimary,
-                            fontSize = 11.5.sp,
+                            fontSize = safeMetrics.bodySp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
@@ -326,7 +333,7 @@ fun ShreeSurfDrawerDialog(
 
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(safeMetrics.toolbarBtnHeight)
                             .focusRequester(closeFocus)
                             .focusProperties {
                                 left = shieldTabFocus
@@ -335,7 +342,7 @@ fun ShreeSurfDrawerDialog(
                             .cinemaCircleFocusable(palette.accent) { onClose() },
                         contentAlignment = Alignment.Center
                     ) {
-                        VectorIcon("CLOSE", Color.White, Modifier.size(14.dp))
+                        VectorIcon("CLOSE", Color.White, Modifier.size(safeMetrics.iconSm))
                     }
                 }
 
@@ -350,23 +357,23 @@ fun ShreeSurfDrawerDialog(
                                     up = streamTabFocus
                                     down = if (detectedMediaList.isNotEmpty()) firstStreamPlayFocus else FocusRequester.Default
                                 }
-                                .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                .tvGlassFocusable(palette = palette, cornerRadius = safeTokens.radiusMd) {
                                     onRescanPage()
                                 }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .padding(horizontal = safeMetrics.gapMd, vertical = safeMetrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                         ) {
-                            VectorIcon("REFRESH", palette.accent, Modifier.size(14.dp))
+                            VectorIcon("REFRESH", palette.accent, Modifier.size(safeMetrics.iconSm))
                             Text(
                                 text = "Rescan Page for Video Streams",
                                 color = palette.textPrimary,
-                                fontSize = 12.sp,
+                                fontSize = safeMetrics.bodySp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f)
                             )
                             if (pageHasVideoTag && detectedMediaList.isEmpty()) {
-                                Text("Video Detected", color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("Video Detected", color = palette.accent, fontSize = safeMetrics.labelSp, fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -375,27 +382,27 @@ fun ShreeSurfDrawerDialog(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(safeTokens.radiusLg))
                                     .background(Color(0x2E000000))
-                                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(14.dp))
-                                    .padding(18.dp),
+                                    .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusLg))
+                                    .padding(safeMetrics.dialogInnerPad),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                                 ) {
-                                    VectorIcon("STREAM", palette.textMuted, Modifier.size(28.dp))
+                                    VectorIcon("STREAM", palette.textMuted, Modifier.size(safeMetrics.iconLg))
                                     Text(
                                         text = if (pageHasVideoTag) "Video tag found — start playback briefly or tap Rescan" else "No streams captured yet",
                                         color = palette.textPrimary,
-                                        fontSize = 13.sp,
+                                        fontSize = safeMetrics.bodySp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = "Play a video on the page or open Telegram media and StreamRadar will capture HLS, MP4, DASH, and Telegram streams automatically.",
                                         color = palette.textMuted,
-                                        fontSize = 11.sp
+                                        fontSize = safeMetrics.labelSp
                                     )
                                 }
                             }
@@ -407,37 +414,37 @@ fun ShreeSurfDrawerDialog(
                                     .weight(1f)
                                     .fillMaxWidth()
                                     .tvDpadScrollContainer(radarListState, isVertical = true),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                             ) {
                                 itemsIndexed(detectedMediaList, key = { idx, item -> "radar_${item.url}_$idx" }) { idx, media ->
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(safeTokens.radiusMd))
                                             .background(Color(0x3D000000))
-                                            .border(0.8.dp, palette.glassHairline, RoundedCornerShape(12.dp))
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusMd))
+                                            .padding(safeMetrics.gapMd),
+                                        verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                                         ) {
                                             Text(
                                                 text = media.format.uppercase(Locale.US),
                                                 color = Color.Black,
-                                                fontSize = 9.5.sp,
+                                                fontSize = safeMetrics.captionSp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .clip(RoundedCornerShape(safeTokens.radiusSm))
                                                     .background(palette.accent)
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    .padding(horizontal = safeMetrics.gapSm, vertical = safeTokens.spaceXs * 0.5f)
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = media.title.ifBlank { "Captured Stream" },
                                                     color = palette.textPrimary,
-                                                    fontSize = 12.sp,
+                                                    fontSize = safeMetrics.bodySp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -445,7 +452,7 @@ fun ShreeSurfDrawerDialog(
                                                 Text(
                                                     text = media.host.ifBlank { media.url.take(40) },
                                                     color = palette.textMuted,
-                                                    fontSize = 10.sp,
+                                                    fontSize = safeMetrics.labelSp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -454,7 +461,7 @@ fun ShreeSurfDrawerDialog(
 
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                                         ) {
                                             // Equal-width primary Play button
                                             Row(
@@ -469,19 +476,19 @@ fun ShreeSurfDrawerDialog(
                                                             Modifier
                                                         }
                                                     )
-                                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = safeTokens.radiusSm) {
                                                         onPlayStream(media)
                                                     }
-                                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                                    .padding(horizontal = safeMetrics.gapSm, vertical = safeMetrics.gapSm),
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                VectorIcon("PLAY", palette.accent, Modifier.size(12.dp))
-                                                Spacer(Modifier.width(4.dp))
+                                                VectorIcon("PLAY", palette.accent, Modifier.size(safeMetrics.iconXs))
+                                                Spacer(Modifier.width(safeMetrics.gapXs))
                                                 Text(
                                                     text = "Play",
                                                     color = palette.accent,
-                                                    fontSize = 10.5.sp,
+                                                    fontSize = safeMetrics.labelSp,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -492,19 +499,19 @@ fun ShreeSurfDrawerDialog(
                                             Row(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                                                    .tvGlassFocusable(palette = palette, cornerRadius = safeTokens.radiusSm) {
                                                         onDownloadStream(media)
                                                     }
-                                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                                    .padding(horizontal = safeMetrics.gapSm, vertical = safeMetrics.gapSm),
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                VectorIcon("DOWNLOAD", palette.textPrimary, Modifier.size(12.dp))
-                                                Spacer(Modifier.width(4.dp))
+                                                VectorIcon("DOWNLOAD", palette.textPrimary, Modifier.size(safeMetrics.iconXs))
+                                                Spacer(Modifier.width(safeMetrics.gapXs))
                                                 Text(
                                                     text = "Download",
                                                     color = palette.textPrimary,
-                                                    fontSize = 10.5.sp,
+                                                    fontSize = safeMetrics.labelSp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -515,19 +522,19 @@ fun ShreeSurfDrawerDialog(
                                             Row(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                                                    .tvGlassFocusable(palette = palette, cornerRadius = safeTokens.radiusSm) {
                                                         onSaveStream(media)
                                                     }
-                                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                                    .padding(horizontal = safeMetrics.gapSm, vertical = safeMetrics.gapSm),
                                                 horizontalArrangement = Arrangement.Center,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                VectorIcon("PLUS", palette.secondary, Modifier.size(11.dp))
-                                                Spacer(Modifier.width(4.dp))
+                                                VectorIcon("PLUS", palette.secondary, Modifier.size(safeMetrics.iconXs))
+                                                Spacer(Modifier.width(safeMetrics.gapXs))
                                                 Text(
                                                     text = "Save to Player",
                                                     color = palette.textPrimary,
-                                                    fontSize = 10.sp,
+                                                    fontSize = safeMetrics.labelSp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -548,7 +555,7 @@ fun ShreeSurfDrawerDialog(
                                 .fillMaxWidth()
                                 .tvDpadScrollContainer(shieldScrollState, isVertical = true)
                                 .verticalScroll(shieldScrollState),
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                         ) {
                             DrawerToggleRow(
                                 label = "ShreeShield Ad & Tracker Blocker",
@@ -601,13 +608,13 @@ fun ShreeSurfDrawerDialog(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) { onClearCustomBlocks() }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                        .tvGlassFocusable(palette = palette, cornerRadius = safeTokens.radiusMd) { onClearCustomBlocks() }
+                                        .padding(horizontal = safeMetrics.gapMd, vertical = safeMetrics.gapSm)
                                 ) {
                                     Text(
                                         text = "Clear $customBlockedCountForHost Saved Element Rules on $currentHost",
                                         color = Color(0xFFF87171),
-                                        fontSize = 11.5.sp,
+                                        fontSize = safeMetrics.bodySp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -615,23 +622,23 @@ fun ShreeSurfDrawerDialog(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                             ) {
                                 listOf(ShieldFilterPreset.BALANCED, ShieldFilterPreset.MAXIMUM).forEach { preset ->
                                     val selected = shieldState.preset == preset
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 10.dp) {
+                                            .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = safeTokens.radiusMd) {
                                                 onApplyShieldPreset(preset)
                                             }
-                                            .padding(vertical = 8.dp),
+                                            .padding(vertical = safeMetrics.gapSm),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = preset.label,
                                             color = if (selected) palette.accent else palette.textPrimary,
-                                            fontSize = 11.5.sp,
+                                            fontSize = safeMetrics.bodySp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
@@ -641,16 +648,16 @@ fun ShreeSurfDrawerDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = safeTokens.radiusMd) {
                                         onOpenShieldSettings()
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = safeMetrics.gapMd, vertical = safeMetrics.gapSm),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "Configure Filter Lists & Manual Rules",
                                     color = palette.accent,
-                                    fontSize = 12.sp,
+                                    fontSize = safeMetrics.bodySp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -672,17 +679,19 @@ private fun DrawerToggleRow(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .tvGlassFocusable(palette = palette, isSelected = checked, cornerRadius = 11.dp, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 8.dp),
+            .tvGlassFocusable(palette = palette, isSelected = checked, cornerRadius = tokens.radiusMd, onClick = onClick)
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(text = label, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Text(text = subtitle, color = palette.textMuted, fontSize = 10.sp)
+        Column(modifier = Modifier.weight(1f).padding(end = metrics.gapSm)) {
+            Text(text = label, color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
+            Text(text = subtitle, color = palette.textMuted, fontSize = metrics.labelSp)
         }
         Switch(
             checked = checked,

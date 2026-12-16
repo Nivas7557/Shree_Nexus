@@ -1,0 +1,136 @@
+package tv.shree.nexus.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import tv.shree.nexus.model.SavedStream
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Captures and caches lightweight video frame thumbnails for SavedStream items captured via StreamRadar.
+ * Uses bounded concurrency and timeout-guarded MediaMetadataRetriever extraction so network streams never block UI.
+ */
+object StreamThumbnailExtractor {
+    private val bitmapCache = LruCache<String, Bitmap>(24)
+    private val extractionSemaphore = Semaphore(permits = 2)
+
+    // Extracts a scaled 16:9 thumbnail frame from a stream URL or local file and saves it in app cache.
+    suspend fun captureAndSaveThumbnail(
+        context: Context,
+        stream: SavedStream
+    ): String? = withContext(Dispatchers.IO) {
+        val existingPath = stream.thumbnailPath
+        if (existingPath.isNotBlank() && File(existingPath).exists()) {
+            return@withContext existingPath
+        }
+
+        val thumbDir = File(context.cacheDir, "stream_thumbs").apply { mkdirs() }
+        val targetFile = File(thumbDir, "${stream.id.ifBlank { stream.url.hashCode().toString() }}.jpg")
+        if (targetFile.exists() && targetFile.length() > 512L) {
+            return@withContext targetFile.absolutePath
+        }
+
+        extractionSemaphore.withPermit {
+            val extracted: Bitmap? = withTimeoutOrNull(4_500L) {
+                extractFrameBitmap(context, stream.url, stream.headers)
+            }
+            if (extracted != null) {
+                val scaled = scaleToMaxWidth(extracted, 320)
+                runCatching {
+                    FileOutputStream(targetFile).use { out ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    }
+                    bitmapCache.put(targetFile.absolutePath, scaled)
+                    if (scaled !== extracted) extracted.recycle()
+                    targetFile.absolutePath
+                }.getOrNull()
+            } else {
+                null
+            }
+        }
+    }
+
+    // Loads a persisted thumbnail bitmap from cache/disk or lazily captures one if missing.
+    suspend fun loadOrCaptureThumbnail(
+        context: Context,
+        stream: SavedStream,
+        onCapturedPath: (String) -> Unit
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        val existing = stream.thumbnailPath
+        if (existing.isNotBlank()) {
+            bitmapCache.get(existing)?.let { return@withContext it }
+            val file = File(existing)
+            if (file.exists() && file.length() > 0L) {
+                val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+                if (decoded != null) {
+                    bitmapCache.put(existing, decoded)
+                    return@withContext decoded
+                }
+            }
+        }
+
+        val capturedPath = captureAndSaveThumbnail(context, stream) ?: return@withContext null
+        withContext(Dispatchers.Main) {
+            onCapturedPath(capturedPath)
+        }
+        bitmapCache.get(capturedPath)
+            ?: runCatching { BitmapFactory.decodeFile(capturedPath) }.getOrNull()?.also {
+                bitmapCache.put(capturedPath, it)
+            }
+    }
+
+    // Removes cached thumbnail file when a SavedStream is deleted.
+    fun deleteThumbnail(path: String) {
+        if (path.isBlank()) return
+        bitmapCache.remove(path)
+        runCatching { File(path).delete() }
+    }
+
+    private fun extractFrameBitmap(
+        context: Context,
+        streamUrl: String,
+        headers: Map<String, String>
+    ): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            val uri = Uri.parse(streamUrl)
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            when {
+                scheme == "content" || scheme == "file" -> {
+                    retriever.setDataSource(context, uri)
+                }
+                scheme == "http" || scheme == "https" -> {
+                    retriever.setDataSource(streamUrl, headers)
+                }
+                else -> {
+                    retriever.setDataSource(streamUrl)
+                }
+            }
+            retriever.getFrameAtTime(3_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.embeddedPicture?.let { bytes ->
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun scaleToMaxWidth(src: Bitmap, maxWidth: Int): Bitmap {
+        if (src.width <= maxWidth || src.width <= 0 || src.height <= 0) return src
+        val ratio = maxWidth.toFloat() / src.width.toFloat()
+        val targetHeight = (src.height * ratio).toInt().coerceAtLeast(1)
+        return runCatching { Bitmap.createScaledBitmap(src, maxWidth, targetHeight, true) }.getOrDefault(src)
+    }
+}

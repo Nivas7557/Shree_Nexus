@@ -59,7 +59,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -83,6 +82,7 @@ import tv.shree.nexus.engine.ExoPlayerPool
 import tv.shree.nexus.engine.MemoryGuardEngine
 import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.StreamDownloadManager
+import tv.shree.nexus.engine.StreamThumbnailExtractor
 import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.engine.YouTubeHubEngine
 import tv.shree.nexus.engine.YouTubePluginLoader
@@ -185,6 +185,7 @@ fun ShreeNexusApp() {
     var savedStreams by remember { mutableStateOf(store.loadSavedStreams()) }
     var watchHistory by remember { mutableStateOf(store.loadWatchHistory()) }
     var activeVideoSubSection by remember { mutableStateOf(store.loadLastVideoSubSection()) }
+    val appScope = rememberCoroutineScope()
     var pendingRecapture by remember { mutableStateOf<PendingRecaptureRequest?>(null) }
     var activeSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
     var isLiveTvFullscreen by remember { mutableStateOf(false) }
@@ -702,6 +703,9 @@ fun ShreeNexusApp() {
                                     isVideoFullscreen = !isVideoFullscreen
                                 },
                                 onDeleteSavedStream = { streamId ->
+                                    savedStreams.find { it.id == streamId }?.let {
+                                        StreamThumbnailExtractor.deleteThumbnail(it.thumbnailPath)
+                                    }
                                     val updated = savedStreams.filterNot { it.id == streamId }
                                     savedStreams = updated
                                     store.saveSavedStreams(updated)
@@ -868,6 +872,43 @@ fun ShreeNexusApp() {
                                 },
                                 onDismissRecapture = { pendingRecapture = null },
                                 cacheClearNonce = browserCacheClearNonce,
+                                savedStreams = savedStreams,
+                                onPlaySavedStream = { stream ->
+                                    val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
+                                    launchInUnifiedPlayer(
+                                        ActiveMediaSession(
+                                            uri = stream.url,
+                                            title = stream.title,
+                                            format = stream.format,
+                                            headers = stream.headers,
+                                            resumePositionMs = resumeMs,
+                                            sourceStreamUrl = stream.url,
+                                            originPageUrl = stream.originPageUrl,
+                                            telegramSourceUrl = stream.telegramSourceUrl
+                                        )
+                                    )
+                                },
+                                onDeleteSavedStream = { streamId ->
+                                    savedStreams.find { it.id == streamId }?.let {
+                                        StreamThumbnailExtractor.deleteThumbnail(it.thumbnailPath)
+                                    }
+                                    val updated = savedStreams.filterNot { it.id == streamId }
+                                    savedStreams = updated
+                                    store.saveSavedStreams(updated)
+                                },
+                                onUpdateSavedStreamThumbnail = { streamId, thumbPath ->
+                                    val updated = savedStreams.map { item ->
+                                        if (item.id == streamId && item.thumbnailPath != thumbPath) {
+                                            item.copy(thumbnailPath = thumbPath)
+                                        } else {
+                                            item
+                                        }
+                                    }
+                                    if (updated != savedStreams) {
+                                        savedStreams = updated
+                                        store.saveSavedStreams(updated)
+                                    }
+                                },
                                 onPlayStreamInPlayer = { media ->
                                     launchInUnifiedPlayer(
                                         ActiveMediaSession(
@@ -882,18 +923,28 @@ fun ShreeNexusApp() {
                                 },
                                 onSaveStreamToPlayer = { media ->
                                     if (savedStreams.none { it.url == media.url }) {
-                                        val updated = listOf(
-                                            SavedStream(
-                                                title = media.title,
-                                                url = media.url,
-                                                format = media.format,
-                                                headers = media.headers,
-                                                originPageUrl = media.originPageUrl,
-                                                telegramSourceUrl = media.telegramSourceUrl
-                                            )
-                                        ) + savedStreams
+                                        val newStream = SavedStream(
+                                            title = media.title,
+                                            url = media.url,
+                                            format = media.format,
+                                            headers = media.headers,
+                                            originPageUrl = media.originPageUrl,
+                                            telegramSourceUrl = media.telegramSourceUrl
+                                        )
+                                        val updated = listOf(newStream) + savedStreams
                                         savedStreams = updated
                                         store.saveSavedStreams(updated)
+                                        // Capture preview thumbnail frame in background for Start Page & Video Hub cards
+                                        appScope.launch {
+                                            val thumbPath = StreamThumbnailExtractor.captureAndSaveThumbnail(context, newStream)
+                                            if (!thumbPath.isNullOrBlank()) {
+                                                val patched = savedStreams.map { item ->
+                                                    if (item.id == newStream.id) item.copy(thumbnailPath = thumbPath) else item
+                                                }
+                                                savedStreams = patched
+                                                store.saveSavedStreams(patched)
+                                            }
+                                        }
                                     }
                                 }
                             )
@@ -1006,14 +1057,14 @@ fun ShreeNexusApp() {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(tv.shree.nexus.ui.components.LocalNexusMetrics.current.statusDotSize)
                             .clip(RoundedCornerShape(999.dp))
                             .background(palette.accent)
                     )
                     Text(
                         text = notice,
                         color = palette.textPrimary,
-                        fontSize = 11.sp,
+                        fontSize = tv.shree.nexus.ui.components.LocalNexusMetrics.current.captionSp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )

@@ -41,8 +41,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import tv.shree.nexus.model.TvUiMode
 
@@ -252,35 +250,37 @@ fun LeanbackRemoteHintsBar(
     modifier: Modifier = Modifier
 ) {
     if (hints.isEmpty()) return
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     Row(
         modifier = modifier
             .tvSkipFocus()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(tokens.radiusMd))
             .background(Color(0xB8071112))
-            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.14f), RoundedCornerShape(tokens.radiusMd))
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         hints.forEach { (keyCap, action) ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
             ) {
                 Text(
                     text = keyCap,
                     color = palette.accent,
-                    fontSize = 9.5.sp,
+                    fontSize = metrics.captionSp,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(metrics.scaledDp(4f, 3f, 6f)))
                         .background(palette.accent.copy(alpha = 0.16f))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1f, 0.75f, 2f))
                 )
                 Text(
                     text = action,
                     color = Color.White.copy(alpha = 0.84f),
-                    fontSize = 9.5.sp,
+                    fontSize = metrics.captionSp,
                     fontWeight = FontWeight.Medium
                 )
             }

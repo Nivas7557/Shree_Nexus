@@ -40,8 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.model.EpgProgram
@@ -56,10 +54,13 @@ import kotlin.math.abs
 @Composable
 fun ChannelMonogramBadge(
     channelName: String,
-    size: Dp = 32.dp,
+    size: Dp = Dp.Unspecified,
     isActive: Boolean = false,
     accent: Color
 ) {
+    // Resolve viewport-scaled square size dynamically whenever callers omit an explicit size
+    val metrics = LocalNexusMetrics.current
+    val resolvedSize = if (size == Dp.Unspecified) metrics.badgeSquareSize else size
     val initials = remember(channelName) {
         val parts = channelName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         when {
@@ -82,22 +83,22 @@ fun ChannelMonogramBadge(
     }
     Box(
         modifier = Modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * 0.28f))
+            .size(resolvedSize)
+            .clip(RoundedCornerShape(resolvedSize * 0.28f))
             .background(Brush.linearGradient(gradientColors))
             .border(
-                width = if (isActive) 1.4.dp else 0.6.dp,
+                width = if (isActive) metrics.scaledDp(1.4f) else metrics.hairlineWidth,
                 color = if (isActive) accent else Color(0x44FFFFFF),
-                shape = RoundedCornerShape(size * 0.28f)
+                shape = RoundedCornerShape(resolvedSize * 0.28f)
             ),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = initials,
             color = Color.White,
-            fontSize = (size.value * 0.34f).sp,
+            fontSize = metrics.scaledSp(resolvedSize.value * 0.34f, min = 8f, max = 22f),
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.5.sp
+            letterSpacing = metrics.scaledSp(0.5f, min = 0.2f, max = 1.2f)
         )
     }
 }
@@ -146,6 +147,8 @@ fun LiveTvCinemaStageLayout(
     onEnterFullscreen: () -> Unit,
     videoSurface: @Composable (Modifier) -> Unit
 ) {
+    // Bind viewport-scaled responsive metrics so stage vignette, ribbon cards, and typography adapt smoothly
+    val metrics = LocalNexusMetrics.current
     val ch = activeChannel
     val (nowProg, nextProg) = resolveNowNext(ch)
     var showRecentFilter by remember { mutableStateOf(false) }
@@ -169,35 +172,40 @@ fun LiveTvCinemaStageLayout(
                 layerId = "live_cinema_stage",
                 isScreenActive = isScreenActive
             )
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = metrics.padH, vertical = metrics.padV),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         // Unified Cinema Obsidian Top Command Bar (Live Identity + Search + Playlist Chips + Actions)
-        CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
+        CinemaCommandBar(
+            palette = palette,
+            cornerRadius = metrics.radiusLg,
+            verticalPadding = metrics.gapSm,
+            modifier = Modifier.focusGroup()
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .size(metrics.badgeSquareSize)
+                        .clip(RoundedCornerShape(metrics.radiusSm))
                         .background(palette.accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(16.dp))
+                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(metrics.iconMd))
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Dp(0f))) {
                     Text(
                         text = "Live TV",
                         color = palette.textPrimary,
-                        fontSize = 15.5.sp,
+                        fontSize = metrics.headingSp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = activeSource?.let { "${it.name} • ${allChannels.size} ch" } ?: "Cinema Stage",
                         color = palette.textMuted,
-                        fontSize = 9.5.sp,
+                        fontSize = metrics.microSp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -207,23 +215,23 @@ fun LiveTvCinemaStageLayout(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(metrics.radiusMd))
                     .background(Color(0x66000000))
-                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                VectorIcon("SEARCH", palette.accent, Modifier.size(14.dp))
+                VectorIcon("SEARCH", palette.accent, Modifier.size(metrics.iconSm))
                 TvGlassTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
                     placeholder = "Search channels or categories...",
                     palette = palette,
-                    fontSize = 12.sp,
-                    cornerRadius = 7.dp,
-                    horizontalPadding = 4.dp,
-                    verticalPadding = 2.dp,
+                    fontSize = metrics.bodySp,
+                    cornerRadius = metrics.radiusSm,
+                    horizontalPadding = metrics.gapXs,
+                    verticalPadding = metrics.scaledDp(2f),
                     backgroundColor = Color.Transparent,
                     imeAction = ImeAction.Search,
                     modifier = Modifier.weight(1f)
@@ -231,12 +239,12 @@ fun LiveTvCinemaStageLayout(
                 if (hasClear) {
                     Box(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                                 onSearchChange("")
                             }
-                            .padding(3.dp)
+                            .padding(metrics.scaledDp(3f))
                     ) {
-                        VectorIcon("CLOSE", palette.textSecondary, Modifier.size(11.dp))
+                        VectorIcon("CLOSE", palette.textSecondary, Modifier.size(metrics.iconXs))
                     }
                 }
             }
@@ -245,23 +253,23 @@ fun LiveTvCinemaStageLayout(
                 LazyRow(
                     state = sourceRowState,
                     modifier = Modifier
-                        .widthIn(max = 200.dp)
+                        .widthIn(max = metrics.pctW(0.20f, min = metrics.scaledDp(140f), max = metrics.scaledDp(230f)))
                         .tvDpadScrollContainer(sourceRowState, isVertical = false),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
                     itemsIndexed(sources, key = { idx, src -> "stage_src_${src.id}_$idx" }) { _, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 8.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = metrics.radiusSm) {
                                     onSelectSource(src.id)
                                 }
-                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         ) {
                             Text(
                                 text = src.name,
                                 color = if (selected) palette.accent else palette.textPrimary,
-                                fontSize = 10.5.sp,
+                                fontSize = metrics.captionSp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
@@ -273,28 +281,28 @@ fun LiveTvCinemaStageLayout(
             if (hasRefresh) {
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onRefreshSource() }
-                        .padding(8.dp)
+                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { onRefreshSource() }
+                        .padding(metrics.gapSm)
                 ) {
-                    VectorIcon("REFRESH", palette.accent, Modifier.size(14.dp))
+                    VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm))
                 }
             }
             Box(
                 modifier = Modifier
-                    .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onOpenSettings() }
-                    .padding(8.dp)
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { onOpenSettings() }
+                    .padding(metrics.gapSm)
             ) {
-                VectorIcon("GEAR", palette.accent, Modifier.size(15.dp))
+                VectorIcon("GEAR", palette.accent, Modifier.size(metrics.iconSm))
             }
             Row(
                 modifier = Modifier
-                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onOpenSources() }
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) { onOpenSources() }
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
             ) {
-                VectorIcon("PLUS", palette.accent, Modifier.size(13.dp))
-                Text("Playlists", color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                VectorIcon("PLUS", palette.accent, Modifier.size(metrics.iconXs))
+                Text("Playlists", color = palette.accent, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -303,10 +311,10 @@ fun LiveTvCinemaStageLayout(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(0.58f)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(metrics.radiusXl))
                 .background(Color(0xFF04080C))
                 .border(
-                    width = 1.dp,
+                    width = metrics.hairlineWidth,
                     brush = Brush.linearGradient(
                         listOf(
                             palette.accent.copy(alpha = 0.48f),
@@ -314,7 +322,7 @@ fun LiveTvCinemaStageLayout(
                             palette.secondary.copy(alpha = 0.34f)
                         )
                     ),
-                    shape = RoundedCornerShape(20.dp)
+                    shape = RoundedCornerShape(metrics.radiusXl)
                 )
         ) {
             // Live video viewport (touch tap -> Fullscreen; D-Pad focuses non-overlapping bottom stage bar or top-right pills)
@@ -331,28 +339,28 @@ fun LiveTvCinemaStageLayout(
                 } else if (ch != null) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        ChannelMonogramBadge(ch.name, size = 48.dp, isActive = true, accent = palette.accent)
-                        Text("Mini-Preview Paused (Data Saver)", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text("Press OK to watch ${ch.name} in Fullscreen", color = palette.textSecondary, fontSize = 11.sp)
+                        ChannelMonogramBadge(ch.name, size = metrics.playerControlSize, isActive = true, accent = palette.accent)
+                        Text("Mini-Preview Paused (Data Saver)", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                        Text("Press OK to watch ${ch.name} in Fullscreen", color = palette.textSecondary, fontSize = metrics.labelSp)
                     }
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(50.dp)
-                                .clip(RoundedCornerShape(15.dp))
+                                .size(metrics.playerControlSize)
+                                .clip(RoundedCornerShape(metrics.radiusLg))
                                 .background(palette.accent.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            VectorIcon("LIVE_TV", palette.accent, Modifier.size(26.dp))
+                            VectorIcon("LIVE_TV", palette.accent, Modifier.size(metrics.iconLg))
                         }
-                        Text("Cinema Stage Ready", color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text("Pick any channel from the ribbon below to begin live playback", color = palette.textSecondary, fontSize = 11.5.sp)
+                        Text("Cinema Stage Ready", color = palette.textPrimary, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
+                        Text("Pick any channel from the ribbon below to begin live playback", color = palette.textSecondary, fontSize = metrics.labelSp)
                     }
                 }
             }
@@ -361,7 +369,7 @@ fun LiveTvCinemaStageLayout(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(112.dp)
+                    .height(metrics.pctH(0.20f, min = metrics.scaledDp(84f), max = metrics.scaledDp(132f)))
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
@@ -375,44 +383,44 @@ fun LiveTvCinemaStageLayout(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(12.dp),
+                        .padding(metrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(Color(0xD8DC2626))
-                            .padding(horizontal = 8.dp, vertical = 3.5.dp),
+                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3.5f)),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        Box(modifier = Modifier.size(5.5.dp).clip(CircleShape).background(Color.White))
-                        Text("LIVE", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold)
+                        Box(modifier = Modifier.size(metrics.statusDotSize).clip(CircleShape).background(Color.White))
+                        Text("LIVE", color = Color.White, fontSize = metrics.microSp, fontWeight = FontWeight.ExtraBold)
                     }
                     if (streamTechBadge.isNotBlank()) {
                         Text(
                             text = streamTechBadge,
                             color = Color.White,
-                            fontSize = 9.5.sp,
+                            fontSize = metrics.microSp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
+                                .clip(RoundedCornerShape(metrics.radiusSm))
                                 .background(Color(0x96000000))
-                                .border(0.6.dp, Color(0x33FFFFFF), RoundedCornerShape(7.dp))
-                                .padding(horizontal = 8.dp, vertical = 3.5.dp)
+                                .border(metrics.hairlineWidth, Color(0x33FFFFFF), RoundedCornerShape(metrics.radiusSm))
+                                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3.5f))
                         )
                     }
                     if (isBuffering) {
                         Text(
                             text = "Tuning...",
                             color = palette.accent,
-                            fontSize = 9.5.sp,
+                            fontSize = metrics.microSp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
+                                .clip(RoundedCornerShape(metrics.radiusSm))
                                 .background(Color(0xA6000000))
-                                .padding(horizontal = 8.dp, vertical = 3.5.dp)
+                                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3.5f))
                         )
                     }
                 }
@@ -421,49 +429,49 @@ fun LiveTvCinemaStageLayout(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        .padding(metrics.gapMd),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(Color(0x96000000))
-                            .tvGlassFocusable(palette = palette, isSelected = sleepRemainingMin > 0, cornerRadius = 9.dp) {
+                            .tvGlassFocusable(palette = palette, isSelected = sleepRemainingMin > 0, cornerRadius = metrics.radiusSm) {
                                 onCycleSleepTimer()
                             }
-                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        VectorIcon("CLOCK", if (sleepRemainingMin > 0) palette.accent else Color.White, Modifier.size(12.dp))
+                        VectorIcon("CLOCK", if (sleepRemainingMin > 0) palette.accent else Color.White, Modifier.size(metrics.iconXs))
                         Text(
                             text = if (sleepRemainingMin > 0) "${sleepRemainingMin}m" else "Sleep",
                             color = if (sleepRemainingMin > 0) palette.accent else Color.White,
-                            fontSize = 10.sp,
+                            fontSize = metrics.captionSp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(Color(0x96000000))
-                            .tvGlassFocusable(palette = palette, isSelected = isMuted, cornerRadius = 9.dp) { onToggleMute() }
-                            .padding(7.dp)
+                            .tvGlassFocusable(palette = palette, isSelected = isMuted, cornerRadius = metrics.radiusSm) { onToggleMute() }
+                            .padding(metrics.gapSm)
                     ) {
-                        VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(14.dp))
+                        VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(metrics.iconSm))
                     }
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(Color(0xB8000000))
-                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onEnterFullscreen() }
-                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) { onEnterFullscreen() }
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        VectorIcon("FULLSCREEN", palette.accent, Modifier.size(13.dp))
-                        Text("Fullscreen", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        VectorIcon("FULLSCREEN", palette.accent, Modifier.size(metrics.iconSm))
+                        Text("Fullscreen", color = Color.White, fontSize = metrics.captionSp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -472,29 +480,29 @@ fun LiveTvCinemaStageLayout(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapMd)
+                        .clip(RoundedCornerShape(metrics.radiusLg))
                         .tvGlassFocusable(
                             palette = palette,
-                            cornerRadius = 14.dp,
+                            cornerRadius = metrics.radiusLg,
                             borderlessWhenIdle = true,
                             scaleOnFocus = 1.015f
                         ) { onEnterFullscreen() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                     ) {
-                        ChannelMonogramBadge(ch.name, size = 34.dp, isActive = true, accent = palette.accent)
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        ChannelMonogramBadge(ch.name, size = metrics.badgeSquareSize, isActive = true, accent = palette.accent)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(1f))) {
                             Text(
                                 text = if (settings.liveTvShowChannelNumbers) {
                                     "${ch.channelNumber.toString().padStart(3, '0')}  •  ${ch.name}"
                                 } else ch.name,
                                 color = Color.White,
-                                fontSize = 17.sp,
+                                fontSize = metrics.headingSp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -506,7 +514,7 @@ fun LiveTvCinemaStageLayout(
                                     "${ch.groupTitle}   •   Tap stage or press OK for Fullscreen"
                                 },
                                 color = palette.textSecondary,
-                                fontSize = 11.sp,
+                                fontSize = metrics.labelSp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -519,8 +527,8 @@ fun LiveTvCinemaStageLayout(
                             trackColor = Color(0x30FFFFFF),
                             modifier = Modifier
                                 .fillMaxWidth(0.55f)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp))
+                                .height(metrics.progressBarHeight)
+                                .clip(RoundedCornerShape(metrics.radiusSm))
                         )
                     }
                 }
@@ -532,7 +540,7 @@ fun LiveTvCinemaStageLayout(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(0.42f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             // Single sleek Category & Quick Filter Strip
             LazyRow(
@@ -540,7 +548,7 @@ fun LiveTvCinemaStageLayout(
                 modifier = Modifier
                     .fillMaxWidth()
                     .tvDpadScrollContainer(catRowState, isVertical = false),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (hasRecentCat) {
@@ -550,20 +558,20 @@ fun LiveTvCinemaStageLayout(
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = showRecentFilter,
-                                    cornerRadius = 10.dp,
+                                    cornerRadius = metrics.radiusMd,
                                     borderlessWhenIdle = !showRecentFilter
                                 ) {
                                     showRecentFilter = !showRecentFilter
                                 }
-                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                         ) {
-                            VectorIcon("HISTORY", if (showRecentFilter) palette.accent else palette.textSecondary, Modifier.size(12.dp))
+                            VectorIcon("HISTORY", if (showRecentFilter) palette.accent else palette.textSecondary, Modifier.size(metrics.iconXs))
                             Text(
                                 text = "Recent (${recentChannels.size})",
                                 color = if (showRecentFilter) palette.accent else palette.textPrimary,
-                                fontSize = 11.sp,
+                                fontSize = metrics.labelSp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -580,7 +588,7 @@ fun LiveTvCinemaStageLayout(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = isSelected,
-                                cornerRadius = 10.dp,
+                                cornerRadius = metrics.radiusMd,
                                 borderlessWhenIdle = !isSelected
                             ) {
                                 showRecentFilter = false
@@ -591,12 +599,12 @@ fun LiveTvCinemaStageLayout(
                                     onSelectCategory(cat)
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
                         if (isFavCat) {
-                            VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(12.dp))
+                            VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(metrics.iconXs))
                         }
                         Text(
                             text = cat,
@@ -605,7 +613,7 @@ fun LiveTvCinemaStageLayout(
                                 isSelected -> palette.accent
                                 else -> palette.textPrimary
                             },
-                            fontSize = 11.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
                         )
@@ -618,25 +626,24 @@ fun LiveTvCinemaStageLayout(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(metrics.radiusLg))
                         .background(palette.glossyCardBrush(false, false)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (selectedCategory == "Favorites") "Hold OK on any channel to pin to Favorites" else "No channels match your filter",
                         color = palette.textSecondary,
-                        fontSize = 12.sp
+                        fontSize = metrics.bodySp
                     )
                 }
             } else {
-                val ribbonMetrics = LocalNexusMetrics.current
                 LazyRow(
                     state = ribbonRowState,
                     modifier = Modifier
                         .fillMaxSize()
                         .tvDpadScrollContainer(ribbonRowState, isVertical = false),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(ribbonMetrics.gapMd),
+                    contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     itemsIndexed(displayChannels, key = { idx, item -> "ribbon_${item.id}_$idx" }) { _, item ->
@@ -647,17 +654,17 @@ fun LiveTvCinemaStageLayout(
 
                         Column(
                             modifier = Modifier
-                                .width(ribbonMetrics.liveChannelCardWidth)
+                                .width(metrics.liveChannelCardWidth)
                                 .fillMaxHeight()
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = isCurrent,
-                                    cornerRadius = 15.dp,
+                                    cornerRadius = metrics.radiusLg,
                                     onLongClick = { onToggleFavorite(item) }
                                 ) {
                                     onSelectChannel(item, isCurrent)
                                 }
-                                .padding(12.dp),
+                                .padding(metrics.gapMd),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
@@ -667,52 +674,52 @@ fun LiveTvCinemaStageLayout(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                 ) {
-                                    ChannelMonogramBadge(item.name, size = 30.dp, isActive = isCurrent, accent = palette.accent)
+                                    ChannelMonogramBadge(item.name, size = metrics.badgeSquareSize, isActive = isCurrent, accent = palette.accent)
                                     if (settings.liveTvShowChannelNumbers) {
                                         Text(
                                             text = item.channelNumber.toString().padStart(3, '0'),
                                             color = if (isCurrent) palette.accent else palette.textMuted,
-                                            fontSize = 11.sp,
+                                            fontSize = metrics.labelSp,
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                     }
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                 ) {
                                     if (isDead) {
                                         Text(
                                             text = "OFF",
                                             color = Color(0xFFFF8A80),
-                                            fontSize = 8.5.sp,
+                                            fontSize = metrics.microSp,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier
-                                                .background(Color(0x28FF5252), RoundedCornerShape(4.dp))
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                .background(Color(0x28FF5252), RoundedCornerShape(metrics.radiusSm))
+                                                .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1f))
                                         )
                                     }
                                     if (isCurrent) {
                                         Box(
                                             modifier = Modifier
-                                                .size(7.dp)
+                                                .size(metrics.statusDotSize)
                                                 .clip(CircleShape)
                                                 .background(palette.accent)
                                         )
                                     }
                                     if (isFav) {
-                                        VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(13.dp))
+                                        VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(metrics.iconSm))
                                     }
                                 }
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f))) {
                                 Text(
                                     text = item.name,
                                     color = if (isCurrent) palette.accent else palette.textPrimary,
-                                    fontSize = 13.sp,
+                                    fontSize = metrics.bodySp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -720,7 +727,7 @@ fun LiveTvCinemaStageLayout(
                                 Text(
                                     text = itemNow?.title ?: item.groupTitle,
                                     color = palette.textMuted,
-                                    fontSize = 10.sp,
+                                    fontSize = metrics.captionSp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -730,8 +737,8 @@ fun LiveTvCinemaStageLayout(
                                     trackColor = Color(0x22FFFFFF),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(2.dp))
+                                        .height(metrics.progressBarHeight)
+                                        .clip(RoundedCornerShape(metrics.radiusSm))
                                 )
                             }
                         }
@@ -779,6 +786,8 @@ fun LiveTvAmbientCurtainLayout(
     onEnterFullscreen: () -> Unit,
     videoSurface: @Composable (Modifier) -> Unit
 ) {
+    // Bind viewport-scaled responsive metrics so curtain width, text tiers, and floating cards adapt cleanly
+    val metrics = LocalNexusMetrics.current
     val ch = activeChannel
     val (nowProg, nextProg) = resolveNowNext(ch)
     var curtainVisible by remember { mutableStateOf(true) }
@@ -874,21 +883,21 @@ fun LiveTvAmbientCurtainLayout(
                 contentAlignment = Alignment.Center
             ) {
                 Column(
-                    modifier = Modifier.padding(start = if (curtainVisible) 280.dp else 0.dp),
+                    modifier = if (curtainVisible) Modifier.padding(start = metrics.liveSidePanelWidth) else Modifier,
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
-                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(34.dp))
+                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(metrics.iconLg))
                     Text(
                         text = ch?.name ?: "Ambient Glass Curtain",
                         color = palette.textPrimary,
-                        fontSize = 18.sp,
+                        fontSize = metrics.titleSp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = if (ch != null) "Mini-Preview Paused • Tap Fullscreen to watch" else "Pick a channel from the floating curtain to start",
                         color = palette.textSecondary,
-                        fontSize = 12.sp
+                        fontSize = metrics.bodySp
                     )
                 }
             }
@@ -901,35 +910,34 @@ fun LiveTvAmbientCurtainLayout(
             exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(16.dp)
+                .padding(metrics.gapLg)
         ) {
             Row(
                 modifier = Modifier
                     .focusRequester(summonPillRequester)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(metrics.radiusMd))
                     .background(Color(0xB8061015))
-                    .border(0.8.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(11.dp))
-                    .tvGlassFocusable(palette = palette, cornerRadius = 11.dp, borderlessWhenIdle = true) {
+                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(metrics.radiusMd))
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd, borderlessWhenIdle = true) {
                         lastInteractionMs = System.currentTimeMillis()
                         curtainVisible = true
                     }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
             ) {
-                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                Box(modifier = Modifier.size(metrics.statusDotSize).clip(CircleShape).background(Color(0xFFEF4444)))
                 Text(
                     text = ch?.name ?: "Channels",
                     color = Color.White,
-                    fontSize = 11.5.sp,
+                    fontSize = metrics.labelSp,
                     fontWeight = FontWeight.Bold
                 )
-                Text("•  OK Channels", color = palette.accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text("•  OK Channels", color = palette.accent, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
             }
         }
 
         // 2. FLOATING FROSTED GLASS LEFT CURTAIN (dynamic viewport-scaled width)
-        val curtainMetrics = LocalNexusMetrics.current
         AnimatedVisibility(
             visible = curtainVisible,
             enter = slideInHorizontally(tween(220)) { -it } + fadeIn(tween(180)),
@@ -937,7 +945,7 @@ fun LiveTvAmbientCurtainLayout(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxHeight()
-                .width(curtainMetrics.liveSidePanelWidth)
+                .width(metrics.liveSidePanelWidth)
         ) {
             Column(
                 modifier = Modifier
@@ -961,7 +969,7 @@ fun LiveTvAmbientCurtainLayout(
                             listOf(Color(0xE8050D12), Color(0xD4061117), Color(0xA6061117))
                         )
                     )
-                    .border(0.75.dp, palette.glassHairline)
+                    .border(metrics.hairlineWidth, palette.glassHairline)
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown) {
                             lastInteractionMs = System.currentTimeMillis()
@@ -971,8 +979,8 @@ fun LiveTvAmbientCurtainLayout(
                     .pointerInput(Unit) {
                         detectTapGestures { lastInteractionMs = System.currentTimeMillis() }
                     }
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.padV),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
             ) {
                 // Curtain Header + Quick Icons
                 Row(
@@ -983,49 +991,49 @@ fun LiveTvAmbientCurtainLayout(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text("Live TV", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text("Live TV", color = Color.White, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
                         Text(
                             text = activeSource?.let { "${it.name} • ${allChannels.size} ch" } ?: "Ambient Curtain",
                             color = palette.textSecondary,
-                            fontSize = 10.sp
+                            fontSize = metrics.captionSp
                         )
                     }
                     Row(
                         modifier = Modifier.tvFocusMemory(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
                         if (activeSource != null) {
                             Box(
                                 modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                         lastInteractionMs = System.currentTimeMillis()
                                         onRefreshSource()
                                     }
-                                    .padding(7.dp)
+                                    .padding(metrics.gapSm)
                             ) {
-                                VectorIcon("REFRESH", palette.accent, Modifier.size(13.dp))
+                                VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm))
                             }
                         }
                         Box(
                             modifier = Modifier
                                 .focusRequester(curtainFocusRequester)
-                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                     lastInteractionMs = System.currentTimeMillis()
                                     onOpenSettings()
                                 }
-                                .padding(7.dp)
+                                .padding(metrics.gapSm)
                         ) {
-                            VectorIcon("GEAR", palette.accent, Modifier.size(14.dp))
+                            VectorIcon("GEAR", palette.accent, Modifier.size(metrics.iconSm))
                         }
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 8.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) {
                                     lastInteractionMs = System.currentTimeMillis()
                                     onOpenSources()
                                 }
-                                .padding(7.dp)
+                                .padding(metrics.gapSm)
                         ) {
-                            VectorIcon("PLUS", palette.accent, Modifier.size(14.dp))
+                            VectorIcon("PLUS", palette.accent, Modifier.size(metrics.iconSm))
                         }
                     }
                 }
@@ -1034,14 +1042,14 @@ fun LiveTvAmbientCurtainLayout(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(metrics.radiusMd))
                         .background(Color(0x52000000))
-                        .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
-                    VectorIcon("SEARCH", palette.accent, Modifier.size(13.dp))
+                    VectorIcon("SEARCH", palette.accent, Modifier.size(metrics.iconSm))
                     TvGlassTextField(
                         value = searchQuery,
                         onValueChange = {
@@ -1050,10 +1058,10 @@ fun LiveTvAmbientCurtainLayout(
                         },
                         placeholder = "Find channel...",
                         palette = palette,
-                        fontSize = 12.sp,
-                        cornerRadius = 6.dp,
-                        horizontalPadding = 4.dp,
-                        verticalPadding = 2.dp,
+                        fontSize = metrics.bodySp,
+                        cornerRadius = metrics.radiusSm,
+                        horizontalPadding = metrics.gapXs,
+                        verticalPadding = metrics.scaledDp(2f),
                         backgroundColor = Color.Transparent,
                         imeAction = ImeAction.Search,
                         modifier = Modifier.weight(1f)
@@ -1061,12 +1069,12 @@ fun LiveTvAmbientCurtainLayout(
                     if (searchQuery.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
+                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                                     onSearchChange("")
                                 }
-                                .padding(3.dp)
+                                .padding(metrics.scaledDp(3f))
                         ) {
-                            VectorIcon("CLOSE", palette.textSecondary, Modifier.size(11.dp))
+                            VectorIcon("CLOSE", palette.textSecondary, Modifier.size(metrics.iconXs))
                         }
                     }
                 }
@@ -1077,7 +1085,7 @@ fun LiveTvAmbientCurtainLayout(
                     modifier = Modifier
                         .fillMaxWidth()
                         .tvDpadScrollContainer(curtainCatRowState, isVertical = false),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
                     itemsIndexed(categories, key = { idx, cat -> "curtain_cat_${cat}_$idx" }) { _, cat ->
                         val isSel = (cat == "Favorites" && (favoritesOnlyTab || selectedCategory == "Favorites")) ||
@@ -1087,7 +1095,7 @@ fun LiveTvAmbientCurtainLayout(
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = isSel,
-                                    cornerRadius = 8.dp,
+                                    cornerRadius = metrics.radiusSm,
                                     borderlessWhenIdle = !isSel
                                 ) {
                                     lastInteractionMs = System.currentTimeMillis()
@@ -1098,12 +1106,12 @@ fun LiveTvAmbientCurtainLayout(
                                         onSelectCategory(cat)
                                     }
                                 }
-                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs)
                         ) {
                             Text(
                                 text = cat,
                                 color = if (isSel) palette.accent else palette.textPrimary,
-                                fontSize = 10.5.sp,
+                                fontSize = metrics.captionSp,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1
                             )
@@ -1118,22 +1126,22 @@ fun LiveTvAmbientCurtainLayout(
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvDpadScrollContainer(curtainRecentRowState, isVertical = false),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
                         itemsIndexed(recentChannels, key = { idx, rec -> "curtain_rec_${rec.id}_$idx" }) { _, rec ->
                             val isCur = activeChannel?.id == rec.id
                             Box(
                                 modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, isSelected = isCur, cornerRadius = 7.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = isCur, cornerRadius = metrics.radiusSm) {
                                         lastInteractionMs = System.currentTimeMillis()
                                         onSelectChannel(rec, isCur)
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
                             ) {
                                 Text(
                                     text = rec.name,
                                     color = if (isCur) palette.accent else palette.textSecondary,
-                                    fontSize = 10.sp,
+                                    fontSize = metrics.captionSp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
                                 )
@@ -1148,7 +1156,7 @@ fun LiveTvAmbientCurtainLayout(
                     modifier = Modifier
                         .weight(1f)
                         .tvDpadScrollContainer(curtainChannelListState, isVertical = true),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
                     itemsIndexed(filteredChannels, key = { idx, item -> "curtain_ch_${item.id}_$idx" }) { _, item ->
                         val isCurrent = activeChannel?.id == item.id
@@ -1161,7 +1169,7 @@ fun LiveTvAmbientCurtainLayout(
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = isCurrent,
-                                    cornerRadius = 10.dp,
+                                    cornerRadius = metrics.radiusMd,
                                     borderlessWhenIdle = !isCurrent,
                                     onLongClick = {
                                         lastInteractionMs = System.currentTimeMillis()
@@ -1171,47 +1179,52 @@ fun LiveTvAmbientCurtainLayout(
                                     lastInteractionMs = System.currentTimeMillis()
                                     onSelectChannel(item, isCurrent)
                                 }
-                                .padding(horizontal = 9.dp, vertical = 8.dp),
+                                .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                         ) {
-                            ChannelMonogramBadge(item.name, size = 26.dp, isActive = isCurrent, accent = palette.accent)
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            ChannelMonogramBadge(
+                                item.name,
+                                size = metrics.scaledDp(26f, min = 22f, max = 34f),
+                                isActive = isCurrent,
+                                accent = palette.accent
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(1f))) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                 ) {
                                     if (settings.liveTvShowChannelNumbers) {
                                         Text(
                                             text = item.channelNumber.toString().padStart(3, '0'),
                                             color = palette.accent,
-                                            fontSize = 9.5.sp,
+                                            fontSize = metrics.microSp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                     Text(
                                         text = item.name,
                                         color = if (isCurrent) palette.accent else Color.White,
-                                        fontSize = 12.sp,
+                                        fontSize = metrics.bodySp,
                                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (isDead) {
-                                        Text("OFF", color = Color(0xFFFF8A80), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                        Text("OFF", color = Color(0xFFFF8A80), fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 Text(
                                     text = itemNow?.title ?: item.groupTitle,
                                     color = palette.textMuted,
-                                    fontSize = 9.5.sp,
+                                    fontSize = metrics.microSp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                             if (isFav) {
-                                VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(12.dp))
+                                VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(metrics.iconXs))
                             }
                         }
                     }
@@ -1226,12 +1239,12 @@ fun LiveTvAmbientCurtainLayout(
             exit = fadeOut(tween(180)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(18.dp)
+                .padding(metrics.gapLg)
         ) {
             if (ch != null) {
                 Column(
                     modifier = Modifier
-                        .width(curtainMetrics.drawerWidthMedium)
+                        .width(metrics.drawerWidthMedium)
                         .tvDpadPaneLayer(
                             layer = curtainRightLayer,
                             isActive = isScreenActive && curtainVisible,
@@ -1245,11 +1258,11 @@ fun LiveTvAmbientCurtainLayout(
                                 }
                             }
                         )
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(metrics.radiusLg))
                         .background(Color(0xD0061015))
-                        .border(0.85.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusLg))
+                        .padding(metrics.dialogInnerPad),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1258,27 +1271,27 @@ fun LiveTvAmbientCurtainLayout(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                         ) {
-                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                            Box(modifier = Modifier.size(metrics.statusDotSize).clip(CircleShape).background(Color(0xFFEF4444)))
                             Text(
                                 text = ch.name,
                                 color = Color.White,
-                                fontSize = 13.5.sp,
+                                fontSize = metrics.bodySp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (streamTechBadge.isNotBlank()) {
-                            Text(streamTechBadge, color = palette.accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                            Text(streamTechBadge, color = palette.accent, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                         }
                     }
                     if (nowProg != null) {
                         Text(
                             text = "NOW: ${nowProg.title}",
                             color = palette.textPrimary,
-                            fontSize = 11.sp,
+                            fontSize = metrics.labelSp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1286,38 +1299,38 @@ fun LiveTvAmbientCurtainLayout(
                             progress = { nowProg.progressFraction() },
                             color = palette.accent,
                             trackColor = Color(0x28FFFFFF),
-                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                            modifier = Modifier.fillMaxWidth().height(metrics.progressBarHeight).clip(RoundedCornerShape(metrics.radiusSm))
                         )
                         if (nextProg != null) {
-                            Text("NEXT: ${nextProg.title}", color = palette.textMuted, fontSize = 10.sp, maxLines = 1)
+                            Text("NEXT: ${nextProg.title}", color = palette.textMuted, fontSize = metrics.captionSp, maxLines = 1)
                         }
                     } else if (isBuffering) {
-                        Text("Buffering live broadcast...", color = palette.accent, fontSize = 10.5.sp)
+                        Text("Buffering live broadcast...", color = palette.accent, fontSize = metrics.captionSp)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = isMuted, cornerRadius = 8.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = isMuted, cornerRadius = metrics.radiusSm) {
                                     lastInteractionMs = System.currentTimeMillis()
                                     onToggleMute()
                                 }
-                                .padding(7.dp)
+                                .padding(metrics.gapSm)
                         ) {
-                            VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(14.dp))
+                            VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(metrics.iconSm))
                         }
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) {
                                     onEnterFullscreen()
                                 }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            VectorIcon("FULLSCREEN", palette.accent, Modifier.size(13.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Full Cinema", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            VectorIcon("FULLSCREEN", palette.accent, Modifier.size(metrics.iconSm))
+                            Spacer(Modifier.width(metrics.gapXs))
+                            Text("Full Cinema", color = Color.White, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1363,6 +1376,8 @@ fun LiveTvZenTwoPaneLayout(
     onEnterFullscreen: () -> Unit,
     videoSurface: @Composable (Modifier) -> Unit
 ) {
+    // Bind viewport-scaled responsive metrics so Zen 2-pane typography, spacings, and channel cards adapt automatically
+    val metrics = LocalNexusMetrics.current
     val ch = activeChannel
     val (nowProg, nextProg) = resolveNowNext(ch)
     val zenTopLayer = rememberTvDpadLayer("live_zen_top")
@@ -1399,30 +1414,35 @@ fun LiveTvZenTwoPaneLayout(
                     }
                 }
             )
-            .padding(horizontal = 18.dp, vertical = 13.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = metrics.padH, vertical = metrics.padV),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         // Unified Cinema Command Bar for Zen Theater mode
-        CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
+        CinemaCommandBar(
+            palette = palette,
+            cornerRadius = metrics.radiusLg,
+            verticalPadding = metrics.gapSm,
+            modifier = Modifier.focusGroup()
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .size(metrics.badgeSquareSize)
+                        .clip(RoundedCornerShape(metrics.radiusSm))
                         .background(palette.accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(16.dp))
+                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(metrics.iconMd))
                 }
                 Column {
-                    Text("Live TV", color = palette.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                    Text("Live TV", color = palette.textPrimary, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
                     Text(
                         text = activeSource?.let { "${it.name} • ${allChannels.size} ch" } ?: "Zen Theater",
                         color = palette.textMuted,
-                        fontSize = 9.5.sp,
+                        fontSize = metrics.microSp,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -1430,23 +1450,23 @@ fun LiveTvZenTwoPaneLayout(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(metrics.radiusMd))
                     .background(Color(0x66000000))
-                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                VectorIcon("SEARCH", palette.accent, Modifier.size(14.dp))
+                VectorIcon("SEARCH", palette.accent, Modifier.size(metrics.iconSm))
                 TvGlassTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
                     placeholder = "Search channels...",
                     palette = palette,
-                    fontSize = 12.sp,
-                    cornerRadius = 7.dp,
-                    horizontalPadding = 4.dp,
-                    verticalPadding = 2.dp,
+                    fontSize = metrics.bodySp,
+                    cornerRadius = metrics.radiusSm,
+                    horizontalPadding = metrics.gapXs,
+                    verticalPadding = metrics.scaledDp(2f),
                     backgroundColor = Color.Transparent,
                     imeAction = ImeAction.Search,
                     modifier = Modifier.weight(1f)
@@ -1454,12 +1474,12 @@ fun LiveTvZenTwoPaneLayout(
                 if (hasClear) {
                     Box(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, cornerRadius = 6.dp, borderlessWhenIdle = true) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                                 onSearchChange("")
                             }
-                            .padding(3.dp)
+                            .padding(metrics.scaledDp(3f))
                     ) {
-                        VectorIcon("CLOSE", palette.textSecondary, Modifier.size(11.dp))
+                        VectorIcon("CLOSE", palette.textSecondary, Modifier.size(metrics.iconXs))
                     }
                 }
             }
@@ -1467,20 +1487,26 @@ fun LiveTvZenTwoPaneLayout(
                 LazyRow(
                     state = sourceRowState,
                     modifier = Modifier
-                        .widthIn(max = 180.dp)
+                        .widthIn(max = metrics.pctW(0.18f, min = metrics.scaledDp(130f), max = metrics.scaledDp(210f)))
                         .tvDpadScrollContainer(sourceRowState, isVertical = false),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
                     itemsIndexed(sources, key = { idx, src -> "zen_src_${src.id}_$idx" }) { _, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 8.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = metrics.radiusSm) {
                                     onSelectSource(src.id)
                                 }
-                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         ) {
-                            Text(src.name, color = if (selected) palette.accent else palette.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(
+                                src.name,
+                                color = if (selected) palette.accent else palette.textPrimary,
+                                fontSize = metrics.captionSp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -1488,24 +1514,24 @@ fun LiveTvZenTwoPaneLayout(
             if (hasRefresh) {
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onRefreshSource() }
-                        .padding(8.dp)
-                ) { VectorIcon("REFRESH", palette.accent, Modifier.size(14.dp)) }
+                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { onRefreshSource() }
+                        .padding(metrics.gapSm)
+                ) { VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm)) }
             }
             Box(
                 modifier = Modifier
-                    .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onOpenSettings() }
-                    .padding(8.dp)
-            ) { VectorIcon("GEAR", palette.accent, Modifier.size(15.dp)) }
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { onOpenSettings() }
+                    .padding(metrics.gapSm)
+            ) { VectorIcon("GEAR", palette.accent, Modifier.size(metrics.iconSm)) }
             Row(
                 modifier = Modifier
-                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onOpenSources() }
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) { onOpenSources() }
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
             ) {
-                VectorIcon("PLUS", palette.accent, Modifier.size(13.dp))
-                Text("Playlists", color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                VectorIcon("PLUS", palette.accent, Modifier.size(metrics.iconXs))
+                Text("Playlists", color = palette.accent, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -1513,9 +1539,9 @@ fun LiveTvZenTwoPaneLayout(
         val zenCategoryCounts = remember(allChannels, favorites) {
             val counts = HashMap<String, Int>(64)
             var favCount = 0
-            for (ch in allChannels) {
-                if (ch.streamUrl in favorites) favCount++
-                val groupKey = ch.groupTitle.trim().ifBlank { "General" }.lowercase(Locale.US)
+            for (chItem in allChannels) {
+                if (chItem.streamUrl in favorites) favCount++
+                val groupKey = chItem.groupTitle.trim().ifBlank { "General" }.lowercase(Locale.US)
                 counts[groupKey] = (counts[groupKey] ?: 0) + 1
             }
             counts["all"] = allChannels.size
@@ -1529,7 +1555,7 @@ fun LiveTvZenTwoPaneLayout(
             modifier = Modifier
                 .fillMaxWidth()
                 .tvDpadScrollContainer(catRowState, isVertical = false),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             itemsIndexed(categories, key = { idx, cat -> "zen_cat_${cat}_$idx" }) { _, cat ->
@@ -1545,7 +1571,7 @@ fun LiveTvZenTwoPaneLayout(
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = isSelected,
-                            cornerRadius = 10.dp,
+                            cornerRadius = metrics.radiusMd,
                             borderlessWhenIdle = !isSelected
                         ) {
                             if (cat == "Favorites") {
@@ -1555,21 +1581,21 @@ fun LiveTvZenTwoPaneLayout(
                                 onSelectCategory(cat)
                             }
                         }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
-                    if (cat == "Favorites") VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(12.dp))
+                    if (cat == "Favorites") VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(metrics.iconXs))
                     Text(
                         text = cat,
                         color = if (isSelected) palette.accent else palette.textPrimary,
-                        fontSize = 11.5.sp,
+                        fontSize = metrics.labelSp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                     )
                     Text(
                         text = "$count",
                         color = palette.textMuted,
-                        fontSize = 10.sp
+                        fontSize = metrics.captionSp
                     )
                 }
             }
@@ -1578,7 +1604,7 @@ fun LiveTvZenTwoPaneLayout(
         // CALM 2-PANE ZEN WORKSPACE: Left 42% Spacious Channel Stack | Right 58% Ambient Glow Theater Card
         Row(
             modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
             // Left 42%: Spacious Channel Stack with Active Vertical Glow Indicator
             Column(
@@ -1608,7 +1634,7 @@ fun LiveTvZenTwoPaneLayout(
                             }
                         }
                     ),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 if (recentTop5.isNotEmpty()) {
                     LazyRow(
@@ -1616,21 +1642,21 @@ fun LiveTvZenTwoPaneLayout(
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvDpadScrollContainer(recentRowState, isVertical = false),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
                         itemsIndexed(recentTop5, key = { idx, rec -> "zen_rec_${rec.id}_$idx" }) { _, rec ->
                             val isCur = activeChannel?.id == rec.id
                             Box(
                                 modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, isSelected = isCur, cornerRadius = 8.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = isCur, cornerRadius = metrics.radiusSm) {
                                         onSelectChannel(rec, isCur)
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs)
                             ) {
                                 Text(
                                     text = "↺ ${rec.name}",
                                     color = if (isCur) palette.accent else palette.textSecondary,
-                                    fontSize = 10.sp,
+                                    fontSize = metrics.captionSp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
                                 )
@@ -1644,7 +1670,7 @@ fun LiveTvZenTwoPaneLayout(
                     modifier = Modifier
                         .weight(1f)
                         .tvDpadScrollContainer(channelListState, isVertical = true),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     itemsIndexed(filteredChannels, key = { idx, item -> "zen_ch_${item.id}_$idx" }) { _, item ->
                         val isCurrent = activeChannel?.id == item.id
@@ -1658,54 +1684,54 @@ fun LiveTvZenTwoPaneLayout(
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = isCurrent,
-                                    cornerRadius = 13.dp,
+                                    cornerRadius = metrics.radiusLg,
                                     onLongClick = { onToggleFavorite(item) }
                                 ) {
                                     onSelectChannel(item, isCurrent)
                                 }
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                         ) {
                             // Glowing vertical accent bar for active channel
                             Box(
                                 modifier = Modifier
-                                    .width(3.dp)
-                                    .height(30.dp)
-                                    .clip(RoundedCornerShape(99.dp))
+                                    .width(metrics.scaledDp(3f))
+                                    .height(metrics.badgeSquareSize)
+                                    .clip(RoundedCornerShape(metrics.radiusXl))
                                     .background(if (isCurrent) palette.accent else Color.Transparent)
                             )
-                            ChannelMonogramBadge(item.name, size = 32.dp, isActive = isCurrent, accent = palette.accent)
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            ChannelMonogramBadge(item.name, size = metrics.badgeSquareSize, isActive = isCurrent, accent = palette.accent)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(1f))) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                 ) {
                                     if (settings.liveTvShowChannelNumbers) {
                                         Text(
                                             text = item.channelNumber.toString().padStart(3, '0'),
                                             color = if (isCurrent) palette.accent else palette.textMuted,
-                                            fontSize = 10.sp,
+                                            fontSize = metrics.captionSp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                     Text(
                                         text = item.name,
                                         color = if (isCurrent) palette.accent else palette.textPrimary,
-                                        fontSize = 13.sp,
+                                        fontSize = metrics.bodySp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (isDead) {
-                                        Text("OFF", color = Color(0xFFFF8A80), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                                        Text("OFF", color = Color(0xFFFF8A80), fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 Text(
                                     text = itemNow?.title ?: item.groupTitle,
                                     color = palette.textMuted,
-                                    fontSize = 10.sp,
+                                    fontSize = metrics.captionSp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1714,7 +1740,7 @@ fun LiveTvZenTwoPaneLayout(
                                 VectorIcon(
                                     type = "STAR_FILLED",
                                     tint = Color(0xFFF5D687),
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(metrics.iconSm)
                                 )
                             }
                         }
@@ -1749,26 +1775,26 @@ fun LiveTvZenTwoPaneLayout(
                             }
                         }
                     )
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(metrics.radiusXl))
                     .background(palette.cardSurfaceBase.copy(alpha = 0.94f))
                     .border(
-                        width = 1.dp,
+                        width = metrics.hairlineWidth,
                         brush = palette.glossyBorderBrush(focused = false, selected = true),
-                        shape = RoundedCornerShape(18.dp)
+                        shape = RoundedCornerShape(metrics.radiusXl)
                     )
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(metrics.gapLg),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
             ) {
                 // Big Ambient Theater Preview Viewport
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(metrics.radiusLg))
                         .background(Color.Black)
                         .tvGlassFocusable(
                             palette = palette,
-                            cornerRadius = 14.dp,
+                            cornerRadius = metrics.radiusLg,
                             borderlessWhenIdle = true,
                             scaleOnFocus = 1.015f
                         ) {
@@ -1781,30 +1807,30 @@ fun LiveTvZenTwoPaneLayout(
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                .padding(metrics.gapMd),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(metrics.radiusSm))
                                     .background(Color(0xD6DC2626))
-                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                                    .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f)),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                             ) {
-                                Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color.White))
-                                Text("LIVE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Box(modifier = Modifier.size(metrics.statusDotSize).clip(CircleShape).background(Color.White))
+                                Text("LIVE", color = Color.White, fontSize = metrics.microSp, fontWeight = FontWeight.ExtraBold)
                             }
                             if (streamTechBadge.isNotBlank()) {
                                 Text(
                                     text = streamTechBadge,
                                     color = Color.White,
-                                    fontSize = 9.sp,
+                                    fontSize = metrics.microSp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(RoundedCornerShape(metrics.radiusSm))
                                         .background(Color(0x96000000))
-                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
                                 )
                             }
                         }
@@ -1812,54 +1838,54 @@ fun LiveTvZenTwoPaneLayout(
                             Text(
                                 text = "Buffering live stream...",
                                 color = palette.accent,
-                                fontSize = 11.sp,
+                                fontSize = metrics.labelSp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
-                                    .background(Color(0xA6000000), RoundedCornerShape(14.dp))
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    .background(Color(0xA6000000), RoundedCornerShape(metrics.radiusLg))
+                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs)
                             )
                         }
                     } else if (ch != null) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ChannelMonogramBadge(ch.name, size = 44.dp, isActive = true, accent = palette.accent)
-                            Text("Mini-Preview Paused", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("Press OK to watch ${ch.name} in Fullscreen", color = palette.textMuted, fontSize = 11.sp)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                            ChannelMonogramBadge(ch.name, size = metrics.playerControlSize, isActive = true, accent = palette.accent)
+                            Text("Mini-Preview Paused", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                            Text("Press OK to watch ${ch.name} in Fullscreen", color = palette.textMuted, fontSize = metrics.labelSp)
                         }
                     } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            VectorIcon("LIVE_TV", palette.textMuted, Modifier.size(30.dp))
-                            Text("Select a channel to preview", color = palette.textMuted, fontSize = 12.5.sp)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                            VectorIcon("LIVE_TV", palette.textMuted, Modifier.size(metrics.iconLg))
+                            Text("Select a channel to preview", color = palette.textMuted, fontSize = metrics.bodySp)
                         }
                     }
                 }
 
                 // Bottom EPG & Quick Action Bar
                 if (ch != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(ch.name, color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${ch.groupTitle} • CH ${ch.channelNumber.toString().padStart(3, '0')}", color = palette.textSecondary, fontSize = 11.sp)
+                                Text(ch.name, color = palette.textPrimary, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${ch.groupTitle} • CH ${ch.channelNumber.toString().padStart(3, '0')}", color = palette.textSecondary, fontSize = metrics.labelSp)
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                                 Box(
                                     modifier = Modifier
-                                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { onToggleMute() }
-                                        .padding(8.dp)
-                                ) { VectorIcon(if (isMuted) "MUTE" else "VOLUME", palette.accent, Modifier.size(15.dp)) }
+                                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { onToggleMute() }
+                                        .padding(metrics.gapSm)
+                                ) { VectorIcon(if (isMuted) "MUTE" else "VOLUME", palette.accent, Modifier.size(metrics.iconSm)) }
                                 Row(
                                     modifier = Modifier
-                                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) { onEnterFullscreen() }
-                                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) { onEnterFullscreen() }
+                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                 ) {
-                                    VectorIcon("FULLSCREEN", palette.accent, Modifier.size(14.dp))
-                                    Text("Watch Fullscreen", color = palette.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    VectorIcon("FULLSCREEN", palette.accent, Modifier.size(metrics.iconSm))
+                                    Text("Watch Fullscreen", color = palette.textPrimary, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -1868,23 +1894,23 @@ fun LiveTvZenTwoPaneLayout(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(11.dp))
+                                    .clip(RoundedCornerShape(metrics.radiusMd))
                                     .background(Color(0x36000000))
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    .padding(metrics.gapMd),
+                                verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                             ) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("NOW: ${nowProg.title}", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text("${formatEpgClock(nowProg.startMs)} - ${formatEpgClock(nowProg.endMs)}", color = palette.textMuted, fontSize = 10.sp)
+                                    Text("NOW: ${nowProg.title}", color = palette.accent, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text("${formatEpgClock(nowProg.startMs)} - ${formatEpgClock(nowProg.endMs)}", color = palette.textMuted, fontSize = metrics.captionSp)
                                 }
                                 LinearProgressIndicator(
                                     progress = { nowProg.progressFraction() },
                                     color = palette.accent,
                                     trackColor = Color(0x28FFFFFF),
-                                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                                    modifier = Modifier.fillMaxWidth().height(metrics.progressBarHeight).clip(RoundedCornerShape(metrics.radiusSm))
                                 )
                                 if (nextProg != null) {
-                                    Text("NEXT: ${nextProg.title}", color = palette.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("NEXT: ${nextProg.title}", color = palette.textSecondary, fontSize = metrics.captionSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -1904,39 +1930,42 @@ fun LiveTvUiModePreviewThumbnail(
     palette: NexusPalette,
     isSelected: Boolean
 ) {
+    val metrics = LocalNexusMetrics.current
     val activeFill = if (isSelected) palette.accent.copy(alpha = 0.42f) else Color(0x38FFFFFF)
     val mutedFill = if (isSelected) palette.secondary.copy(alpha = 0.25f) else Color(0x20FFFFFF)
     val borderCol = if (isSelected) palette.accent else Color(0x40FFFFFF)
+    val thumbGap = metrics.scaledDp(3f)
+    val tinyRadius = metrics.scaledDp(3f)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .height(metrics.playerControlSize)
+            .clip(RoundedCornerShape(metrics.radiusSm))
             .background(Color(0x55040A0E))
-            .border(0.9.dp, borderCol, RoundedCornerShape(8.dp))
-            .padding(4.dp)
+            .border(metrics.hairlineWidth, borderCol, RoundedCornerShape(metrics.radiusSm))
+            .padding(metrics.gapXs)
     ) {
         when (mode) {
             LiveTvUiMode.CINEMA_STAGE -> {
-                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(thumbGap)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(0.62f)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(tinyRadius))
                             .background(activeFill)
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth().weight(0.38f),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(thumbGap)
                     ) {
                         repeat(4) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clip(RoundedCornerShape(3.dp))
+                                    .clip(RoundedCornerShape(tinyRadius))
                                     .background(mutedFill)
                             )
                         }
@@ -1948,24 +1977,24 @@ fun LiveTvUiModePreviewThumbnail(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(tinyRadius))
                             .background(activeFill.copy(alpha = 0.26f))
                     )
                     Column(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(0.40f)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(tinyRadius))
                             .background(Color(0xAA08151B))
-                            .padding(3.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                            .padding(thumbGap),
+                        verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(2f))
                     ) {
                         repeat(3) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(2.dp))
+                                    .clip(RoundedCornerShape(metrics.scaledDp(2f)))
                                     .background(activeFill)
                             )
                         }
@@ -1973,30 +2002,30 @@ fun LiveTvUiModePreviewThumbnail(
                 }
             }
             LiveTvUiMode.ZEN_TWO_PANE -> {
-                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(thumbGap)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(2.dp))
+                            .height(metrics.scaledDp(6f))
+                            .clip(RoundedCornerShape(metrics.scaledDp(2f)))
                             .background(mutedFill)
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(thumbGap)
                     ) {
                         Box(
                             modifier = Modifier
                                 .weight(0.42f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(3.dp))
+                                .clip(RoundedCornerShape(tinyRadius))
                                 .background(mutedFill)
                         )
                         Box(
                             modifier = Modifier
                                 .weight(0.58f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(3.dp))
+                                .clip(RoundedCornerShape(tinyRadius))
                                 .background(activeFill)
                         )
                     }
@@ -2005,11 +2034,11 @@ fun LiveTvUiModePreviewThumbnail(
             LiveTvUiMode.CLASSIC_SPLIT -> {
                 Row(
                     modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(thumbGap)
                 ) {
-                    Box(modifier = Modifier.weight(0.24f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(mutedFill))
-                    Box(modifier = Modifier.weight(0.36f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(mutedFill))
-                    Box(modifier = Modifier.weight(0.40f).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(activeFill))
+                    Box(modifier = Modifier.weight(0.24f).fillMaxHeight().clip(RoundedCornerShape(tinyRadius)).background(mutedFill))
+                    Box(modifier = Modifier.weight(0.36f).fillMaxHeight().clip(RoundedCornerShape(tinyRadius)).background(mutedFill))
+                    Box(modifier = Modifier.weight(0.40f).fillMaxHeight().clip(RoundedCornerShape(tinyRadius)).background(activeFill))
                 }
             }
         }

@@ -49,8 +49,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -515,52 +513,52 @@ fun YouTubeScreen(
                 entryEnabled = !hasYtModalOpen
             )
             .padding(horizontal = metrics.padH, vertical = metrics.padV),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         // 1. Unified Streamlined Top Command Strip (Search Bar leads as Row 0 Item 0 for instant TV focus!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(metrics.radiusLg))
                 .background(palette.cardSurfaceBase.copy(alpha = 0.86f))
-                .border(0.85.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.12f), RoundedCornerShape(metrics.radiusLg))
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             // Non-focusable YourTube brand crest so Search Bar is deterministically Row 0, Item 0
             Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .size(metrics.badgeSquareSize)
+                    .clip(RoundedCornerShape(metrics.radiusSm))
                     .background(palette.accent.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
-                VectorIcon("YOUTUBE", palette.accent, Modifier.size(16.dp))
+                VectorIcon("YOUTUBE", palette.accent, Modifier.size(metrics.iconMd))
             }
 
             // Wide Cinema Search Input
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(metrics.radiusMd))
                     .background(Color(0x5504080A))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(11.dp))
-                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                    .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.12f), RoundedCornerShape(metrics.radiusMd))
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                VectorIcon("SEARCH", palette.accent, Modifier.size(15.dp))
+                VectorIcon("SEARCH", palette.accent, Modifier.size(metrics.iconSm))
                 TvGlassTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     placeholder = "Search videos, paste link, or @channel...",
                     palette = palette,
-                    fontSize = 12.5.sp,
-                    cornerRadius = 8.dp,
-                    horizontalPadding = 6.dp,
-                    verticalPadding = 4.dp,
+                    fontSize = metrics.bodySp,
+                    cornerRadius = metrics.radiusSm,
+                    horizontalPadding = metrics.gapSm,
+                    verticalPadding = metrics.gapXs,
                     backgroundColor = Color.Transparent,
                     imeAction = ImeAction.Search,
                     onSubmitText = { runSearch(it) },
@@ -690,7 +688,7 @@ fun YouTubeScreen(
                 progress = { dl.progress },
                 color = palette.accent,
                 trackColor = Color(0x28FFFFFF),
-                modifier = Modifier.fillMaxWidth().height(3.5.dp).clip(RoundedCornerShape(2.dp))
+                modifier = Modifier.fillMaxWidth().height(metrics.progressBarHeight).clip(RoundedCornerShape(metrics.radiusSm))
             )
         }
 
@@ -703,22 +701,22 @@ fun YouTubeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(13.dp))
+                    .clip(RoundedCornerShape(metrics.radiusLg))
                     .background(palette.cardSurfaceBase.copy(alpha = 0.90f))
-                    .border(0.85.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(13.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusLg))
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 TvGlassTextField(
                     value = pinInput,
                     onValueChange = { pinInput = it },
                     placeholder = "Enter @handle, youtube.com/@channel, or UC... ID to pin",
                     palette = palette,
-                    fontSize = 12.sp,
-                    cornerRadius = 8.dp,
-                    horizontalPadding = 10.dp,
-                    verticalPadding = 6.dp,
+                    fontSize = metrics.bodySp,
+                    cornerRadius = metrics.radiusSm,
+                    horizontalPadding = metrics.gapMd,
+                    verticalPadding = metrics.gapSm,
                     backgroundColor = Color(0x4A000000),
                     imeAction = ImeAction.Done,
                     onSubmitText = { raw -> pinChannelByInput(raw, closePinBar = true) },
@@ -738,9 +736,9 @@ fun YouTubeScreen(
         // 2. Discovery Topics, Active Search Filter & Pinned Channels Ribbon
         LazyRow(
             state = pillsRowState,
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
             verticalAlignment = Alignment.CenterVertically,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = metrics.gapSm, vertical = metrics.gapXs),
             modifier = Modifier
                 .fillMaxWidth()
                 .tvDpadScrollContainer(pillsRowState, isVertical = false)
@@ -749,22 +747,22 @@ fun YouTubeScreen(
                 item(key = "clear_search_chip") {
                     Row(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 99.dp) {
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.scaledDp(99f)) {
                                 activeSearchLabel = ""
                                 searchQuery = ""
                                 WorkspaceSessionCache.yourTubeScrollIndex = 0
                                 WorkspaceSessionCache.yourTubeScrollOffset = 0
                                 launchLoadPinnedFeeds(selectedChannelId)
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
-                        VectorIcon("CLOSE", palette.accent, Modifier.size(11.dp))
+                        VectorIcon("CLOSE", palette.accent, Modifier.size(metrics.iconXs))
                         Text(
                             text = activeSearchLabel,
                             color = palette.accent,
-                            fontSize = 11.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
@@ -789,17 +787,17 @@ fun YouTubeScreen(
                     val allSelected = selectedChannelId == null && activeSearchLabel.isBlank()
                     Box(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, isSelected = allSelected, cornerRadius = 99.dp) {
+                            .tvGlassFocusable(palette = palette, isSelected = allSelected, cornerRadius = metrics.scaledDp(99f)) {
                                 activeSearchLabel = ""
                                 selectedChannelId = null
                                 launchLoadPinnedFeeds(null)
                             }
-                            .padding(horizontal = 13.dp, vertical = 6.dp)
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                     ) {
                         Text(
                             text = "Subscriptions (${pinnedChannels.size})",
                             color = if (allSelected) palette.accent else palette.textPrimary,
-                            fontSize = 11.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
@@ -812,19 +810,19 @@ fun YouTubeScreen(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = active,
-                                cornerRadius = 99.dp,
+                                cornerRadius = metrics.scaledDp(99f),
                                 onLongClick = { selectedChannelForMenu = ch }
                             ) {
                                 activeSearchLabel = ""
                                 selectedChannelId = ch.channelId
                                 launchLoadPinnedFeeds(ch.channelId)
                             }
-                            .padding(horizontal = 13.dp, vertical = 6.dp)
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                     ) {
                         Text(
                             text = ch.title,
                             color = if (active) palette.accent else palette.textPrimary,
-                            fontSize = 11.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
@@ -837,16 +835,16 @@ fun YouTubeScreen(
                 val isSelected = activeSearchLabel == label
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 99.dp) {
+                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.scaledDp(99f)) {
                             searchQuery = query
                             runSearch(rawInput = query, displayChipLabel = label, saveToHistory = false)
                         }
-                        .padding(horizontal = 13.dp, vertical = 6.dp)
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                 ) {
                     Text(
                         text = label,
                         color = if (isSelected) palette.accent else palette.textSecondary,
-                        fontSize = 11.sp,
+                        fontSize = metrics.labelSp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1
                     )
@@ -858,9 +856,9 @@ fun YouTubeScreen(
         if (showRecentStrip) {
             LazyRow(
                 state = recentRowState,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = metrics.gapSm, vertical = metrics.gapXs),
                 modifier = Modifier
                     .fillMaxWidth()
                     .tvDpadScrollContainer(recentRowState, isVertical = false)
@@ -868,14 +866,14 @@ fun YouTubeScreen(
                 item(key = "recent_label") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(end = 2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs),
+                        modifier = Modifier.padding(end = metrics.gapXs)
                     ) {
-                        VectorIcon("HISTORY", palette.textMuted, Modifier.size(12.dp))
+                        VectorIcon("HISTORY", palette.textMuted, Modifier.size(metrics.iconXs))
                         Text(
                             text = "Recent:",
                             color = palette.textMuted,
-                            fontSize = 10.5.sp,
+                            fontSize = metrics.captionSp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -885,37 +883,37 @@ fun YouTubeScreen(
                         modifier = Modifier
                             .tvGlassFocusable(
                                 palette = palette,
-                                cornerRadius = 9.dp,
+                                cornerRadius = metrics.radiusSm,
                                 onLongClick = { removeRecentSearch(queryItem) }
                             ) {
                                 searchQuery = queryItem
                                 runSearch(queryItem)
                             }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        VectorIcon("SEARCH", palette.accent, Modifier.size(10.dp))
+                        VectorIcon("SEARCH", palette.accent, Modifier.size(metrics.iconXs))
                         Text(
                             text = queryItem,
                             color = palette.textPrimary,
-                            fontSize = 10.5.sp,
+                            fontSize = metrics.captionSp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 175.dp)
+                            modifier = Modifier.widthIn(max = metrics.scaledDp(175f))
                         )
                     }
                 }
                 item(key = "clear_recent_searches") {
                     Box(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                                 clearAllRecentSearches()
                             }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
                     ) {
-                        Text("Clear", color = palette.danger, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Clear", color = palette.danger, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -926,20 +924,20 @@ fun YouTubeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(metrics.radiusMd))
                     .background(Color(0x447F1D1D))
-                    .border(0.85.dp, palette.danger.copy(alpha = 0.6f), RoundedCornerShape(11.dp))
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .border(metrics.hairlineWidth, palette.danger.copy(alpha = 0.6f), RoundedCornerShape(metrics.radiusMd))
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = errorBanner.orEmpty(),
                     color = Color(0xFFFCA5A5),
-                    fontSize = 11.5.sp,
+                    fontSize = metrics.labelSp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    modifier = Modifier.weight(1f).padding(end = metrics.gapSm)
                 )
                 YouTubeActionChip(
                     label = "Dismiss",
@@ -963,7 +961,7 @@ fun YouTubeScreen(
                 videos.isEmpty() && cwPreviewList.isNotEmpty() && isHomeStartPage -> {
                     Column(
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -972,43 +970,43 @@ fun YouTubeScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                             ) {
-                                VectorIcon("PLAY", palette.accent, Modifier.size(14.dp))
+                                VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
                                 Text(
                                     text = "Continue Watching",
                                     color = palette.textPrimary,
-                                    fontSize = 14.sp,
+                                    fontSize = metrics.headingSp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = "${recentWatches.size}",
                                     color = palette.accent,
-                                    fontSize = 10.sp,
+                                    fontSize = metrics.captionSp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(RoundedCornerShape(metrics.radiusSm))
                                         .background(palette.accent.copy(alpha = 0.16f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
                                 )
                             }
                             Box(
                                 modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                                         clearAllRecentWatches()
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
                             ) {
-                                Text("Clear All", color = palette.danger, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Clear All", color = palette.danger, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
                             }
                         }
 
                         LazyVerticalGrid(
                             state = cwOnlyGridState,
                             columns = GridCells.Fixed(3),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                            verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                            contentPadding = PaddingValues(start = metrics.gapMd, end = metrics.gapMd, top = metrics.gapSm, bottom = metrics.gapLg),
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -1031,50 +1029,50 @@ fun YouTubeScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(metrics.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
-                            .border(0.85.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-                            .padding(26.dp),
+                            .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.10f), RoundedCornerShape(metrics.radiusXl))
+                            .padding(metrics.gapLg),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.Start
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(11.dp))
+                                    .size(metrics.scaledDp(38f))
+                                    .clip(RoundedCornerShape(metrics.radiusMd))
                                     .background(palette.accent.copy(alpha = 0.18f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                VectorIcon("YOUTUBE", palette.accent, Modifier.size(22.dp))
+                                VectorIcon("YOUTUBE", palette.accent, Modifier.size(metrics.iconMd))
                             }
                             Column {
                                 Text(
                                     text = "YourTube Cinema Hub",
                                     color = palette.textPrimary,
-                                    fontSize = 18.sp,
+                                    fontSize = metrics.titleSp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = if (isSmartTubeMode) "SmartTube Hybrid Mode • Zero Idle RAM" else "Built-In Cinema Engine • Plays with AI Video & Audio Enhancer",
                                     color = palette.accent,
-                                    fontSize = 11.5.sp,
+                                    fontSize = metrics.labelSp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(metrics.gapMd))
                         Text(
                             text = "Tap any topic pill above (Trending Telugu, DJ & Music, 4K Trailers), search above, or pin your favorite @channels for an ad-free TV feed.",
                             color = palette.textSecondary,
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.sp
+                            fontSize = metrics.bodySp,
+                            lineHeight = metrics.scaledSp(18f)
                         )
-                        Spacer(Modifier.height(16.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Spacer(Modifier.height(metrics.gapLg))
+                        Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)) {
                             YouTubeActionChip(
                                 label = "Browse Trending",
                                 icon = "PLAY",
@@ -1109,9 +1107,9 @@ fun YouTubeScreen(
                     LazyVerticalGrid(
                         state = resultsGridState,
                         columns = GridCells.Fixed(3),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                        contentPadding = PaddingValues(start = metrics.gapMd, end = metrics.gapMd, top = metrics.gapSm, bottom = metrics.gapLg),
                         modifier = Modifier
                             .fillMaxSize()
                             .tvDpadScrollContainer(resultsGridState)
@@ -1119,30 +1117,30 @@ fun YouTubeScreen(
                         if (isHomeStartPage && cwPreviewList.isNotEmpty()) {
                             item(key = "home_cw_header", span = { GridItemSpan(3) }) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = metrics.gapXs / 2),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                     ) {
-                                        VectorIcon("PLAY", palette.accent, Modifier.size(13.dp))
+                                        VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
                                         Text(
                                             text = "Continue Watching (${recentWatches.size})",
                                             color = palette.textPrimary,
-                                            fontSize = 13.sp,
+                                            fontSize = metrics.headingSp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                     Box(
                                         modifier = Modifier
-                                            .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                                                 clearAllRecentWatches()
                                             }
-                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
                                     ) {
-                                        Text("Clear All", color = palette.danger, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Clear All", color = palette.danger, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -1158,9 +1156,9 @@ fun YouTubeScreen(
                                 Text(
                                     text = "Latest From Subscriptions",
                                     color = palette.textSecondary,
-                                    fontSize = 12.5.sp,
+                                    fontSize = metrics.bodySp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                    modifier = Modifier.padding(top = metrics.gapSm, bottom = metrics.gapXs / 2)
                                 )
                             }
                         }
@@ -1201,31 +1199,31 @@ fun YouTubeScreen(
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(metrics.radiusLg))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(1.dp, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 26.dp, vertical = 20.dp)
+                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(metrics.radiusLg))
+                            .padding(horizontal = metrics.gapLg, vertical = metrics.gapLg)
                     ) {
-                        CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(30.dp))
+                        CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(metrics.badgeSquareSize))
                         Text(
                             text = "Preparing HD/4K cinema stream...",
                             color = palette.textPrimary,
-                            fontSize = 13.sp,
+                            fontSize = metrics.headingSp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Box(
                             modifier = Modifier
                                 .focusRequester(cancelResolveFocus)
-                                .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                     resolveStreamJob?.cancel()
                                     resolveStreamJob = null
                                     isResolvingStream = false
                                 }
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         ) {
-                            Text("Cancel", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Cancel", color = palette.textSecondary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1277,10 +1275,10 @@ fun YouTubeScreen(
                             .heightIn(max = menuMetrics.dialogMaxHeight)
                             .clip(RoundedCornerShape(menuTokens.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(menuTokens.radiusXl))
+                            .border(menuMetrics.hairlineWidth, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(menuTokens.radiusXl))
                             .tvModalSurface(onDismiss = { selectedChannelForMenu = null })
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(menuMetrics.dialogInnerPad),
+                        verticalArrangement = Arrangement.spacedBy(menuMetrics.gapMd)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1290,7 +1288,7 @@ fun YouTubeScreen(
                             Text(
                                 text = channelMenuTarget.title,
                                 color = palette.textPrimary,
-                                fontSize = 15.sp,
+                                fontSize = menuMetrics.headingSp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1298,40 +1296,40 @@ fun YouTubeScreen(
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(menuMetrics.badgeSquareSize)
                                     .focusRequester(closeFocus)
                                     .cinemaCircleFocusable(palette.accent) { selectedChannelForMenu = null },
                                 contentAlignment = Alignment.Center
                             ) {
-                                VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                                VectorIcon("CLOSE", Color.White, Modifier.size(menuMetrics.iconSm))
                             }
                         }
                         if (installInfo.installed) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = menuMetrics.radiusMd) {
                                         selectedChannelForMenu = null
                                         SmartTubeBridge.openChannel(context, channelMenuTarget.channelId, settings.smartTubeChannel)
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    .padding(horizontal = menuMetrics.gapMd, vertical = menuMetrics.gapSm)
                             ) {
-                                Text("Open Channel in SmartTube", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Open Channel in SmartTube", color = palette.textPrimary, fontSize = menuMetrics.bodySp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                                .tvGlassFocusable(palette = palette, cornerRadius = menuMetrics.radiusMd) {
                                     val updated = pinnedChannels.filterNot { it.channelId == channelMenuTarget.channelId }
                                     pinnedChannels = updated
                                     store.saveYouTubeChannels(updated)
                                     if (selectedChannelId == channelMenuTarget.channelId) selectedChannelId = null
                                     selectedChannelForMenu = null
                                 }
-                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                                .padding(horizontal = menuMetrics.gapMd, vertical = menuMetrics.gapSm)
                         ) {
-                            Text("Unpin Channel", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Unpin Channel", color = palette.danger, fontSize = menuMetrics.bodySp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1346,6 +1344,7 @@ private fun YourTubeShimmerLoadingGrid(
     palette: NexusPalette,
     label: String
 ) {
+    val metrics = LocalNexusMetrics.current
     val transition = rememberInfiniteTransition(label = "ytShimmer")
     val pulse by transition.animateFloat(
         initialValue = 0.25f,
@@ -1358,29 +1357,29 @@ private fun YourTubeShimmerLoadingGrid(
     )
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             CircularProgressIndicator(
                 color = palette.accent,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(14.dp)
+                strokeWidth = metrics.scaledDp(2f),
+                modifier = Modifier.size(metrics.iconSm)
             )
             Text(
                 text = label,
                 color = palette.textSecondary,
-                fontSize = 11.5.sp,
+                fontSize = metrics.labelSp,
                 fontWeight = FontWeight.SemiBold
             )
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+            contentPadding = PaddingValues(start = metrics.gapMd, end = metrics.gapMd, top = metrics.gapSm, bottom = metrics.gapLg),
             userScrollEnabled = false,
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
@@ -1388,31 +1387,31 @@ private fun YourTubeShimmerLoadingGrid(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(13.dp))
+                        .clip(RoundedCornerShape(metrics.radiusMd))
                         .background(palette.cardSurfaceBase.copy(alpha = 0.72f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(13.dp))
-                        .padding(7.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                        .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.08f), RoundedCornerShape(metrics.radiusMd))
+                        .padding(metrics.gapSm),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(Color.White.copy(alpha = pulse * 0.16f))
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.86f)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(5.dp))
+                            .height(metrics.scaledDp(11f))
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(Color.White.copy(alpha = pulse * 0.18f))
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.52f)
-                            .height(9.dp)
-                            .clip(RoundedCornerShape(5.dp))
+                            .height(metrics.scaledDp(9f))
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(palette.accent.copy(alpha = pulse * 0.24f))
                     )
                 }
@@ -1430,6 +1429,7 @@ private fun YouTubeVideoCard(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    val metrics = LocalNexusMetrics.current
     var thumb by remember(video.videoId) { mutableStateOf<Bitmap?>(null) }
     var isFocused by remember { mutableStateOf(false) }
 
@@ -1442,20 +1442,20 @@ private fun YouTubeVideoCard(
             .fillMaxWidth()
             .tvGlassFocusable(
                 palette = palette,
-                cornerRadius = 13.dp,
+                cornerRadius = metrics.radiusMd,
                 onLongClick = onLongClick,
                 onFocusStateChanged = { isFocused = it },
                 onClick = onClick
             )
-            .padding(7.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+            .padding(metrics.gapSm),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         // Edge-to-edge 16:9 Thumbnail Viewport with subtle bottom gradient scrim & focus play badge
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(9.dp))
+                .clip(RoundedCornerShape(metrics.radiusSm))
                 .background(palette.cardSurfaceBase),
             contentAlignment = Alignment.Center
         ) {
@@ -1471,7 +1471,7 @@ private fun YouTubeVideoCard(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                VectorIcon("YOUTUBE", palette.accent.copy(alpha = 0.50f), Modifier.size(28.dp))
+                VectorIcon("YOUTUBE", palette.accent.copy(alpha = 0.50f), Modifier.size(metrics.iconLg))
             }
 
             // Subtle cinema bottom gradient so duration & resume badges stay crisp over bright thumbnails
@@ -1479,7 +1479,7 @@ private fun YouTubeVideoCard(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(34.dp)
+                    .height(metrics.scaledDp(34f))
                     .background(
                         Brush.verticalGradient(listOf(Color.Transparent, Color(0xB8000000)))
                     )
@@ -1489,13 +1489,13 @@ private fun YouTubeVideoCard(
             if (isFocused) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(metrics.badgeSquareSize)
                         .clip(CircleShape)
                         .background(Color(0xCC060C0E))
-                        .border(1.2.dp, palette.accent, CircleShape),
+                        .border(metrics.scaledDp(1.2f), palette.accent, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("PLAY", palette.accent, Modifier.size(16.dp))
+                    VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconMd))
                 }
             }
 
@@ -1505,20 +1505,20 @@ private fun YouTubeVideoCard(
                 Text(
                     text = "Resume ${formatTime(video.lastPositionMs)}",
                     color = palette.accent,
-                    fontSize = 9.sp,
+                    fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 6.dp, bottom = 7.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .padding(start = metrics.gapSm, bottom = metrics.gapSm)
+                        .clip(RoundedCornerShape(metrics.radiusSm))
                         .background(Color(0xDD04080A))
-                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                        .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs / 2)
                 )
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .height(metrics.progressBarHeight)
                         .background(Color(0x55FFFFFF))
                 ) {
                     Box(
@@ -1534,14 +1534,14 @@ private fun YouTubeVideoCard(
                 Text(
                     text = video.durationLabel,
                     color = Color.White,
-                    fontSize = 9.5.sp,
+                    fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 6.dp, bottom = if (video.lastPositionMs > 5_000L && video.durationMs > 0L) 7.dp else 5.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .padding(end = metrics.gapSm, bottom = if (video.lastPositionMs > 5_000L && video.durationMs > 0L) metrics.gapSm else metrics.gapXs)
+                        .clip(RoundedCornerShape(metrics.radiusSm))
                         .background(Color(0xD6000000))
-                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                        .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs / 2)
                 )
             }
         }
@@ -1550,34 +1550,34 @@ private fun YouTubeVideoCard(
         Text(
             text = video.title,
             color = palette.textPrimary,
-            fontSize = 11.5.sp,
+            fontSize = metrics.labelSp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 14.5.sp,
-            modifier = Modifier.heightIn(min = 29.dp).padding(horizontal = 2.dp)
+            lineHeight = metrics.scaledSp(14.5f),
+            modifier = Modifier.heightIn(min = metrics.scaledDp(29f)).padding(horizontal = metrics.gapXs / 2)
         )
 
         // Channel Name + Published Date footer row
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = metrics.gapXs / 2),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = video.channelName,
                 color = palette.accent,
-                fontSize = 10.sp,
+                fontSize = metrics.captionSp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                modifier = Modifier.weight(1f).padding(end = metrics.gapSm)
             )
             if (video.publishedLabel.isNotBlank()) {
                 Text(
                     text = video.publishedLabel,
                     color = palette.textMuted,
-                    fontSize = 9.sp,
+                    fontSize = metrics.microSp,
                     maxLines = 1
                 )
             }
@@ -1595,18 +1595,19 @@ private fun YouTubeActionChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Row(
         modifier = modifier
-            .tvGlassFocusable(palette = palette, isSelected = highlighted, cornerRadius = 10.dp, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .tvGlassFocusable(palette = palette, isSelected = highlighted, cornerRadius = metrics.radiusMd, onClick = onClick)
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
     ) {
-        VectorIcon(icon, if (highlighted) palette.accent else palette.textSecondary, Modifier.size(13.dp))
+        VectorIcon(icon, if (highlighted) palette.accent else palette.textSecondary, Modifier.size(metrics.iconSm))
         Text(
             text = label,
             color = if (highlighted) palette.accent else palette.textPrimary,
-            fontSize = 11.sp,
+            fontSize = metrics.labelSp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )

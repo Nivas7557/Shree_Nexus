@@ -16,8 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 
 data class TvActionMenuItem(
@@ -66,13 +64,13 @@ fun TvItemActionMenuDialog(
                     .heightIn(max = safeMetrics.dialogMaxHeight)
                     .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                     .tvModalSurface(onDismiss = onDismiss)
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(safeMetrics.dialogInnerPad),
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
             ) {
                 Text(
                     text = title,
                     color = palette.textPrimary,
-                    fontSize = 15.sp,
+                    fontSize = safeMetrics.headingSp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -81,12 +79,12 @@ fun TvItemActionMenuDialog(
                     Text(
                         text = subtitle,
                         color = palette.textMuted,
-                        fontSize = 11.sp,
+                        fontSize = safeMetrics.captionSp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(tokens.spaceXs * 0.5f))
 
                 actions.forEachIndexed { idx, action ->
                     val tint = when {
@@ -111,15 +109,15 @@ fun TvItemActionMenuDialog(
                             ) {
                                 action.onClick()
                             }
-                            .padding(horizontal = 13.dp, vertical = 10.dp),
+                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
                     ) {
-                        VectorIcon(action.icon, tint, Modifier.size(16.dp))
+                        VectorIcon(action.icon, tint, Modifier.size(safeMetrics.iconSm))
                         Text(
                             text = action.label,
                             color = textColor,
-                            fontSize = 13.sp,
+                            fontSize = safeMetrics.bodySp,
                             fontWeight = if (action.isHighlighted || action.isDanger) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -135,12 +133,12 @@ fun TvItemActionMenuDialog(
                             cornerRadius = tokens.radiusMd,
                             borderlessWhenIdle = true
                         ) { onDismiss() }
-                        .padding(horizontal = 13.dp, vertical = 9.dp),
+                        .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
                 ) {
-                    VectorIcon("CLOSE", palette.textMuted, Modifier.size(15.dp))
-                    Text("Cancel", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    VectorIcon("CLOSE", palette.textMuted, Modifier.size(safeMetrics.iconSm))
+                    Text("Cancel", color = palette.textSecondary, fontSize = safeMetrics.labelSp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -186,21 +184,21 @@ fun TvRenameItemDialog(
                     .heightIn(max = safeMetrics.dialogMaxHeight)
                     .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.55f))
                     .tvModalSurface(onDismiss = onDismiss)
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(safeMetrics.dialogInnerPad),
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
             ) {
-                Text(title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(title, color = palette.textPrimary, fontSize = safeMetrics.titleSp, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "Press OK on the field below to type",
+                    text = "Press OK to type, or use the QR button for Phone Keyboard",
                     color = palette.textSecondary,
-                    fontSize = 11.5.sp
+                    fontSize = safeMetrics.captionSp
                 )
                 TvGlassTextField(
                     value = nameDraft,
                     onValueChange = { nameDraft = it },
                     placeholder = "Enter new name...",
                     palette = palette,
-                    fontSize = 13.5.sp,
+                    fontSize = safeMetrics.bodySp,
                     imeAction = ImeAction.Done,
                     focusRequester = inputFocus,
                     onSubmitText = { submitted ->
@@ -211,14 +209,14 @@ fun TvRenameItemDialog(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm, Alignment.End)
                 ) {
                     Box(
                         modifier = Modifier
                             .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) { onDismiss() }
-                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm)
                     ) {
-                        Text("Cancel", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Cancel", color = palette.textSecondary, fontSize = safeMetrics.labelSp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(
                         modifier = Modifier
@@ -226,9 +224,9 @@ fun TvRenameItemDialog(
                                 val clean = nameDraft.trim()
                                 if (clean.isNotEmpty()) onConfirmRename(clean)
                             }
-                            .padding(horizontal = 18.dp, vertical = 9.dp)
+                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm)
                     ) {
-                        Text("Save Name", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Save Name", color = palette.accent, fontSize = safeMetrics.labelSp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -273,36 +271,36 @@ fun TvItemInfoDialog(
                     .heightIn(max = safeMetrics.dialogMaxHeight)
                     .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                     .tvModalSurface(onDismiss = onDismiss)
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(safeMetrics.dialogInnerPad),
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
             ) {
-                Text(title, color = palette.accent, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                Text(title, color = palette.accent, fontSize = safeMetrics.headingSp, fontWeight = FontWeight.Bold)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(tokens.radiusMd))
                         .background(Color(0x45000000))
-                        .border(0.75.dp, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
+                        .padding(tokens.spaceMd),
+                    verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
                 ) {
                     infoRows.forEach { (label, value) ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceMd),
                             verticalAlignment = Alignment.Top
                         ) {
                             Text(
                                 text = label,
                                 color = palette.textMuted,
-                                fontSize = 11.5.sp,
+                                fontSize = safeMetrics.captionSp,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.width(86.dp)
+                                modifier = Modifier.width(safeMetrics.scaledDp(86f, 68f, 110f))
                             )
                             Text(
                                 text = value,
                                 color = palette.textPrimary,
-                                fontSize = 12.sp,
+                                fontSize = safeMetrics.labelSp,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -320,9 +318,9 @@ fun TvItemInfoDialog(
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusSm) {
                                 onDismiss()
                             }
-                            .padding(horizontal = 20.dp, vertical = 9.dp)
+                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm)
                     ) {
-                        Text("Close", color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Close", color = palette.accent, fontSize = safeMetrics.labelSp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -369,31 +367,31 @@ fun TvConfirmDeleteDialog(
                     .heightIn(max = safeMetrics.dialogMaxHeight)
                     .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.danger.copy(alpha = 0.55f))
                     .tvModalSurface(onDismiss = onDismiss)
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(safeMetrics.dialogInnerPad),
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
             ) {
-                Text(title, color = palette.danger, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                Text(message, color = palette.textPrimary, fontSize = 12.5.sp)
+                Text(title, color = palette.danger, fontSize = safeMetrics.headingSp, fontWeight = FontWeight.Bold)
+                Text(message, color = palette.textPrimary, fontSize = safeMetrics.labelSp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm, Alignment.End)
                 ) {
                     Box(
                         modifier = Modifier
                             .focusRequester(cancelFocus)
                             .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) { onDismiss() }
-                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm)
                     ) {
-                        Text("Cancel", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Cancel", color = palette.textSecondary, fontSize = safeMetrics.labelSp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(
                         modifier = Modifier
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusSm) {
                                 onConfirmDelete()
                             }
-                            .padding(horizontal = 18.dp, vertical = 9.dp)
+                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm)
                     ) {
-                        Text(confirmLabel, color = palette.danger, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(confirmLabel, color = palette.danger, fontSize = safeMetrics.labelSp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

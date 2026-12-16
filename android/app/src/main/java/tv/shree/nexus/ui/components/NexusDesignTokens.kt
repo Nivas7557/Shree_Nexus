@@ -20,6 +20,7 @@ data class NexusDesignTokens(
     val radiusMd: Dp = 11.dp,
     val radiusLg: Dp = 14.dp,
     val radiusXl: Dp = 18.dp,
+    val radiusPill: Dp = 999.dp,
 
     // Unified layout spacing rhythm
     val spaceXs: Dp = 4.dp,
@@ -69,6 +70,7 @@ fun ProvideNexusDesignTokens(
             radiusMd = metrics.radiusMd,
             radiusLg = metrics.radiusLg,
             radiusXl = metrics.radiusXl,
+            radiusPill = metrics.pctH(0.5f, min = 96.dp, max = 999.dp),
             spaceXs = metrics.gapXs,
             spaceSm = metrics.gapSm,
             spaceMd = metrics.gapMd,

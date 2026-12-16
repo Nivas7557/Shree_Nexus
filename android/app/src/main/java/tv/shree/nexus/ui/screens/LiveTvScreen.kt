@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -37,14 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -159,6 +154,8 @@ fun LiveTvScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Single viewport-responsive metrics instance driving Live TV fullscreen overlays and 3-column hub
+    val metrics = LocalNexusMetrics.current
 
     // Persisted playlist sources & favorite channel stream URLs (hydrated from lightweight session cache for 0ms tab return!)
     var sources by remember { mutableStateOf(store.loadIptvSources()) }
@@ -1061,28 +1058,28 @@ fun LiveTvScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 68.dp),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp)
+                        .padding(top = metrics.scaledDp(68f)),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.scaledDp(24f))
                 ) {
                     Text(
                         text = "ORIGINAL",
                         color = Color.White,
-                        fontSize = 10.sp,
+                        fontSize = metrics.captionSp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(Color(0xA6000000))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
                     )
                     Text(
                         text = settings.effectiveAiEnhanceMode.shortLabel.uppercase(),
                         color = palette.accent,
-                        fontSize = 10.sp,
+                        fontSize = metrics.captionSp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(Color(0xA6000000))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
                     )
                 }
             }
@@ -1095,26 +1092,26 @@ fun LiveTvScreen(
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 24.dp, end = 28.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .padding(top = metrics.scaledDp(24f), end = metrics.scaledDp(28f))
+                        .clip(RoundedCornerShape(metrics.radiusLg))
                         .background(Color(0xE6081417))
-                        .border(1.5.dp, palette.accent, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .border(metrics.hairlineWidth, palette.accent, RoundedCornerShape(metrics.radiusLg))
+                        .padding(horizontal = metrics.scaledDp(20f), vertical = metrics.gapMd),
                     horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(2f))
                 ) {
                     Text(
                         text = "CH $numberZapBuffer",
                         color = palette.accent,
-                        fontSize = 24.sp,
+                        fontSize = metrics.heroTitleSp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.sp
+                        letterSpacing = metrics.scaledSp(2f)
                     )
                     if (previewMatch != null) {
                         Text(
                             text = previewMatch.name,
                             color = Color.White,
-                            fontSize = 12.sp,
+                            fontSize = metrics.bodySp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1128,14 +1125,14 @@ fun LiveTvScreen(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .background(Color(0xB8000000), RoundedCornerShape(24.dp))
-                        .border(0.9.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
-                        .padding(horizontal = 22.dp, vertical = 10.dp)
+                        .background(Color(0xB8000000), RoundedCornerShape(metrics.scaledDp(24f)))
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(metrics.scaledDp(24f)))
+                        .padding(horizontal = metrics.scaledDp(22f), vertical = metrics.gapMd)
                 ) {
                     Text(
                         text = zapBannerText ?: "Tuning ${ch.name}...",
                         color = palette.accent,
-                        fontSize = 14.sp,
+                        fontSize = metrics.headingSp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1283,7 +1280,7 @@ fun LiveTvScreen(
                                 .fillMaxHeight()
                                 .width(drawerSafeMetrics.drawerWidthNarrow)
                                 .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                                .border(0.8.dp, palette.glassHairline)
+                                .border(drawerSafeMetrics.hairlineWidth, palette.glassHairline)
                                 .tvModalSurface(onDismiss = { showFullscreenDrawer = false })
                                 .padding(drawerSafeMetrics.gapMd),
                             verticalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm)
@@ -1296,39 +1293,39 @@ fun LiveTvScreen(
                                 Text(
                                     text = "$selectedCategory (${filteredChannels.size})",
                                     color = palette.accent,
-                                    fontSize = 14.sp,
+                                    fontSize = drawerSafeMetrics.headingSp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .size(drawerSafeMetrics.tabHeight)
                                         .focusRequester(channelDrawerRequester)
                                         .cinemaCircleFocusable(palette.accent) { showFullscreenDrawer = false },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                                    VectorIcon("CLOSE", Color.White, Modifier.size(drawerSafeMetrics.iconSm))
                                 }
                             }
                             if (recentChannels.isNotEmpty()) {
                                 LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     itemsIndexed(recentChannels, key = { idx, rec -> "drawer_rec_${rec.id}_$idx" }) { _, rec ->
                                         val isCur = rec.id == activeChannel?.id
                                         Box(
                                             modifier = Modifier
-                                                .tvGlassFocusable(palette = palette, isSelected = isCur, cornerRadius = 8.dp) {
+                                                .tvGlassFocusable(palette = palette, isSelected = isCur, cornerRadius = drawerSafeMetrics.radiusSm) {
                                                     tuneChannel(rec)
                                                     showFullscreenDrawer = false
                                                     zapBannerText = "CH ${rec.channelNumber.toString().padStart(3, '0')}  •  ${rec.name}"
                                                 }
-                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                                .padding(horizontal = drawerSafeMetrics.gapSm, vertical = drawerSafeMetrics.gapXs)
                                         ) {
                                             Text(
                                                 text = rec.name,
                                                 color = if (isCur) palette.accent else Color.White,
-                                                fontSize = 10.sp,
+                                                fontSize = drawerSafeMetrics.captionSp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1
                                             )
@@ -1347,7 +1344,7 @@ fun LiveTvScreen(
                                             false
                                         }
                                     },
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm)
                             ) {
                                 itemsIndexed(filteredChannels, key = { idx, item -> "drawer_ch_${item.id}_$idx" }) { _, item ->
                                     val isCurrent = item.id == activeChannel?.id
@@ -1359,28 +1356,28 @@ fun LiveTvScreen(
                                             .tvGlassFocusable(
                                                 palette = palette,
                                                 isSelected = isCurrent,
-                                                cornerRadius = 10.dp,
+                                                cornerRadius = drawerSafeMetrics.radiusMd,
                                                 onLongClick = { toggleFavorite(item) }
                                             ) {
                                                 tuneChannel(item)
                                                 showFullscreenDrawer = false
                                                 zapBannerText = "CH ${item.channelNumber.toString().padStart(3, '0')}  •  ${item.name}"
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            .padding(horizontal = drawerSafeMetrics.gapMd, vertical = drawerSafeMetrics.gapSm),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm)
                                     ) {
                                         Text(
                                             text = item.channelNumber.toString().padStart(3, '0'),
                                             color = palette.accent,
-                                            fontSize = 10.sp,
+                                            fontSize = drawerSafeMetrics.captionSp,
                                             fontWeight = FontWeight.Bold
                                         )
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(drawerSafeMetrics.scaledDp(1f))) {
                                             Text(
                                                 text = item.name,
                                                 color = if (isCurrent) palette.accent else Color.White,
-                                                fontSize = 12.sp,
+                                                fontSize = drawerSafeMetrics.bodySp,
                                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -1389,14 +1386,14 @@ fun LiveTvScreen(
                                                 Text(
                                                     text = itemNow.title,
                                                     color = palette.textMuted,
-                                                    fontSize = 9.5.sp,
+                                                    fontSize = drawerSafeMetrics.captionSp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
                                         if (itemFav) {
-                                            VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(12.dp))
+                                            VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(drawerSafeMetrics.iconXs))
                                         }
                                     }
                                 }
@@ -1632,25 +1629,25 @@ fun LiveTvScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 14.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .padding(top = metrics.padH)
+                        .clip(RoundedCornerShape(metrics.radiusMd))
                         .background(Color(0xDD061015))
-                        .border(0.85.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(metrics.radiusMd))
+                        .padding(horizontal = metrics.padH, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     if (isLoadingPlaylist) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(13.dp),
+                            modifier = Modifier.size(metrics.iconSm),
                             color = palette.accent,
-                            strokeWidth = 2.dp
+                            strokeWidth = metrics.scaledDp(2f)
                         )
                     }
                     Text(
                         text = statusMessage ?: "Syncing playlist...",
                         color = palette.textPrimary,
-                        fontSize = 11.5.sp,
+                        fontSize = metrics.labelSp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1684,31 +1681,31 @@ fun LiveTvScreen(
                             }
                         }
                     )
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = metrics.padH, vertical = metrics.padV),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
             ) {
             // Header Strip: Playlist Switcher + Search + Add Source + Refresh
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(1f))) {
                     Text(
                         text = "Live TV",
                         color = palette.textPrimary,
-                        fontSize = 20.sp,
+                        fontSize = metrics.titleSp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = activeSource?.let { "${it.name}  •  ${allChannels.size} channels" }
                             ?: "Connect M3U or Xtream playlist",
                         color = palette.textSecondary,
-                        fontSize = 11.sp
+                        fontSize = metrics.labelSp
                     )
                 }
 
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(metrics.gapXs))
 
                 // Quick Playlist Chips (when multiple playlists are saved)
                 if (sources.size > 1) {
@@ -1717,21 +1714,21 @@ fun LiveTvScreen(
                         modifier = Modifier
                             .weight(1f)
                             .tvDpadScrollContainer(classicSourceRowState, isVertical = false),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         itemsIndexed(sources, key = { idx, src -> "classic_src_${src.id}_$idx" }) { _, src ->
                             val selected = src.id == activeSource?.id
                             Box(
                                 modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 9.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = metrics.radiusSm) {
                                         activeSourceId = src.id
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                             ) {
                                 Text(
                                     text = src.name,
                                     color = if (selected) palette.accent else palette.textPrimary,
-                                    fontSize = 11.sp,
+                                    fontSize = metrics.labelSp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
                                 )
@@ -1746,38 +1743,38 @@ fun LiveTvScreen(
                 if (activeSource != null) {
                     Box(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
                                 loadActiveSource(activeSource, forceNetworkBanner = true)
                             }
-                            .padding(9.dp)
+                            .padding(metrics.gapSm)
                     ) {
-                        VectorIcon("REFRESH", palette.accent, Modifier.size(15.dp))
+                        VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm))
                     }
                 }
 
                 // Live TV Custom Settings Button (Crisp Vector Gear drawn in Canvas)
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = showLiveSettingsSheet, cornerRadius = 10.dp) {
+                        .tvGlassFocusable(palette = palette, isSelected = showLiveSettingsSheet, cornerRadius = metrics.radiusMd) {
                             showLiveSettingsSheet = true
                         }
-                        .padding(9.dp)
+                        .padding(metrics.gapSm)
                 ) {
-                    VectorIcon("GEAR", palette.accent, Modifier.size(16.dp))
+                    VectorIcon("GEAR", palette.accent, Modifier.size(metrics.iconMd))
                 }
 
                 // Add / Manage IPTV Sources Button
                 Row(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusMd) {
                             showSourcesSheet = true
                         }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
-                    VectorIcon("PLUS", palette.accent, Modifier.size(14.dp))
-                    Text("Playlists", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    VectorIcon("PLUS", palette.accent, Modifier.size(metrics.iconSm))
+                    Text("Playlists", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -1789,29 +1786,29 @@ fun LiveTvScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                 ) {
                     // Prominent Channel & Category Search Bar
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(metrics.radiusMd))
                             .background(Color(0x45000000))
-                            .border(0.85.dp, palette.glassHairline, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
-                        VectorIcon("SEARCH", palette.accent, Modifier.size(15.dp))
+                        VectorIcon("SEARCH", palette.accent, Modifier.size(metrics.iconSm))
                         TvGlassTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             placeholder = "Search channels by name or category...",
                             palette = palette,
-                            fontSize = 13.sp,
-                            cornerRadius = 8.dp,
-                            horizontalPadding = 6.dp,
-                            verticalPadding = 3.dp,
+                            fontSize = metrics.bodySp,
+                            cornerRadius = metrics.radiusSm,
+                            horizontalPadding = metrics.gapSm,
+                            verticalPadding = metrics.scaledDp(3f),
                             backgroundColor = Color.Transparent,
                             imeAction = ImeAction.Search,
                             modifier = Modifier.weight(1f)
@@ -1819,12 +1816,12 @@ fun LiveTvScreen(
                         if (searchQuery.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, cornerRadius = 7.dp, borderlessWhenIdle = true) {
+                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                                         searchQuery = ""
                                     }
-                                    .padding(4.dp)
+                                    .padding(metrics.gapXs)
                             ) {
-                                VectorIcon("CLOSE", palette.textSecondary, Modifier.size(12.dp))
+                                VectorIcon("CLOSE", palette.textSecondary, Modifier.size(metrics.iconXs))
                             }
                         }
                     }
@@ -1835,20 +1832,20 @@ fun LiveTvScreen(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = !favoritesOnlyTab,
-                                cornerRadius = 11.dp
+                                cornerRadius = metrics.radiusMd
                             ) {
                                 favoritesOnlyTab = false
                                 if (selectedCategory == "Favorites") selectedCategory = "All"
                             }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
-                        VectorIcon("LIVE_TV", if (!favoritesOnlyTab) palette.accent else palette.textSecondary, Modifier.size(14.dp))
+                        VectorIcon("LIVE_TV", if (!favoritesOnlyTab) palette.accent else palette.textSecondary, Modifier.size(metrics.iconSm))
                         Text(
                             text = "All (${allChannels.size})",
                             color = if (!favoritesOnlyTab) palette.accent else palette.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = metrics.bodySp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -1859,24 +1856,24 @@ fun LiveTvScreen(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = favoritesOnlyTab,
-                                cornerRadius = 11.dp
+                                cornerRadius = metrics.radiusMd
                             ) {
                                 favoritesOnlyTab = !favoritesOnlyTab
                                 if (favoritesOnlyTab) selectedCategory = "All"
                             }
-                            .padding(horizontal = 13.dp, vertical = 9.dp),
+                            .padding(horizontal = metrics.padH, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         VectorIcon(
                             type = if (favoritesOnlyTab || favCount > 0) "STAR_FILLED" else "STAR",
                             tint = if (favoritesOnlyTab) Color(0xFFF5D687) else palette.textSecondary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(metrics.iconSm)
                         )
                         Text(
                             text = "Favorites Only ($favCount)",
                             color = if (favoritesOnlyTab) Color(0xFFF5D687) else palette.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = metrics.bodySp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -1887,17 +1884,17 @@ fun LiveTvScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                         ) {
-                            VectorIcon("HISTORY", palette.accent, Modifier.size(13.dp))
+                            VectorIcon("HISTORY", palette.accent, Modifier.size(metrics.iconSm))
                             Text(
                                 text = "Recent",
                                 color = palette.textSecondary,
-                                fontSize = 11.sp,
+                                fontSize = metrics.labelSp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1906,7 +1903,7 @@ fun LiveTvScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .tvDpadScrollContainer(classicRecentRowState, isVertical = false),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                         ) {
                             itemsIndexed(recentChannels, key = { idx, rec -> "recent_${rec.id}_$idx" }) { _, rec ->
                                 val isCur = activeChannel?.id == rec.id
@@ -1915,7 +1912,7 @@ fun LiveTvScreen(
                                         .tvGlassFocusable(
                                             palette = palette,
                                             isSelected = isCur,
-                                            cornerRadius = 9.dp,
+                                            cornerRadius = metrics.radiusSm,
                                             borderlessWhenIdle = !isCur
                                         ) {
                                             if (isCur) {
@@ -1927,20 +1924,20 @@ fun LiveTvScreen(
                                                 )
                                             }
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                 ) {
                                     Text(
                                         text = rec.channelNumber.toString().padStart(3, '0'),
                                         color = palette.accent,
-                                        fontSize = 9.5.sp,
+                                        fontSize = metrics.microSp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = rec.name,
                                         color = if (isCur) palette.accent else palette.textPrimary,
-                                        fontSize = 11.sp,
+                                        fontSize = metrics.labelSp,
                                         fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1
                                     )
@@ -1956,23 +1953,26 @@ fun LiveTvScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(metrics.radiusMd))
                         .background(palette.accent.copy(alpha = 0.12f))
-                        .border(0.75.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(metrics.radiusMd))
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = statusMessage ?: "Loading channels...",
                         color = palette.textPrimary,
-                        fontSize = 12.sp
+                        fontSize = metrics.bodySp
                     )
                     if (isLoadingPlaylist) {
                         LinearProgressIndicator(
                             color = palette.accent,
                             trackColor = Color(0x28FFFFFF),
-                            modifier = Modifier.width(120.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
+                            modifier = Modifier
+                                .width(metrics.scaledDp(120f))
+                                .height(metrics.scaledDp(4f))
+                                .clip(RoundedCornerShape(metrics.scaledDp(2f)))
                         )
                     }
                 }
@@ -1983,59 +1983,59 @@ fun LiveTvScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(metrics.radiusXl))
                         .background(palette.glossyCardBrush(false, false))
-                        .border(0.8.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(18.dp))
-                        .padding(26.dp),
+                        .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusXl))
+                        .padding(metrics.scaledDp(26f)),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .size(metrics.scaledDp(58f))
+                            .clip(RoundedCornerShape(metrics.radiusLg))
                             .background(palette.accent.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        VectorIcon("LIVE_TV", palette.accent, Modifier.size(30.dp))
+                        VectorIcon("LIVE_TV", palette.accent, Modifier.size(metrics.iconLg))
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(metrics.gapLg))
                     Text(
                         text = "Bring Your Own Live TV",
                         color = palette.textPrimary,
-                        fontSize = 20.sp,
+                        fontSize = metrics.titleSp,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(metrics.gapSm))
                     Text(
                         text = "Connect any M3U / M3U8 URL, import a local .m3u playlist from storage, or sign in with Xtream Codes + XMLTV EPG. Zero pre-loaded clutter.",
                         color = palette.textSecondary,
-                        fontSize = 13.sp
+                        fontSize = metrics.bodySp
                     )
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(metrics.gapLg))
                     Row(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 12.dp) {
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusMd) {
                                 showSourcesSheet = true
                             }
-                            .padding(horizontal = 20.dp, vertical = 11.dp),
+                            .padding(horizontal = metrics.scaledDp(20f), vertical = metrics.gapMd),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
-                        VectorIcon("PLUS", palette.accent, Modifier.size(16.dp))
-                        Text("Add IPTV Playlist", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        VectorIcon("PLUS", palette.accent, Modifier.size(metrics.iconMd))
+                        Text("Add IPTV Playlist", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
                     }
                 }
             } else {
-                // 3-COLUMN TV/TOUCH HUB: Categories | Channel List | Live Mini-Preview
+                // 3-COLUMN TV/TOUCH HUB: Categories | Channel List | Live Mini-Preview scaled dynamically to viewport
                 Row(
                     modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                 ) {
                     // Column 1: Categories Rail
                     Column(
                         modifier = Modifier
-                            .width(152.dp)
+                            .width(metrics.pctW(0.155f, min = metrics.scaledDp(132f), max = metrics.scaledDp(176f)))
                             .fillMaxHeight()
                             .tvDpadPaneLayer(
                                 layer = classicCatLayer,
@@ -2064,24 +2064,24 @@ fun LiveTvScreen(
                                     }
                                 }
                             )
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(metrics.radiusLg))
                             .background(Color(0x28000000))
-                            .border(0.75.dp, palette.glassHairline, RoundedCornerShape(14.dp))
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusLg))
+                            .padding(metrics.gapSm),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         Text(
                             text = "CATEGORIES",
                             color = palette.textMuted,
-                            fontSize = 10.sp,
+                            fontSize = metrics.captionSp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            letterSpacing = metrics.scaledSp(1.2f),
+                            modifier = Modifier.padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
                         )
                         LazyColumn(
                             state = classicCatListState,
                             modifier = Modifier.tvDpadScrollContainer(classicCatListState, isVertical = true),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                         ) {
                             itemsIndexed(categories, key = { idx, cat -> "classic_cat_${cat}_$idx" }) { _, cat ->
                                 val isSelected = selectedCategory == cat
@@ -2096,17 +2096,17 @@ fun LiveTvScreen(
                                         .tvGlassFocusable(
                                             palette = palette,
                                             isSelected = isSelected,
-                                            cornerRadius = 9.dp,
+                                            cornerRadius = metrics.radiusSm,
                                             borderlessWhenIdle = !isSelected
                                         ) { selectedCategory = cat }
-                                        .padding(horizontal = 9.dp, vertical = 8.dp),
+                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
                                         text = cat,
                                         color = if (isSelected) palette.accent else palette.textPrimary,
-                                        fontSize = 11.sp,
+                                        fontSize = metrics.labelSp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -2115,7 +2115,7 @@ fun LiveTvScreen(
                                     Text(
                                         text = count.toString(),
                                         color = palette.textMuted,
-                                        fontSize = 10.sp
+                                        fontSize = metrics.captionSp
                                     )
                                 }
                             }
@@ -2150,15 +2150,15 @@ fun LiveTvScreen(
                                     }
                                 }
                             ),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         if (filteredChannels.isEmpty()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(metrics.radiusLg))
                                     .background(palette.glossyCardBrush(false, false))
-                                    .padding(18.dp),
+                                    .padding(metrics.padH),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -2168,14 +2168,14 @@ fun LiveTvScreen(
                                         "No channels match your filter."
                                     },
                                     color = palette.textSecondary,
-                                    fontSize = 12.sp
+                                    fontSize = metrics.bodySp
                                 )
                             }
                         } else {
                             LazyColumn(
                                 state = classicChListState,
                                 modifier = Modifier.tvDpadScrollContainer(classicChListState, isVertical = true),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                             ) {
                                 itemsIndexed(filteredChannels, key = { idx, channel -> "classic_ch_${channel.id}_$idx" }) { _, channel ->
                                     val isCurrent = activeChannel?.id == channel.id
@@ -2186,7 +2186,7 @@ fun LiveTvScreen(
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -2194,7 +2194,7 @@ fun LiveTvScreen(
                                                 .tvGlassFocusable(
                                                     palette = palette,
                                                     isSelected = isCurrent,
-                                                    cornerRadius = 11.dp,
+                                                    cornerRadius = metrics.radiusMd,
                                                     onLongClick = { toggleFavorite(channel) }
                                                 ) {
                                                     if (isCurrent) {
@@ -2206,28 +2206,28 @@ fun LiveTvScreen(
                                                         )
                                                     }
                                                 }
-                                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                                         ) {
                                             if (settings.liveTvShowChannelNumbers) {
                                                 Text(
                                                     text = channel.channelNumber.toString().padStart(3, '0'),
                                                     color = if (isCurrent) palette.accent else palette.textMuted,
-                                                    fontSize = 10.sp,
+                                                    fontSize = metrics.captionSp,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                             }
                                             val isDead = channel.streamUrl in deadChannelUrls
-                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(1f))) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                                 ) {
                                                     Text(
                                                         text = channel.name,
                                                         color = if (isCurrent) palette.accent else palette.textPrimary,
-                                                        fontSize = 13.sp,
+                                                        fontSize = metrics.bodySp,
                                                         fontWeight = FontWeight.SemiBold,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
@@ -2237,18 +2237,18 @@ fun LiveTvScreen(
                                                         Text(
                                                             text = "OFFLINE",
                                                             color = Color(0xFFFF8A80),
-                                                            fontSize = 8.5.sp,
+                                                            fontSize = metrics.microSp,
                                                             fontWeight = FontWeight.Bold,
                                                             modifier = Modifier
-                                                                .background(Color(0x28FF5252), RoundedCornerShape(4.dp))
-                                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                                                .background(Color(0x28FF5252), RoundedCornerShape(metrics.scaledDp(4f)))
+                                                                .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1f))
                                                         )
                                                     }
                                                 }
                                                 Text(
                                                     text = nowProg?.title ?: channel.groupTitle,
                                                     color = palette.textMuted,
-                                                    fontSize = 10.sp,
+                                                    fontSize = metrics.captionSp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -2256,16 +2256,16 @@ fun LiveTvScreen(
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                                                     toggleFavorite(channel)
                                                 }
-                                                .padding(8.dp),
+                                                .padding(metrics.gapSm),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             VectorIcon(
                                                 type = if (isFav) "STAR_FILLED" else "STAR",
                                                 tint = if (isFav) Color(0xFFF5D687) else palette.textMuted,
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(metrics.iconSm)
                                             )
                                         }
                                     }
@@ -2301,11 +2301,11 @@ fun LiveTvScreen(
                                     }
                                 }
                             )
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(metrics.radiusLg))
                             .background(palette.glossyCardBrush(false, false))
-                            .border(0.8.dp, palette.glossyBorderBrush(false, false), RoundedCornerShape(16.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusLg))
+                            .padding(metrics.gapMd),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
                     ) {
                         val ch = activeChannel
                         val (nowProg, nextProg) = resolveNowNext(ch)
@@ -2315,11 +2315,11 @@ fun LiveTvScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(metrics.radiusMd))
                                 .background(Color.Black)
                                 .tvGlassFocusable(
                                     palette = palette,
-                                    cornerRadius = 12.dp,
+                                    cornerRadius = metrics.radiusMd,
                                     borderlessWhenIdle = true,
                                     scaleOnFocus = 1.02f
                                 ) {
@@ -2344,47 +2344,47 @@ fun LiveTvScreen(
                                     Text(
                                         text = "Buffering live stream...",
                                         color = palette.accent,
-                                        fontSize = 11.sp,
+                                        fontSize = metrics.labelSp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
-                                            .background(Color(0xA6000000), RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                                            .background(Color(0xA6000000), RoundedCornerShape(metrics.radiusLg))
+                                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs)
                                     )
                                 }
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .padding(8.dp)
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .padding(metrics.gapSm)
+                                        .clip(RoundedCornerShape(metrics.radiusSm))
                                         .background(Color(0xCCDC2626))
-                                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f)),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                 ) {
-                                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color.White))
-                                    Text("LIVE", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                    Box(modifier = Modifier.size(metrics.statusDotSize).clip(CircleShape).background(Color.White))
+                                    Text("LIVE", color = Color.White, fontSize = metrics.microSp, fontWeight = FontWeight.ExtraBold)
                                 }
                             } else if (ch != null && !settings.liveTvMiniPreviewEnabled) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(14.dp)
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    modifier = Modifier.padding(metrics.padH)
                                 ) {
-                                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(28.dp))
-                                    Text("Mini-Preview Paused (Data Saver)", color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("Tap Fullscreen to stream ${ch.name}", color = palette.textMuted, fontSize = 11.sp)
+                                    VectorIcon("LIVE_TV", palette.accent, Modifier.size(metrics.iconLg))
+                                    Text("Mini-Preview Paused (Data Saver)", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
+                                    Text("Tap Fullscreen to stream ${ch.name}", color = palette.textMuted, fontSize = metrics.labelSp)
                                 }
                             } else {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    VectorIcon("LIVE_TV", palette.textMuted, Modifier.size(28.dp))
-                                    Text("Select a channel to preview", color = palette.textMuted, fontSize = 12.sp)
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                    VectorIcon("LIVE_TV", palette.textMuted, Modifier.size(metrics.iconLg))
+                                    Text("Select a channel to preview", color = palette.textMuted, fontSize = metrics.bodySp)
                                 }
                             }
                         }
 
                         // Channel Info + EPG Now/Next + Fullscreen Action Bar
                         if (ch != null) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2394,7 +2394,7 @@ fun LiveTvScreen(
                                         Text(
                                             text = ch.name,
                                             color = palette.textPrimary,
-                                            fontSize = 14.sp,
+                                            fontSize = metrics.headingSp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -2402,37 +2402,37 @@ fun LiveTvScreen(
                                         Text(
                                             text = "${ch.groupTitle}  •  CH ${ch.channelNumber.toString().padStart(3, '0')}",
                                             color = palette.textSecondary,
-                                            fontSize = 11.sp
+                                            fontSize = metrics.labelSp
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                                         Box(
                                             modifier = Modifier
-                                                .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                                     showLiveSettingsSheet = true
                                                 }
-                                                .padding(8.dp)
+                                                .padding(metrics.gapSm)
                                         ) {
-                                            VectorIcon("GEAR", palette.accent, Modifier.size(15.dp))
+                                            VectorIcon("GEAR", palette.accent, Modifier.size(metrics.iconSm))
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) { isMuted = !isMuted }
-                                                .padding(8.dp)
+                                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { isMuted = !isMuted }
+                                                .padding(metrics.gapSm)
                                         ) {
-                                            VectorIcon(if (isMuted) "MUTE" else "VOLUME", palette.accent, Modifier.size(15.dp))
+                                            VectorIcon(if (isMuted) "MUTE" else "VOLUME", palette.accent, Modifier.size(metrics.iconSm))
                                         }
                                         Row(
                                             modifier = Modifier
-                                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 9.dp) {
+                                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) {
                                                     onToggleFullscreen(true)
                                                 }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                         ) {
-                                            VectorIcon("FULLSCREEN", palette.accent, Modifier.size(14.dp))
-                                            Text("Fullscreen", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            VectorIcon("FULLSCREEN", palette.accent, Modifier.size(metrics.iconSm))
+                                            Text("Fullscreen", color = palette.textPrimary, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -2441,26 +2441,26 @@ fun LiveTvScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(metrics.radiusMd))
                                             .background(Color(0x30000000))
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            .padding(metrics.gapMd),
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("NOW: ${nowProg.title}", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                            Text("${formatClock(nowProg.startMs)} - ${formatClock(nowProg.endMs)}", color = palette.textMuted, fontSize = 10.sp)
+                                            Text("NOW: ${nowProg.title}", color = palette.accent, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Text("${formatClock(nowProg.startMs)} - ${formatClock(nowProg.endMs)}", color = palette.textMuted, fontSize = metrics.captionSp)
                                         }
                                         LinearProgressIndicator(
                                             progress = { nowProg.progressFraction() },
                                             color = palette.accent,
                                             trackColor = Color(0x28FFFFFF),
-                                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                                            modifier = Modifier.fillMaxWidth().height(metrics.progressBarHeight).clip(RoundedCornerShape(metrics.scaledDp(2f)))
                                         )
                                         if (nextProg != null) {
-                                            Text("NEXT: ${nextProg.title}", color = palette.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("NEXT: ${nextProg.title}", color = palette.textSecondary, fontSize = metrics.captionSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -2632,42 +2632,49 @@ private fun BoxScope.LiveAudioSubtitleSheet(
         }
     }
 
-    // Shared inner content rendered either inside AnchoredRollUpPopover or a standalone modal Dialog.
+    // Shared inner content reads active LocalNexusMetrics so both popover and modal dialog scale cleanly
     val sheetContent: @Composable (Modifier) -> Unit = { contentModifier ->
+        val m = LocalNexusMetrics.current
         Column(
             modifier = contentModifier,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(m.gapMd)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Audio & Subtitles", color = palette.accent, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                Text("Audio & Subtitles", color = palette.accent, fontSize = m.headingSp, fontWeight = FontWeight.Bold)
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(m.tabHeight)
                         .focusRequester(sheetFocus)
                         .cinemaCircleFocusable(palette.accent) { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                    VectorIcon("CLOSE", Color.White, Modifier.size(m.iconSm))
                 }
             }
 
             Column(
                 modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(m.gapSm)
             ) {
-                Text("AUDIO LANGUAGE", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text(
+                    text = "AUDIO LANGUAGE",
+                    color = palette.textMuted,
+                    fontSize = m.captionSp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = m.scaledSp(1f)
+                )
                 if (audioTracks.isEmpty()) {
-                    Text("Single default audio track", color = palette.textSecondary, fontSize = 11.5.sp)
+                    Text("Single default audio track", color = palette.textSecondary, fontSize = m.labelSp)
                 } else {
                     audioTracks.forEach { (label, idxPair, selected) ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 10.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = m.radiusMd) {
                                     val grp = player.currentTracks.groups.getOrNull(idxPair.first) ?: return@tvGlassFocusable
                                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                         .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
@@ -2675,41 +2682,47 @@ private fun BoxScope.LiveAudioSubtitleSheet(
                                         .build()
                                     onTrackPicked("Audio: $label")
                                 }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .padding(horizontal = m.padH, vertical = m.gapSm),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(label, color = if (selected) palette.accent else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            if (selected) VectorIcon("CHECK", palette.accent, Modifier.size(14.dp))
+                            Text(label, color = if (selected) palette.accent else Color.White, fontSize = m.bodySp, fontWeight = FontWeight.SemiBold)
+                            if (selected) VectorIcon("CHECK", palette.accent, Modifier.size(m.iconSm))
                         }
                     }
                 }
 
-                Spacer(Modifier.height(4.dp))
-                Text("CLOSED CAPTIONS / SUBTITLES", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.height(m.gapXs))
+                Text(
+                    text = "CLOSED CAPTIONS / SUBTITLES",
+                    color = palette.textMuted,
+                    fontSize = m.captionSp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = m.scaledSp(1f)
+                )
                 val subsDisabled = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .tvGlassFocusable(palette = palette, isSelected = subsDisabled, cornerRadius = 10.dp) {
+                        .tvGlassFocusable(palette = palette, isSelected = subsDisabled, cornerRadius = m.radiusMd) {
                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                                 .build()
                             onTrackPicked("Subtitles: Off")
                         }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = m.padH, vertical = m.gapSm),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Off", color = if (subsDisabled) palette.accent else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    if (subsDisabled) VectorIcon("CHECK", palette.accent, Modifier.size(14.dp))
+                    Text("Off", color = if (subsDisabled) palette.accent else Color.White, fontSize = m.bodySp, fontWeight = FontWeight.SemiBold)
+                    if (subsDisabled) VectorIcon("CHECK", palette.accent, Modifier.size(m.iconSm))
                 }
                 textTracks.forEach { (label, idxPair, selected) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvGlassFocusable(palette = palette, isSelected = selected && !subsDisabled, cornerRadius = 10.dp) {
+                            .tvGlassFocusable(palette = palette, isSelected = selected && !subsDisabled, cornerRadius = m.radiusMd) {
                                 val grp = player.currentTracks.groups.getOrNull(idxPair.first) ?: return@tvGlassFocusable
                                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -2717,12 +2730,12 @@ private fun BoxScope.LiveAudioSubtitleSheet(
                                     .build()
                                 onTrackPicked("Subtitles: $label")
                             }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(horizontal = m.padH, vertical = m.gapSm),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(label, color = if (selected && !subsDisabled) palette.accent else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        if (selected && !subsDisabled) VectorIcon("CHECK", palette.accent, Modifier.size(14.dp))
+                        Text(label, color = if (selected && !subsDisabled) palette.accent else Color.White, fontSize = m.bodySp, fontWeight = FontWeight.SemiBold)
+                        if (selected && !subsDisabled) VectorIcon("CHECK", palette.accent, Modifier.size(m.iconSm))
                     }
                 }
             }
@@ -2735,14 +2748,14 @@ private fun BoxScope.LiveAudioSubtitleSheet(
             visible = visible,
             registry = anchorRegistry,
             anchorKey = anchorKey,
-            width = m.drawerWidthMedium.coerceAtLeast(310.dp),
+            width = m.drawerWidthMedium.coerceAtLeast(m.scaledDp(310f)),
             palette = palette,
             defaultHorizontalBias = 0.62f,
             onDismiss = onClose,
             modifier = Modifier.zIndex(26f)
         ) {
             TvModalFocusAnchor(focusRequester = sheetFocus, enabled = visible, keys = arrayOf("liveAudioSub"))
-            sheetContent(Modifier.fillMaxWidth().padding(14.dp))
+            sheetContent(Modifier.fillMaxWidth().padding(m.padH))
         }
     } else if (visible) {
         Dialog(
@@ -2765,9 +2778,9 @@ private fun BoxScope.LiveAudioSubtitleSheet(
                             .fillMaxHeight()
                             .width(m.drawerWidthMedium)
                             .padding(m.gapMd)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(m.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                            .border(m.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(m.radiusXl))
                             .tvModalSurface(onDismiss = onClose)
                             .padding(m.padH)
                     )
@@ -2911,6 +2924,7 @@ private fun IptvSourcesManagerSheet(
             .tvScrimDismiss { onClose() },
         contentAlignment = Alignment.Center
     ) {
+        // Read safe-area-calibrated dialog viewport metrics inside NexusResponsiveDialogHost
         val modalMetrics = LocalNexusMetrics.current
         val modalTokens = LocalNexusTokens.current
         Column(
@@ -2920,10 +2934,10 @@ private fun IptvSourcesManagerSheet(
                 .heightIn(max = modalMetrics.dialogMaxHeight)
                 .clip(RoundedCornerShape(modalTokens.radiusXl))
                 .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(modalTokens.radiusXl))
+                .border(modalMetrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(modalTokens.radiusXl))
                 .tvModalSurface(onDismiss = onClose)
-                .padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(modalMetrics.dialogInnerPad),
+            verticalArrangement = Arrangement.spacedBy(modalMetrics.gapLg)
         ) {
             // Modal Header
             Row(
@@ -2933,40 +2947,40 @@ private fun IptvSourcesManagerSheet(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(modalMetrics.badgeSquareSize)
+                            .clip(RoundedCornerShape(modalMetrics.radiusMd))
                             .background(palette.accent.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        VectorIcon("LIVE_TV", palette.accent, Modifier.size(18.dp))
+                        VectorIcon("LIVE_TV", palette.accent, Modifier.size(modalMetrics.iconMd))
                     }
                     Column {
                         Text(
                             text = "Live TV Setup Hub",
                             color = Color.White,
-                            fontSize = 17.sp,
+                            fontSize = modalMetrics.titleSp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "Add playlists via phone QR scan, remote URL, or local file",
                             color = palette.textMuted,
-                            fontSize = 11.sp
+                            fontSize = modalMetrics.labelSp
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(modalMetrics.toolbarBtnHeight)
                         .focusRequester(closeFocus)
                         .focusProperties { down = tabRequesters.getValue(activeTab) }
                         .cinemaCircleFocusable(palette.accent) { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("CLOSE", Color.White, Modifier.size(14.dp))
+                    VectorIcon("CLOSE", Color.White, Modifier.size(modalMetrics.iconSm))
                 }
             }
 
@@ -2974,10 +2988,10 @@ private fun IptvSourcesManagerSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(modalMetrics.radiusMd))
                     .background(Color(0x35000000))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(modalMetrics.gapXs),
+                horizontalArrangement = Arrangement.spacedBy(modalMetrics.gapSm)
             ) {
                 LiveTvSetupHubTab.entries.forEach { tab ->
                     val isSelected = activeTab == tab
@@ -3000,27 +3014,27 @@ private fun IptvSourcesManagerSheet(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = isSelected,
-                                cornerRadius = 9.dp
+                                cornerRadius = modalMetrics.radiusSm
                             ) {
                                 activeTab = tab
                                 errorNote = null
                             }
-                            .padding(vertical = 9.dp, horizontal = 4.dp),
+                            .padding(vertical = modalMetrics.gapSm, horizontal = modalMetrics.gapXs),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(modalMetrics.gapXs)
                         ) {
                             VectorIcon(
                                 type = tab.icon,
                                 tint = if (isSelected) palette.accent else palette.textSecondary,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(modalMetrics.iconSm)
                             )
                             Text(
                                 text = "${tab.label}$tabBadge",
                                 color = if (isSelected) palette.accent else palette.textPrimary,
-                                fontSize = 11.5.sp,
+                                fontSize = modalMetrics.labelSp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1
                             )
@@ -3040,8 +3054,8 @@ private fun IptvSourcesManagerSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(22.dp),
+                                .padding(vertical = modalMetrics.gapXs),
+                            horizontalArrangement = Arrangement.spacedBy(modalMetrics.scaledDp(22f)),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val activeUrl = lanUrl
@@ -3055,26 +3069,29 @@ private fun IptvSourcesManagerSheet(
                                 Box(
                                     modifier = Modifier
                                         .size(modalMetrics.qrBoxSize)
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(modalMetrics.radiusLg))
                                         .background(Color(0x30FFFFFF)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp)
+                                    CircularProgressIndicator(
+                                        color = palette.accent,
+                                        strokeWidth = modalMetrics.scaledDp(2f)
+                                    )
                                 }
                             } else {
                                 Box(
                                     modifier = Modifier
                                         .size(modalMetrics.qrBoxSize)
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(modalMetrics.radiusLg))
                                         .background(Color(0x28FFFFFF))
-                                        .border(1.dp, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-                                        .padding(16.dp),
+                                        .border(modalMetrics.hairlineWidth, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(modalMetrics.radiusLg))
+                                        .padding(modalMetrics.padH),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "Connect TV to Wi-Fi or Ethernet for Phone QR Setup",
                                         color = palette.textPrimary,
-                                        fontSize = 12.sp,
+                                        fontSize = modalMetrics.bodySp,
                                         fontWeight = FontWeight.SemiBold,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                     )
@@ -3083,26 +3100,26 @@ private fun IptvSourcesManagerSheet(
 
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(RoundedCornerShape(modalMetrics.radiusSm))
                                         .background(palette.accent.copy(alpha = 0.2f))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .padding(horizontal = modalMetrics.gapSm, vertical = modalMetrics.scaledDp(3f))
                                 ) {
                                     Text(
                                         text = "⚡ INSTANT PHONE SETUP",
                                         color = palette.accent,
-                                        fontSize = 10.sp,
+                                        fontSize = modalMetrics.captionSp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                                 Text(
                                     text = "1. Open camera on your phone or tablet\n2. Scan this QR code (must be on same Wi-Fi)\n3. Paste your M3U link or Xtream login and hit Send",
                                     color = palette.textPrimary,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp
+                                    fontSize = modalMetrics.bodySp,
+                                    lineHeight = modalMetrics.scaledSp(18f)
                                 )
                                 Text(
                                     text = when {
@@ -3111,36 +3128,36 @@ private fun IptvSourcesManagerSheet(
                                         else -> "No active Wi-Fi / LAN IP found"
                                     },
                                     color = if (activeUrl != null) palette.accent else palette.textMuted,
-                                    fontSize = 11.5.sp,
+                                    fontSize = modalMetrics.labelSp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(modalMetrics.radiusSm))
                                         .background(palette.accent.copy(alpha = 0.10f))
-                                        .border(0.75.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .border(modalMetrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(modalMetrics.radiusSm))
+                                        .padding(horizontal = modalMetrics.gapMd, vertical = modalMetrics.gapSm)
                                 )
                                 Row(
                                     modifier = Modifier
                                         .focusRequester(qrRefreshFocus)
                                         .focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.PHONE_QR) }
-                                        .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                                        .tvGlassFocusable(palette = palette, cornerRadius = modalMetrics.radiusSm) {
                                             lanRestartNonce++
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        .padding(horizontal = modalMetrics.padH, vertical = modalMetrics.gapSm),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(modalMetrics.gapSm)
                                 ) {
-                                    VectorIcon("REFRESH", palette.accent, Modifier.size(13.dp))
-                                    Text("Refresh QR", color = palette.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    VectorIcon("REFRESH", palette.accent, Modifier.size(modalMetrics.iconSm))
+                                    Text("Refresh QR", color = palette.textPrimary, fontSize = modalMetrics.labelSp, fontWeight = FontWeight.SemiBold)
                                 }
                                 if (successNote != null) {
                                     Text(
                                         text = "✓ $successNote",
                                         color = palette.accent,
-                                        fontSize = 12.sp,
+                                        fontSize = modalMetrics.bodySp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -3153,7 +3170,7 @@ private fun IptvSourcesManagerSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                            verticalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
                         ) {
                             GlassInputField(
                                 placeholder = "Playlist Name (e.g. Telugu Live TV)",
@@ -3167,13 +3184,13 @@ private fun IptvSourcesManagerSheet(
                             GlassInputField("Optional XMLTV EPG URL (.xml / .xml.gz)", epgUrl, { epgUrl = it }, palette)
 
                             errorNote?.let { note ->
-                                Text(note, color = palette.danger, fontSize = 11.sp)
+                                Text(note, color = palette.danger, fontSize = modalMetrics.labelSp)
                             }
 
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = modalMetrics.radiusMd) {
                                         val cleanName = name.trim().ifBlank { "Live TV Playlist" }
                                         if (!url.trim().startsWith("http", ignoreCase = true)) {
                                             errorNote = "Enter a valid http:// or https:// M3U URL"
@@ -3189,13 +3206,13 @@ private fun IptvSourcesManagerSheet(
                                         )
                                         activeTab = LiveTvSetupHubTab.SAVED
                                     }
-                                    .padding(vertical = 11.dp),
+                                    .padding(vertical = modalMetrics.gapMd),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
-                                Spacer(Modifier.width(7.dp))
-                                Text("Save & Load Channels", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                VectorIcon("CHECK", palette.accent, Modifier.size(modalMetrics.iconSm))
+                                Spacer(Modifier.width(modalMetrics.gapSm))
+                                Text("Save & Load Channels", color = Color.White, fontSize = modalMetrics.bodySp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -3205,7 +3222,7 @@ private fun IptvSourcesManagerSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                            verticalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
                         ) {
                             GlassInputField(
                                 placeholder = "Playlist Name (e.g. Xtream IPTV)",
@@ -3221,13 +3238,13 @@ private fun IptvSourcesManagerSheet(
                             GlassInputField("Optional XMLTV EPG URL (.xml / .xml.gz)", epgUrl, { epgUrl = it }, palette)
 
                             errorNote?.let { note ->
-                                Text(note, color = palette.danger, fontSize = 11.sp)
+                                Text(note, color = palette.danger, fontSize = modalMetrics.labelSp)
                             }
 
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = modalMetrics.radiusMd) {
                                         val cleanName = name.trim().ifBlank { "Xtream Playlist" }
                                         if (!url.trim().startsWith("http", ignoreCase = true) || username.isBlank() || password.isBlank()) {
                                             errorNote = "Enter Portal Server URL, Username, and Password"
@@ -3245,13 +3262,13 @@ private fun IptvSourcesManagerSheet(
                                         )
                                         activeTab = LiveTvSetupHubTab.SAVED
                                     }
-                                    .padding(vertical = 11.dp),
+                                    .padding(vertical = modalMetrics.gapMd),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
-                                Spacer(Modifier.width(7.dp))
-                                Text("Connect & Load Channels", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                VectorIcon("CHECK", palette.accent, Modifier.size(modalMetrics.iconSm))
+                                Spacer(Modifier.width(modalMetrics.gapSm))
+                                Text("Connect & Load Channels", color = Color.White, fontSize = modalMetrics.bodySp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -3261,7 +3278,7 @@ private fun IptvSourcesManagerSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(11.dp)
+                            verticalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
                         ) {
                             GlassInputField(
                                 placeholder = "Playlist Name",
@@ -3277,19 +3294,19 @@ private fun IptvSourcesManagerSheet(
                                     .tvGlassFocusable(
                                         palette = palette,
                                         isSelected = pickedLocalPath.isNotBlank(),
-                                        cornerRadius = 10.dp
+                                        cornerRadius = modalMetrics.radiusMd
                                     ) {
                                         filePicker.launch(arrayOf("*/*"))
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .padding(horizontal = modalMetrics.padH, vertical = modalMetrics.gapMd),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(modalMetrics.gapMd)
                             ) {
-                                VectorIcon("FOLDER", palette.accent, Modifier.size(18.dp))
+                                VectorIcon("FOLDER", palette.accent, Modifier.size(modalMetrics.iconMd))
                                 Text(
                                     text = if (pickedLocalPath.isNotBlank()) "Selected: ${pickedLocalPath.substringAfterLast('/')}" else "Choose .m3u / .m3u8 file from TV storage...",
                                     color = palette.textPrimary,
-                                    fontSize = 12.5.sp,
+                                    fontSize = modalMetrics.bodySp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -3297,13 +3314,13 @@ private fun IptvSourcesManagerSheet(
                             GlassInputField("Optional XMLTV EPG URL", epgUrl, { epgUrl = it }, palette)
 
                             errorNote?.let { note ->
-                                Text(note, color = palette.danger, fontSize = 11.sp)
+                                Text(note, color = palette.danger, fontSize = modalMetrics.labelSp)
                             }
 
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 10.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = modalMetrics.radiusMd) {
                                         val cleanName = name.trim().ifBlank { "Local M3U Playlist" }
                                         if (pickedLocalPath.isBlank()) {
                                             errorNote = "Please select a local .m3u file first"
@@ -3320,13 +3337,13 @@ private fun IptvSourcesManagerSheet(
                                         )
                                         activeTab = LiveTvSetupHubTab.SAVED
                                     }
-                                    .padding(vertical = 11.dp),
+                                    .padding(vertical = modalMetrics.gapMd),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
-                                Spacer(Modifier.width(7.dp))
-                                Text("Import & Load Channels", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                VectorIcon("CHECK", palette.accent, Modifier.size(modalMetrics.iconSm))
+                                Spacer(Modifier.width(modalMetrics.gapSm))
+                                Text("Import & Load Channels", color = Color.White, fontSize = modalMetrics.bodySp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -3336,26 +3353,26 @@ private fun IptvSourcesManagerSheet(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 24.dp),
+                                    .padding(vertical = modalMetrics.scaledDp(24f)),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(modalMetrics.gapSm)
                             ) {
-                                Text("No playlists added yet", color = palette.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Scan the Phone QR code or enter an M3U URL to load your channels.", color = palette.textMuted, fontSize = 11.5.sp)
+                                Text("No playlists added yet", color = palette.textSecondary, fontSize = modalMetrics.bodySp, fontWeight = FontWeight.SemiBold)
+                                Text("Scan the Phone QR code or enter an M3U URL to load your channels.", color = palette.textMuted, fontSize = modalMetrics.labelSp)
                             }
                         } else {
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 280.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .heightIn(max = modalMetrics.pctH(0.48f, min = modalMetrics.scaledDp(180f), max = modalMetrics.scaledDp(290f))),
+                                verticalArrangement = Arrangement.spacedBy(modalMetrics.gapSm)
                             ) {
                                 itemsIndexed(sources, key = { idx, src -> "saved_src_${src.id}_$idx" }) { idx, src ->
                                     val isCurrentSource = src.id == activeSourceId
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(modalMetrics.gapSm)
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -3372,11 +3389,11 @@ private fun IptvSourcesManagerSheet(
                                                 .tvGlassFocusable(
                                                     palette = palette,
                                                     isSelected = isCurrentSource,
-                                                    cornerRadius = 10.dp
+                                                    cornerRadius = modalMetrics.radiusMd
                                                 ) {
                                                     onSelectSource(src.id)
                                                 }
-                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                .padding(horizontal = modalMetrics.padH, vertical = modalMetrics.gapSm),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
@@ -3384,7 +3401,7 @@ private fun IptvSourcesManagerSheet(
                                                 Text(
                                                     text = src.name,
                                                     color = if (isCurrentSource) palette.accent else Color.White,
-                                                    fontSize = 13.sp,
+                                                    fontSize = modalMetrics.bodySp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -3392,26 +3409,26 @@ private fun IptvSourcesManagerSheet(
                                                 Text(
                                                     text = "${src.type.label}  •  ${src.lastChannelCount} channels",
                                                     color = palette.textMuted,
-                                                    fontSize = 10.5.sp
+                                                    fontSize = modalMetrics.captionSp
                                                 )
                                             }
                                             if (isCurrentSource) {
                                                 Text(
                                                     text = "ACTIVE",
                                                     color = palette.accent,
-                                                    fontSize = 10.sp,
+                                                    fontSize = modalMetrics.captionSp,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                             }
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, borderlessWhenIdle = true) {
+                                                .tvGlassFocusable(palette = palette, cornerRadius = modalMetrics.radiusSm, borderlessWhenIdle = true) {
                                                     onDeleteSource(src.id)
                                                 }
-                                                .padding(9.dp)
+                                                .padding(modalMetrics.gapSm)
                                         ) {
-                                            VectorIcon("TRASH", palette.danger, Modifier.size(15.dp))
+                                            VectorIcon("TRASH", palette.danger, Modifier.size(modalMetrics.iconSm))
                                         }
                                     }
                                 }
@@ -3435,15 +3452,17 @@ private fun GlassInputField(
     focusRequester: FocusRequester? = null,
     focusModifier: Modifier = Modifier
 ) {
+    // Scale dialog text input font size and padding dynamically from active metrics
+    val metrics = LocalNexusMetrics.current
     TvGlassTextField(
         value = value,
         onValueChange = onValueChange,
         placeholder = placeholder,
         palette = palette,
-        fontSize = 12.sp,
-        cornerRadius = 10.dp,
-        horizontalPadding = 12.dp,
-        verticalPadding = 10.dp,
+        fontSize = metrics.bodySp,
+        cornerRadius = metrics.radiusMd,
+        horizontalPadding = metrics.padH,
+        verticalPadding = metrics.gapMd,
         backgroundColor = Color(0x45000000),
         focusRequester = focusRequester,
         focusModifier = focusModifier,
@@ -3465,6 +3484,7 @@ private fun BoxScope.LiveTvSettingsDrawer(
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onClose: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     val settingsDrawerRequester = remember { FocusRequester() }
     var expandedSection by remember { mutableStateOf<String?>(null) }
 
@@ -3472,33 +3492,33 @@ private fun BoxScope.LiveTvSettingsDrawer(
     val settingsBody: @Composable (Modifier) -> Unit = { bodyModifier ->
         Column(
             modifier = bodyModifier,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
         ) {
             // Drawer Header with crisp Vector Gear icon & protected Close button
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(metrics.badgeSquareSize)
+                            .clip(RoundedCornerShape(metrics.radiusMd))
                             .background(palette.accent.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        VectorIcon("GEAR", palette.accent, Modifier.size(18.dp))
+                        VectorIcon("GEAR", palette.accent, Modifier.size(metrics.iconMd))
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Live TV Settings",
                             color = palette.textPrimary,
-                            fontSize = 16.sp,
+                            fontSize = metrics.headingSp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -3506,7 +3526,7 @@ private fun BoxScope.LiveTvSettingsDrawer(
                         Text(
                             text = "Tap any section to expand options",
                             color = palette.textMuted,
-                            fontSize = 10.sp,
+                            fontSize = metrics.captionSp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -3514,12 +3534,12 @@ private fun BoxScope.LiveTvSettingsDrawer(
                 }
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(metrics.badgeSquareSize)
                         .focusRequester(settingsDrawerRequester)
                         .cinemaCircleFocusable(palette.accent) { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("CLOSE", Color.White, Modifier.size(14.dp))
+                    VectorIcon("CLOSE", Color.White, Modifier.size(metrics.iconSm))
                 }
             }
 
@@ -3527,7 +3547,7 @@ private fun BoxScope.LiveTvSettingsDrawer(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 // 1. Live TV UI Layout Switcher
                 NexusCollapsibleSection(
@@ -3542,18 +3562,18 @@ private fun BoxScope.LiveTvSettingsDrawer(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusMd) {
                                     onUpdateSettings(settings.copy(liveTvUiModeId = uiMode.id))
                                 }
-                                .padding(horizontal = 11.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = uiMode.label,
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 12.sp,
+                                    fontSize = metrics.bodySp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -3561,7 +3581,7 @@ private fun BoxScope.LiveTvSettingsDrawer(
                                 Text(
                                     text = uiMode.subtitle,
                                     color = palette.textMuted,
-                                    fontSize = 10.sp,
+                                    fontSize = metrics.captionSp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -3570,7 +3590,7 @@ private fun BoxScope.LiveTvSettingsDrawer(
                                 Text(
                                     text = "ACTIVE",
                                     color = palette.accent,
-                                    fontSize = 9.5.sp,
+                                    fontSize = metrics.microSp,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }
@@ -3591,28 +3611,28 @@ private fun BoxScope.LiveTvSettingsDrawer(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusMd) {
                                     onUpdateSettings(settings.copy(liveTvBufferProfileId = prof.id))
                                 }
-                                .padding(horizontal = 11.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = prof.label,
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 12.sp,
+                                    fontSize = metrics.bodySp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = prof.subtitle,
                                     color = palette.textMuted,
-                                    fontSize = 10.sp
+                                    fontSize = metrics.captionSp
                                 )
                             }
                             if (active) {
-                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                                VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
                             }
                         }
                     }
@@ -3626,46 +3646,46 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     palette = palette,
                     onToggle = { expandedSection = if (expandedSection == "video") null else "video" }
                 ) {
-                    Text("VIDEO DECODER", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("VIDEO DECODER", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                         DecoderPriority.entries.forEach { dec ->
                             val active = settings.liveTvDecoderPriority == dec
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
                                         onUpdateSettings(settings.copy(liveTvDecoderPriorityId = dec.id))
                                     }
-                                    .padding(vertical = 8.dp, horizontal = 5.dp),
+                                    .padding(vertical = metrics.gapSm, horizontal = metrics.gapXs),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = dec.label.replace(" Fallback", "").replace(" Balanced", ""),
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 10.5.sp,
+                                    fontSize = metrics.captionSp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1
                                 )
                             }
                         }
                     }
-                    Text("DEFAULT ASPECT RATIO", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("DEFAULT ASPECT RATIO", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                         LiveTvAspectPreset.entries.forEach { asp ->
                             val active = settings.liveTvAspectPreset == asp
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
                                         onUpdateSettings(settings.copy(liveTvAspectPresetId = asp.id))
                                     }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = metrics.gapSm),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = asp.label,
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 10.5.sp,
+                                    fontSize = metrics.captionSp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 )
                             }
@@ -3681,38 +3701,38 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     palette = palette,
                     onToggle = { expandedSection = if (expandedSection == "picture") null else "picture" }
                 ) {
-                    Text("STREAM QUALITY CAP", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("STREAM QUALITY CAP", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                         StreamQualityCap.entries.forEach { cap ->
                             val active = settings.streamQualityCap == cap
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 8.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
                                         onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
                                     }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = metrics.gapSm),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = cap.shortLabel,
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 10.sp,
+                                    fontSize = metrics.captionSp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1
                                 )
                             }
                         }
                     }
-                    Text("AI+ GPU SUPER-RESOLUTION", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    Text("AI+ GPU SUPER-RESOLUTION", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                     AiEnhanceMode.entries.chunked(3).forEach { rowModes ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                             rowModes.forEach { mode ->
                                 val active = settings.effectiveAiEnhanceMode == mode
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                        .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
                                             onUpdateSettings(
                                                 settings.copy(
                                                     aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
@@ -3720,13 +3740,13 @@ private fun BoxScope.LiveTvSettingsDrawer(
                                                 )
                                             )
                                         }
-                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        .padding(vertical = metrics.gapSm, horizontal = metrics.gapXs),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = mode.shortLabel.replace("AI+ ", ""),
                                         color = if (active) palette.accent else palette.textPrimary,
-                                        fontSize = 10.sp,
+                                        fontSize = metrics.captionSp,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1
                                     )
@@ -3744,23 +3764,23 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     palette = palette,
                     onToggle = { expandedSection = if (expandedSection == "network") null else "network" }
                 ) {
-                    Text("IPTV STREAM USER-AGENT", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("IPTV STREAM USER-AGENT", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                         LiveTvUserAgentPreset.entries.forEach { ua ->
                             val active = settings.liveTvUserAgent == ua
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
                                         onUpdateSettings(settings.copy(liveTvUserAgentId = ua.id))
                                     }
-                                    .padding(vertical = 8.dp, horizontal = 5.dp),
+                                    .padding(vertical = metrics.gapSm, horizontal = metrics.gapXs),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = ua.label,
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 10.sp,
+                                    fontSize = metrics.captionSp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -3768,23 +3788,23 @@ private fun BoxScope.LiveTvSettingsDrawer(
                             }
                         }
                     }
-                    Text("FULLSCREEN OVERLAY AUTO-HIDE", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("FULLSCREEN OVERLAY AUTO-HIDE", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                         listOf(3, 5, 8, 12).forEach { sec ->
                             val active = settings.liveTvOsdTimeoutSec == sec
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
                                         onUpdateSettings(settings.copy(liveTvOsdTimeoutSec = sec))
                                     }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = metrics.gapSm),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = "${sec}s",
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 10.5.sp,
+                                    fontSize = metrics.captionSp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 )
                             }
@@ -3800,13 +3820,13 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     palette = palette,
                     onToggle = { expandedSection = if (expandedSection == "startup") null else "startup" }
                 ) {
-                    Text("STARTUP BEHAVIOR ON OPEN", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    Text("STARTUP BEHAVIOR ON OPEN", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                     LiveTvStartupMode.entries.forEach { mode ->
                         val active = settings.liveTvStartupMode == mode
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 11.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusMd) {
                                     onUpdateSettings(
                                         settings.copy(
                                             liveTvStartupModeId = mode.id,
@@ -3814,41 +3834,41 @@ private fun BoxScope.LiveTvSettingsDrawer(
                                         )
                                     )
                                 }
-                                .padding(horizontal = 11.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = mode.label,
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 12.sp,
+                                    fontSize = metrics.bodySp,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                Text(text = mode.subtitle, color = palette.textMuted, fontSize = 10.sp)
+                                Text(text = mode.subtitle, color = palette.textMuted, fontSize = metrics.captionSp)
                             }
                             if (active) {
-                                VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                                VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
                             }
                         }
                     }
-                    Text("LIVE TIMESHIFT BUFFER", color = palette.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("LIVE TIMESHIFT BUFFER", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                         listOf(0, 3, 5, 10, 15).forEach { mins ->
                             val active = settings.liveTvTimeshiftMinutes == mins
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = 9.dp) {
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
                                         onUpdateSettings(settings.copy(liveTvTimeshiftMinutes = mins))
                                     }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = metrics.gapSm),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = if (mins == 0) "Off" else "${mins}m",
                                     color = if (active) palette.accent else palette.textPrimary,
-                                    fontSize = 10.5.sp,
+                                    fontSize = metrics.captionSp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 )
                             }
@@ -3911,19 +3931,18 @@ private fun BoxScope.LiveTvSettingsDrawer(
     }
 
     if (anchorRegistry != null && anchorKey != null) {
-        val drawerMetrics = LocalNexusMetrics.current
         AnchoredRollUpPopover(
             visible = visible,
             registry = anchorRegistry,
             anchorKey = anchorKey,
-            width = drawerMetrics.drawerWidthMedium.coerceAtLeast(350.dp),
+            width = metrics.drawerWidthMedium.coerceAtLeast(metrics.scaledDp(350f, min = 260f, max = 420f)),
             palette = palette,
             defaultHorizontalBias = 0.88f,
             onDismiss = onClose,
             modifier = Modifier.zIndex(27f)
         ) {
             TvModalFocusAnchor(focusRequester = settingsDrawerRequester, enabled = visible, keys = arrayOf("liveTvSettingsPopover"))
-            settingsBody(Modifier.fillMaxWidth().padding(14.dp))
+            settingsBody(Modifier.fillMaxWidth().padding(metrics.dialogInnerPad))
         }
     } else if (visible) {
         Dialog(
@@ -3948,7 +3967,7 @@ private fun BoxScope.LiveTvSettingsDrawer(
                             .padding(drawerMetrics.gapMd)
                             .clip(RoundedCornerShape(drawerMetrics.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(drawerMetrics.radiusXl))
+                            .border(drawerMetrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(drawerMetrics.radiusXl))
                             .tvModalSurface(onDismiss = onClose)
                             .padding(drawerMetrics.padH)
                     )
@@ -3966,27 +3985,28 @@ private fun LiveSettingToggleRow(
     palette: NexusPalette,
     onToggle: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .tvGlassFocusable(palette = palette, isSelected = checked, cornerRadius = 11.dp) { onToggle() }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .tvGlassFocusable(palette = palette, isSelected = checked, cornerRadius = metrics.radiusMd) { onToggle() }
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(text = title, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text(text = subtitle, color = palette.textMuted, fontSize = 10.sp)
+        Column(modifier = Modifier.weight(1f).padding(end = metrics.gapMd)) {
+            Text(text = title, color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+            Text(text = subtitle, color = palette.textMuted, fontSize = metrics.captionSp)
         }
         Text(
             text = if (checked) "ON" else "OFF",
             color = if (checked) Color.Black else palette.textMuted,
-            fontSize = 10.sp,
+            fontSize = metrics.microSp,
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier
-                .clip(RoundedCornerShape(7.dp))
+                .clip(RoundedCornerShape(metrics.radiusSm))
                 .background(if (checked) palette.accent else Color(0x33FFFFFF))
-                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
         )
     }
 }

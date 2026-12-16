@@ -22,7 +22,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,6 +53,8 @@ data class PhoneQrPayload(
     val actionType: String = "open_url",
     val url: String = "",
     val query: String = "",
+    val text: String = "",
+    val submitAfterFill: Boolean = false,
     val title: String = "",
     val sourceType: String = "m3u",
     val name: String = "",
@@ -67,16 +68,21 @@ enum class QrRemoteInputMode {
     BROWSER_URL,
     BROWSER_QUICK_SITE,
     LIVE_TV_PLAYLIST,
-    YOUTUBE_SEARCH
+    YOUTUBE_SEARCH,
+    TEXT_INPUT
 }
 
 /**
  * Ephemeral on-LAN HTTP companion server letting a user scan a TV QR code with any phone camera
- * and push URLs, Quick Sites, M3U playlists, or Xtream credentials straight to the TV without typing.
+ * and push URLs, Quick Sites, M3U playlists, Xtream logins, or universal text-field input straight to the TV.
  */
 class TvPhoneBridgeServer(
     private val mode: QrRemoteInputMode,
     private val quickSites: List<BrowserBookmark> = emptyList(),
+    private val fieldLabel: String = "",
+    private val fieldHint: String = "",
+    private val initialText: String = "",
+    private val singleLine: Boolean = true,
     private val onReceived: (PhoneQrPayload) -> Unit
 ) {
     private val running = AtomicBoolean(false)
@@ -194,12 +200,20 @@ class TvPhoneBridgeServer(
                     isSubmitRoute -> {
                         val form = parseFormUrlEncoded(bodyStr)
                         val actionType = form["actionType"].orEmpty().ifBlank {
-                            if (mode == QrRemoteInputMode.BROWSER_QUICK_SITE) "add_quick_site" else "open_url"
+                            when (mode) {
+                                QrRemoteInputMode.BROWSER_QUICK_SITE -> "add_quick_site"
+                                QrRemoteInputMode.TEXT_INPUT -> "text_input"
+                                else -> "open_url"
+                            }
                         }
+                        val submitMode = form["submitMode"].orEmpty()
+                        val rawText = form["text"] ?: form["url"] ?: form["query"].orEmpty()
                         val payload = PhoneQrPayload(
                             actionType = actionType,
                             url = form["url"].orEmpty().trim(),
                             query = form["query"].orEmpty().trim(),
+                            text = rawText,
+                            submitAfterFill = submitMode.equals("submit", ignoreCase = true) || actionType == "submit_text",
                             title = form["title"].orEmpty().trim(),
                             sourceType = form["sourceType"].orEmpty().ifBlank { "m3u" },
                             name = form["name"].orEmpty().trim(),
@@ -283,22 +297,25 @@ class TvPhoneBridgeServer(
     private fun renderCompanionHtml(): String {
         val isPlaylist = mode == QrRemoteInputMode.LIVE_TV_PLAYLIST
         val isYouTube = mode == QrRemoteInputMode.YOUTUBE_SEARCH
+        val isTextInput = mode == QrRemoteInputMode.TEXT_INPUT
         val pageTitle = when (mode) {
             QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Live TV Playlist Setup"
             QrRemoteInputMode.BROWSER_QUICK_SITE -> "Pin Quick Site to TV"
             QrRemoteInputMode.BROWSER_URL -> "ShreeSurf TV Companion"
             QrRemoteInputMode.YOUTUBE_SEARCH -> "YourTube TV Companion"
+            QrRemoteInputMode.TEXT_INPUT -> fieldLabel.ifBlank { "Phone Remote Keyboard" }
         }
         val subtitle = when (mode) {
             QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Send any M3U playlist link or Xtream Codes directly to ShreeNexus TV."
-            QrRemoteInputMode.BROWSER_QUICK_SITE -> "Enter site title and URL to pin to your TV Speed Dial."
+            QrRemoteInputMode.BROWSER_QUICK_SITE -> "Enter site title and URL to pin to your TV Quick Sites."
             QrRemoteInputMode.BROWSER_URL -> "Search, open websites, or launch Quick Sites on your TV."
             QrRemoteInputMode.YOUTUBE_SEARCH -> "Search videos, paste a video link, or type a @channel handle."
+            QrRemoteInputMode.TEXT_INPUT -> "Type or paste directly into the active ShreeNexus TV text box."
         }
         val defaultMode = if (mode == QrRemoteInputMode.BROWSER_QUICK_SITE) "add_quick_site" else "open_url"
 
         val submitAction = "/submit/$sessionToken"
-        val quickChips = if (!isPlaylist && quickSites.isNotEmpty()) {
+        val quickChips = if (!isPlaylist && !isTextInput && quickSites.isNotEmpty()) {
             quickSites.take(24).joinToString("") { bm ->
                 val safeTitle = escapeHtml(bm.title)
                 val safeUrl = escapeHtml(bm.url)
@@ -316,7 +333,27 @@ class TvPhoneBridgeServer(
             ""
         }
 
-        val bodyBlock = if (isPlaylist) {
+        val bodyBlock = if (isTextInput) {
+            val safeLabel = escapeHtml(fieldLabel.ifBlank { "Text Input" })
+            val safeHint = escapeHtml(fieldHint.ifBlank { "Type or paste text here..." })
+            val safeInitial = escapeHtml(initialText)
+            val inputField = if (singleLine) {
+                """<input name="text" type="text" autofocus value="$safeInitial" placeholder="$safeHint" />"""
+            } else {
+                """<textarea name="text" rows="4" autofocus placeholder="$safeHint" style="width:100%;padding:12px;border-radius:10px;border:1px solid #2a4c44;background:#071311;color:#fff;font-size:15px;">$safeInitial</textarea>"""
+            }
+            """
+            <form method="POST" action="$submitAction">
+              <input type="hidden" name="actionType" value="text_input" />
+              <label>$safeLabel</label>
+              $inputField
+              <div style="display:flex;gap:10px;margin-top:16px;">
+                <button type="submit" name="submitMode" value="fill" style="margin-top:0;flex:1;background:#132c26;color:#f0fdfa;border:1px solid #2a4c44;">Fill Field</button>
+                <button type="submit" name="submitMode" value="submit" style="margin-top:0;flex:1;">Send &amp; Submit</button>
+              </div>
+            </form>
+            """.trimIndent()
+        } else if (isPlaylist) {
             """
             <form method="POST" action="$submitAction">
               <input type="hidden" name="actionType" value="playlist" />
@@ -460,6 +497,10 @@ fun TvQrRemoteInputDialog(
     mode: QrRemoteInputMode,
     palette: NexusPalette,
     quickSites: List<BrowserBookmark> = emptyList(),
+    fieldLabel: String = "",
+    fieldHint: String = "",
+    initialText: String = "",
+    singleLine: Boolean = true,
     onReceived: (PhoneQrPayload) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -469,8 +510,15 @@ fun TvQrRemoteInputDialog(
     var serverFailed by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
 
-    val server = remember(mode, quickSites, refreshNonce) {
-        TvPhoneBridgeServer(mode, quickSites) { payload ->
+    val server = remember(mode, quickSites, fieldLabel, fieldHint, initialText, singleLine, refreshNonce) {
+        TvPhoneBridgeServer(
+            mode = mode,
+            quickSites = quickSites,
+            fieldLabel = fieldLabel,
+            fieldHint = fieldHint,
+            initialText = initialText,
+            singleLine = singleLine
+        ) { payload ->
             latestOnReceived(payload)
         }
     }
@@ -491,12 +539,15 @@ fun TvQrRemoteInputDialog(
         QrRemoteInputMode.BROWSER_QUICK_SITE -> "Scan with Phone - Pin Quick Site"
         QrRemoteInputMode.BROWSER_URL -> "Scan with Phone - Browser Companion"
         QrRemoteInputMode.YOUTUBE_SEARCH -> "Scan with Phone - YourTube Hub"
+        QrRemoteInputMode.TEXT_INPUT ->
+            if (fieldLabel.isNotBlank()) "Phone Keyboard - $fieldLabel" else "Scan with Phone to Type"
     }
     val dialogSubtitle = when (mode) {
         QrRemoteInputMode.LIVE_TV_PLAYLIST -> "Open your phone camera on the same Wi-Fi to paste an M3U URL or Xtream login."
-        QrRemoteInputMode.BROWSER_QUICK_SITE -> "Open your phone camera to type a site name and URL and pin it to Speed Dial."
+        QrRemoteInputMode.BROWSER_QUICK_SITE -> "Open your phone camera to type a site name and URL and pin it to Quick Sites."
         QrRemoteInputMode.BROWSER_URL -> "Open your phone camera to search, open websites, or launch Quick Sites on TV."
         QrRemoteInputMode.YOUTUBE_SEARCH -> "Open your phone camera to search YourTube, send a video URL, or type a @channel."
+        QrRemoteInputMode.TEXT_INPUT -> "Scan with your phone camera on the same Wi-Fi to type or paste directly into this field."
     }
 
     val closeFocus = remember { FocusRequester() }
@@ -510,7 +561,7 @@ fun TvQrRemoteInputDialog(
         NexusResponsiveDialogHost {
         val metrics = LocalNexusMetrics.current
         BackHandler { onDismiss() }
-        TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf("phoneQrDialog", mode))
+        TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf("phoneQrDialog", mode, fieldLabel))
 
         Box(
             modifier = Modifier
@@ -526,11 +577,11 @@ fun TvQrRemoteInputDialog(
                     .heightIn(max = metrics.dialogMaxHeight)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                    .border(1.2.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
+                    .border(metrics.hairlineWidth * 1.3f, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
                     .tvModalSurface(onDismiss = onDismiss)
-                    .padding(22.dp),
+                    .padding(metrics.dialogInnerPad),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -540,26 +591,26 @@ fun TvQrRemoteInputDialog(
                     Text(
                         text = dialogTitle,
                         color = palette.textPrimary,
-                        fontSize = 17.sp,
+                        fontSize = metrics.headingSp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f).padding(end = 10.dp)
+                        modifier = Modifier.weight(1f).padding(end = tokens.spaceSm)
                     )
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(metrics.toolbarBtnHeight)
                             .focusRequester(closeFocus)
                             .focusProperties { down = refreshFocus }
                             .cinemaCircleFocusable(palette.accent) { onDismiss() },
                         contentAlignment = Alignment.Center
                     ) {
-                        VectorIcon("CLOSE", Color.White, Modifier.size(14.dp))
+                        VectorIcon("CLOSE", Color.White, Modifier.size(metrics.iconSm))
                     }
                 }
 
                 Text(
                     text = dialogSubtitle,
                     color = palette.textSecondary,
-                    fontSize = 12.sp,
+                    fontSize = metrics.labelSp,
                     textAlign = TextAlign.Center
                 )
 
@@ -574,30 +625,30 @@ fun TvQrRemoteInputDialog(
                         Text(
                             text = activeLanUrl,
                             color = palette.accent,
-                            fontSize = 12.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(tokens.radiusSm))
                                 .background(palette.accent.copy(alpha = 0.12f))
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceXs)
                         )
                     }
                     serverFailed -> {
                         Box(
                             modifier = Modifier
                                 .size(metrics.qrBoxSize)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(tokens.radiusLg))
                                 .background(Color(0x28FFFFFF))
-                                .border(1.dp, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                                .padding(16.dp),
+                                .border(metrics.hairlineWidth, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusLg))
+                                .padding(tokens.spaceMd),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "No active Wi-Fi or Ethernet LAN IP found. Connect TV and phone to the same network and tap Refresh QR.",
                                 color = palette.textPrimary,
-                                fontSize = 12.sp,
+                                fontSize = metrics.labelSp,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -609,23 +660,23 @@ fun TvQrRemoteInputDialog(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(tokens.spaceMd)) {
                     Row(
                         modifier = Modifier
                             .focusRequester(refreshFocus)
                             .focusProperties { up = closeFocus }
-                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) {
                                 refreshNonce++
                             }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                     ) {
-                        VectorIcon("REFRESH", palette.accent, Modifier.size(14.dp))
+                        VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm))
                         Text(
                             text = "Refresh QR",
                             color = palette.textPrimary,
-                            fontSize = 12.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -633,16 +684,16 @@ fun TvQrRemoteInputDialog(
                     Row(
                         modifier = Modifier
                             .focusProperties { up = closeFocus; left = refreshFocus }
-                            .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) {
                                 onDismiss()
                             }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "Close",
                             color = palette.textSecondary,
-                            fontSize = 12.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }

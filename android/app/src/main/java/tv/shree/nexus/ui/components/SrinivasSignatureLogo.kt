@@ -27,8 +27,6 @@ import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import tv.shree.nexus.R
 
 /**
@@ -45,16 +43,17 @@ fun SrinivasSignatureLogo(
 ) {
     val logoBitmap = ImageBitmap.imageResource(id = R.drawable.srinivas_signature_logo)
     val edgeMaskBitmap = ImageBitmap.imageResource(id = R.drawable.srinivas_signature_edge_mask)
+    val metrics = LocalNexusMetrics.current
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val logoHeight = (maxWidth * 0.34f).coerceIn(38.dp, 92.dp)
-        val subFontSize = (maxWidth.value * 0.049f).coerceIn(7.8f, 10.8f).sp
-        val subSpacing = (maxWidth.value * 0.013f).coerceIn(1.4f, 2.8f).sp
+        val logoHeight = (maxWidth * 0.34f).coerceIn(metrics.scaledDp(38f, 30f, 48f), metrics.scaledDp(92f, 76f, 112f))
+        val subFontSize = metrics.scaledSp((maxWidth.value * 0.049f).coerceIn(7.8f, 10.8f), min = 7.2f, max = 12f)
+        val subSpacing = metrics.scaledSp((maxWidth.value * 0.013f).coerceIn(1.4f, 2.8f), min = 1.1f, max = 3.2f)
 
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f, 2f, 4.5f))
         ) {
             Box(
                 modifier = Modifier
@@ -83,7 +82,7 @@ fun SrinivasSignatureLogo(
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.72f)
-                    .height(1.dp)
+                    .height(metrics.hairlineWidth)
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(

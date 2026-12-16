@@ -32,8 +32,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -117,6 +115,10 @@ fun LiveTvFullscreenControlsOverlay(
     onDismissAudioEnhanceMenu: () -> Unit = {}
 ) {
     if (!visible) return
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    val pillH = metrics.controlPillHeight
+    val pillHeightDpInt = pillH.value.toInt()
 
     // Isolated timeline & tech-badge state: ONLY polls while OSD is on-screen (0 recompositions when hidden!)
     var livePositionMs by remember(player, channel.id) { mutableLongStateOf(0L) }
@@ -181,19 +183,19 @@ fun LiveTvFullscreenControlsOverlay(
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                .padding(horizontal = 24.dp, vertical = 18.dp),
+                .padding(horizontal = metrics.padH, vertical = metrics.padV),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(metrics.toolbarBtnHeight)
                     .cinemaCircleFocusable(palette.accent) { onExitFullscreen() },
                 contentAlignment = Alignment.Center
             ) {
-                VectorIcon("BACK", Color.White, Modifier.size(18.dp))
+                VectorIcon("BACK", Color.White, Modifier.size(metrics.iconMd))
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.25f)) {
                 Text(
                     text = if (settings.liveTvShowChannelNumbers) {
                         "${channel.channelNumber.toString().padStart(3, '0')}  ${channel.name}"
@@ -201,7 +203,7 @@ fun LiveTvFullscreenControlsOverlay(
                         channel.name
                     },
                     color = Color.White,
-                    fontSize = 16.sp,
+                    fontSize = metrics.headingSp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -213,7 +215,7 @@ fun LiveTvFullscreenControlsOverlay(
                             streamTechBadge.takeIf { it.isNotBlank() }
                         ).joinToString("  •  "),
                         color = palette.textSecondary,
-                        fontSize = 11.sp,
+                        fontSize = metrics.captionSp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -223,20 +225,20 @@ fun LiveTvFullscreenControlsOverlay(
             // 1-Click Sleep Timer pill (Off -> 15m -> 30m -> 60m -> 90m)
             Row(
                 modifier = Modifier
-                    .height(34.dp)
+                    .height(pillH)
                     .cinemaCircleFocusable(palette.accent, isActive = sleepRemainingMin > 0) {
                         onTouchOsd()
                         onCycleSleepTimer()
                     }
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = tokens.spaceSm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
             ) {
-                VectorIcon("CLOCK", if (sleepRemainingMin > 0) palette.accent else Color.White, Modifier.size(13.dp))
+                VectorIcon("CLOCK", if (sleepRemainingMin > 0) palette.accent else Color.White, Modifier.size(metrics.iconSm))
                 Text(
                     text = if (sleepRemainingMin > 0) "${sleepRemainingMin}m" else "Sleep",
                     color = if (sleepRemainingMin > 0) palette.accent else Color.White,
-                    fontSize = 10.5.sp,
+                    fontSize = metrics.captionSp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -245,42 +247,42 @@ fun LiveTvFullscreenControlsOverlay(
             if (hasPreviousChannel) {
                 Row(
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(pillH)
                         .cinemaCircleFocusable(palette.accent) {
                             onTouchOsd()
                             onSwapLastChannel()
                         }
-                        .padding(horizontal = 11.dp),
+                        .padding(horizontal = tokens.spaceSm),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                 ) {
-                    VectorIcon("REFRESH", palette.accent, Modifier.size(13.dp))
-                    Text("Last CH", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm))
+                    Text("Last CH", color = Color.White, fontSize = metrics.captionSp, fontWeight = FontWeight.Bold)
                 }
             }
 
             // Quick Prev / Next Channel zap pills
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(pillH)
                     .cinemaCircleFocusable(palette.accent) {
                         onTouchOsd()
                         onZapChannel(-1)
                     },
                 contentAlignment = Alignment.Center
             ) {
-                VectorIcon("PREV", Color.White, Modifier.size(15.dp))
+                VectorIcon("PREV", Color.White, Modifier.size(metrics.iconSm))
             }
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(pillH)
                     .cinemaCircleFocusable(palette.accent) {
                         onTouchOsd()
                         onZapChannel(+1)
                     },
                 contentAlignment = Alignment.Center
             ) {
-                VectorIcon("NEXT", Color.White, Modifier.size(15.dp))
+                VectorIcon("NEXT", Color.White, Modifier.size(metrics.iconSm))
             }
         }
 
@@ -290,11 +292,11 @@ fun LiveTvFullscreenControlsOverlay(
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000), Color(0xF0000000))))
-                .padding(horizontal = 24.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = metrics.padH, vertical = metrics.padV),
+            verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
             if (nowProg != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -302,7 +304,7 @@ fun LiveTvFullscreenControlsOverlay(
                         Text(
                             text = "NOW: ${nowProg.title}",
                             color = Color.White,
-                            fontSize = 12.5.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -312,7 +314,7 @@ fun LiveTvFullscreenControlsOverlay(
                             Text(
                                 text = "NEXT: ${nextProg.title}",
                                 color = palette.textSecondary,
-                                fontSize = 11.sp,
+                                fontSize = metrics.captionSp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -324,8 +326,8 @@ fun LiveTvFullscreenControlsOverlay(
                         trackColor = Color(0x33FFFFFF),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(2.5.dp)
-                            .clip(RoundedCornerShape(2.dp))
+                            .height(metrics.progressBarHeight)
+                            .clip(RoundedCornerShape(tokens.radiusSm * 0.25f))
                     )
                 }
             }
@@ -352,64 +354,64 @@ fun LiveTvFullscreenControlsOverlay(
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                     ) {
                         // Channels quick-drawer trigger pill with anchor + focus return support.
                         Row(
                             modifier = Modifier
-                                .height(35.dp)
+                                .height(pillH)
                                 .focusRequester(channelsButtonFocus)
                                 .popoverAnchorTarget(anchorRegistry, "live_channels")
                                 .cinemaCircleFocusable(palette.accent, isActive = showFullscreenDrawer) {
                                     onTouchOsd()
                                     onToggleDrawer()
                                 }
-                                .padding(horizontal = 10.dp),
+                                .padding(horizontal = tokens.spaceSm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                         ) {
-                            VectorIcon("LIST", palette.accent, Modifier.size(13.dp))
-                            Text("Channels", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            VectorIcon("LIST", palette.accent, Modifier.size(metrics.iconSm))
+                            Text("Channels", color = Color.White, fontSize = metrics.captionSp, fontWeight = FontWeight.Bold)
                         }
 
                         Box(
                             modifier = Modifier
-                                .size(35.dp)
+                                .size(pillH)
                                 .cinemaCircleFocusable(palette.accent, isActive = isFav) {
                                     onTouchOsd()
                                     onToggleFavorite()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            VectorIcon(if (isFav) "STAR_FILLED" else "STAR", if (isFav) Color(0xFFF5D687) else Color.White, Modifier.size(15.dp))
+                            VectorIcon(if (isFav) "STAR_FILLED" else "STAR", if (isFav) Color(0xFFF5D687) else Color.White, Modifier.size(metrics.iconSm))
                         }
 
                         Box(
                             modifier = Modifier
-                                .size(35.dp)
+                                .size(pillH)
                                 .cinemaCircleFocusable(palette.accent, isActive = isMuted) {
                                     onTouchOsd()
                                     onToggleMute()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(15.dp))
+                            VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(metrics.iconSm))
                         }
 
                         // Audio Tracks / Closed Captions trigger pill anchored directly beneath its roll-up popover.
                         Box(
                             modifier = Modifier
-                                .height(35.dp)
+                                .height(pillH)
                                 .focusRequester(audioSubButtonFocus)
                                 .popoverAnchorTarget(anchorRegistry, "live_audio_sub")
                                 .cinemaCircleFocusable(palette.accent, isActive = showAudioSubSheet) {
                                     onTouchOsd()
                                     onToggleAudioSub()
                                 }
-                                .padding(horizontal = 9.dp),
+                                .padding(horizontal = tokens.spaceSm),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Audio Tracks", color = if (showAudioSubSheet) palette.accent else Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("Audio Tracks", color = if (showAudioSubSheet) palette.accent else Color.White, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                         }
 
                         // Video Enhancement trigger pill with floating active-mode badge above it.
@@ -422,7 +424,7 @@ fun LiveTvFullscreenControlsOverlay(
                             label = "Video Enhancement",
                             accentColor = palette.accent,
                             isActive = isAiOn || showAiMenu,
-                            pillHeightDp = 35,
+                            pillHeightDp = pillHeightDpInt,
                             modifier = Modifier
                                 .focusRequester(aiButtonFocus)
                                 .popoverAnchorTarget(anchorRegistry, "live_ai")
@@ -448,7 +450,7 @@ fun LiveTvFullscreenControlsOverlay(
                             label = "Audio Enhancer",
                             accentColor = palette.accent,
                             isActive = isAudioDspOn || showAudioEnhanceMenu,
-                            pillHeightDp = 35,
+                            pillHeightDp = pillHeightDpInt,
                             modifier = Modifier
                                 .focusRequester(audioEnhanceButtonFocus)
                                 .popoverAnchorTarget(anchorRegistry, "live_audio_enhance")
@@ -461,32 +463,32 @@ fun LiveTvFullscreenControlsOverlay(
                         val qBadge = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
                         Box(
                             modifier = Modifier
-                                .height(35.dp)
+                                .height(pillH)
                                 .focusRequester(qualityButtonFocus)
                                 .popoverAnchorTarget(anchorRegistry, "live_quality")
                                 .cinemaCircleFocusable(palette.accent, isActive = showQualitySheet) {
                                     onTouchOsd()
                                     onToggleQualitySheet()
                                 }
-                                .padding(horizontal = 9.dp),
+                                .padding(horizontal = tokens.spaceSm),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = qBadge,
                                 color = if (settings.streamQualityCap != StreamQualityCap.AUTO) palette.accent else Color.White,
-                                fontSize = 10.sp,
+                                fontSize = metrics.microSp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
 
                         Box(
                             modifier = Modifier
-                                .height(35.dp)
+                                .height(pillH)
                                 .cinemaCircleFocusable(palette.accent) {
                                     onTouchOsd()
                                     onCycleAspect()
                                 }
-                                .padding(horizontal = 9.dp),
+                                .padding(horizontal = tokens.spaceSm),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -496,7 +498,7 @@ fun LiveTvFullscreenControlsOverlay(
                                     else -> "Fit"
                                 },
                                 color = Color.White,
-                                fontSize = 10.sp,
+                                fontSize = metrics.microSp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -504,7 +506,7 @@ fun LiveTvFullscreenControlsOverlay(
                         // Live TV Settings gear button anchored directly beneath its roll-up settings popover.
                         Box(
                             modifier = Modifier
-                                .size(35.dp)
+                                .size(pillH)
                                 .focusRequester(settingsButtonFocus)
                                 .popoverAnchorTarget(anchorRegistry, "live_settings")
                                 .cinemaCircleFocusable(palette.accent, isActive = showLiveSettingsSheet) {
@@ -513,16 +515,16 @@ fun LiveTvFullscreenControlsOverlay(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            VectorIcon("GEAR", if (showLiveSettingsSheet) palette.accent else Color.White, Modifier.size(15.dp))
+                            VectorIcon("GEAR", if (showLiveSettingsSheet) palette.accent else Color.White, Modifier.size(metrics.iconSm))
                         }
 
                         Box(
                             modifier = Modifier
-                                .size(35.dp)
+                                .size(pillH)
                                 .cinemaCircleFocusable(palette.accent) { onExitFullscreen() },
                             contentAlignment = Alignment.Center
                         ) {
-                            VectorIcon("EXIT_FULLSCREEN", Color.White, Modifier.size(15.dp))
+                            VectorIcon("EXIT_FULLSCREEN", Color.White, Modifier.size(metrics.iconSm))
                         }
                     }
                 }
@@ -535,7 +537,7 @@ fun LiveTvFullscreenControlsOverlay(
             visible = showAiMenu,
             registry = anchorRegistry,
             anchorKey = "live_ai",
-            width = 324.dp,
+            width = metrics.drawerWidthMedium,
             palette = palette,
             defaultHorizontalBias = 0.65f,
             onDismiss = onDismissAiMenu,
@@ -562,7 +564,7 @@ fun LiveTvFullscreenControlsOverlay(
             visible = showAudioEnhanceMenu,
             registry = anchorRegistry,
             anchorKey = "live_audio_enhance",
-            width = 324.dp,
+            width = metrics.drawerWidthMedium,
             palette = palette,
             defaultHorizontalBias = 0.74f,
             onDismiss = onDismissAudioEnhanceMenu,

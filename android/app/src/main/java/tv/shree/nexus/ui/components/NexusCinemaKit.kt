@@ -26,8 +26,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * Unified Cinema Obsidian Command Bar surface shared across all ShreeNexus TV screens
@@ -37,11 +35,12 @@ import androidx.compose.ui.unit.sp
 fun CinemaCommandBar(
     palette: NexusPalette,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 15.dp,
-    horizontalPadding: Dp = 14.dp,
-    verticalPadding: Dp = 9.dp,
+    cornerRadius: Dp = LocalNexusTokens.current.radiusLg,
+    horizontalPadding: Dp = LocalNexusMetrics.current.padH,
+    verticalPadding: Dp = LocalNexusMetrics.current.gapSm,
     content: @Composable RowScope.() -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val bgBrush = remember(palette) {
         Brush.horizontalGradient(
@@ -57,10 +56,10 @@ fun CinemaCommandBar(
             .fillMaxWidth()
             .clip(shape)
             .background(bgBrush)
-            .border(0.85.dp, palette.glossyBorderBrush(focused = false, selected = false), shape)
+            .border(metrics.hairlineWidth, palette.glossyBorderBrush(focused = false, selected = false), shape)
             .padding(horizontal = horizontalPadding, vertical = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
         content = content
     )
 }
@@ -79,25 +78,27 @@ fun CinemaTelemetryPill(
     iconType: String? = null,
     progress: Float? = null
 ) {
-    val shape = remember { RoundedCornerShape(11.dp) }
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    val shape = remember(tokens.radiusMd) { RoundedCornerShape(tokens.radiusMd) }
     Column(
         modifier = modifier
             .clip(shape)
             .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
-            .border(0.75.dp, palette.glassHairline, shape)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+            .border(metrics.hairlineWidth, palette.glassHairline, shape)
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+        verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f, 2f, 4.5f))
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             if (iconType != null) {
-                VectorIcon(iconType, accentColor, Modifier.size(12.dp))
+                VectorIcon(iconType, accentColor, Modifier.size(metrics.iconXs))
             } else {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(metrics.statusDotSize)
                         .clip(CircleShape)
                         .background(accentColor)
                 )
@@ -105,7 +106,7 @@ fun CinemaTelemetryPill(
             Text(
                 text = value,
                 color = palette.textPrimary,
-                fontSize = 11.5.sp,
+                fontSize = metrics.bodySp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -113,7 +114,7 @@ fun CinemaTelemetryPill(
             Text(
                 text = label,
                 color = palette.textMuted,
-                fontSize = 9.5.sp,
+                fontSize = metrics.captionSp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -126,8 +127,8 @@ fun CinemaTelemetryPill(
                 trackColor = Color(0x26FFFFFF),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .height(metrics.progressBarHeight)
+                    .clip(RoundedCornerShape(tokens.radiusSm))
             )
         }
     }
@@ -145,6 +146,8 @@ fun CinemaSectionHeader(
     iconType: String? = null,
     trailingAction: (@Composable () -> Unit)? = null
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -152,23 +155,23 @@ fun CinemaSectionHeader(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             if (iconType != null) {
-                VectorIcon(iconType, palette.accent, Modifier.size(14.dp))
+                VectorIcon(iconType, palette.accent, Modifier.size(metrics.iconSm))
             } else {
                 Box(
                     modifier = Modifier
-                        .width(3.dp)
-                        .height(15.dp)
-                        .clip(RoundedCornerShape(99.dp))
+                        .width(metrics.scaledDp(3f, 2f, 4f))
+                        .height(metrics.iconSm)
+                        .clip(RoundedCornerShape(tokens.radiusPill))
                         .background(palette.accent)
                 )
             }
             Text(
                 text = title,
                 color = palette.textPrimary,
-                fontSize = 14.5.sp,
+                fontSize = metrics.headingSp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -177,13 +180,13 @@ fun CinemaSectionHeader(
                 Text(
                     text = countBadge,
                     color = palette.accent,
-                    fontSize = 10.sp,
+                    fontSize = metrics.labelSp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(tokens.radiusSm))
                         .background(palette.accent.copy(alpha = 0.14f))
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f, 1.5f, 3f))
                 )
             }
         }
@@ -204,31 +207,33 @@ fun CinemaEmptyStateCard(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    val shape = remember { RoundedCornerShape(18.dp) }
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    val shape = remember(tokens.radiusXl) { RoundedCornerShape(tokens.radiusXl) }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(palette.cardSurfaceBase.copy(alpha = 0.86f))
-            .border(0.85.dp, palette.glossyBorderBrush(focused = false, selected = false), shape)
-            .padding(horizontal = 24.dp, vertical = 28.dp),
+            .border(metrics.hairlineWidth, palette.glossyBorderBrush(focused = false, selected = false), shape)
+            .padding(horizontal = metrics.scaledDp(24f, 18f, 32f), vertical = metrics.scaledDp(28f, 20f, 36f)),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(metrics.scaledDp(48f, 38f, 58f))
+                .clip(RoundedCornerShape(tokens.radiusLg))
                 .background(palette.accent.copy(alpha = 0.15f))
-                .border(0.9.dp, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(14.dp)),
+                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(tokens.radiusLg)),
             contentAlignment = Alignment.Center
         ) {
-            VectorIcon(iconType, palette.accent, Modifier.size(22.dp))
+            VectorIcon(iconType, palette.accent, Modifier.size(metrics.iconMd))
         }
         Text(
             text = title,
             color = palette.textPrimary,
-            fontSize = 15.5.sp,
+            fontSize = metrics.headingSp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -236,25 +241,25 @@ fun CinemaEmptyStateCard(
         Text(
             text = subtitle,
             color = palette.textSecondary,
-            fontSize = 12.sp,
+            fontSize = metrics.bodySp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         if (!actionLabel.isNullOrBlank() && onAction != null) {
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(metrics.gapXs))
             Row(
                 modifier = Modifier
-                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 11.dp) {
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusMd) {
                         onAction()
                     }
-                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                    .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 Text(
                     text = actionLabel,
                     color = palette.accent,
-                    fontSize = 12.5.sp,
+                    fontSize = metrics.bodySp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -273,6 +278,8 @@ fun CinemaShimmerGrid(
     palette: NexusPalette,
     modifier: Modifier = Modifier
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val transition = rememberInfiniteTransition(label = "cinema_shimmer_grid")
     val pulse by transition.animateFloat(
         initialValue = 0.30f,
@@ -285,8 +292,8 @@ fun CinemaShimmerGrid(
     )
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns.coerceAtLeast(1)),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
         userScrollEnabled = false,
         modifier = modifier
     ) {
@@ -295,31 +302,31 @@ fun CinemaShimmerGrid(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(cardHeight)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(tokens.radiusLg))
                     .background(palette.cardSurfaceBase.copy(alpha = 0.85f))
-                    .border(0.75.dp, palette.glassHairline, RoundedCornerShape(14.dp))
-                    .padding(12.dp),
+                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusLg))
+                    .padding(metrics.gapMd),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(metrics.badgeSquareSize)
+                        .clip(RoundedCornerShape(tokens.radiusMd))
                         .background(palette.accent.copy(alpha = 0.14f * pulse))
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.78f)
-                            .height(11.dp)
-                            .clip(RoundedCornerShape(5.dp))
+                            .height(metrics.scaledDp(11f, 8f, 14f))
+                            .clip(RoundedCornerShape(tokens.radiusSm))
                             .background(Color.White.copy(alpha = 0.10f * pulse))
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.46f)
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .height(metrics.scaledDp(8f, 6f, 11f))
+                            .clip(RoundedCornerShape(tokens.radiusSm))
                             .background(Color.White.copy(alpha = 0.07f * pulse))
                     )
                 }
@@ -333,12 +340,9 @@ fun CinemaShimmerGrid(
  */
 fun Modifier.cinemaDialogSurface(
     palette: NexusPalette,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp,
     borderColor: Color = palette.accent.copy(alpha = 0.50f)
-): Modifier {
-    val shape = RoundedCornerShape(cornerRadius)
-    return this
-        .clip(shape)
-        .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-        .border(1.1.dp, borderColor, shape)
-}
+): Modifier = this
+    .clip(RoundedCornerShape(cornerRadius))
+    .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+    .border(1.1f.coerceAtLeast(0.8f).let { cornerRadius * 0f + androidx.compose.ui.unit.Dp(it) }, borderColor, RoundedCornerShape(cornerRadius))

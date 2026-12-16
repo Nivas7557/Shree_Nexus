@@ -133,6 +133,15 @@ data class NexusResponsiveMetrics(
     val browserEmptyStateHeight: Dp get() = pctH(0.24f, min = 120.dp, max = 168.dp)
     val browserTileTargetWidth: Dp get() = pctW(0.20f, min = 160.dp, max = 220.dp)
 
+    // Unified dynamic font & dimension scalers derived strictly from active viewport size (zero hardcodes)
+    fun scaledSp(baseSp: Float, min: Float = 8f, max: Float = 36f): TextUnit =
+        (baseSp * (viewportHeight.value / 576f).coerceIn(0.78f, 1.24f)).coerceIn(min, max).sp
+
+    fun scaledDp(baseDp: Float, min: Float = 1f, max: Float = 960f): Dp =
+        (baseDp * minOf(viewportWidth.value / 1024f, viewportHeight.value / 576f).coerceIn(0.76f, 1.22f))
+            .coerceIn(min, max)
+            .dp
+
     // Viewport-proportional icon, status dot, badge, hairline & dialog padding scale
     val iconXs: Dp get() = pctH(0.021f, min = 11.dp, max = 14.dp)
     val iconSm: Dp get() = pctH(0.026f, min = 13.dp, max = 16.dp)
@@ -140,11 +149,13 @@ data class NexusResponsiveMetrics(
     val iconLg: Dp get() = pctH(0.048f, min = 24.dp, max = 30.dp)
     val statusDotSize: Dp get() = pctH(0.011f, min = 5.5.dp, max = 7.5.dp)
     val badgeSquareSize: Dp get() = pctH(0.060f, min = 30.dp, max = 38.dp)
+    val qrInlineTriggerSize: Dp get() = pctH(0.046f, min = 24.dp, max = 32.dp)
     val hairlineWidth: Dp get() = pctH(0.0014f, min = 0.75.dp, max = 1.1.dp)
     val progressBarHeight: Dp get() = pctH(0.004f, min = 2.dp, max = 3.dp)
     val dialogInnerPad: Dp get() = pctW(0.016f, min = 12.dp, max = 20.dp)
 
     // Calibrated viewport-proportional typography scale
+    val heroTitleSp: TextUnit get() = (viewportHeight.value * 0.042f).coerceIn(18f, 26f).sp
     val titleSp: TextUnit get() = (viewportHeight.value * 0.036f).coerceIn(16f, 22f).sp
     val headingSp: TextUnit get() = (viewportHeight.value * 0.027f).coerceIn(13f, 17f).sp
     val bodySp: TextUnit get() = (viewportHeight.value * 0.023f).coerceIn(11f, 14f).sp

@@ -441,7 +441,7 @@ class NexusStore(context: Context) {
         }
     }
 
-    // Load saved browser streams (with their auth/referer headers & origin page for 1DM-style refresh)
+    // Load saved browser streams (with their auth/referer headers, origin page, and thumbnail path)
     fun loadSavedStreams(): List<SavedStream> {
         val raw = prefs.getString("saved_streams_json", null) ?: return emptyList()
         return runCatching {
@@ -458,7 +458,8 @@ class NexusStore(context: Context) {
                             headers = jsonToMap(obj.optJSONObject("headers")),
                             savedAt = obj.optLong("savedAt", System.currentTimeMillis()),
                             originPageUrl = obj.optString("originPageUrl", ""),
-                            telegramSourceUrl = obj.optString("telegramSourceUrl", "")
+                            telegramSourceUrl = obj.optString("telegramSourceUrl", ""),
+                            thumbnailPath = obj.optString("thumbnailPath", "")
                         )
                     )
                 }
@@ -466,7 +467,7 @@ class NexusStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    // Persist up to 100 captured streams asynchronously along with required HTTP headers & origin metadata
+    // Persist up to 100 captured streams asynchronously along with HTTP headers, origin metadata, and thumbnail path
     fun saveSavedStreams(streams: List<SavedStream>) {
         val snapshot = streams.take(100)
         enqueueWrite {
@@ -482,6 +483,7 @@ class NexusStore(context: Context) {
                         put("savedAt", s.savedAt)
                         if (s.originPageUrl.isNotBlank()) put("originPageUrl", s.originPageUrl)
                         if (s.telegramSourceUrl.isNotBlank()) put("telegramSourceUrl", s.telegramSourceUrl)
+                        if (s.thumbnailPath.isNotBlank()) put("thumbnailPath", s.thumbnailPath)
                     }
                 )
             }

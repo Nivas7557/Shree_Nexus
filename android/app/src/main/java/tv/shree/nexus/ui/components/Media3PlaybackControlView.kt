@@ -46,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
@@ -131,13 +130,14 @@ fun Media3PlaybackControlView(
     trailingControls: (@Composable RowScope.() -> Unit)? = null
 ) {
     val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val isBehindLive = isLiveTimeshift && liveBehindMs > 2_500L
     val internalSeekRequester = remember { FocusRequester() }
     val showSeekBar = !isLiveTimeshift || canSeekLive || isBehindLive
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         // 1. Seekbar Row (VOD timeline OR Live TV Timeshift rolling buffer timeline)
         val effectiveDuration = if (isLiveTimeshift) {
@@ -173,7 +173,7 @@ fun Media3PlaybackControlView(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
         ) {
             // Rewind button
             Box(
@@ -192,14 +192,14 @@ fun Media3PlaybackControlView(
                 VectorIcon(
                     type = "REWIND_10",
                     tint = Color.White,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(metrics.iconMd)
                 )
             }
 
             // Primary Hero Play / Pause button
             Box(
                 modifier = Modifier
-                    .size(metrics.playerControlSize + 8.dp)
+                    .size(metrics.playerControlSize + metrics.gapSm)
                     .then(
                         if (playPauseFocusRequester != null) Modifier.focusRequester(playPauseFocusRequester)
                         else Modifier
@@ -223,7 +223,7 @@ fun Media3PlaybackControlView(
                 VectorIcon(
                     type = if (isPlaying) "PAUSE" else "PLAY",
                     tint = Color.White,
-                    modifier = Modifier.size(25.dp)
+                    modifier = Modifier.size(metrics.iconLg)
                 )
             }
 
@@ -244,7 +244,7 @@ fun Media3PlaybackControlView(
                 VectorIcon(
                     type = "FORWARD_10",
                     tint = Color.White,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(metrics.iconMd)
                 )
             }
 
@@ -256,51 +256,51 @@ fun Media3PlaybackControlView(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = true,
-                                cornerRadius = 10.dp,
+                                cornerRadius = tokens.radiusMd,
                                 onFocusStateChanged = { if (it) onUserInteraction() },
                                 onClick = {
                                     onUserInteraction()
                                     onGoLive()
                                 }
                             )
-                            .background(Color(0x38FF5E6C), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .background(Color(0x38FF5E6C), RoundedCornerShape(tokens.radiusMd))
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(metrics.statusDotSize)
                                 .clip(CircleShape)
                                 .background(Color(0xFFFF5E6C))
                         )
                         Text(
                             text = "GO LIVE (${formatBehindLive(liveBehindMs)})",
                             color = Color.White,
-                            fontSize = 11.sp,
+                            fontSize = metrics.bodySp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 } else {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(tokens.radiusSm))
                             .background(Color(0x38FF5E6C))
-                            .border(0.75.dp, Color(0x88FF5E6C), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                            .border(metrics.hairlineWidth, Color(0x88FF5E6C), RoundedCornerShape(tokens.radiusSm))
+                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(metrics.statusDotSize)
                                 .clip(CircleShape)
                                 .background(Color(0xFFFF5E6C))
                         )
                         Text(
                             text = if (isPlaying) "LIVE" else "PAUSED • TIMESHIFT",
                             color = Color.White,
-                            fontSize = 10.5.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -309,19 +309,19 @@ fun Media3PlaybackControlView(
                 val remMs = (durationMs - positionMs).coerceAtLeast(0L)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     Text(
                         text = formatMediaTime(positionMs),
                         color = Color.White,
-                        fontSize = 12.sp,
+                        fontSize = metrics.bodySp,
                         fontWeight = FontWeight.Bold,
                         style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                     )
                     Text(
                         text = "/ -${formatMediaTime(remMs)}",
                         color = Color.White.copy(alpha = 0.76f),
-                        fontSize = 11.5.sp,
+                        fontSize = metrics.bodySp,
                         fontWeight = FontWeight.Medium,
                         style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                     )
@@ -364,6 +364,8 @@ fun Media3SeekBar(
     onPreviewPositionChanged: ((Long?) -> Unit)? = null,
     onUserInteraction: () -> Unit = {}
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -387,7 +389,7 @@ fun Media3SeekBar(
     val bufferedPercent = (buffered * 100f).toInt().coerceIn(0, 100)
 
     val trackHeight by animateDpAsState(
-        targetValue = if (isFocused || isDragging) 3.8.dp else 2.4.dp,
+        targetValue = if (isFocused || isDragging) metrics.scaledDp(3.8f, 3f, 5f) else metrics.progressBarHeight,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
         label = "seekTrackHeight"
     )
@@ -422,7 +424,7 @@ fun Media3SeekBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(25.dp)
+                .height(metrics.scaledDp(25f, 20f, 30f))
         ) {
             if (isFocused || isDragging) {
                 val estimatedPillHalfPx = if (previewLabel.length > 10) 64f else 44f
@@ -433,15 +435,15 @@ fun Media3SeekBar(
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(pillOffsetX, 0) }
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(tokens.radiusSm))
                         .background(Color(0xEE081317))
-                        .border(1.dp, palette.accent, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 9.dp, vertical = 2.dp)
+                        .border(metrics.hairlineWidth, palette.accent, RoundedCornerShape(tokens.radiusSm))
+                        .padding(horizontal = metrics.gapSm, vertical = tokens.spaceXs * 0.5f)
                 ) {
                     Text(
                         text = previewLabel,
                         color = Color.White,
-                        fontSize = 10.5.sp,
+                        fontSize = metrics.labelSp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
@@ -481,7 +483,10 @@ fun Media3SeekBar(
                         onUserInteraction()
                     }
                 }
-                .tvDpadAutoNode(consumeHorizontal = false)
+                .tvDpadAutoNode(
+                    consumeHorizontal = false,
+                    externalRequester = seekBarFocusRequester
+                )
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyUp &&
@@ -642,6 +647,8 @@ fun AiEnhanceDropUpMenu(
     onToggleDialogueBoost: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val firstPresetFocus = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = firstPresetFocus, enabled = visible)
     val resolvedAutoMode = remember(activeMode, videoHeight) {
@@ -673,22 +680,22 @@ fun AiEnhanceDropUpMenu(
             modifier = if (embeddedInPopover) {
                 modifier
                     .fillMaxWidth()
-                    .padding(12.dp)
+                    .padding(metrics.gapMd)
             } else {
                 Modifier
-                    .widthIn(min = 295.dp, max = 345.dp)
-                    .heightIn(max = 390.dp)
+                    .widthIn(min = metrics.drawerWidthNarrow, max = metrics.drawerWidthMedium)
+                    .heightIn(max = metrics.pctH(0.70f, 260.dp, 420.dp))
                     .tvModalSurface(onDismiss = onDismiss)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(tokens.radiusLg))
                     .background(Color(0xEE091418))
                     .border(
-                        width = 1.25.dp,
+                        width = metrics.scaledDp(1.25f, 1f, 1.6f),
                         brush = palette.glossyBorderBrush(focused = true, selected = true),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(tokens.radiusLg)
                     )
-                    .padding(12.dp)
+                    .padding(metrics.gapMd)
             },
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             // Fixed Header
             Row(
@@ -699,24 +706,24 @@ fun AiEnhanceDropUpMenu(
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     VectorIcon(
                         type = "SPARKLE",
                         tint = palette.accent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(metrics.iconSm)
                     )
                     Column {
                         Text(
                             text = "Video Enhancement",
                             color = Color.White,
-                            fontSize = 13.sp,
+                            fontSize = metrics.bodySp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = headerSubtitle,
                             color = if (activeMode == AiEnhanceMode.AI_AUTO) palette.accent else palette.textMuted,
-                            fontSize = 9.5.sp,
+                            fontSize = metrics.captionSp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -724,18 +731,18 @@ fun AiEnhanceDropUpMenu(
                 }
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, onClick = onDismiss),
+                        .size(metrics.controlPillHeight)
+                        .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm, onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                    VectorIcon("CLOSE", Color.White, Modifier.size(metrics.iconSm))
                 }
             }
 
             // Top Primary Switch Row: Off + AI Auto prominently side-by-side at the top
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 topRowModes.forEachIndexed { idx, mode ->
                     val selected = activeMode == mode
@@ -746,11 +753,11 @@ fun AiEnhanceDropUpMenu(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = selected,
-                                cornerRadius = 10.dp,
+                                cornerRadius = tokens.radiusMd,
                                 scaleOnFocus = 1.02f,
                                 onClick = { onSelectMode(mode) }
                             )
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -758,20 +765,20 @@ fun AiEnhanceDropUpMenu(
                             VectorIcon(
                                 type = "SPARKLE",
                                 tint = if (selected) palette.accent else Color.White.copy(alpha = 0.8f),
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(metrics.iconSm)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(metrics.gapXs))
                         }
                         Text(
                             text = mode.label,
                             color = if (selected) palette.accent else Color.White,
-                            fontSize = 11.5.sp,
+                            fontSize = metrics.bodySp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                         if (selected) {
-                            Spacer(modifier = Modifier.width(5.dp))
-                            VectorIcon("CHECK", palette.accent, Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(metrics.gapXs))
+                            VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconXs))
                         }
                     }
                 }
@@ -783,7 +790,7 @@ fun AiEnhanceDropUpMenu(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
             ) {
                 coreModes.forEach { mode ->
                     val selected = activeMode == mode
@@ -794,23 +801,23 @@ fun AiEnhanceDropUpMenu(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = selected,
-                                cornerRadius = 10.dp,
+                                cornerRadius = tokens.radiusMd,
                                 scaleOnFocus = 1.02f,
                                 onClick = { onSelectMode(mode) }
                             )
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                             ) {
                                 Text(
                                     text = mode.label,
                                     color = if (selected) palette.accent else Color.White,
-                                    fontSize = 11.5.sp,
+                                    fontSize = metrics.bodySp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -819,19 +826,19 @@ fun AiEnhanceDropUpMenu(
                                     Text(
                                         text = "AUTO",
                                         color = palette.accent,
-                                        fontSize = 8.5.sp,
+                                        fontSize = metrics.microSp,
                                         fontWeight = FontWeight.ExtraBold,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
+                                            .clip(RoundedCornerShape(tokens.radiusSm))
                                             .background(palette.accent.copy(alpha = 0.16f))
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                            .padding(horizontal = metrics.gapXs, vertical = tokens.spaceXs * 0.25f)
                                     )
                                 }
                             }
                             Text(
                                 text = mode.subtitle,
                                 color = palette.textMuted,
-                                fontSize = 9.sp,
+                                fontSize = metrics.microSp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -840,7 +847,7 @@ fun AiEnhanceDropUpMenu(
                             VectorIcon(
                                 type = "CHECK",
                                 tint = palette.accent,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(metrics.iconSm)
                             )
                         }
                     }
@@ -850,7 +857,7 @@ fun AiEnhanceDropUpMenu(
             // Strength Selector Row (Low / Med / High) + Live Before | After Compare Toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 listOf(
@@ -865,16 +872,16 @@ fun AiEnhanceDropUpMenu(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = isCurrent,
-                                cornerRadius = 8.dp,
+                                cornerRadius = tokens.radiusSm,
                                 onClick = { onSelectStrength(level) }
                             )
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = metrics.gapXs),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
                             color = if (isCurrent) palette.accent else Color.White,
-                            fontSize = 10.sp,
+                            fontSize = metrics.labelSp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -886,23 +893,23 @@ fun AiEnhanceDropUpMenu(
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = splitCompareEnabled,
-                            cornerRadius = 8.dp,
+                            cornerRadius = tokens.radiusSm,
                             onClick = onToggleSplitCompare
                         )
-                        .padding(horizontal = 7.dp, vertical = 6.dp),
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
                     VectorIcon(
                         type = "SLIDERS",
                         tint = if (splitCompareEnabled) palette.accent else Color.White,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(metrics.iconXs)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(metrics.gapXs))
                     Text(
                         text = if (splitCompareEnabled) "Split ON" else "Compare",
                         color = if (splitCompareEnabled) palette.accent else Color.White,
-                        fontSize = 10.sp,
+                        fontSize = metrics.labelSp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
@@ -941,6 +948,8 @@ fun AudioEnhancerDropUpMenu(
     onSelectBoostDb: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
     val firstPresetFocus = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = firstPresetFocus, enabled = visible)
     val topRowModes = remember { listOf(AudioEnhanceMode.OFF, AudioEnhanceMode.AUTO) }
@@ -960,22 +969,22 @@ fun AudioEnhancerDropUpMenu(
             modifier = if (embeddedInPopover) {
                 modifier
                     .fillMaxWidth()
-                    .padding(12.dp)
+                    .padding(metrics.gapMd)
             } else {
                 Modifier
-                    .widthIn(min = 295.dp, max = 345.dp)
-                    .heightIn(max = 395.dp)
+                    .widthIn(min = metrics.drawerWidthNarrow, max = metrics.drawerWidthMedium)
+                    .heightIn(max = metrics.pctH(0.70f, 260.dp, 420.dp))
                     .tvModalSurface(onDismiss = onDismiss)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(tokens.radiusLg))
                     .background(Color(0xEE091418))
                     .border(
-                        width = 1.25.dp,
+                        width = metrics.scaledDp(1.25f, 1f, 1.6f),
                         brush = palette.glossyBorderBrush(focused = true, selected = true),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(tokens.radiusLg)
                     )
-                    .padding(12.dp)
+                    .padding(metrics.gapMd)
             },
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             // Fixed Header
             Row(
@@ -986,25 +995,25 @@ fun AudioEnhancerDropUpMenu(
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     VectorIcon(
                         type = "VOLUME",
                         tint = palette.accent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(metrics.iconSm)
                     )
                     Column {
                         Text(
                             text = "Audio Enhancer",
                             color = Color.White,
-                            fontSize = 13.sp,
+                            fontSize = metrics.bodySp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = if (boostDb > 0) "Safe Limiter • ${activeMode.shortLabel} +${boostDb} dB"
                             else "Speaker-Safe DSP • Zero Clipping Limiter",
                             color = if (activeMode != AudioEnhanceMode.OFF || boostDb > 0) palette.accent else palette.textMuted,
-                            fontSize = 9.5.sp,
+                            fontSize = metrics.captionSp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1012,18 +1021,18 @@ fun AudioEnhancerDropUpMenu(
                 }
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .tvGlassFocusable(palette = palette, cornerRadius = 8.dp, onClick = onDismiss),
+                        .size(metrics.controlPillHeight)
+                        .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm, onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+                    VectorIcon("CLOSE", Color.White, Modifier.size(metrics.iconSm))
                 }
             }
 
             // Top Primary Switch Row: Off + Auto Smart
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 topRowModes.forEachIndexed { idx, mode ->
                     val selected = activeMode == mode
@@ -1034,24 +1043,24 @@ fun AudioEnhancerDropUpMenu(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = selected,
-                                cornerRadius = 10.dp,
+                                cornerRadius = tokens.radiusMd,
                                 scaleOnFocus = 1.02f,
                                 onClick = { onSelectMode(mode) }
                             )
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Text(
                             text = mode.label,
                             color = if (selected) palette.accent else Color.White,
-                            fontSize = 11.5.sp,
+                            fontSize = metrics.bodySp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                         if (selected) {
-                            Spacer(modifier = Modifier.width(5.dp))
-                            VectorIcon("CHECK", palette.accent, Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(metrics.gapXs))
+                            VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconXs))
                         }
                     }
                 }
@@ -1063,7 +1072,7 @@ fun AudioEnhancerDropUpMenu(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
             ) {
                 coreModes.forEach { mode ->
                     val selected = activeMode == mode
@@ -1073,11 +1082,11 @@ fun AudioEnhancerDropUpMenu(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = selected,
-                                cornerRadius = 10.dp,
+                                cornerRadius = tokens.radiusMd,
                                 scaleOnFocus = 1.02f,
                                 onClick = { onSelectMode(mode) }
                             )
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -1085,7 +1094,7 @@ fun AudioEnhancerDropUpMenu(
                             Text(
                                 text = mode.label,
                                 color = if (selected) palette.accent else Color.White,
-                                fontSize = 11.5.sp,
+                                fontSize = metrics.bodySp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1093,7 +1102,7 @@ fun AudioEnhancerDropUpMenu(
                             Text(
                                 text = mode.subtitle,
                                 color = palette.textMuted,
-                                fontSize = 9.sp,
+                                fontSize = metrics.microSp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1102,7 +1111,7 @@ fun AudioEnhancerDropUpMenu(
                             VectorIcon(
                                 type = "CHECK",
                                 tint = palette.accent,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(metrics.iconSm)
                             )
                         }
                     }
@@ -1110,16 +1119,16 @@ fun AudioEnhancerDropUpMenu(
             }
 
             // Speaker-Safe Volume Boost Gain Selector (0 dB .. +6 dB, protected by peak limiter)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                 Text(
                     text = "Safe Volume Boost (Limiter Protected)",
                     color = palette.textSecondary,
-                    fontSize = 9.5.sp,
+                    fontSize = metrics.captionSp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
                     boostLevels.forEach { db ->
                         val isCurrent = boostDb == db
@@ -1129,16 +1138,16 @@ fun AudioEnhancerDropUpMenu(
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = isCurrent,
-                                    cornerRadius = 8.dp,
+                                    cornerRadius = tokens.radiusSm,
                                     onClick = { onSelectBoostDb(db) }
                                 )
-                                .padding(vertical = 5.dp),
+                                .padding(vertical = metrics.gapXs),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = if (db == 0) "0 dB" else "+${db}",
                                 color = if (isCurrent) palette.accent else Color.White,
-                                fontSize = 10.sp,
+                                fontSize = metrics.labelSp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )

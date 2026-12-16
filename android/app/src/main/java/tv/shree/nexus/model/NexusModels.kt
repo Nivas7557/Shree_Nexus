@@ -924,7 +924,7 @@ data class DetectedMedia(
     val telegramSourceUrl: String = ""
 )
 
-// Stream bookmarked from ShreeSurf into the Video Player's Saved Streams queue
+// Stream bookmarked from ShreeSurf into the Video Player's Saved Streams queue with optional thumbnail preview
 data class SavedStream(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
@@ -933,7 +933,8 @@ data class SavedStream(
     val headers: Map<String, String> = emptyMap(),
     val savedAt: Long = System.currentTimeMillis(),
     val originPageUrl: String = "",
-    val telegramSourceUrl: String = ""
+    val telegramSourceUrl: String = "",
+    val thumbnailPath: String = ""
 )
 
 // Offline downloaded stream file tracked with smart watch-count or time-based retention

@@ -54,8 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import tv.shree.nexus.engine.QrRemoteInputMode
+import tv.shree.nexus.engine.TvQrRemoteInputDialog
 
 /**
  * TV Remote-First & Touch-Ready Glass Text Input Control.
@@ -63,9 +64,10 @@ import kotlinx.coroutines.delay
  * Guarantees reliable text entry across Android TV D-Pad, hardware keyboards, Phone QR Bridge,
  * and mobile touch screens:
  * - Rests as a single D-Pad focusable control (`displayRequester`) without capturing IME early.
- * - Pressing OK / Center / Enter or tapping mounts `BasicTextField`, latches focus cleanly
- *   (ignoring Compose's initial Inactive focus callback before `requestFocus()` completes),
+ * - Pressing OK / Center / Enter or tapping mounts `BasicTextField`, latches focus cleanly,
  *   places the cursor at the end, and opens the soft keyboard.
+ * - Includes an automatic inline Phone QR Typing trigger (plus Menu-key shortcut) on every field
+ *   unless explicitly disabled when an external Phone QR button already sits beside the field.
  * - Pressing Back / Escape / Done exits editing cleanly, suppresses trailing Back KeyUp so
  *   parent dialogs never dismiss accidentally, and deterministically restores D-Pad focus.
  */
@@ -76,10 +78,10 @@ fun TvGlassTextField(
     placeholder: String,
     palette: NexusPalette,
     modifier: Modifier = Modifier,
-    fontSize: TextUnit = 13.sp,
-    cornerRadius: Dp = 10.dp,
-    horizontalPadding: Dp = 12.dp,
-    verticalPadding: Dp = 10.dp,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    cornerRadius: Dp = Dp.Unspecified,
+    horizontalPadding: Dp = Dp.Unspecified,
+    verticalPadding: Dp = Dp.Unspecified,
     backgroundColor: Color = Color(0x55000000),
     imeAction: ImeAction = ImeAction.Done,
     singleLine: Boolean = true,
@@ -89,15 +91,26 @@ fun TvGlassTextField(
     focusRequester: FocusRequester? = null,
     focusModifier: Modifier = Modifier,
     leadingIcon: String? = null,
+    enableQrInput: Boolean = true,
+    qrFieldLabel: String = "",
     trailingContent: (@Composable () -> Unit)? = null
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    val resolvedFontSize = if (fontSize != TextUnit.Unspecified) fontSize else metrics.bodySp
+    val resolvedCornerRadius = if (cornerRadius != Dp.Unspecified) cornerRadius else tokens.radiusMd
+    val resolvedHorizontalPadding = if (horizontalPadding != Dp.Unspecified) horizontalPadding else metrics.padH * 0.72f
+    val resolvedVerticalPadding = if (verticalPadding != Dp.Unspecified) verticalPadding else tokens.spaceSm
+
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val latestValue by rememberUpdatedState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
     val latestOnSubmit by rememberUpdatedState(onSubmit)
     val latestOnSubmitText by rememberUpdatedState(onSubmitText)
 
     var isEditing by remember { mutableStateOf(false) }
+    var showQrRemoteDialog by remember { mutableStateOf(false) }
     var editorHasGainedFocus by remember { mutableStateOf(false) }
     var isDisplayFocused by remember { mutableStateOf(false) }
     var restoreNonce by remember { mutableIntStateOf(0) }
@@ -185,7 +198,7 @@ fun TvGlassTextField(
     }
 
     val isEmbeddedTransparent = backgroundColor == Color.Transparent
-    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val shape = remember(resolvedCornerRadius) { RoundedCornerShape(resolvedCornerRadius) }
     val activeBorder = when {
         isEditing -> palette.accent
         isDisplayFocused -> palette.accent.copy(alpha = 0.92f)
@@ -193,10 +206,10 @@ fun TvGlassTextField(
         else -> palette.glassHairline
     }
     val activeBorderWidth = when {
-        isEditing -> 1.8.dp
-        isDisplayFocused -> 1.6.dp
+        isEditing -> tokens.focusBorderWidth
+        isDisplayFocused -> tokens.focusBorderWidth * 0.9f
         isEmbeddedTransparent -> 0.dp
-        else -> 0.85.dp
+        else -> metrics.hairlineWidth
     }
     val effectiveBg = when {
         isEditing -> if (isEmbeddedTransparent) Color(0x55081617) else Color(0xEA081617)
@@ -223,7 +236,7 @@ fun TvGlassTextField(
             .background(effectiveBg, shape)
     }
 
-    // Non-focusable outer frame keeps trailingContent buttons as true D-Pad siblings (zero nested focusables)
+    // Non-focusable outer frame keeps QR/trailing buttons as true D-Pad siblings (zero nested focusables)
     Row(
         modifier = borderedContainer
             .onPreviewKeyEvent { event ->
@@ -232,6 +245,12 @@ fun TvGlassTextField(
                     event.type == KeyEventType.KeyUp &&
                     SystemClock.uptimeMillis() < suppressBackUpUntilMs
                 ) {
+                    true
+                } else if (enableQrInput && !isEditing && isDisplayFocused &&
+                    event.type == KeyEventType.KeyDown && event.key == Key.Menu
+                ) {
+                    // Shortcut: pressing Menu on any focused text field opens Phone QR Typing
+                    showQrRemoteDialog = true
                     true
                 } else if (!isEditing && isDisplayFocused && event.type == KeyEventType.KeyDown) {
                     val unicodeChar = event.nativeKeyEvent.unicodeChar
@@ -259,9 +278,9 @@ fun TvGlassTextField(
                     false
                 }
             }
-            .padding(horizontal = horizontalPadding),
+            .padding(horizontal = resolvedHorizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
     ) {
         CompositionLocalProvider(LocalTvInputDisplayRequester provides displayRequester) {
         Row(
@@ -280,15 +299,15 @@ fun TvGlassTextField(
                         Modifier
                     }
                 )
-                .padding(vertical = verticalPadding),
+                .padding(vertical = resolvedVerticalPadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
             if (leadingIcon != null) {
                 VectorIcon(
                     type = leadingIcon,
                     tint = if (isEditing || isDisplayFocused) palette.accent else palette.textMuted,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(metrics.iconSm)
                 )
             }
 
@@ -306,7 +325,7 @@ fun TvGlassTextField(
                     Text(
                         text = if (hasValue) displayText else placeholder,
                         color = if (hasValue) Color.White else palette.textMuted,
-                        fontSize = fontSize,
+                        fontSize = resolvedFontSize,
                         fontWeight = if (hasValue) FontWeight.Medium else FontWeight.Normal,
                         maxLines = if (singleLine) 1 else 3,
                         overflow = TextOverflow.Ellipsis,
@@ -315,23 +334,23 @@ fun TvGlassTextField(
                     if (isDisplayFocused) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(tokens.radiusSm))
                                 .background(palette.accent.copy(alpha = 0.22f))
-                                .border(0.7.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusSm))
+                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs * 0.5f)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(5.dp)
+                                    .size(metrics.statusDotSize)
                                     .clip(CircleShape)
                                     .background(palette.accent)
                             )
                             Text(
-                                text = "Press OK to type",
+                                text = "OK Type",
                                 color = palette.accent,
-                                fontSize = 10.sp,
+                                fontSize = metrics.microSp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -350,7 +369,7 @@ fun TvGlassTextField(
                     visualTransformation = visualTransformation,
                     textStyle = TextStyle(
                         color = Color.White,
-                        fontSize = fontSize,
+                        fontSize = resolvedFontSize,
                         fontWeight = FontWeight.Medium
                     ),
                     cursorBrush = SolidColor(palette.accent),
@@ -419,7 +438,7 @@ fun TvGlassTextField(
                             Text(
                                 text = placeholder,
                                 color = palette.textMuted,
-                                fontSize = fontSize,
+                                fontSize = resolvedFontSize,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -432,9 +451,63 @@ fun TvGlassTextField(
         }
         }
 
-        // Sibling trailing actions (e.g., Clear / QR paste) remain independently D-Pad focusable
+        // Universal Phone QR typing button embedded as a crisp D-Pad sibling inside every text box
+        if (enableQrInput && !isEditing) {
+            Box(
+                modifier = Modifier
+                    .size(metrics.qrInlineTriggerSize)
+                    .tvGlassFocusable(
+                        palette = palette,
+                        isSelected = showQrRemoteDialog,
+                        cornerRadius = tokens.radiusSm,
+                        borderlessWhenIdle = true
+                    ) {
+                        showQrRemoteDialog = true
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                VectorIcon(
+                    type = "QR_CODE",
+                    tint = palette.accent,
+                    modifier = Modifier.size(metrics.iconSm)
+                )
+            }
+        }
+
+        // Sibling trailing actions (e.g., Clear / Custom Icon) remain independently D-Pad focusable
         if (trailingContent != null) {
             trailingContent()
         }
+    }
+
+    // Universal Phone QR Keyboard Modal that fills and optionally submits this text field over LAN
+    if (showQrRemoteDialog) {
+        val resolvedLabel = qrFieldLabel.ifBlank { placeholder.take(36) }
+        TvQrRemoteInputDialog(
+            mode = QrRemoteInputMode.TEXT_INPUT,
+            palette = palette,
+            fieldLabel = resolvedLabel,
+            fieldHint = placeholder,
+            initialText = value,
+            singleLine = singleLine,
+            onReceived = { payload ->
+                val incomingText = payload.text
+                showQrRemoteDialog = false
+                textFieldValueState = TextFieldValue(
+                    text = incomingText,
+                    selection = TextRange(incomingText.length)
+                )
+                latestOnValueChange(incomingText)
+                restoreNonce++
+                if (payload.submitAfterFill) {
+                    latestOnSubmit?.invoke()
+                    latestOnSubmitText?.invoke(incomingText)
+                }
+            },
+            onDismiss = {
+                showQrRemoteDialog = false
+                restoreNonce++
+            }
+        )
     }
 }

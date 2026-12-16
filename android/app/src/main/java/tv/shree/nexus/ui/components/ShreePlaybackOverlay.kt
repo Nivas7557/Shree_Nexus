@@ -9,8 +9,10 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,8 +53,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -89,14 +89,12 @@ private enum class OverlayPanelMode {
     AUDIO_ENHANCE
 }
 
-// Secondary cascading side-by-side sub-panel opened directly next to Playback Tools
+// Inline drop-down sub-menus opened directly inside the single Playback Tools card
 private enum class ToolsSubPanel {
     NONE,
     SPEED,
     ASPECT,
-    BRIGHTNESS,
-    DOWNLOAD,
-    PLAYER_SETTINGS
+    BRIGHTNESS
 }
 
 // Represents one selectable audio or subtitle track reported by ExoPlayer
@@ -129,6 +127,7 @@ fun ShreePlaybackOverlay(
     palette: NexusPalette,
     settings: NexusSettingsState,
     isFullscreen: Boolean,
+    isScreenActive: Boolean = true,
     isLeanbackMode: Boolean = false,
     isNetworkStream: Boolean,
     isDownloadableStream: Boolean,
@@ -157,6 +156,7 @@ fun ShreePlaybackOverlay(
     onSelectVariant: ((VideoQualityVariant) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val metrics = LocalNexusMetrics.current
     val hostActivity = remember(context) { context.findHostActivity() }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -217,8 +217,14 @@ fun ShreePlaybackOverlay(
     val miniQualityRequester = remember { FocusRequester() }
     val miniDownloadRequester = remember { FocusRequester() }
     val miniSettingsRequester = remember { FocusRequester() }
+    val speedRowRequester = remember { FocusRequester() }
+    val aspectRowRequester = remember { FocusRequester() }
+    val brightnessRowRequester = remember { FocusRequester() }
+    val miniWorkspaceLayer = rememberTvDpadLayer("video_mini_workspace")
+    val returnToSidebar = LocalReturnToSidebar.current
     var activeAnchorKey by remember { mutableStateOf("tools") }
     var lastTriggerRequester by remember { mutableStateOf<FocusRequester?>(null) }
+    var pendingToolsRowReturn by remember { mutableStateOf<ToolsSubPanel?>(null) }
 
     val overlayIdleFocus = isFullscreen && !osdVisible && panelMode == OverlayPanelMode.NONE
 
@@ -279,15 +285,32 @@ fun ShreePlaybackOverlay(
         }
     }
 
-    // Step back cleanly: first pop any open side-by-side Tools sub-panel, then dismiss the primary popover
+    // Step back cleanly: first collapse any expanded inline Tools dropdown, then dismiss the popover
     fun stepBackPanel() {
         if (panelMode == OverlayPanelMode.MORE_TOOLS && activeToolsSubPanel != ToolsSubPanel.NONE) {
+            pendingToolsRowReturn = activeToolsSubPanel
             activeToolsSubPanel = ToolsSubPanel.NONE
         } else {
             activeToolsSubPanel = ToolsSubPanel.NONE
             panelMode = OverlayPanelMode.NONE
         }
         touchOsd()
+    }
+
+    // Restore focus back onto the collapsed tool header row after Back/escape closes its inline dropdown
+    LaunchedEffect(activeToolsSubPanel, pendingToolsRowReturn) {
+        val collapsedFrom = pendingToolsRowReturn
+        if (activeToolsSubPanel == ToolsSubPanel.NONE && collapsedFrom != null) {
+            pendingToolsRowReturn = null
+            delay(28)
+            val target = when (collapsedFrom) {
+                ToolsSubPanel.SPEED -> speedRowRequester
+                ToolsSubPanel.ASPECT -> aspectRowRequester
+                ToolsSubPanel.BRIGHTNESS -> brightnessRowRequester
+                ToolsSubPanel.NONE -> null
+            }
+            target?.let { runCatching { it.requestFocus() } }
+        }
     }
 
     // Intercept hardware Back whenever an in-player sheet/drawer is open (both Fullscreen and Mini-Mode)
@@ -653,7 +676,7 @@ fun ShreePlaybackOverlay(
                 accentColor = if (level >= 0.99f) Color(0xFFF5D687) else palette.accent,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .padding(start = 28.dp)
+                    .padding(start = metrics.gapLg)
             )
         }
 
@@ -666,7 +689,7 @@ fun ShreePlaybackOverlay(
                 accentColor = palette.secondary,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 28.dp)
+                    .padding(end = metrics.gapLg)
             )
         }
 
@@ -676,188 +699,240 @@ fun ShreePlaybackOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(bottom = if (liftAboveCenterTransport) 138.dp else 0.dp)
-                    .background(Color(0xB8030A09), RoundedCornerShape(24.dp))
-                    .border(0.8.dp, palette.accent.copy(alpha = 0.52f), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 20.dp, vertical = 9.dp)
+                    .padding(bottom = if (liftAboveCenterTransport) metrics.scaledDp(138f) else metrics.scaledDp(0f, min = 0f))
+                    .background(Color(0xB8030A09), RoundedCornerShape(metrics.radiusXl))
+                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.52f), RoundedCornerShape(metrics.radiusXl))
+                    .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm)
             ) {
                 Text(
                     text = hudToast ?: "Buffering...",
                     color = palette.accent,
-                    fontSize = 13.sp,
+                    fontSize = metrics.headingSp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
         }
 
         if (!isFullscreen) {
-            val metrics = LocalNexusMetrics.current
-            // NORMAL MODE (Inside Right Pane): Clean top title + slim progress + crisp controls (including Download for streams)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(metrics.miniBarHeight)
-                    .align(Alignment.TopCenter)
-                    .background(Brush.verticalGradient(listOf(Color(0xA6000000), Color.Transparent)))
-                    .padding(horizontal = metrics.padH, vertical = metrics.gapSm)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${formatTime(currentPos)} / ${formatTime(duration)}",
-                        color = Color(0xCCFFFFFF),
-                        fontSize = 11.sp
-                    )
+            val miniBarScrollState = rememberScrollState()
+
+            // Acquire D-Pad focus cleanly on Mini-Mode controls when entering playback or exiting Fullscreen
+            LaunchedEffect(isScreenActive) {
+                if (isScreenActive && panelMode == OverlayPanelMode.NONE) {
+                    withFrameNanos { }
+                    delay(40L)
+                    if (isScreenActive && !isFullscreen && panelMode == OverlayPanelMode.NONE && !miniWorkspaceLayer.hasFocusedNode()) {
+                        val focused = runCatching { playPauseRequester.requestFocus(); true }.getOrDefault(false)
+                        if (!focused) miniWorkspaceLayer.focusFirstItem()
+                    }
                 }
             }
 
-            Column(
+            // NORMAL MINI-MODE (Inside Right Pane): Wire full TvDpadEngine navigation across SeekBar & bottom pills
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Scrub bar + crisp tabular Elapsed / Buffered / Remaining-Total readout
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Media3SeekBar(
-                        positionMs = currentPos,
-                        durationMs = duration,
-                        bufferedMs = bufferedPos,
-                        palette = palette,
-                        stepSec = settings.seekStepSec,
-                        seekBarFocusRequester = seekBarRequester,
-                        modifier = Modifier.fillMaxWidth(),
-                        onSeekTo = { target -> player.seekTo(target) },
-                        onSeekRelative = { delta ->
-                            val target = (player.currentPosition + delta).coerceIn(0L, duration)
-                            player.seekTo(target)
-                            val sec = (delta / 1000L).toInt()
-                            hudToast = "${if (sec >= 0) "+" else ""}${sec}s  •  ${formatTime(target)}"
-                        },
-                        onTogglePlayPause = {
-                            if (player.isPlaying) player.pause() else player.play()
-                        },
-                        onPreviewPositionChanged = { scrubPreviewPos = it }
+                    .fillMaxSize()
+                    .tvDpadWorkspaceLayer(
+                        layerId = "video_mini_workspace",
+                        isScreenActive = isScreenActive && !isFullscreen,
+                        exitLeftToSidebar = true,
+                        wrapRightToNextRow = false,
+                        externalLayer = miniWorkspaceLayer,
+                        onEnterOverride = {
+                            runCatching { playPauseRequester.requestFocus(); true }.getOrDefault(false)
+                        }
                     )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(metrics.miniBarHeight)
+                        .align(Alignment.TopCenter)
+                        .background(Brush.verticalGradient(listOf(Color(0xA6000000), Color.Transparent)))
+                        .padding(horizontal = metrics.padH, vertical = metrics.gapSm)
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = formatTime(displayedPos),
-                            color = if (scrubPreviewPos != null) palette.accent else Color.White,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(fontFeatureSettings = "tnum")
+                            text = title,
+                            color = Color.White,
+                            fontSize = metrics.headingSp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        if (isNetworkStream && duration > 1L) {
-                            Text(
-                                text = when {
-                                    isBuffering -> "Buffering • $bufferedPct% cached"
-                                    bufferedAheadSec > 0 -> "Buffered +${formatTime(bufferedAheadSec * 1000L)} ($bufferedPct%)"
-                                    else -> "Buffered $bufferedPct%"
-                                },
-                                color = palette.accent.copy(alpha = 0.85f),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                style = TextStyle(fontFeatureSettings = "tnum")
-                            )
-                        }
                         Text(
-                            text = if (showRemainingTime) "-${formatTime(remainingMs)}" else formatTime(duration),
-                            color = if (scrubPreviewPos != null) palette.accent else Color(0xCCFFFFFF),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            modifier = Modifier
-                                .tvSkipFocus()
-                                .clip(RoundedCornerShape(6.dp))
-                                .pointerInput(Unit) {
-                                    detectTapGestures { showRemainingTime = !showRemainingTime }
-                                }
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                            text = "${formatTime(currentPos)} / ${formatTime(duration)}",
+                            color = Color(0xCCFFFFFF),
+                            fontSize = metrics.labelSp
                         )
                     }
                 }
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val useScrollMiniBar = maxWidth < 600.dp
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (useScrollMiniBar) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
-                        horizontalArrangement = if (useScrollMiniBar) Arrangement.spacedBy(8.dp) else Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        NormalControlPill("BACK", "Back", palette.accent) { onBackToLibrary() }
-                        HeroPlayPauseButton(
-                            isPlaying = isPlaying,
-                            isBuffering = isBuffering,
-                            accentColor = palette.accent,
-                            sizeDp = if (isLeanbackMode) 50 else 46,
-                            modifier = Modifier.focusRequester(playPauseRequester)
-                        ) {
-                            if (player.isPlaying) player.pause() else player.play()
-                        }
-                        if (isNetworkStream) {
-                            val activeQ = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
-                            NormalControlPill(
-                                icon = "SLIDERS",
-                                label = activeQ,
-                                accentColor = palette.accent,
-                                modifier = Modifier
-                                    .focusRequester(miniQualityRequester)
-                                    .popoverAnchorTarget(anchorRegistry, "mini_quality")
-                            ) {
-                                toggleAnchoredPanel(OverlayPanelMode.QUALITY, "mini_quality", miniQualityRequester)
-                            }
-                        }
-                        if (isDownloadableStream || downloadedRecord != null) {
-                            val dlLabel = when {
-                                activeDownload != null && activeDownload.errorMessage == null -> "${(activeDownload.fraction * 100).roundToInt()}%"
-                                downloadedRecord != null -> "Saved"
-                                else -> "Download"
-                            }
-                            NormalControlPill(
-                                icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
-                                label = dlLabel,
-                                accentColor = palette.accent,
-                                modifier = Modifier
-                                    .focusRequester(miniDownloadRequester)
-                                    .popoverAnchorTarget(anchorRegistry, "mini_download")
-                            ) {
-                                toggleAnchoredPanel(OverlayPanelMode.DOWNLOAD, "mini_download", miniDownloadRequester)
-                            }
-                        }
-                        // Player Settings rolls up directly above Settings pill in Mini-View
-                        NormalControlPill(
-                            icon = "GEAR",
-                            label = "Settings",
-                            accentColor = palette.accent,
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
+                        .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                ) {
+                    // Scrub bar + crisp tabular Elapsed / Buffered / Remaining-Total readout
+                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs / 2)) {
+                        Media3SeekBar(
+                            positionMs = currentPos,
+                            durationMs = duration,
+                            bufferedMs = bufferedPos,
+                            palette = palette,
+                            stepSec = settings.seekStepSec,
+                            seekBarFocusRequester = seekBarRequester,
+                            downFocusRequester = playPauseRequester,
+                            modifier = Modifier.fillMaxWidth(),
+                            onSeekTo = { target -> player.seekTo(target) },
+                            onSeekRelative = { delta ->
+                                val target = (player.currentPosition + delta).coerceIn(0L, duration)
+                                player.seekTo(target)
+                                val sec = (delta / 1000L).toInt()
+                                hudToast = "${if (sec >= 0) "+" else ""}${sec}s  •  ${formatTime(target)}"
+                            },
+                            onTogglePlayPause = {
+                                if (player.isPlaying) player.pause() else player.play()
+                            },
+                            onPreviewPositionChanged = { scrubPreviewPos = it }
+                        )
+                        Row(
                             modifier = Modifier
-                                .focusRequester(miniSettingsRequester)
-                                .popoverAnchorTarget(anchorRegistry, "mini_settings")
+                                .fillMaxWidth()
+                                .padding(horizontal = metrics.gapSm),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "mini_settings", miniSettingsRequester)
+                            Text(
+                                text = formatTime(displayedPos),
+                                color = if (scrubPreviewPos != null) palette.accent else Color.White,
+                                fontSize = metrics.bodySp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                            if (isNetworkStream && duration > 1L) {
+                                Text(
+                                    text = when {
+                                        isBuffering -> "Buffering • $bufferedPct% cached"
+                                        bufferedAheadSec > 0 -> "Buffered +${formatTime(bufferedAheadSec * 1000L)} ($bufferedPct%)"
+                                        else -> "Buffered $bufferedPct%"
+                                    },
+                                    color = palette.accent.copy(alpha = 0.85f),
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = FontWeight.Medium,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                            }
+                            Text(
+                                text = if (showRemainingTime) "-${formatTime(remainingMs)}" else formatTime(duration),
+                                color = if (scrubPreviewPos != null) palette.accent else Color(0xCCFFFFFF),
+                                fontSize = metrics.bodySp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                modifier = Modifier
+                                    .tvSkipFocus()
+                                    .clip(RoundedCornerShape(metrics.radiusSm))
+                                    .pointerInput(Unit) {
+                                        detectTapGestures { showRemainingTime = !showRemainingTime }
+                                    }
+                                    .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs / 4)
+                            )
                         }
-                        NormalControlPill("STOP", "Stop", palette.danger) { onStopAndExit() }
-                        NormalControlPill("FULLSCREEN", "Fullscreen", palette.accent) { onToggleFullscreen() }
+                    }
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val useScrollMiniBar = maxWidth < metrics.scaledDp(600f)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (useScrollMiniBar) {
+                                        Modifier
+                                            .tvDpadScrollContainer(miniBarScrollState, isVertical = false)
+                                            .horizontalScroll(miniBarScrollState)
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            horizontalArrangement = if (useScrollMiniBar) Arrangement.spacedBy(metrics.gapSm) else Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            NormalControlPill(
+                                icon = "BACK",
+                                label = "Back",
+                                accentColor = palette.accent,
+                                // Left on the left-most Back pill returns straight to the Left Sidebar instead of jumping to SeekBar
+                                modifier = Modifier.onPreviewKeyEvent { keyEvent ->
+                                    if (keyEvent.key == Key.DirectionLeft) {
+                                        if (keyEvent.type == KeyEventType.KeyDown) {
+                                            returnToSidebar()
+                                        }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                            ) { onBackToLibrary() }
+                            HeroPlayPauseButton(
+                                isPlaying = isPlaying,
+                                isBuffering = isBuffering,
+                                accentColor = palette.accent,
+                                sizeDp = if (isLeanbackMode) 50 else 46,
+                                modifier = Modifier.focusRequester(playPauseRequester)
+                            ) {
+                                if (player.isPlaying) player.pause() else player.play()
+                            }
+                            if (isNetworkStream) {
+                                val activeQ = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                                NormalControlPill(
+                                    icon = "SLIDERS",
+                                    label = activeQ,
+                                    accentColor = palette.accent,
+                                    modifier = Modifier
+                                        .focusRequester(miniQualityRequester)
+                                        .popoverAnchorTarget(anchorRegistry, "mini_quality")
+                                ) {
+                                    toggleAnchoredPanel(OverlayPanelMode.QUALITY, "mini_quality", miniQualityRequester)
+                                }
+                            }
+                            if (isDownloadableStream || downloadedRecord != null) {
+                                val dlLabel = when {
+                                    activeDownload != null && activeDownload.errorMessage == null -> "${(activeDownload.fraction * 100).roundToInt()}%"
+                                    downloadedRecord != null -> "Saved"
+                                    else -> "Download"
+                                }
+                                NormalControlPill(
+                                    icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
+                                    label = dlLabel,
+                                    accentColor = palette.accent,
+                                    modifier = Modifier
+                                        .focusRequester(miniDownloadRequester)
+                                        .popoverAnchorTarget(anchorRegistry, "mini_download")
+                                ) {
+                                    toggleAnchoredPanel(OverlayPanelMode.DOWNLOAD, "mini_download", miniDownloadRequester)
+                                }
+                            }
+                            // Player Settings rolls up directly above Settings pill in Mini-View
+                            NormalControlPill(
+                                icon = "GEAR",
+                                label = "Settings",
+                                accentColor = palette.accent,
+                                modifier = Modifier
+                                    .focusRequester(miniSettingsRequester)
+                                    .popoverAnchorTarget(anchorRegistry, "mini_settings")
+                            ) {
+                                toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "mini_settings", miniSettingsRequester)
+                            }
+                            NormalControlPill("STOP", "Stop", palette.danger) { onStopAndExit() }
+                            NormalControlPill("FULLSCREEN", "Fullscreen", palette.accent) { onToggleFullscreen() }
+                        }
                     }
                 }
             }
@@ -875,7 +950,7 @@ fun ShreePlaybackOverlay(
                         modifier = Modifier
                             .fillMaxSize()
                             .tvFocusTrap(enabled = true)
-                            .padding(24.dp)
+                            .padding(metrics.gapLg)
                     ) {
                         Row(
                             modifier = Modifier
@@ -885,12 +960,12 @@ fun ShreePlaybackOverlay(
                                     isLocked = false
                                     touchOsd()
                                 }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                         ) {
-                            VectorIcon("LOCK", palette.accent, Modifier.size(17.dp))
-                            Text("Unlock Screen", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            VectorIcon("LOCK", palette.accent, Modifier.size(metrics.iconMd))
+                            Text("Unlock Screen", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 } else {
@@ -912,23 +987,23 @@ fun ShreePlaybackOverlay(
                                 .fillMaxWidth()
                                 .align(Alignment.TopCenter)
                                 .background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent)))
-                                .padding(horizontal = 24.dp, vertical = 18.dp),
+                                .padding(horizontal = metrics.gapLg, vertical = metrics.gapLg),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(metrics.playerControlSize)
                                     .focusProperties { down = playPauseRequester }
                                     .cinemaCircleFocusable(palette.accent) { onBackToLibrary() },
                                 contentAlignment = Alignment.Center
                             ) {
-                                VectorIcon("BACK", Color.White, Modifier.size(18.dp))
+                                VectorIcon("BACK", Color.White, Modifier.size(metrics.iconMd))
                             }
                             Text(
                                 text = title,
                                 color = Color.White,
-                                fontSize = 16.sp,
+                                fontSize = metrics.titleSp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -946,15 +1021,15 @@ fun ShreePlaybackOverlay(
                             if (resTag.isNotBlank()) {
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(RoundedCornerShape(metrics.radiusSm))
                                         .background(Color(0x55000000))
-                                        .border(0.7.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(metrics.radiusSm))
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
                                 ) {
                                     Text(
                                         text = resTag,
                                         color = palette.accent,
-                                        fontSize = 11.sp,
+                                        fontSize = metrics.labelSp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -971,11 +1046,11 @@ fun ShreePlaybackOverlay(
                             Row(
                                 modifier = Modifier.align(Alignment.Center),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isLeanbackMode) 42.dp else 34.dp)
+                                horizontalArrangement = Arrangement.spacedBy(metrics.scaledDp(if (isLeanbackMode) 42f else 34f))
                             ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                 ) {
                                     CircleIconControl(
                                         icon = "REWIND_10",
@@ -997,7 +1072,7 @@ fun ShreePlaybackOverlay(
                                     Text(
                                         text = "-${settings.seekStepSec}s",
                                         color = Color(0xCCFFFFFF),
-                                        fontSize = 10.5.sp,
+                                        fontSize = metrics.captionSp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -1008,7 +1083,7 @@ fun ShreePlaybackOverlay(
                                     accentColor = palette.accent,
                                     sizeDp = if (isLeanbackMode) 74 else 64,
                                     modifier = Modifier
-                                        .padding(bottom = 18.dp)
+                                        .padding(bottom = metrics.gapLg)
                                         .focusRequester(playPauseRequester)
                                         .focusProperties {
                                             down = seekBarRequester
@@ -1022,7 +1097,7 @@ fun ShreePlaybackOverlay(
 
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                 ) {
                                     CircleIconControl(
                                         icon = "FORWARD_10",
@@ -1044,7 +1119,7 @@ fun ShreePlaybackOverlay(
                                     Text(
                                         text = "+${settings.seekStepSec}s",
                                         color = Color(0xCCFFFFFF),
-                                        fontSize = 10.5.sp,
+                                        fontSize = metrics.captionSp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -1061,26 +1136,26 @@ fun ShreePlaybackOverlay(
                                         listOf(Color.Transparent, Color(0x9E000000), Color(0xEA000000))
                                     )
                                 )
-                                .padding(horizontal = 28.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
+                            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
                         ) {
                             // Row 1: Accelerated D-Pad & Touch Media3 Scrub Bar with Live Elapsed / Buffered / Remaining Readout
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalArrangement = Arrangement.spacedBy(metrics.gapXs / 2)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                                 ) {
                                     Text(
                                         text = formatTime(displayedPos),
                                         color = if (scrubPreviewPos != null) palette.accent else Color.White,
-                                        fontSize = if (isLeanbackMode) 14.sp else 12.5.sp,
+                                        fontSize = metrics.scaledSp(if (isLeanbackMode) 14f else 12.5f),
                                         fontWeight = FontWeight.Bold,
                                         style = TextStyle(fontFeatureSettings = "tnum"),
-                                        modifier = Modifier.padding(bottom = 8.dp)
+                                        modifier = Modifier.padding(bottom = metrics.gapSm)
                                     )
                                     Media3SeekBar(
                                         positionMs = currentPos,
@@ -1113,20 +1188,20 @@ fun ShreePlaybackOverlay(
                                     Text(
                                         text = if (showRemainingTime) "-${formatTime(remainingMs)}" else formatTime(duration),
                                         color = if (scrubPreviewPos != null) palette.accent else Color(0xD9FFFFFF),
-                                        fontSize = if (isLeanbackMode) 14.sp else 12.5.sp,
+                                        fontSize = metrics.scaledSp(if (isLeanbackMode) 14f else 12.5f),
                                         fontWeight = FontWeight.Bold,
                                         style = TextStyle(fontFeatureSettings = "tnum"),
                                         modifier = Modifier
                                             .tvSkipFocus()
-                                            .padding(bottom = 8.dp)
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .padding(bottom = metrics.gapSm)
+                                            .clip(RoundedCornerShape(metrics.radiusSm))
                                             .pointerInput(Unit) {
                                                 detectTapGestures {
                                                     touchOsd()
                                                     showRemainingTime = !showRemainingTime
                                                 }
                                             }
-                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs / 4)
                                     )
                                 }
 
@@ -1134,7 +1209,7 @@ fun ShreePlaybackOverlay(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 6.dp),
+                                        .padding(horizontal = metrics.gapSm),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -1149,7 +1224,7 @@ fun ShreePlaybackOverlay(
                                             "Total ${formatTime(duration)}"
                                         },
                                         color = Color(0xA6FFFFFF),
-                                        fontSize = if (isLeanbackMode) 11.sp else 10.sp,
+                                        fontSize = metrics.scaledSp(if (isLeanbackMode) 11f else 10f),
                                         fontWeight = FontWeight.Medium,
                                         style = TextStyle(fontFeatureSettings = "tnum")
                                     )
@@ -1157,7 +1232,7 @@ fun ShreePlaybackOverlay(
                                         Text(
                                             text = "▲ Center Controls  •  ◄► Seek ${settings.seekStepSec}s  •  OK Play/Pause  •  Back Exit",
                                             color = palette.accent.copy(alpha = 0.88f),
-                                            fontSize = 10.5.sp,
+                                            fontSize = metrics.captionSp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -1168,13 +1243,13 @@ fun ShreePlaybackOverlay(
 
                             // Row 2: Responsive Full-Width Cinema Bar with floating mode badges above Video Enhancement & Audio Enhancer
                             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                val useScrollCinemaBar = maxWidth < 940.dp
+                                val useScrollCinemaBar = maxWidth < metrics.scaledDp(940f)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .then(if (useScrollCinemaBar) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
                                     verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = if (useScrollCinemaBar) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween
+                                    horizontalArrangement = if (useScrollCinemaBar) Arrangement.spacedBy(metrics.gapSm) else Arrangement.SpaceBetween
                                 ) {
                                     // 1. Left-most: Lock
                                     CinemaActionPill(
@@ -1355,227 +1430,32 @@ fun ShreePlaybackOverlay(
             )
         }
 
-        // ANCHORED ROLL-UP QUICK TOOLS MENU with CASCADING SIDE-BY-SIDE SUB-PANELS (uses open right-hand canvas cleanly!)
-        val toolsMetrics = LocalNexusMetrics.current
-        val subPanelWidth = when (activeToolsSubPanel) {
-            ToolsSubPanel.SPEED, ToolsSubPanel.ASPECT -> 228.dp
-            else -> 312.dp
-        }
+        // ANCHORED SINGLE-CARD ROLL-UP PLAYBACK TOOLS (sub-menus drop down smoothly inline — zero side-by-side floating panel & zero bottom-bar duplicates)
         AnchoredRollUpPopover(
             visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.MORE_TOOLS,
             registry = anchorRegistry,
             anchorKey = "tools",
-            width = toolsMetrics.drawerWidthMedium,
+            width = metrics.drawerWidthMedium.coerceAtLeast(metrics.scaledDp(324f)),
             palette = palette,
             defaultHorizontalBias = 0.18f,
-            onDismiss = { stepBackPanel() },
-            secondaryVisible = activeToolsSubPanel != ToolsSubPanel.NONE,
-            secondaryWidth = subPanelWidth,
-            secondaryContent = {
-                val closeAll: () -> Unit = {
-                    activeToolsSubPanel = ToolsSubPanel.NONE
-                    panelMode = OverlayPanelMode.NONE
-                    touchOsd()
-                }
-                val backToTools: () -> Unit = {
-                    activeToolsSubPanel = ToolsSubPanel.NONE
-                    touchOsd()
-                }
-                when (activeToolsSubPanel) {
-                    ToolsSubPanel.SPEED -> {
-                        val speedFocus = remember { FocusRequester() }
-                        TvModalFocusAnchor(focusRequester = speedFocus, enabled = true, keys = arrayOf("toolsSpeed"))
-                        val speedOptions = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
-                        SheetHeader(
-                            title = "Playback Speed",
-                            palette = palette,
-                            closeFocusRequester = speedFocus,
-                            onBack = backToTools,
-                            onClose = closeAll
-                        )
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            speedOptions.forEach { spd ->
-                                val label = "${spd}x"
-                                val selected = speedLabel.equals(label, ignoreCase = true) ||
-                                    (spd == 1.0f && speedLabel == "1x")
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 9.dp) {
-                                            touchOsd()
-                                            if (onSelectSpeed != null) {
-                                                onSelectSpeed(spd)
-                                            } else {
-                                                runCatching { player.setPlaybackSpeed(spd) }
-                                                onCycleSpeed()
-                                            }
-                                            hudToast = "Playback Speed: $label"
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = if (spd == 1.0f) "1.0x (Normal)" else label,
-                                        color = if (selected) palette.accent else Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                    if (selected) {
-                                        VectorIcon("CHECK", palette.accent, Modifier.size(14.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    ToolsSubPanel.ASPECT -> {
-                        val aspectFocus = remember { FocusRequester() }
-                        TvModalFocusAnchor(focusRequester = aspectFocus, enabled = true, keys = arrayOf("toolsAspect"))
-                        val aspectOptions = remember {
-                            listOf(
-                                "Fit" to "Original aspect ratio with zero cropping",
-                                "Fill" to "Stretch video to fill full display",
-                                "Zoom" to "Cinema zoom crop to remove black bars"
-                            )
-                        }
-                        SheetHeader(
-                            title = "Aspect Ratio",
-                            palette = palette,
-                            closeFocusRequester = aspectFocus,
-                            onBack = backToTools,
-                            onClose = closeAll
-                        )
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            aspectOptions.forEach { (label, desc) ->
-                                val selected = aspectLabel.equals(label, ignoreCase = true)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = 10.dp) {
-                                            touchOsd()
-                                            if (onSelectAspect != null) {
-                                                onSelectAspect(label)
-                                            } else {
-                                                onCycleAspect()
-                                            }
-                                            hudToast = "Aspect Ratio: $label"
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = label,
-                                            color = if (selected) palette.accent else Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = desc,
-                                            color = palette.textMuted,
-                                            fontSize = 9.5.sp,
-                                            maxLines = 2
-                                        )
-                                    }
-                                    if (selected) {
-                                        VectorIcon("CHECK", palette.accent, Modifier.size(14.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    ToolsSubPanel.BRIGHTNESS -> {
-                        BrightnessControlContent(
-                            currentBrightness = manualBrightness,
-                            palette = palette,
-                            onSelectBrightness = { next ->
-                                touchOsd()
-                                applyManualBrightness(next)
-                                hudToast = when {
-                                    next < 0f -> "Brightness: System Auto"
-                                    next >= 0.99f -> "Brightness: MAX 100%"
-                                    else -> "Brightness: ${(next * 100f).roundToInt()}%"
-                                }
-                            },
-                            onBack = backToTools,
-                            onClose = closeAll
-                        )
-                    }
-
-                    ToolsSubPanel.DOWNLOAD -> {
-                        StreamDownloadValidityContent(
-                            title = title,
-                            palette = palette,
-                            activeDownload = activeDownload,
-                            downloadedRecord = downloadedRecord,
-                            selectedValidity = selectedValidity,
-                            onSelectValidity = { selectedValidity = it },
-                            onStartDownload = {
-                                onStartDownload(selectedValidity)
-                                hudToast = "Downloading (${selectedValidity.label})"
-                            },
-                            onCancelDownload = {
-                                onCancelDownload()
-                                hudToast = "Download Cancelled"
-                            },
-                            onUpdateValidity = { recId, next ->
-                                onUpdateDownloadValidity(recId, next)
-                                hudToast = "Validity Updated: ${next.label}"
-                            },
-                            onDeleteDownload = { recId ->
-                                onDeleteDownload(recId)
-                                hudToast = "Offline Copy Deleted"
-                            },
-                            onBack = backToTools,
-                            onClose = closeAll
-                        )
-                    }
-
-                    ToolsSubPanel.PLAYER_SETTINGS -> {
-                        PlayerSettingsContent(
-                            settings = settings,
-                            palette = palette,
-                            onUpdateSettings = { updated ->
-                                touchOsd()
-                                latestOnUpdateSettings(updated)
-                                hudToast = "Player Settings Applied"
-                            },
-                            onBack = backToTools,
-                            onClose = closeAll
-                        )
-                    }
-
-                    ToolsSubPanel.NONE -> Unit
-                }
-            }
+            onDismiss = { stepBackPanel() }
         ) {
             val toolsFocusRequester = remember { FocusRequester() }
+            val toolsScrollState = rememberScrollState()
             TvModalFocusAnchor(
                 focusRequester = toolsFocusRequester,
                 enabled = activeToolsSubPanel == ToolsSubPanel.NONE,
-                keys = arrayOf("moreTools", activeToolsSubPanel)
+                keys = arrayOf("moreTools")
             )
             val brightnessTag = when {
                 manualBrightness < 0f -> "Auto"
                 manualBrightness >= 0.99f -> "MAX 100%"
                 else -> "${(manualBrightness * 100f).roundToInt()}%"
             }
-            // Keep SheetHeader fixed at top while tool rows scroll cleanly underneath
+            val speedOpen = activeToolsSubPanel == ToolsSubPanel.SPEED
+            val aspectOpen = activeToolsSubPanel == ToolsSubPanel.ASPECT
+            val brightnessOpen = activeToolsSubPanel == ToolsSubPanel.BRIGHTNESS
+
             SheetHeader(
                 title = "Playback Tools",
                 palette = palette,
@@ -1589,89 +1469,257 @@ fun ShreePlaybackOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(toolsMetrics.gapSm)
+                    .tvDpadScrollContainer(toolsScrollState, isVertical = true)
+                    .verticalScroll(toolsScrollState),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
+                // 1. Playback Speed + inline drop-down options
                 QuickToolRow(
                     icon = "PLAY",
                     title = "Playback Speed",
-                    value = "$speedLabel ›",
+                    value = if (speedOpen) "$speedLabel ▾" else "$speedLabel ›",
                     accentColor = palette.accent,
                     palette = palette,
-                    isSelected = activeToolsSubPanel == ToolsSubPanel.SPEED
+                    isSelected = speedOpen,
+                    modifier = Modifier.focusRequester(speedRowRequester)
                 ) {
                     touchOsd()
-                    activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.SPEED) ToolsSubPanel.NONE else ToolsSubPanel.SPEED
+                    activeToolsSubPanel = if (speedOpen) ToolsSubPanel.NONE else ToolsSubPanel.SPEED
+                }
+                AnimatedVisibility(
+                    visible = speedOpen,
+                    enter = expandVertically(tween(170)) + fadeIn(tween(130)),
+                    exit = shrinkVertically(tween(130)) + fadeOut(tween(90))
+                ) {
+                    val speedSubFocus = remember { FocusRequester() }
+                    TvModalFocusAnchor(focusRequester = speedSubFocus, enabled = speedOpen, keys = arrayOf("inlineSpeed"))
+                    val speedOptions = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(metrics.radiusMd))
+                            .background(Color(0x66040B0A))
+                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.28f), RoundedCornerShape(metrics.radiusMd))
+                            .padding(metrics.gapSm),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                    ) {
+                        speedOptions.chunked(4).forEachIndexed { rowIdx, chunk ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                            ) {
+                                chunk.forEachIndexed { colIdx, spd ->
+                                    val label = "${spd}x"
+                                    val selected = speedLabel.equals(label, ignoreCase = true) ||
+                                        (spd == 1.0f && speedLabel == "1x")
+                                    OptionChip(
+                                        label = if (spd == 1.0f) "1.0x" else label,
+                                        isSelected = selected,
+                                        palette = palette,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .then(if (rowIdx == 0 && colIdx == 0) Modifier.focusRequester(speedSubFocus) else Modifier)
+                                    ) {
+                                        touchOsd()
+                                        if (onSelectSpeed != null) {
+                                            onSelectSpeed(spd)
+                                        } else {
+                                            runCatching { player.setPlaybackSpeed(spd) }
+                                            onCycleSpeed()
+                                        }
+                                        hudToast = "Playback Speed: $label"
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
+                // 2. Aspect Ratio + inline drop-down options
                 QuickToolRow(
                     icon = "FULLSCREEN",
                     title = "Aspect Ratio",
-                    value = "$aspectLabel ›",
+                    value = if (aspectOpen) "$aspectLabel ▾" else "$aspectLabel ›",
                     accentColor = palette.accent,
                     palette = palette,
-                    isSelected = activeToolsSubPanel == ToolsSubPanel.ASPECT
+                    isSelected = aspectOpen,
+                    modifier = Modifier.focusRequester(aspectRowRequester)
                 ) {
                     touchOsd()
-                    activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.ASPECT) ToolsSubPanel.NONE else ToolsSubPanel.ASPECT
+                    activeToolsSubPanel = if (aspectOpen) ToolsSubPanel.NONE else ToolsSubPanel.ASPECT
+                }
+                AnimatedVisibility(
+                    visible = aspectOpen,
+                    enter = expandVertically(tween(170)) + fadeIn(tween(130)),
+                    exit = shrinkVertically(tween(130)) + fadeOut(tween(90))
+                ) {
+                    val aspectSubFocus = remember { FocusRequester() }
+                    TvModalFocusAnchor(focusRequester = aspectSubFocus, enabled = aspectOpen, keys = arrayOf("inlineAspect"))
+                    val aspectOptions = remember {
+                        listOf(
+                            "Fit" to "Original aspect ratio",
+                            "Fill" to "Stretch to fill screen",
+                            "Zoom" to "Cinema zoom crop"
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(metrics.radiusMd))
+                            .background(Color(0x66040B0A))
+                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.28f), RoundedCornerShape(metrics.radiusMd))
+                            .padding(metrics.gapSm),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                    ) {
+                        aspectOptions.forEachIndexed { idx, (label, desc) ->
+                            val selected = aspectLabel.equals(label, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (idx == 0) Modifier.focusRequester(aspectSubFocus) else Modifier)
+                                    .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = metrics.radiusSm) {
+                                        touchOsd()
+                                        if (onSelectAspect != null) {
+                                            onSelectAspect(label)
+                                        } else {
+                                            onCycleAspect()
+                                        }
+                                        hudToast = "Aspect Ratio: $label"
+                                    }
+                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) palette.accent else Color.White,
+                                        fontSize = metrics.labelSp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = desc,
+                                        color = palette.textMuted,
+                                        fontSize = metrics.microSp,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (selected) {
+                                    VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
+                                }
+                            }
+                        }
+                    }
                 }
 
+                // 3. Screen Brightness + inline drop-down slider & presets
                 QuickToolRow(
                     icon = "BRIGHTNESS",
                     title = "Screen Brightness",
-                    value = "$brightnessTag ›",
+                    value = if (brightnessOpen) "$brightnessTag ▾" else "$brightnessTag ›",
                     accentColor = if (manualBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
                     palette = palette,
-                    isSelected = activeToolsSubPanel == ToolsSubPanel.BRIGHTNESS
+                    isSelected = brightnessOpen,
+                    modifier = Modifier.focusRequester(brightnessRowRequester)
                 ) {
                     touchOsd()
-                    activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.BRIGHTNESS) ToolsSubPanel.NONE else ToolsSubPanel.BRIGHTNESS
+                    activeToolsSubPanel = if (brightnessOpen) ToolsSubPanel.NONE else ToolsSubPanel.BRIGHTNESS
                 }
-
-                if (isDownloadableStream || downloadedRecord != null) {
-                    val dlStatus = when {
-                        activeDownload != null && activeDownload.errorMessage == null -> "${(activeDownload.fraction * 100).roundToInt()}%"
-                        downloadedRecord != null -> "Saved"
-                        else -> "Save"
+                AnimatedVisibility(
+                    visible = brightnessOpen,
+                    enter = expandVertically(tween(170)) + fadeIn(tween(130)),
+                    exit = shrinkVertically(tween(130)) + fadeOut(tween(90))
+                ) {
+                    val brightSubFocus = remember { FocusRequester() }
+                    TvModalFocusAnchor(focusRequester = brightSubFocus, enabled = brightnessOpen, keys = arrayOf("inlineBrightness"))
+                    val levels = remember {
+                        listOf(
+                            -1f to "Auto",
+                            0.25f to "25%",
+                            0.50f to "50%",
+                            0.75f to "75%",
+                            1.0f to "MAX"
+                        )
                     }
-                    QuickToolRow(
-                        icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
-                        title = "Offline Download",
-                        value = "$dlStatus ›",
-                        accentColor = palette.accent,
-                        palette = palette,
-                        isSelected = activeToolsSubPanel == ToolsSubPanel.DOWNLOAD
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(metrics.radiusMd))
+                            .background(Color(0x66040B0A))
+                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.28f), RoundedCornerShape(metrics.radiusMd))
+                            .padding(metrics.gapSm),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
-                        touchOsd()
-                        activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.DOWNLOAD) ToolsSubPanel.NONE else ToolsSubPanel.DOWNLOAD
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(metrics.scaledDp(28f))
+                                    .focusRequester(brightSubFocus)
+                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                        touchOsd()
+                                        val base = if (manualBrightness < 0f) 0.5f else manualBrightness
+                                        val next = (base - 0.1f).coerceAtLeast(0.05f)
+                                        applyManualBrightness(next)
+                                        hudToast = "Brightness: ${(next * 100f).roundToInt()}%"
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("-", color = Color.White, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
+                            }
+                            LinearProgressIndicator(
+                                progress = { if (manualBrightness < 0f) 0.5f else manualBrightness.coerceIn(0.03f, 1f) },
+                                color = if (manualBrightness >= 0.99f) Color(0xFFF5D687) else palette.accent,
+                                trackColor = Color(0x28FFFFFF),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(metrics.scaledDp(6f))
+                                    .clip(RoundedCornerShape(metrics.radiusSm))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(metrics.scaledDp(28f))
+                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                        touchOsd()
+                                        val base = if (manualBrightness < 0f) 0.5f else manualBrightness
+                                        val next = (base + 0.1f).coerceAtMost(1.0f)
+                                        applyManualBrightness(next)
+                                        hudToast = if (next >= 0.99f) "Brightness: MAX 100%" else "Brightness: ${(next * 100f).roundToInt()}%"
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("+", color = Color.White, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                        ) {
+                            levels.forEach { (value, label) ->
+                                val selected = if (value < 0f) manualBrightness < 0f else kotlin.math.abs(manualBrightness - value) < 0.04f
+                                OptionChip(
+                                    label = label,
+                                    isSelected = selected,
+                                    palette = palette,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    touchOsd()
+                                    applyManualBrightness(value)
+                                    hudToast = when {
+                                        value < 0f -> "Brightness: System Auto"
+                                        value >= 0.99f -> "Brightness: MAX 100%"
+                                        else -> "Brightness: ${(value * 100f).roundToInt()}%"
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                QuickToolRow(
-                    icon = "LOCK",
-                    title = "Lock Screen",
-                    value = "Touch & Keys",
-                    accentColor = palette.accent,
-                    palette = palette
-                ) {
-                    isLocked = true
-                    activeToolsSubPanel = ToolsSubPanel.NONE
-                    panelMode = OverlayPanelMode.NONE
-                    touchOsd()
-                }
-
-                QuickToolRow(
-                    icon = "GEAR",
-                    title = "Player Settings",
-                    value = "Decoder • Buffer ›",
-                    accentColor = palette.accent,
-                    palette = palette,
-                    isSelected = activeToolsSubPanel == ToolsSubPanel.PLAYER_SETTINGS
-                ) {
-                    touchOsd()
-                    activeToolsSubPanel = if (activeToolsSubPanel == ToolsSubPanel.PLAYER_SETTINGS) ToolsSubPanel.NONE else ToolsSubPanel.PLAYER_SETTINGS
-                }
-
+                // 4. Stop Playback (unique action not on main cinema bar)
                 QuickToolRow(
                     icon = "STOP",
                     title = "Stop Playback",
@@ -1692,7 +1740,7 @@ fun ShreePlaybackOverlay(
             visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.AI_ENHANCE,
             registry = anchorRegistry,
             anchorKey = "enhance",
-            width = toolsMetrics.drawerWidthMedium.coerceAtLeast(324.dp),
+            width = metrics.drawerWidthMedium.coerceAtLeast(metrics.scaledDp(324f)),
             palette = palette,
             defaultHorizontalBias = 0.30f,
             onDismiss = {
@@ -1739,7 +1787,7 @@ fun ShreePlaybackOverlay(
             visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.AUDIO_ENHANCE,
             registry = anchorRegistry,
             anchorKey = "audio_enhance",
-            width = toolsMetrics.drawerWidthMedium.coerceAtLeast(324.dp),
+            width = metrics.drawerWidthMedium.coerceAtLeast(metrics.scaledDp(324f)),
             palette = palette,
             defaultHorizontalBias = 0.44f,
             onDismiss = {
@@ -1798,12 +1846,11 @@ fun ShreePlaybackOverlay(
         // ANCHORED ROLL-UP AUDIO / SUBTITLE TRACK SELECTOR (Rolls up directly above Audio or Subtitles pill)
         val isTrackPanelOpen = isFullscreen && !isLocked && (panelMode == OverlayPanelMode.AUDIO || panelMode == OverlayPanelMode.SUBTITLE)
         val isAudioPanel = panelMode == OverlayPanelMode.AUDIO
-        val trackMetrics = LocalNexusMetrics.current
         AnchoredRollUpPopover(
             visible = isTrackPanelOpen,
             registry = anchorRegistry,
             anchorKey = if (isAudioPanel) "audio" else "subtitle",
-            width = trackMetrics.drawerWidthNarrow,
+            width = metrics.drawerWidthNarrow,
             palette = palette,
             defaultHorizontalBias = if (isAudioPanel) 0.72f else 0.84f,
             onDismiss = {
@@ -1818,7 +1865,7 @@ fun ShreePlaybackOverlay(
             TvModalFocusAnchor(focusRequester = trackFocusRequester, enabled = true, keys = arrayOf(panelMode))
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(trackMetrics.gapSm)
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 SheetHeader(
                     title = if (isAudioPanel) "Audio Tracks" else "Subtitles (CC)",
@@ -1831,12 +1878,12 @@ fun ShreePlaybackOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvGlassFocusable(palette = palette, cornerRadius = 9.dp) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                 disableSubtitles()
                             }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                     ) {
-                        Text("Disable Subtitles", color = palette.textSecondary, fontSize = 12.sp)
+                        Text("Disable Subtitles", color = palette.textSecondary, fontSize = metrics.bodySp)
                     }
                 }
 
@@ -1844,13 +1891,13 @@ fun ShreePlaybackOverlay(
                     Text(
                         text = if (isAudioPanel) "Single default audio stream" else "No embedded subtitles found",
                         color = palette.textMuted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(vertical = 8.dp)
+                        fontSize = metrics.bodySp,
+                        modifier = Modifier.padding(vertical = metrics.gapSm)
                     )
                 } else {
                     LazyColumn(
-                        modifier = Modifier.heightIn(max = 210.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.heightIn(max = metrics.scaledDp(210f)),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         items(
                             items = tracks,
@@ -1862,7 +1909,7 @@ fun ShreePlaybackOverlay(
                                     .tvGlassFocusable(
                                         palette = palette,
                                         isSelected = tr.isSelected,
-                                        cornerRadius = 9.dp
+                                        cornerRadius = metrics.radiusSm
                                     ) {
                                         selectTrack(
                                             if (isAudioPanel) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT,
@@ -1870,13 +1917,13 @@ fun ShreePlaybackOverlay(
                                             tr.trackIndex
                                         )
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = tr.label,
                                     color = if (tr.isSelected) palette.accent else Color.White,
-                                    fontSize = 12.sp,
+                                    fontSize = metrics.bodySp,
                                     fontWeight = if (tr.isSelected) FontWeight.Bold else FontWeight.Normal,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1992,22 +2039,23 @@ private fun VerticalGestureMeterHud(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val metrics = LocalNexusMetrics.current
     Column(
         modifier = modifier
-            .width(64.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .width(metrics.scaledDp(64f))
+            .clip(RoundedCornerShape(metrics.radiusXl))
             .background(Color(0xC406100F))
-            .border(0.8.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-            .padding(vertical = 12.dp, horizontal = 8.dp),
+            .border(metrics.hairlineWidth, accentColor.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusXl))
+            .padding(vertical = metrics.gapMd, horizontal = metrics.gapSm),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
-        VectorIcon(icon, accentColor, Modifier.size(18.dp))
+        VectorIcon(icon, accentColor, Modifier.size(metrics.iconMd))
         Box(
             modifier = Modifier
-                .width(7.dp)
-                .height(104.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .width(metrics.scaledDp(7f))
+                .height(metrics.scaledDp(104f))
+                .clip(RoundedCornerShape(metrics.radiusSm))
                 .background(Color(0x33FFFFFF)),
             contentAlignment = Alignment.BottomCenter
         ) {
@@ -2015,14 +2063,14 @@ private fun VerticalGestureMeterHud(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(fraction.coerceIn(0.03f, 1f))
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(metrics.radiusSm))
                     .background(accentColor)
             )
         }
         Text(
             text = label,
             color = Color.White,
-            fontSize = 10.sp,
+            fontSize = metrics.captionSp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
@@ -2094,24 +2142,24 @@ private fun ColumnScope.BrightnessControlContent(
         Text(
             text = "Tip: Swipe up/down on the left side of the video anytime to adjust brightness smoothly.",
             color = palette.textMuted,
-            fontSize = 10.sp
+            fontSize = metrics.captionSp
         )
         // Fine step adjustment bar (-10% / Progress / +10%)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                    .size(metrics.badgeSquareSize)
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                         val base = if (currentBrightness < 0f) 0.5f else currentBrightness
                         onSelectBrightness((base - 0.1f).coerceAtLeast(0.05f))
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("-", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("-", color = Color.White, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
             }
             LinearProgressIndicator(
                 progress = { if (currentBrightness < 0f) 0.5f else currentBrightness.coerceIn(0.03f, 1f) },
@@ -2119,41 +2167,41 @@ private fun ColumnScope.BrightnessControlContent(
                 trackColor = Color(0x28FFFFFF),
                 modifier = Modifier
                     .weight(1f)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .height(metrics.scaledDp(6f))
+                    .clip(RoundedCornerShape(metrics.radiusSm))
             )
             Box(
                 modifier = Modifier
-                    .size(30.dp)
-                    .tvGlassFocusable(palette = palette, cornerRadius = 8.dp) {
+                    .size(metrics.badgeSquareSize)
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                         val base = if (currentBrightness < 0f) 0.5f else currentBrightness
                         onSelectBrightness((base + 0.1f).coerceAtMost(1.0f))
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("+", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("+", color = Color.White, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
             }
         }
         // Quick presets including 1-tap MAX 100%
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             levels.forEach { (value, label) ->
                 val isSelected = if (value < 0f) currentBrightness < 0f else kotlin.math.abs(currentBrightness - value) < 0.04f
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 8.dp) {
+                        .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusSm) {
                             onSelectBrightness(value)
                         }
-                        .padding(vertical = 7.dp),
+                        .padding(vertical = metrics.gapSm),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         color = if (isSelected) palette.accent else Color.White,
-                        fontSize = 10.sp,
+                        fontSize = metrics.captionSp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
@@ -2214,16 +2262,18 @@ private fun ColumnScope.PlayerSettingsContent(
         onClose = onClose
     )
 
+    val settingsScrollState = rememberScrollState()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .tvDpadScrollContainer(settingsScrollState, isVertical = true)
+            .verticalScroll(settingsScrollState),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         // 1. Buffer Profile Presets
         SettingSectionLabel("Buffer Preset (Stream Stability)", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             BufferProfile.entries.forEach { preset ->
                 val active = settings.minBufferSec == preset.minBufferSec &&
                     settings.maxBufferSec == preset.maxBufferSec &&
@@ -2249,7 +2299,7 @@ private fun ColumnScope.PlayerSettingsContent(
 
         // 2. Min Buffer Duration
         SettingSectionLabel("Min Buffer Time (${settings.minBufferSec}s)", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             listOf(10, 15, 30, 60).forEach { sec ->
                 OptionChip("${sec}s", settings.minBufferSec == sec, palette, Modifier.weight(1f)) {
                     val safeMax = settings.maxBufferSec.coerceAtLeast(sec + 15)
@@ -2260,7 +2310,7 @@ private fun ColumnScope.PlayerSettingsContent(
 
         // 3. Max Buffer Duration
         SettingSectionLabel("Max Buffer Time (${settings.maxBufferSec}s)", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             listOf(30, 50, 120, 240).forEach { sec ->
                 OptionChip("${sec}s", settings.maxBufferSec == sec, palette, Modifier.weight(1f)) {
                     val safeMin = settings.minBufferSec.coerceAtMost(sec - 5).coerceAtLeast(5)
@@ -2272,7 +2322,7 @@ private fun ColumnScope.PlayerSettingsContent(
         // 4. Target Buffer Memory Size
         val sizeLabel = if (settings.bufferSizeMb <= 0) "Auto" else "${settings.bufferSizeMb} MB"
         SettingSectionLabel("Buffer Memory Size ($sizeLabel)", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             listOf(0 to "Auto", 64 to "64 MB", 128 to "128 MB", 256 to "256 MB").forEach { (mb, label) ->
                 OptionChip(label, settings.bufferSizeMb == mb, palette, Modifier.weight(1f)) {
                     onUpdateSettings(settings.copy(bufferSizeMb = mb))
@@ -2282,7 +2332,7 @@ private fun ColumnScope.PlayerSettingsContent(
 
         // 5. Playback Start / Rebuffer Threshold
         SettingSectionLabel("Start / Rebuffer Threshold", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             listOf(
                 Triple(800, 1500, "0.8s"),
                 Triple(1200, 2200, "1.2s"),
@@ -2297,7 +2347,7 @@ private fun ColumnScope.PlayerSettingsContent(
 
         // 6. Seek Step Interval
         SettingSectionLabel("Seek Skip Step (${settings.seekStepSec}s)", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             listOf(5, 10, 15, 30).forEach { sec ->
                 OptionChip("${sec}s", settings.seekStepSec == sec, palette, Modifier.weight(1f)) {
                     onUpdateSettings(settings.copy(seekStepSec = sec))
@@ -2307,7 +2357,7 @@ private fun ColumnScope.PlayerSettingsContent(
 
         // 7. Decoder Priority
         SettingSectionLabel("Video Decoder Mode", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             DecoderPriority.entries.forEach { mode ->
                 OptionChip(mode.label.substringBefore(" "), settings.decoderPriority == mode, palette, Modifier.weight(1f)) {
                     onUpdateSettings(settings.copy(decoderPriorityId = mode.id))
@@ -2317,7 +2367,7 @@ private fun ColumnScope.PlayerSettingsContent(
 
         // 8. Subtitle Size
         SettingSectionLabel("Subtitle Text Size", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             listOf(0.85f to "Small", 1.05f to "Medium", 1.28f to "Large", 1.50f to "XL").forEach { (scale, label) ->
                 OptionChip(label, kotlin.math.abs(settings.subtitleScale - scale) < 0.05f, palette, Modifier.weight(1f)) {
                     onUpdateSettings(settings.copy(subtitleScale = scale))
@@ -2329,18 +2379,18 @@ private fun ColumnScope.PlayerSettingsContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .tvGlassFocusable(palette = palette, isSelected = settings.autoResumeEnabled, cornerRadius = 10.dp) {
+                .tvGlassFocusable(palette = palette, isSelected = settings.autoResumeEnabled, cornerRadius = metrics.radiusMd) {
                     onUpdateSettings(settings.copy(autoResumeEnabled = !settings.autoResumeEnabled))
                 }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Auto-Resume Last Position", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text("Auto-Resume Last Position", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
             Text(
                 text = if (settings.autoResumeEnabled) "ON" else "OFF",
                 color = if (settings.autoResumeEnabled) palette.accent else palette.textMuted,
-                fontSize = 11.sp,
+                fontSize = metrics.labelSp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -2370,7 +2420,7 @@ fun BoxScope.StreamDownloadValiditySheet(
             visible = true,
             registry = anchorRegistry,
             anchorKey = anchorKey,
-            width = metrics.drawerWidthMedium.coerceAtLeast(320.dp),
+            width = metrics.drawerWidthMedium.coerceAtLeast(metrics.scaledDp(320f)),
             palette = palette,
             defaultHorizontalBias = 0.48f,
             onDismiss = onClose
@@ -2395,11 +2445,11 @@ fun BoxScope.StreamDownloadValiditySheet(
             modifier = Modifier
                 .align(Alignment.Center)
                 .width(metrics.modalWidth)
-                .heightIn(max = 460.dp)
+                .heightIn(max = metrics.dialogMaxHeight)
                 .padding(horizontal = metrics.padH, vertical = metrics.padV)
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(metrics.radiusXl))
                 .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                .border(1.dp, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(metrics.radiusXl))
                 .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
                 .padding(metrics.gapMd),
             verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -2438,6 +2488,7 @@ private fun ColumnScope.StreamDownloadValidityContent(
     onBack: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     val downloadFocusRequester = remember { FocusRequester() }
     TvModalFocusAnchor(focusRequester = downloadFocusRequester, enabled = true, keys = arrayOf("downloadSheet", title))
 
@@ -2453,7 +2504,7 @@ private fun ColumnScope.StreamDownloadValidityContent(
     Text(
         text = title,
         color = Color.White,
-        fontSize = 12.5.sp,
+        fontSize = metrics.bodySp,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis
@@ -2462,16 +2513,16 @@ private fun ColumnScope.StreamDownloadValidityContent(
     when {
         activeDownload != null && activeDownload.errorMessage == null -> {
             // Live Download Progress View
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(activeDownload.statusNote, color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(activeDownload.statusNote, color = palette.accent, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = "${(activeDownload.fraction * 100f).roundToInt()}%  •  ${StreamDownloadManager.formatBytes(activeDownload.speedBytesPerSec)}/s",
                         color = Color.White,
-                        fontSize = 11.sp
+                        fontSize = metrics.labelSp
                     )
                 }
                 LinearProgressIndicator(
@@ -2480,26 +2531,26 @@ private fun ColumnScope.StreamDownloadValidityContent(
                     trackColor = Color(0x28FFFFFF),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .height(metrics.scaledDp(6f))
+                        .clip(RoundedCornerShape(metrics.radiusSm))
                 )
                 val downloadedText = StreamDownloadManager.formatBytes(activeDownload.downloadedBytes)
                 val totalText = if (activeDownload.totalBytes > 0L) " / ${StreamDownloadManager.formatBytes(activeDownload.totalBytes)}" else ""
                 Text(
                     text = "$downloadedText$totalText  •  Validity: ${activeDownload.validity.label}",
                     color = palette.textSecondary,
-                    fontSize = 11.sp
+                    fontSize = metrics.labelSp
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
                             onCancelDownload()
                         }
-                        .padding(vertical = 9.dp),
+                        .padding(vertical = metrics.gapSm),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Cancel Download", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Cancel Download", color = palette.danger, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -2509,14 +2560,16 @@ private fun ColumnScope.StreamDownloadValidityContent(
             Text(
                 text = "Saved locally (${StreamDownloadManager.formatBytes(downloadedRecord.fileSizeBytes)}) • Change retention validity:",
                 color = palette.textSecondary,
-                fontSize = 10.5.sp
+                fontSize = metrics.captionSp
             )
+            val savedScrollState = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .tvDpadScrollContainer(savedScrollState, isVertical = true)
+                    .verticalScroll(savedScrollState),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 ValidityOptionList(
                     selected = downloadedRecord.validity,
@@ -2527,14 +2580,14 @@ private fun ColumnScope.StreamDownloadValidityContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tvGlassFocusable(palette = palette, cornerRadius = 10.dp) {
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
                         onDeleteDownload(downloadedRecord.id)
                         onClose()
                     }
-                    .padding(vertical = 9.dp),
+                    .padding(vertical = metrics.gapSm),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Delete Offline Copy", color = palette.danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Delete Offline Copy", color = palette.danger, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -2544,20 +2597,22 @@ private fun ColumnScope.StreamDownloadValidityContent(
                 Text(
                     text = "Last attempt failed: ${activeDownload.errorMessage}",
                     color = palette.danger,
-                    fontSize = 10.5.sp
+                    fontSize = metrics.captionSp
                 )
             }
             Text(
                 text = "Select how long to keep on device (auto-cleans when expired):",
                 color = palette.textSecondary,
-                fontSize = 10.5.sp
+                fontSize = metrics.captionSp
             )
+            val validityScrollState = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .tvDpadScrollContainer(validityScrollState, isVertical = true)
+                    .verticalScroll(validityScrollState),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 ValidityOptionList(
                     selected = selectedValidity,
@@ -2568,19 +2623,19 @@ private fun ColumnScope.StreamDownloadValidityContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = 11.dp) {
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusMd) {
                         onStartDownload()
                     }
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = metrics.gapMd),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                VectorIcon("DOWNLOAD", palette.accent, Modifier.size(15.dp))
-                Spacer(Modifier.width(8.dp))
+                VectorIcon("DOWNLOAD", palette.accent, Modifier.size(metrics.iconSm))
+                Spacer(Modifier.width(metrics.gapSm))
                 Text(
                     text = "Download Now  •  ${selectedValidity.label}",
                     color = Color.White,
-                    fontSize = 12.sp,
+                    fontSize = metrics.bodySp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -2595,37 +2650,38 @@ private fun ValidityOptionList(
     palette: NexusPalette,
     onSelect: (DownloadValidity) -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         DownloadValidity.entries.forEach { option ->
             val isSelected = selected == option
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 10.dp) {
+                    .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd) {
                         onSelect(option)
                     }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs / 4)) {
                     Text(
                         text = option.label,
                         color = if (isSelected) palette.accent else Color.White,
-                        fontSize = 12.sp,
+                        fontSize = metrics.bodySp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = option.subtitle,
                         color = palette.textMuted,
-                        fontSize = 10.sp
+                        fontSize = metrics.captionSp
                     )
                 }
                 if (isSelected) {
-                    VectorIcon("CHECK", palette.accent, Modifier.size(15.dp))
+                    VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
                 }
             }
         }
@@ -2641,26 +2697,27 @@ private fun SheetHeader(
     onBack: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(metrics.scaledDp(28f))
                     .then(if (closeFocusRequester != null) Modifier.focusRequester(closeFocusRequester) else Modifier)
                     .cinemaCircleFocusable(palette.accent) { onBack() },
                 contentAlignment = Alignment.Center
             ) {
-                VectorIcon("BACK", Color.White, Modifier.size(13.dp))
+                VectorIcon("BACK", Color.White, Modifier.size(metrics.iconSm))
             }
         }
         Text(
             text = title,
             color = palette.accent,
-            fontSize = 13.sp,
+            fontSize = metrics.headingSp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -2668,22 +2725,23 @@ private fun SheetHeader(
         )
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(metrics.scaledDp(28f))
                 .then(if (onBack == null && closeFocusRequester != null) Modifier.focusRequester(closeFocusRequester) else Modifier)
                 .cinemaCircleFocusable(palette.accent) { onClose() },
             contentAlignment = Alignment.Center
         ) {
-            VectorIcon("CLOSE", Color.White, Modifier.size(13.dp))
+            VectorIcon("CLOSE", Color.White, Modifier.size(metrics.iconSm))
         }
     }
 }
 
 @Composable
 private fun SettingSectionLabel(text: String, palette: NexusPalette) {
+    val metrics = LocalNexusMetrics.current
     Text(
         text = text,
         color = palette.textSecondary,
-        fontSize = 11.sp,
+        fontSize = metrics.labelSp,
         fontWeight = FontWeight.SemiBold
     )
 }
@@ -2696,16 +2754,17 @@ private fun OptionChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Box(
         modifier = modifier
-            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 8.dp, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 7.dp),
+            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusSm, onClick = onClick)
+            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(7f)),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = if (isSelected) palette.accent else Color.White,
-            fontSize = 10.sp,
+            fontSize = metrics.captionSp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -2723,11 +2782,14 @@ private fun HeroPlayPauseButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val buttonSize = metrics.scaledDp(sizeDp.toFloat())
+    val iconSize = metrics.scaledDp(sizeDp * 0.44f)
     Box(
         modifier = modifier
-            .size(sizeDp.dp)
+            .size(buttonSize)
             .cinemaCircleFocusable(accentColor, isActive = true, onClick = onClick)
-            .border(1.8.dp, Color.White.copy(alpha = 0.92f), CircleShape),
+            .border(metrics.scaledDp(1.8f), Color.White.copy(alpha = 0.92f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (isBuffering) {
@@ -2736,7 +2798,7 @@ private fun HeroPlayPauseButton(
         VectorIcon(
             type = if (isPlaying) "PAUSE" else "PLAY",
             tint = Color.White,
-            modifier = Modifier.size((sizeDp * 0.44f).dp)
+            modifier = Modifier.size(iconSize)
         )
     }
 }
@@ -2744,6 +2806,9 @@ private fun HeroPlayPauseButton(
 // Isolated infinite rotation ring so Compose stops ticking frames completely once buffering ends
 @Composable
 private fun BufferingSpinRing(accentColor: Color) {
+    val metrics = LocalNexusMetrics.current
+    val ringPad = metrics.scaledDp(3f)
+    val strokeWidthDp = metrics.scaledDp(2.6f)
     val spinTransition = rememberInfiniteTransition(label = "bufferingSpin")
     val spinAngle by spinTransition.animateFloat(
         initialValue = 0f,
@@ -2754,13 +2819,13 @@ private fun BufferingSpinRing(accentColor: Color) {
         ),
         label = "bufferingAngle"
     )
-    Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+    Canvas(modifier = Modifier.fillMaxSize().padding(ringPad)) {
         drawArc(
             color = accentColor,
             startAngle = spinAngle,
             sweepAngle = 110f,
             useCenter = false,
-            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+            style = Stroke(width = strokeWidthDp.toPx(), cap = StrokeCap.Round)
         )
     }
 }
@@ -2775,13 +2840,16 @@ private fun CircleIconControl(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val buttonSize = metrics.scaledDp(sizeDp.toFloat())
+    val iconSize = metrics.scaledDp(sizeDp * 0.46f)
     Box(
         modifier = modifier
-            .size(sizeDp.dp)
+            .size(buttonSize)
             .cinemaCircleFocusable(accentColor, isActive = isActive, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        VectorIcon(icon, if (isActive) accentColor else Color.White, Modifier.size((sizeDp * 0.46f).dp))
+        VectorIcon(icon, if (isActive) accentColor else Color.White, Modifier.size(iconSize))
     }
 }
 
@@ -2801,9 +2869,9 @@ private fun NormalControlPill(
             .cinemaCircleFocusable(accentColor) { onClick() }
             .padding(horizontal = metrics.gapMd),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
-        VectorIcon(icon, Color.White, Modifier.size(14.dp))
+        VectorIcon(icon, Color.White, Modifier.size(metrics.iconSm))
         Text(label, color = Color.White, fontSize = metrics.labelSp, fontWeight = FontWeight.Medium)
     }
 }
@@ -2821,27 +2889,29 @@ fun FloatingBadgeCinemaPill(
     pillHeightDp: Int = 38,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val pillHeight = metrics.scaledDp(pillHeightDp.toFloat())
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
     ) {
         // Floating active-mode tag hovering cleanly right above the pill button
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
+                .clip(CircleShape)
                 .background(if (badgeActive) accentColor.copy(alpha = 0.22f) else Color(0x99060E0D))
                 .border(
-                    width = 0.85.dp,
+                    width = metrics.hairlineWidth,
                     color = if (badgeActive) accentColor.copy(alpha = 0.82f) else Color(0x45FFFFFF),
-                    shape = RoundedCornerShape(999.dp)
+                    shape = CircleShape
                 )
-                .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(1.5f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = badgeText,
                 color = if (badgeActive) accentColor else Color(0xCCFFFFFF),
-                fontSize = 8.5.sp,
+                fontSize = metrics.microSp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1
             )
@@ -2849,21 +2919,21 @@ fun FloatingBadgeCinemaPill(
         // Main focusable & anchor-tracked cinema pill button
         Row(
             modifier = modifier
-                .height(pillHeightDp.dp)
+                .height(pillHeight)
                 .cinemaCircleFocusable(accentColor, isActive = isActive, onClick = onClick)
-                .padding(horizontal = 11.dp),
+                .padding(horizontal = metrics.gapMd),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
         ) {
             VectorIcon(
                 type = icon,
                 tint = if (isActive) accentColor else Color.White,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(metrics.iconSm)
             )
             Text(
                 text = label,
                 color = if (isActive) accentColor else Color.White,
-                fontSize = 11.sp,
+                fontSize = metrics.labelSp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
@@ -2881,30 +2951,31 @@ private fun CinemaActionPill(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Row(
         modifier = modifier
-            .height(38.dp)
+            .height(metrics.scaledDp(38f))
             .cinemaCircleFocusable(accentColor, isActive = isActive, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = metrics.gapMd),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         VectorIcon(
             type = icon,
             tint = if (isActive) accentColor else Color.White,
-            modifier = Modifier.size(14.5.dp)
+            modifier = Modifier.size(metrics.iconSm)
         )
         Text(
             text = label,
             color = if (isActive) accentColor else Color.White,
-            fontSize = 11.5.sp,
+            fontSize = metrics.labelSp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
     }
 }
 
-// Clean full-width labeled action row inside the fullscreen Quick Tools drawer (highlights active cascading sub-panel)
+// Clean full-width labeled action row inside the fullscreen Quick Tools drawer (highlights active inline drop-down)
 @Composable
 private fun QuickToolRow(
     icon: String,
@@ -2914,30 +2985,32 @@ private fun QuickToolRow(
     palette: NexusPalette,
     isDanger: Boolean = false,
     isSelected: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 11.dp, onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 10.dp),
+            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd, onClick = onClick)
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
             modifier = Modifier.weight(1f)
         ) {
             VectorIcon(
                 type = icon,
                 tint = if (isDanger) palette.danger else accentColor,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(metrics.iconMd)
             )
             Text(
                 text = title,
                 color = if (isDanger) palette.danger else if (isSelected) palette.accent else Color.White,
-                fontSize = 12.5.sp,
+                fontSize = metrics.bodySp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
@@ -2945,7 +3018,7 @@ private fun QuickToolRow(
         Text(
             text = value,
             color = if (isDanger) palette.danger.copy(alpha = 0.85f) else accentColor,
-            fontSize = 11.5.sp,
+            fontSize = metrics.labelSp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
@@ -2994,10 +3067,10 @@ fun BoxScope.StreamQualitySheet(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(metrics.radiusMd))
                 .background(palette.accent.copy(alpha = 0.12f))
-                .border(0.7.dp, palette.accent.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 11.dp, vertical = 8.dp),
+                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.32f), RoundedCornerShape(metrics.radiusMd))
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -3005,7 +3078,7 @@ fun BoxScope.StreamQualitySheet(
                 Text(
                     text = if (activeHeight > 0) "Playing: ${activeWidth}×${activeHeight} (${activeHeight}p)" else "Playing: Adaptive Stream",
                     color = palette.accent,
-                    fontSize = 11.sp,
+                    fontSize = metrics.labelSp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -3015,51 +3088,53 @@ fun BoxScope.StreamQualitySheet(
                         else -> "Adaptive cap fetches lower chunks automatically on HLS/DASH"
                     },
                     color = palette.textMuted,
-                    fontSize = 9.sp
+                    fontSize = metrics.microSp
                 )
             }
             if (activeBitrate > 0) {
                 Text(
                     text = if (activeBitrate >= 1_000_000) String.format("%.1fM", activeBitrate / 1_000_000f) else "${activeBitrate / 1000}K",
                     color = Color.White,
-                    fontSize = 10.sp,
+                    fontSize = metrics.captionSp,
                     fontWeight = FontWeight.Bold
                 )
             }
         }
 
+        val qualityScrollState = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .tvDpadScrollContainer(qualityScrollState, isVertical = true)
+                .verticalScroll(qualityScrollState),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
             // 0. Direct Multi-Resolution Variants (YouTube 2160p 4K / 1440p 2K / 1080p / 720p / 480p / 360p / 240p / 144p)
             if (qualityVariants.isNotEmpty() && onSelectVariant != null) {
                 SettingSectionLabel("Available Resolutions", palette)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                     qualityVariants.forEach { variant ->
                         val isActive = (activeVariantUrl.isNotBlank() && variant.videoUrl == activeVariantUrl) ||
                             (activeVariantUrl.isBlank() && activeHeight > 0 && variant.height == activeHeight)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, isSelected = isActive, cornerRadius = 10.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = isActive, cornerRadius = metrics.radiusMd) {
                                     onSelectVariant(variant)
                                 }
-                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = variant.label,
                                 color = if (isActive) palette.accent else Color.White,
-                                fontSize = 12.sp,
+                                fontSize = metrics.bodySp,
                                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
                             )
                             if (isActive) {
-                                Text("ACTIVE", color = palette.accent, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("ACTIVE", color = palette.accent, fontSize = metrics.microSp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
@@ -3071,16 +3146,16 @@ fun BoxScope.StreamQualitySheet(
                 if (qualityVariants.isNotEmpty()) "Default Quality Preference" else "Custom Stream Quality Limit",
                 palette
             )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                 StreamQualityCap.entries.forEach { cap ->
                     val isSelected = currentCap == cap
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = 10.dp) {
+                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd) {
                                 onSelectCap(cap)
                             }
-                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -3088,17 +3163,17 @@ fun BoxScope.StreamQualitySheet(
                             Text(
                                 text = cap.label,
                                 color = if (isSelected) palette.accent else Color.White,
-                                fontSize = 12.sp,
+                                fontSize = metrics.bodySp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                             Text(
                                 text = cap.subtitle,
                                 color = palette.textMuted,
-                                fontSize = 9.sp
+                                fontSize = metrics.microSp
                             )
                         }
                         if (isSelected) {
-                            VectorIcon("CHECK", palette.accent, Modifier.size(14.dp))
+                            VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
                         }
                     }
                 }
@@ -3107,26 +3182,26 @@ fun BoxScope.StreamQualitySheet(
             // 2. Exact Adaptive Server Variants (when HLS/DASH manifest exposes multiple tracks)
             if (detectedTracks.size > 1) {
                 SettingSectionLabel("Server Adaptive Variants", palette)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                     detectedTracks.forEach { tr ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, isSelected = tr.isSelected, cornerRadius = 10.dp) {
+                                .tvGlassFocusable(palette = palette, isSelected = tr.isSelected, cornerRadius = metrics.radiusMd) {
                                     onSelectExactTrack(tr)
                                 }
-                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = tr.label,
                                 color = if (tr.isSelected) palette.accent else Color.White,
-                                fontSize = 12.sp,
+                                fontSize = metrics.bodySp,
                                 fontWeight = if (tr.isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                             if (tr.isSelected) {
-                                Text("ACTIVE", color = palette.accent, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("ACTIVE", color = palette.accent, fontSize = metrics.microSp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
@@ -3154,12 +3229,12 @@ fun BoxScope.StreamQualitySheet(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = metrics.padH, bottom = 104.dp)
+                .padding(end = metrics.padH, bottom = metrics.pctH(0.18f, min = metrics.scaledDp(84f)))
                 .width(metrics.drawerWidthMedium)
-                .heightIn(max = 380.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .heightIn(max = metrics.pctH(0.66f, max = metrics.dialogMaxHeight))
+                .clip(RoundedCornerShape(metrics.radiusLg))
                 .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                .border(0.9.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusLg))
                 .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
                 .padding(metrics.gapMd),
             verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
