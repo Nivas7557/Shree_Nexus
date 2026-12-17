@@ -62,16 +62,12 @@ object VideoPlayerEngine {
         ExoPlayerPool.evictIdle()
 
         val appCtx = context.applicationContext
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(if (useCloudTranscoder || isTelegramLiveProxy) 22_000 else 12_000)
-            .setReadTimeoutMs(
-                when {
-                    isTelegramLiveProxy -> 65_000
-                    useCloudTranscoder -> 30_000
-                    else -> 20_000
-                }
-            )
+        val connectTimeout = if (useCloudTranscoder || isTelegramLiveProxy) 22_000 else 12_000
+        val readTimeout = when {
+            isTelegramLiveProxy -> 65_000
+            useCloudTranscoder -> 30_000
+            else -> 20_000
+        }
 
         val headers = session.headers.toMutableMap()
         if (isTelegramLiveProxy) {
@@ -94,8 +90,14 @@ object VideoPlayerEngine {
                 headers["Authorization"] = "Bearer ${settings.transcoderAccessToken.trim()}"
             }
         }
-        httpFactory.setDefaultRequestProperties(headers)
 
+        val httpFactory = androidx.media3.datasource.DataSource.Factory {
+            BrowserVpnManager.createMedia3HttpDataSource(
+                headers = headers,
+                connectTimeoutMs = connectTimeout,
+                readTimeoutMs = readTimeout
+            )
+        }
         val dataSourceFactory = DefaultDataSource.Factory(appCtx, httpFactory)
         val extractorsFactory = DefaultExtractorsFactory().apply {
             setConstantBitrateSeekingEnabled(true)

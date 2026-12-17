@@ -222,12 +222,11 @@ object ExoPlayerPool {
     private fun buildLiveExoPlayer(appContext: Context, config: LivePlayerPoolConfig): ExoPlayer {
         val backBufferMs = config.timeshiftMinutes.coerceIn(0, 20) * 60_000
         val dynamicHttpFactory = DataSource.Factory {
-            DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(15_000)
-                .setDefaultRequestProperties(liveHeadersRef.get())
-                .createDataSource()
+            BrowserVpnManager.createMedia3HttpDataSource(
+                headers = liveHeadersRef.get(),
+                connectTimeoutMs = 10_000,
+                readTimeoutMs = 15_000
+            )
         }
         val dataSourceFactory = DefaultDataSource.Factory(appContext, dynamicHttpFactory)
         val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)

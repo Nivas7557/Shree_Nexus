@@ -4,113 +4,48 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.VpnService
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
-import com.wireguard.config.Config
-import com.wireguard.crypto.Key
-import com.wireguard.crypto.KeyPair
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.VpnExitInfo
 import tv.shree.nexus.model.VpnServerNode
-import java.io.ByteArrayInputStream
-import java.io.File
-import java.net.ConnectException
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.Socket
 import java.net.URL
-import java.nio.charset.StandardCharsets
-import java.time.Instant
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
-// ShreeVPN Pro Engine powered by NexusVpnService + WireGuard GoBackend:
-// - Auto / Fastest Mode: Zero-login Cloudflare WARP WireGuard keypair registration + local .conf persistence
-// - Country Selector Mode (SG, JP, NL, DE, GB, US, CA, IN): Per-country .conf profiles + real ping checks + auto-failover to WARP
-// - Per-app split tunneling: GoBackend enforces builder.addAllowedApplication(context.packageName) for this app ONLY
+// Lightweight in-app ShreeVPN engine (no VpnService, no native .so binaries, zero system-wide routing).
+// Scoped cleanly to ShreeSurf WebView (ProxyController) + in-app HTTP & Live TV/Video streams (java.net.Proxy).
 object BrowserVpnManager {
 
     data class CountrySpec(
         val code: String,
         val name: String,
         val flag: String
-    )
-
-    data class WireGuardStats(
-        val rxBytes: Long,
-        val txBytes: Long,
-        val latestHandshakeEpochMs: Long,
-        val endpoint: String
-    )
-
-    data class WireGuardConfigSummary(
-        val endpoint: String,
-        val host: String,
-        val port: Int,
-        val peerPublicKeyShort: String,
-        val addressLabel: String,
-        val splitTunnelPackage: String
-    )
-
-    data class TunnelUiState(
-        val isConnected: Boolean = false,
-        val statusText: String = "ShreeVPN Off",
-        val activeEndpoint: String = "",
-        val isFailoverWarp: Boolean = false
-    )
-
-    sealed class VpnSyncResult {
-        data class Connected(val status: String, val node: VpnServerNode? = null) : VpnSyncResult()
-        data class Disconnected(val status: String) : VpnSyncResult()
-        data class PermissionRequired(val intent: Intent, val status: String = "Grant Android VPN permission") : VpnSyncResult()
-        data class Error(val status: String) : VpnSyncResult()
-    }
-
-    private data class WarpProfile(
-        val privateKey: String,
-        val ipv4: String,
-        val ipv6: String,
-        val peerPublicKey: String,
-        val defaultEndpoint: String,
-        val savedConf: String
-    )
-
-    private data class WarpEdgeSpec(
-        val id: String,
-        val host: String,
-        val port: Int,
-        val label: String
-    )
-
-    private const val WARP_PREFS_NAME = "shree_wg_warp_profile"
-    private const val COUNTRY_PREFS_NAME = "shree_wg_country_profiles"
-    private const val WARP_CONF_FILENAME = "warp_wireguard.conf"
-    private const val DEFAULT_WARP_PEER_PUBKEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
-
-    private val builtInWarpEdges = listOf(
-        WarpEdgeSpec("wg-warp-192-1", "162.159.192.1", 2408, "Cloudflare WARP 1"),
-        WarpEdgeSpec("wg-warp-193-1", "162.159.193.1", 2408, "Cloudflare WARP 2"),
-        WarpEdgeSpec("wg-warp-195-1", "162.159.195.1", 2408, "Cloudflare WARP 3"),
-        WarpEdgeSpec("wg-warp-192-6", "162.159.192.6", 2408, "Cloudflare WARP 4"),
-        WarpEdgeSpec("wg-warp-engage", "engage.cloudflareclient.com", 2408, "Cloudflare WARP Anycast")
     )
 
     val supportedCountries: List<CountrySpec> = listOf(
@@ -127,10 +62,6 @@ object BrowserVpnManager {
     private val countryLookup: Map<String, CountrySpec> = supportedCountries.associateBy { it.code }
     private val mainLooperHandler = Handler(Looper.getMainLooper())
     private val mainThreadExecutor = Executor { runnable -> mainLooperHandler.post(runnable) }
-    private val tunnelMutex = Mutex()
-
-    private val _tunnelStateFlow = MutableStateFlow(TunnelUiState())
-    val tunnelStateFlow: StateFlow<TunnelUiState> = _tunnelStateFlow.asStateFlow()
 
     @Volatile
     var cachedNodes: List<VpnServerNode> = emptyList()
@@ -138,6 +69,10 @@ object BrowserVpnManager {
 
     @Volatile
     var activeRelayNode: VpnServerNode? = null
+        private set
+
+    @Volatile
+    var activeJavaProxy: Proxy? = null
         private set
 
     private val failedNodeIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -160,13 +95,7 @@ object BrowserVpnManager {
         })();
     """
 
-    fun isWireGuardTunnelActive(): Boolean = NexusVpnService.isTunnelUp()
-
-    fun prepareVpnPermission(context: Context): Intent? =
-        runCatching { VpnService.prepare(context.applicationContext) }.getOrNull()
-
     fun isSystemVpnActive(context: Context): Boolean {
-        if (isWireGuardTunnelActive()) return false
         return runCatching {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return false
@@ -182,177 +111,185 @@ object BrowserVpnManager {
         }.getOrDefault(false)
     }
 
-    fun isWireGuardConfigText(raw: String): Boolean {
-        val text = raw.trim()
-        return text.contains("[Interface]", ignoreCase = true) &&
-            text.contains("[Peer]", ignoreCase = true)
+    // Returns the active java.net.Proxy for external URLs, bypassing loopback and local LAN hosts
+    fun currentJavaProxyForUrl(urlString: String): Proxy? {
+        val proxy = activeJavaProxy ?: return null
+        val host = runCatching { Uri.parse(urlString).host.orEmpty().lowercase() }.getOrDefault("")
+        if (host.isBlank() || isLocalOrLanHost(host)) return null
+        return proxy
     }
 
-    // Validate WireGuard .conf syntax and inspect resolved endpoint + app-only split tunnel package
-    fun validateWireGuardConfig(context: Context, rawConf: String): Result<WireGuardConfigSummary> {
-        return runCatching {
-            val appCtx = context.applicationContext
-            val parsed = NexusVpnService.parseWithAppSplitTunneling(appCtx, rawConf)
-            val peer = parsed.peers.firstOrNull()
-                ?: throw IllegalArgumentException("WireGuard config must define at least one [Peer]")
-            val ep = peer.endpoint.orElse(null)
-            val endpointStr = ep?.toString() ?: "dynamic"
-            val host = ep?.host ?: ""
-            val port = ep?.port ?: 51820
-            val pubShort = peer.publicKey.toBase64().take(10) + "…"
-            val addr = parsed.`interface`.addresses.joinToString(", ") { it.toString() }.ifBlank { "auto" }
-            WireGuardConfigSummary(
-                endpoint = endpointStr,
-                host = host,
-                port = port,
-                peerPublicKeyShort = pubShort,
-                addressLabel = addr,
-                splitTunnelPackage = appCtx.packageName
-            )
+    private fun isLocalOrLanHost(host: String): Boolean {
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host.endsWith(".local")) {
+            return true
         }
+        return host.startsWith("192.168.") ||
+            host.startsWith("10.") ||
+            Regex("^172\\.(1[6-9]|2[0-9]|3[0-1])\\.").containsMatchIn(host)
     }
 
-    // Save/read/remove user-imported WireGuard .conf profiles per country code (SG, JP, NL, DE, GB, US, CA, IN)
-    fun saveCountryWireGuardConfig(context: Context, countryCode: String, rawConf: String): Result<WireGuardConfigSummary> {
-        val code = countryCode.trim().uppercase()
-        if (code !in countryLookup) {
-            return Result.failure(IllegalArgumentException("Unsupported country code: $code"))
+    // Builds a Media3 HttpDataSource honoring active in-app proxy routing when ShreeVPN is ON,
+    // or stock DefaultHttpDataSource when direct or using Device System VPN.
+    @OptIn(UnstableApi::class)
+    fun createMedia3HttpDataSource(
+        headers: Map<String, String>,
+        connectTimeoutMs: Int = 12_000,
+        readTimeoutMs: Int = 20_000
+    ): HttpDataSource {
+        val proxy = activeJavaProxy
+        if (proxy == null) {
+            return DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(connectTimeoutMs)
+                .setReadTimeoutMs(readTimeoutMs)
+                .setDefaultRequestProperties(headers)
+                .createDataSource()
         }
-        val check = validateWireGuardConfig(context, rawConf)
-        if (check.isFailure) return check
-        context.applicationContext
-            .getSharedPreferences(COUNTRY_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString("wg_conf_$code", rawConf.trim())
-            .apply()
-        return check
-    }
-
-    fun getCountryWireGuardConfig(context: Context, countryCode: String): String {
-        val code = countryCode.trim().uppercase()
-        if (code.isBlank() || code == "AUTO") return ""
-        return context.applicationContext
-            .getSharedPreferences(COUNTRY_PREFS_NAME, Context.MODE_PRIVATE)
-            .getString("wg_conf_$code", "")
-            .orEmpty()
-    }
-
-    fun clearCountryWireGuardConfig(context: Context, countryCode: String) {
-        val code = countryCode.trim().uppercase()
-        context.applicationContext
-            .getSharedPreferences(COUNTRY_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .remove("wg_conf_$code")
-            .apply()
-    }
-
-    fun getConfiguredCountryCodes(context: Context): Set<String> {
-        val prefs = context.applicationContext.getSharedPreferences(COUNTRY_PREFS_NAME, Context.MODE_PRIVATE)
-        return supportedCountries.mapNotNull { spec ->
-            val saved = prefs.getString("wg_conf_${spec.code}", "").orEmpty()
-            if (isWireGuardConfigText(saved)) spec.code else null
-        }.toSet()
-    }
-
-    // Called by NexusVpnService when notification "Disconnect" button or Android OS onRevoke() stops the tunnel
-    internal fun onServiceTunnelStopped(reason: String) {
-        activeRelayNode = null
-        _tunnelStateFlow.value = TunnelUiState(
-            isConnected = false,
-            statusText = reason,
-            activeEndpoint = "",
-            isFailoverWarp = false
+        return ProxiedHttpDataSource(
+            proxy = proxy,
+            defaultRequestProperties = headers,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs
         )
     }
 
-    // Probe real WireGuard endpoints: user country .conf servers + built-in Cloudflare WARP Anycast edges
-    suspend fun discoverAndPingCountryNodes(context: Context? = null): List<VpnServerNode> = withContext(Dispatchers.IO) {
+    // Queries public relay pools across supported countries and verifies end-to-end HTTPS tunneling latency
+    suspend fun discoverAndPingCountryNodes(): List<VpnServerNode> = withContext(Dispatchers.IO) {
         failedNodeIds.clear()
-        val traceInfo = probeCloudflareTrace(Proxy.NO_PROXY)
-        val baseTraceLatency = traceInfo?.latencyMs ?: -1
+        val rawCandidates = fetchLiveProxyCandidates()
+        if (rawCandidates.isEmpty()) return@withContext emptyList()
 
-        val countryNodesFuture = async(Dispatchers.IO) {
-            if (context == null) return@async emptyList<VpnServerNode>()
-            supportedCountries.map { spec ->
+        // Test top 3 candidates per country + top global candidates concurrently
+        val testBatch = buildList {
+            supportedCountries.forEach { spec ->
+                addAll(rawCandidates.filter { it.countryCode == spec.code }.take(3))
+            }
+        }.distinctBy { "${it.host}:${it.port}" }.take(24)
+
+        val verified = coroutineScope {
+            testBatch.map { node ->
                 async(Dispatchers.IO) {
-                    val conf = getCountryWireGuardConfig(context, spec.code)
-                    if (!isWireGuardConfigText(conf)) return@async null
-                    val summary = validateWireGuardConfig(context, conf).getOrNull() ?: return@async null
-                    val ping = if (summary.host.isNotBlank()) measureEndpointLatencyMs(summary.host, -1) else -1
-                    VpnServerNode(
-                        id = "wg-country-${spec.code}",
-                        countryCode = spec.code,
-                        countryName = spec.name,
-                        flag = spec.flag,
-                        host = summary.host,
-                        port = summary.port,
-                        protocol = "WG",
-                        pingMs = ping,
-                        reachable = ping > 0,
-                        endpoint = summary.endpoint,
-                        publicKey = summary.peerPublicKeyShort
+                    val javaProxy = Proxy(
+                        if (node.protocol.equals("SOCKS5", ignoreCase = true)) Proxy.Type.SOCKS else Proxy.Type.HTTP,
+                        InetSocketAddress(node.host, node.port)
                     )
+                    val info = probeCloudflareTrace(javaProxy)
+                    if (info != null) {
+                        node.copy(pingMs = info.latencyMs, reachable = true)
+                    } else {
+                        null
+                    }
                 }
             }.awaitAll().filterNotNull()
-        }
+        }.sortedBy { it.pingMs }
 
-        val warpNodesFuture = async(Dispatchers.IO) {
-            builtInWarpEdges.map { edge ->
-                async(Dispatchers.IO) {
-                    val rtt = measureEndpointLatencyMs(edge.host, baseTraceLatency)
-                    val warpCountryCode = traceInfo?.countryCode?.takeIf { it in countryLookup } ?: "AUTO"
-                    val spec = countryLookup[warpCountryCode]
-                    VpnServerNode(
-                        id = edge.id,
-                        countryCode = "AUTO",
-                        countryName = spec?.let { "WARP (${it.name})" } ?: edge.label,
-                        flag = spec?.flag ?: "\uD83D\uDEE1\uFE0F",
-                        host = edge.host,
-                        port = edge.port,
-                        protocol = "WG",
-                        pingMs = rtt,
-                        reachable = rtt > 0,
-                        endpoint = "${edge.host}:${edge.port}",
-                        publicKey = DEFAULT_WARP_PEER_PUBKEY,
-                        colo = traceInfo?.locationLabel.orEmpty()
-                    )
-                }
-            }.awaitAll()
-        }
-
-        val allMeasured = (countryNodesFuture.await() + warpNodesFuture.await())
-            .filter { it.reachable }
-            .sortedBy { it.pingMs }
-
-        cachedNodes = allMeasured
-        allMeasured
+        cachedNodes = verified
+        verified
     }
 
-    private fun measureEndpointLatencyMs(host: String, fallbackTraceMs: Int): Int {
-        val start = System.currentTimeMillis()
-        val resolved = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return -1
-        val tcpRtt = runCatching {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(resolved, 443), 1400)
-            }
-            (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
-        }.recoverCatching { err ->
-            if (err is ConnectException) {
-                (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
-            } else {
-                -1
-            }
-        }.getOrDefault(-1)
+    private suspend fun fetchLiveProxyCandidates(): List<VpnServerNode> = coroutineScope {
+        val countryCsv = supportedCountries.joinToString(",") { it.code }
+        val geoNodeJob = async(Dispatchers.IO) {
+            fetchGeoNodeProxies(supportedCountries.map { it.code }.toSet())
+        }
+        val proxyScrapeHttpJob = async(Dispatchers.IO) {
+            fetchProxyScrape("http", countryCsv)
+        }
+        val proxyScrapeSocksJob = async(Dispatchers.IO) {
+            fetchProxyScrape("socks5", countryCsv)
+        }
+        (geoNodeJob.await() + proxyScrapeHttpJob.await() + proxyScrapeSocksJob.await())
+            .distinctBy { "${it.host}:${it.port}" }
+    }
 
-        if (tcpRtt > 0) return tcpRtt
-        return if (fallbackTraceMs > 0) fallbackTraceMs else -1
+    private fun fetchGeoNodeProxies(allowedCountries: Set<String>): List<VpnServerNode> {
+        return runCatching {
+            val apiUrl = "https://proxylist.geonode.com/api/proxy-list?limit=80&page=1&sort_by=lastChecked&sort_type=desc&protocols=http%2Chttps%2Csocks5"
+            val conn = (URL(apiUrl).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", ShreeSurfCoreEngine.cachedHttpUserAgent())
+            }
+            try {
+                if (conn.responseCode != 200) return emptyList()
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val data = JSONObject(text).optJSONArray("data") ?: return emptyList()
+                buildList {
+                    for (i in 0 until data.length()) {
+                        val obj = data.optJSONObject(i) ?: continue
+                        val ip = obj.optString("ip").trim()
+                        val port = obj.optInt("port", -1)
+                        val country = obj.optString("country").trim().uppercase()
+                        val protocols = obj.optJSONArray("protocols")
+                        val proto = protocols?.optString(0)?.trim()?.uppercase().orEmpty().ifBlank { "HTTP" }
+                        if (ip.isNotBlank() && port in 1..65535 && country in allowedCountries) {
+                            val spec = countryLookup[country] ?: continue
+                            add(
+                                VpnServerNode(
+                                    id = "gn-$country-$ip-$port",
+                                    countryCode = spec.code,
+                                    countryName = spec.name,
+                                    flag = spec.flag,
+                                    host = ip,
+                                    port = port,
+                                    protocol = if (proto == "SOCKS5") "SOCKS5" else "HTTP"
+                                )
+                            )
+                        }
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun fetchProxyScrape(protocol: String, countryCsv: String): List<VpnServerNode> {
+        return runCatching {
+            val apiUrl = "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=json&protocol=$protocol&country=$countryCsv&timeout=3500"
+            val conn = (URL(apiUrl).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", ShreeSurfCoreEngine.cachedHttpUserAgent())
+            }
+            try {
+                if (conn.responseCode != 200) return emptyList()
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONObject(text).optJSONArray("proxies") ?: return emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        if (!obj.optBoolean("alive", true)) continue
+                        val ip = obj.optString("ip").trim()
+                        val port = obj.optInt("port", -1)
+                        val country = obj.optJSONObject("ip_data")?.optString("countryCode")?.trim()?.uppercase().orEmpty()
+                        val spec = countryLookup[country] ?: continue
+                        if (ip.isNotBlank() && port in 1..65535) {
+                            add(
+                                VpnServerNode(
+                                    id = "ps-$country-$ip-$port",
+                                    countryCode = spec.code,
+                                    countryName = spec.name,
+                                    flag = spec.flag,
+                                    host = ip,
+                                    port = port,
+                                    protocol = if (protocol.equals("socks5", true)) "SOCKS5" else "HTTP"
+                                )
+                            )
+                        }
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun selectBestNodeForCountry(countryCode: String, nodes: List<VpnServerNode> = cachedNodes): VpnServerNode? {
         val pool = nodes.filter { it.reachable && it.id !in failedNodeIds }
         if (pool.isEmpty()) return null
         return if (countryCode.equals("AUTO", ignoreCase = true)) {
-            pool.filter { it.countryCode == "AUTO" }.minByOrNull { it.pingMs } ?: pool.minByOrNull { it.pingMs }
+            pool.minByOrNull { it.pingMs }
         } else {
             pool.filter { it.countryCode.equals(countryCode, ignoreCase = true) }
                 .minByOrNull { it.pingMs }
@@ -373,409 +310,65 @@ object BrowserVpnManager {
             .mapValues { (_, list) -> list.minBy { it.pingMs } }
     }
 
-    /**
-     * Synchronizes WireGuard VpnService (via NexusVpnService + GoBackend) with strict per-app split tunneling.
-     * - AUTO_COUNTRY ("AUTO"): Zero-login Cloudflare WARP WireGuard profile
-     * - AUTO_COUNTRY (SG/JP/NL/DE/GB/US/CA/IN): Uses country .conf if present, with automatic failover to WARP on failure
-     * - CUSTOM_PROXY: Uses custom WireGuard .conf if present, else falls back cleanly to local Orbot HTTP/SOCKS5 relay
-     */
-    suspend fun syncVpnTunnel(
-        context: Context,
+    fun disconnectTunnel() {
+        clearWebViewProxyOverride()
+        activeRelayNode = null
+        activeJavaProxy = null
+    }
+
+    // Applies or clears WebView ProxyController AND in-app Java Proxy synchronously
+    fun syncWebViewProxy(
         enabled: Boolean,
         mode: BrowserVpnMode,
         countryCode: String = "AUTO",
         proxyHost: String = "",
         proxyPort: Int = 8118,
-        wireGuardConfigText: String = "",
         explicitNode: VpnServerNode? = null
-    ): VpnSyncResult = withContext(Dispatchers.IO) {
-        tunnelMutex.withLock {
-            val appContext = context.applicationContext
+    ): Pair<Boolean, String> {
+        val overrideSupported = isProxyOverrideSupported()
 
-            if (!enabled) {
-                NexusVpnService.stopTunnel(appContext)
-                clearWebViewProxyOverride()
-                activeRelayNode = null
-                _tunnelStateFlow.value = TunnelUiState(isConnected = false, statusText = "ShreeVPN Off")
-                return@withLock VpnSyncResult.Disconnected("ShreeVPN Off")
-            }
-
-            when (mode) {
-                BrowserVpnMode.AUTO_COUNTRY -> {
-                    val prepareIntent = prepareVpnPermission(appContext)
-                    if (prepareIntent != null) {
-                        _tunnelStateFlow.value = TunnelUiState(isConnected = false, statusText = "Grant Android VPN permission")
-                        return@withLock VpnSyncResult.PermissionRequired(
-                            intent = prepareIntent,
-                            status = "Grant Android VPN permission to connect"
-                        )
-                    }
-
-                    clearWebViewProxyOverride()
-                    val normalizedCode = countryCode.trim().uppercase().ifBlank { "AUTO" }
-                    val countrySpec = countryLookup[normalizedCode]
-
-                    // 1. Country Selector Mode: Try user-imported/live WireGuard .conf for selected country first
-                    if (normalizedCode != "AUTO" && countrySpec != null) {
-                        val countryConf = getCountryWireGuardConfig(appContext, normalizedCode)
-                        if (isWireGuardConfigText(countryConf)) {
-                            val summary = validateWireGuardConfig(appContext, countryConf).getOrNull()
-                            val countryNode = explicitNode?.takeIf { it.countryCode == normalizedCode }
-                                ?: cachedNodes.firstOrNull { it.countryCode == normalizedCode && it.reachable }
-                                ?: VpnServerNode(
-                                    id = "wg-country-$normalizedCode",
-                                    countryCode = normalizedCode,
-                                    countryName = countrySpec.name,
-                                    flag = countrySpec.flag,
-                                    host = summary?.host.orEmpty(),
-                                    port = summary?.port ?: 51820,
-                                    protocol = "WG",
-                                    pingMs = if (!summary?.host.isNullOrBlank()) measureEndpointLatencyMs(summary!!.host, -1) else -1,
-                                    reachable = true,
-                                    endpoint = summary?.endpoint.orEmpty()
-                                )
-
-                            if (summary != null && (countryNode.pingMs > 0 || summary.host.isBlank())) {
-                                val startRes = NexusVpnService.startTunnel(
-                                    context = appContext,
-                                    wgQuickConf = countryConf,
-                                    label = "WireGuard • ${countrySpec.flag} ${countrySpec.name}",
-                                    endpoint = summary.endpoint,
-                                    signature = "COUNTRY|$normalizedCode|${countryConf.hashCode()}"
-                                )
-                                if (startRes is NexusVpnService.ServiceCommandResult.Started) {
-                                    activeRelayNode = countryNode
-                                    val status = buildString {
-                                        append("WireGuard • ${countrySpec.flag} ${countrySpec.name}")
-                                        if (countryNode.pingMs > 0) append(" (${countryNode.pingMs}ms)")
-                                    }
-                                    _tunnelStateFlow.value = TunnelUiState(
-                                        isConnected = true,
-                                        statusText = status,
-                                        activeEndpoint = summary.endpoint,
-                                        isFailoverWarp = false
-                                    )
-                                    return@withLock VpnSyncResult.Connected(status, countryNode)
-                                }
-                            }
-                            // Country node unreachable or tunnel failed -> automatic failover to Cloudflare WARP below
-                            return@withLock connectCloudflareWarp(
-                                appContext = appContext,
-                                explicitNode = explicitNode?.takeIf { it.countryCode == "AUTO" },
-                                failoverBanner = "${countrySpec.flag} ${countrySpec.name} unavailable — failover to WARP"
-                            )
-                        } else {
-                            // No custom .conf imported for this country -> automatic failover to Cloudflare WARP
-                            return@withLock connectCloudflareWarp(
-                                appContext = appContext,
-                                explicitNode = explicitNode?.takeIf { it.countryCode == "AUTO" },
-                                failoverBanner = "WARP Failover (${countrySpec.flag} ${countrySpec.name} has no .conf)"
-                            )
-                        }
-                    }
-
-                    // 2. Auto / Fastest Mode: Zero-login Cloudflare WARP WireGuard
-                    return@withLock connectCloudflareWarp(
-                        appContext = appContext,
-                        explicitNode = explicitNode
-                    )
-                }
-
-                BrowserVpnMode.CUSTOM_PROXY -> {
-                    val trimmedConf = wireGuardConfigText.trim()
-                    if (isWireGuardConfigText(trimmedConf)) {
-                        val prepareIntent = prepareVpnPermission(appContext)
-                        if (prepareIntent != null) {
-                            return@withLock VpnSyncResult.PermissionRequired(
-                                intent = prepareIntent,
-                                status = "Grant Android VPN permission for WireGuard .conf"
-                            )
-                        }
-                        clearWebViewProxyOverride()
-                        val summary = validateWireGuardConfig(appContext, trimmedConf).getOrElse { err ->
-                            return@withLock VpnSyncResult.Error("Invalid WireGuard .conf: ${err.message ?: "parse error"}")
-                        }
-                        val startRes = NexusVpnService.startTunnel(
-                            context = appContext,
-                            wgQuickConf = trimmedConf,
-                            label = "WireGuard Custom",
-                            endpoint = summary.endpoint,
-                            signature = "CUSTOM_CONF|${trimmedConf.hashCode()}"
-                        )
-                        return@withLock when (startRes) {
-                            is NexusVpnService.ServiceCommandResult.Started -> {
-                                activeRelayNode = null
-                                val status = "WireGuard Custom • ${summary.endpoint}"
-                                _tunnelStateFlow.value = TunnelUiState(
-                                    isConnected = true,
-                                    statusText = status,
-                                    activeEndpoint = summary.endpoint,
-                                    isFailoverWarp = false
-                                )
-                                VpnSyncResult.Connected(status)
-                            }
-                            is NexusVpnService.ServiceCommandResult.Failed -> {
-                                val rePrompt = prepareVpnPermission(appContext)
-                                if (rePrompt != null) {
-                                    VpnSyncResult.PermissionRequired(rePrompt, "Grant Android VPN permission")
-                                } else {
-                                    VpnSyncResult.Error("WireGuard error: ${startRes.error}")
-                                }
-                            }
-                            is NexusVpnService.ServiceCommandResult.Stopped -> VpnSyncResult.Disconnected(startRes.reason)
-                        }
-                    }
-
-                    // Local Orbot HTTP/SOCKS5 proxy fallback when no WireGuard .conf is specified
-                    NexusVpnService.stopTunnel(appContext)
-                    activeRelayNode = null
-                    val endpoint = parseCustomProxyEndpoint(proxyHost, proxyPort)
-                        ?: return@withLock VpnSyncResult.Error("Paste WireGuard .conf or enter proxy host & port")
-                    if (!isProxyOverrideSupported()) {
-                        return@withLock VpnSyncResult.Error("WebView Proxy Override unsupported — paste WireGuard .conf")
-                    }
-                    val proxyRes = applyWebViewProxyOverride(endpoint.webViewRule)
-                    return@withLock if (proxyRes.isSuccess) {
-                        val status = "Local Relay: ${endpoint.webViewRule}"
-                        _tunnelStateFlow.value = TunnelUiState(isConnected = true, statusText = status, activeEndpoint = endpoint.webViewRule)
-                        VpnSyncResult.Connected(status)
-                    } else {
-                        VpnSyncResult.Error("Proxy error: ${proxyRes.exceptionOrNull()?.message ?: "failed"}")
-                    }
-                }
-
-                BrowserVpnMode.SYSTEM_VPN -> {
-                    NexusVpnService.stopTunnel(appContext)
-                    clearWebViewProxyOverride()
-                    activeRelayNode = null
-                    _tunnelStateFlow.value = TunnelUiState(isConnected = false, statusText = "Routing via Android System VPN")
-                    return@withLock VpnSyncResult.Connected("Routing via Android System VPN")
-                }
-            }
-        }
-    }
-
-    private suspend fun connectCloudflareWarp(
-        appContext: Context,
-        explicitNode: VpnServerNode? = null,
-        failoverBanner: String? = null
-    ): VpnSyncResult {
-        val chosen = explicitNode
-            ?: selectBestNodeForCountry("AUTO")
-            ?: defaultFallbackWarpNode()
-        val warpProfile = ensureWarpProfile(appContext)
-            ?: return VpnSyncResult.Error("Cloudflare WARP registration failed — check internet or import .conf")
-
-        val endpointStr = chosen.endpoint.ifBlank { warpProfile.defaultEndpoint }
-        val wgQuickConf = buildWarpWgQuickConfig(warpProfile, endpointStr)
-        val label = if (failoverBanner != null) "Cloudflare WARP (Failover)" else "Cloudflare WARP"
-
-        val startRes = NexusVpnService.startTunnel(
-            context = appContext,
-            wgQuickConf = wgQuickConf,
-            label = label,
-            endpoint = endpointStr,
-            signature = "WARP|$endpointStr|${warpProfile.ipv4}"
-        )
-
-        return when (startRes) {
-            is NexusVpnService.ServiceCommandResult.Started -> {
-                activeRelayNode = chosen
-                val status = failoverBanner ?: buildString {
-                    append("WireGuard WARP")
-                    if (chosen.pingMs > 0) append(" (${chosen.pingMs}ms)")
-                }
-                _tunnelStateFlow.value = TunnelUiState(
-                    isConnected = true,
-                    statusText = status,
-                    activeEndpoint = endpointStr,
-                    isFailoverWarp = failoverBanner != null
-                )
-                VpnSyncResult.Connected(status, chosen)
-            }
-            is NexusVpnService.ServiceCommandResult.Failed -> {
-                val rePrompt = prepareVpnPermission(appContext)
-                if (rePrompt != null) {
-                    VpnSyncResult.PermissionRequired(rePrompt, "Grant Android VPN permission")
-                } else {
-                    _tunnelStateFlow.value = TunnelUiState(isConnected = false, statusText = "WireGuard error: ${startRes.error}")
-                    VpnSyncResult.Error("WireGuard error: ${startRes.error}")
-                }
-            }
-            is NexusVpnService.ServiceCommandResult.Stopped -> {
-                _tunnelStateFlow.value = TunnelUiState(isConnected = false, statusText = startRes.reason)
-                VpnSyncResult.Disconnected(startRes.reason)
-            }
-        }
-    }
-
-    fun getTunnelStats(context: Context): WireGuardStats? {
-        val stats = NexusVpnService.getStatistics(context) ?: return null
-        val latestHandshake = stats.peers()
-            .mapNotNull { key -> stats.peer(key)?.latestHandshakeEpochMillis() }
-            .maxOrNull() ?: 0L
-        return WireGuardStats(
-            rxBytes = stats.totalRx(),
-            txBytes = stats.totalTx(),
-            latestHandshakeEpochMs = latestHandshake,
-            endpoint = NexusVpnService.activeEndpoint
-        )
-    }
-
-    suspend fun disconnectTunnel(context: Context) = withContext(Dispatchers.IO) {
-        tunnelMutex.withLock {
-            NexusVpnService.stopTunnel(context.applicationContext)
+        if (!enabled || mode == BrowserVpnMode.SYSTEM_VPN) {
             clearWebViewProxyOverride()
             activeRelayNode = null
-            _tunnelStateFlow.value = TunnelUiState(isConnected = false, statusText = "ShreeVPN Off")
-        }
-    }
-
-    private fun buildWarpWgQuickConfig(profile: WarpProfile, endpointHostPort: String): String {
-        val addressLine = if (profile.ipv6.isNotBlank()) "${profile.ipv4}/32, ${profile.ipv6}/128" else "${profile.ipv4}/32"
-        val allowedIpsLine = if (profile.ipv6.isNotBlank()) "0.0.0.0/0, ::/0" else "0.0.0.0/0"
-        return """
-            [Interface]
-            PrivateKey = ${profile.privateKey}
-            Address = $addressLine
-            DNS = 1.1.1.1, 1.0.0.1
-            MTU = 1280
-
-            [Peer]
-            PublicKey = ${profile.peerPublicKey}
-            AllowedIPs = $allowedIpsLine
-            Endpoint = $endpointHostPort
-            PersistentKeepalive = 25
-        """.trimIndent()
-    }
-
-    private fun defaultFallbackWarpNode(): VpnServerNode {
-        val first = builtInWarpEdges.first()
-        return VpnServerNode(
-            id = first.id,
-            countryCode = "AUTO",
-            countryName = first.label,
-            flag = "\uD83D\uDEE1\uFE0F",
-            host = first.host,
-            port = first.port,
-            protocol = "WG",
-            pingMs = -1,
-            reachable = true,
-            endpoint = "${first.host}:${first.port}",
-            publicKey = DEFAULT_WARP_PEER_PUBKEY
-        )
-    }
-
-    // Load cached Cloudflare WARP WireGuard profile or register a new Curve25519 keypair and persist .conf locally
-    private fun ensureWarpProfile(appContext: Context): WarpProfile? {
-        val prefs = appContext.getSharedPreferences(WARP_PREFS_NAME, Context.MODE_PRIVATE)
-        val savedPriv = prefs.getString("private_key", null).orEmpty()
-        val savedV4 = prefs.getString("ipv4", null).orEmpty()
-        val savedV6 = prefs.getString("ipv6", null).orEmpty()
-        val savedPeerPub = prefs.getString("peer_pubkey", null).orEmpty()
-        val savedEndpoint = prefs.getString("endpoint", null).orEmpty()
-        val savedConf = prefs.getString("wg_conf", null).orEmpty()
-
-        if (savedPriv.isNotBlank() && savedV4.isNotBlank() && savedPeerPub.isNotBlank()) {
-            val validKey = runCatching { Key.fromBase64(savedPriv) }.isSuccess
-            if (validKey) {
-                return WarpProfile(
-                    privateKey = savedPriv,
-                    ipv4 = savedV4,
-                    ipv6 = savedV6,
-                    peerPublicKey = savedPeerPub,
-                    defaultEndpoint = savedEndpoint.ifBlank { "162.159.192.1:2408" },
-                    savedConf = savedConf
-                )
-            }
+            activeJavaProxy = null
+            return true to if (enabled) "Routing via Device System VPN" else "ShreeVPN Off"
         }
 
-        val keyPair = KeyPair()
-        val privateB64 = keyPair.privateKey.toBase64()
-        val publicB64 = keyPair.publicKey.toBase64()
-
-        return runCatching {
-            val payload = JSONObject().apply {
-                put("key", publicB64)
-                put("install_id", "")
-                put("fcm_token", "")
-                put("tos", Instant.now().toString())
-                put("model", "Android TV")
-                put("type", "Android")
-                put("locale", "en_US")
-            }.toString()
-
-            val conn = (URL("https://api.cloudflareclient.com/v0a2158/reg").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 7000
-                readTimeout = 7000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("User-Agent", "okhttp/3.12.1")
-                setRequestProperty("CF-Client-Version", "a-6.10-2158")
-            }
-            try {
-                conn.outputStream.use { os ->
-                    os.write(payload.toByteArray(StandardCharsets.UTF_8))
+        val ruleAndNode: Pair<String, VpnServerNode?> = when (mode) {
+            BrowserVpnMode.AUTO_COUNTRY -> {
+                val chosen = explicitNode ?: selectBestNodeForCountry(countryCode)
+                if (chosen == null) {
+                    clearWebViewProxyOverride()
+                    activeRelayNode = null
+                    activeJavaProxy = null
+                    return false to "No reachable relay yet — tap Ping Relays"
                 }
-                if (conn.responseCode !in 200..299) return@runCatching null
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val root = JSONObject(body)
-                val cfg = root.optJSONObject("config") ?: return@runCatching null
-                val addresses = cfg.optJSONObject("interface")?.optJSONObject("addresses")
-                val ipv4 = addresses?.optString("v4")?.trim().orEmpty().ifBlank { "172.16.0.2" }
-                val ipv6 = addresses?.optString("v6")?.trim().orEmpty()
-                val peer = cfg.optJSONArray("peers")?.optJSONObject(0)
-                val peerPub = peer?.optString("public_key")?.trim().orEmpty().ifBlank { DEFAULT_WARP_PEER_PUBKEY }
-                val epObj = peer?.optJSONObject("endpoint")
-                val epV4 = epObj?.optString("v4")?.trim().orEmpty()
-                val epHost = epObj?.optString("host")?.trim().orEmpty()
-                val resolvedEp = when {
-                    epV4.contains(":") -> epV4
-                    epHost.contains(":") -> epHost
-                    else -> "162.159.192.1:2408"
-                }
-
-                val profile = WarpProfile(
-                    privateKey = privateB64,
-                    ipv4 = ipv4,
-                    ipv6 = ipv6,
-                    peerPublicKey = peerPub,
-                    defaultEndpoint = resolvedEp,
-                    savedConf = ""
-                )
-                val generatedConf = buildWarpWgQuickConfig(profile, resolvedEp)
-
-                prefs.edit()
-                    .putString("private_key", privateB64)
-                    .putString("ipv4", ipv4)
-                    .putString("ipv6", ipv6)
-                    .putString("peer_pubkey", peerPub)
-                    .putString("endpoint", resolvedEp)
-                    .putString("wg_conf", generatedConf)
-                    .apply()
-
-                runCatching {
-                    File(appContext.filesDir, WARP_CONF_FILENAME).writeText(generatedConf, StandardCharsets.UTF_8)
-                }
-
-                profile.copy(savedConf = generatedConf)
-            } finally {
-                conn.disconnect()
+                chosen.proxyRule to chosen
             }
-        }.getOrNull()
-    }
-
-    private fun clearWebViewProxyOverride() {
-        if (!isProxyOverrideSupported()) return
-        mainLooperHandler.post {
-            runCatching {
-                ProxyController.getInstance().clearProxyOverride(mainThreadExecutor) {}
+            BrowserVpnMode.CUSTOM_PROXY -> {
+                val endpoint = parseCustomProxyEndpoint(proxyHost, proxyPort)
+                    ?: run {
+                        clearWebViewProxyOverride()
+                        activeRelayNode = null
+                        activeJavaProxy = null
+                        return false to "Enter custom proxy host & port (e.g. 127.0.0.1:8118)"
+                    }
+                endpoint.webViewRule to null
             }
+            BrowserVpnMode.SYSTEM_VPN -> "" to null
         }
-    }
 
-    private fun applyWebViewProxyOverride(rule: String): Result<Unit> {
+        val rule = ruleAndNode.first
+        val chosenNode = ruleAndNode.second
+        val resolvedJavaProxy = buildJavaProxyFromRule(rule)
+
+        if (!overrideSupported) {
+            // Even on rare WebViews without PROXY_OVERRIDE, in-app HTTP/streams still route via activeJavaProxy
+            activeRelayNode = chosenNode
+            activeJavaProxy = resolvedJavaProxy
+            return false to "WebView Proxy Override unsupported (in-app streams routed)"
+        }
+
         return runCatching {
             val config = ProxyConfig.Builder()
                 .addProxyRule(rule)
@@ -787,7 +380,36 @@ object BrowserVpnManager {
                     ProxyController.getInstance().setProxyOverride(config, mainThreadExecutor) {}
                 }
             }
+            activeRelayNode = chosenNode
+            activeJavaProxy = resolvedJavaProxy
+            val status = if (chosenNode != null) {
+                "Tunnel: ${chosenNode.flag} ${chosenNode.countryName} (${chosenNode.pingMs}ms)"
+            } else {
+                "Tunnel: $rule"
+            }
+            true to status
+        }.getOrElse { err ->
+            activeRelayNode = null
+            activeJavaProxy = null
+            false to "Proxy error: ${err.message ?: "failed"}"
         }
+    }
+
+    private fun clearWebViewProxyOverride() {
+        if (!isProxyOverrideSupported()) return
+        mainLooperHandler.post {
+            runCatching {
+                ProxyController.getInstance().clearProxyOverride(mainThreadExecutor) {}
+            }
+        }
+    }
+
+    private fun buildJavaProxyFromRule(rule: String): Proxy? {
+        val parsed = parseCustomProxyEndpoint(rule, 8080) ?: return null
+        return Proxy(
+            if (parsed.isSocks) Proxy.Type.SOCKS else Proxy.Type.HTTP,
+            InetSocketAddress(parsed.host, parsed.port)
+        )
     }
 
     private data class ParsedProxyEndpoint(
@@ -828,20 +450,23 @@ object BrowserVpnManager {
         )
     }
 
-    // Verify real public Exit IP & Country via Cloudflare trace (automatically traverses WireGuard VpnService when active)
+    // Verify public Exit IP & Country via Cloudflare trace through the active in-app proxy tunnel
     suspend fun verifyExitIp(
         useTunnel: Boolean,
         mode: BrowserVpnMode,
         customHost: String = "",
         customPort: Int = 8118,
-        wireGuardConfigText: String = ""
+        activeRelay: VpnServerNode? = activeRelayNode
     ): VpnExitInfo? = withContext(Dispatchers.IO) {
-        val usingWg = useTunnel && (
-            mode == BrowserVpnMode.AUTO_COUNTRY ||
-                (mode == BrowserVpnMode.CUSTOM_PROXY && isWireGuardConfigText(wireGuardConfigText))
-            )
         val javaProxy: Proxy = when {
-            !useTunnel || mode == BrowserVpnMode.SYSTEM_VPN || usingWg -> Proxy.NO_PROXY
+            !useTunnel || mode == BrowserVpnMode.SYSTEM_VPN -> Proxy.NO_PROXY
+            mode == BrowserVpnMode.AUTO_COUNTRY -> {
+                val node = activeRelay ?: return@withContext null
+                Proxy(
+                    if (node.protocol.equals("SOCKS5", ignoreCase = true)) Proxy.Type.SOCKS else Proxy.Type.HTTP,
+                    InetSocketAddress(node.host, node.port)
+                )
+            }
             mode == BrowserVpnMode.CUSTOM_PROXY -> {
                 val endpoint = parseCustomProxyEndpoint(customHost, customPort) ?: return@withContext null
                 Proxy(
@@ -851,17 +476,15 @@ object BrowserVpnManager {
             }
             else -> Proxy.NO_PROXY
         }
-        val probed = probeCloudflareTrace(javaProxy) ?: return@withContext null
-        val tunnelActive = if (usingWg) isWireGuardTunnelActive() else (javaProxy != Proxy.NO_PROXY)
-        probed.copy(viaTunnel = tunnelActive)
+        probeCloudflareTrace(javaProxy)
     }
 
     private fun probeCloudflareTrace(javaProxy: Proxy): VpnExitInfo? {
         val start = System.currentTimeMillis()
         return runCatching {
             val conn = (URL("https://cloudflare.com/cdn-cgi/trace").openConnection(javaProxy) as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
+                connectTimeout = 4500
+                readTimeout = 4500
                 useCaches = false
                 setRequestProperty("User-Agent", ShreeSurfCoreEngine.cachedHttpUserAgent())
             }
@@ -875,22 +498,16 @@ object BrowserVpnManager {
                 val ip = map["ip"].orEmpty()
                 val loc = map["loc"].orEmpty().uppercase()
                 val colo = map["colo"].orEmpty().uppercase()
-                val warpFlag = map["warp"].orEmpty()
                 val ms = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
                 if (ip.isBlank()) null
                 else {
                     val spec = countryLookup[loc]
-                    val label = buildString {
-                        append(spec?.let { "${it.flag} ${it.name}" } ?: loc.ifBlank { "Edge" })
-                        if (colo.isNotBlank()) append(" ($colo)")
-                        if (warpFlag.equals("on", ignoreCase = true) || warpFlag.equals("plus", ignoreCase = true)) {
-                            append(" • WARP")
-                        }
-                    }
+                    val label = if (spec != null) "${spec.flag} ${spec.name}" else loc
+                    val detailed = if (colo.isNotBlank()) "$label ($colo)" else label
                     VpnExitInfo(
                         ip = ip,
                         countryCode = loc.ifBlank { "??" },
-                        locationLabel = label,
+                        locationLabel = detailed,
                         latencyMs = ms,
                         viaTunnel = javaProxy != Proxy.NO_PROXY
                     )
@@ -923,5 +540,227 @@ object BrowserVpnManager {
             "DNT" to "1",
             "Sec-GPC" to "1"
         )
+    }
+
+    /**
+     * Ultra-lightweight Media3 HttpDataSource backed by java.net.HttpURLConnection(proxy)
+     * so Live TV & Video Player streams respect the active in-app proxy when ShreeVPN is ON.
+     * Bypasses proxy automatically for localhost / 127.0.0.1 / LAN URLs.
+     */
+    @OptIn(UnstableApi::class)
+    private class ProxiedHttpDataSource(
+        private val proxy: Proxy,
+        defaultRequestProperties: Map<String, String>,
+        private val connectTimeoutMs: Int,
+        private val readTimeoutMs: Int
+    ) : BaseDataSource(/* isNetwork = */ true), HttpDataSource {
+
+        private val customHeaders = LinkedHashMap<String, String>().apply {
+            putAll(defaultRequestProperties)
+        }
+        private var currentDataSpec: DataSpec? = null
+        private var connection: HttpURLConnection? = null
+        private var inputStream: InputStream? = null
+        private var opened = false
+        private var lastResponseCode = -1
+        private var bytesToRead: Long = 0L
+        private var bytesRead: Long = 0L
+
+        override fun setRequestProperty(name: String, value: String) {
+            customHeaders[name] = value
+        }
+
+        override fun clearRequestProperty(name: String) {
+            customHeaders.remove(name)
+        }
+
+        override fun clearAllRequestProperties() {
+            customHeaders.clear()
+        }
+
+        override fun getResponseCode(): Int = if (opened) lastResponseCode else -1
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            connection?.headerFields ?: Collections.emptyMap()
+
+        override fun getUri(): Uri? =
+            connection?.url?.toString()?.let { Uri.parse(it) } ?: currentDataSpec?.uri
+
+        @Throws(HttpDataSource.HttpDataSourceException::class)
+        override fun open(dataSpec: DataSpec): Long {
+            currentDataSpec = dataSpec
+            bytesRead = 0L
+            bytesToRead = 0L
+            transferInitializing(dataSpec)
+
+            val conn: HttpURLConnection
+            try {
+                conn = openFollowingRedirects(dataSpec)
+                connection = conn
+                lastResponseCode = conn.responseCode
+                val responseMessage = conn.responseMessage
+                if (lastResponseCode < 200 || lastResponseCode > 299) {
+                    val headers = conn.headerFields ?: emptyMap()
+                    val errorBody = runCatching { conn.errorStream?.readBytes() }.getOrNull() ?: ByteArray(0)
+                    closeConnectionQuietly()
+                    throw HttpDataSource.InvalidResponseCodeException(
+                        lastResponseCode,
+                        responseMessage,
+                        null,
+                        headers,
+                        dataSpec,
+                        errorBody
+                    )
+                }
+                val contentLengthHeader = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+                bytesToRead = when {
+                    dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
+                    contentLengthHeader >= 0L -> contentLengthHeader
+                    else -> C.LENGTH_UNSET.toLong()
+                }
+                inputStream = conn.inputStream
+            } catch (e: HttpDataSource.HttpDataSourceException) {
+                throw e
+            } catch (e: IOException) {
+                closeConnectionQuietly()
+                throw HttpDataSource.HttpDataSourceException.createForIOException(
+                    e,
+                    dataSpec,
+                    HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                )
+            }
+
+            opened = true
+            transferStarted(dataSpec)
+            return bytesToRead
+        }
+
+        private fun openFollowingRedirects(dataSpec: DataSpec): HttpURLConnection {
+            var currentUrl = dataSpec.uri.toString()
+            var redirects = 0
+            while (true) {
+                val urlObj = URL(currentUrl)
+                val targetProxy = if (isLocalOrLanHost(urlObj.host.orEmpty().lowercase())) {
+                    Proxy.NO_PROXY
+                } else {
+                    proxy
+                }
+                val conn = (urlObj.openConnection(targetProxy) as HttpURLConnection).apply {
+                    connectTimeout = connectTimeoutMs
+                    readTimeout = readTimeoutMs
+                    instanceFollowRedirects = false
+                    useCaches = false
+                    requestMethod = dataSpec.httpMethodString
+                    customHeaders.forEach { (k, v) ->
+                        if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
+                    }
+                    dataSpec.httpRequestHeaders.forEach { (k, v) ->
+                        if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
+                    }
+                    if (dataSpec.position > 0L || dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                        val rangeHeader = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                            "bytes=${dataSpec.position}-${dataSpec.position + dataSpec.length - 1L}"
+                        } else {
+                            "bytes=${dataSpec.position}-"
+                        }
+                        setRequestProperty("Range", rangeHeader)
+                    }
+                    val body = dataSpec.httpBody
+                    if (body != null) {
+                        doOutput = true
+                        setFixedLengthStreamingMode(body.size)
+                        outputStream.use { it.write(body) }
+                    }
+                }
+                val code = conn.responseCode
+                val isRedirect = code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 ||
+                    code == 308
+                if (isRedirect && redirects < 6) {
+                    val location = conn.getHeaderField("Location")?.trim()
+                    if (!location.isNullOrBlank()) {
+                        val resolved = URL(urlObj, location).toString()
+                        conn.disconnect()
+                        currentUrl = resolved
+                        redirects++
+                        continue
+                    }
+                }
+                return conn
+            }
+        }
+
+        @Throws(HttpDataSource.HttpDataSourceException::class)
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            val stream = inputStream ?: return C.RESULT_END_OF_INPUT
+            return try {
+                val maxToRead = if (bytesToRead == C.LENGTH_UNSET.toLong()) {
+                    length
+                } else {
+                    val remaining = bytesToRead - bytesRead
+                    if (remaining <= 0L) return C.RESULT_END_OF_INPUT
+                    minOf(length.toLong(), remaining).toInt()
+                }
+                val readCount = stream.read(buffer, offset, maxToRead)
+                if (readCount == -1) {
+                    if (bytesToRead != C.LENGTH_UNSET.toLong() && bytesRead < bytesToRead) {
+                        throw HttpDataSource.HttpDataSourceException(
+                            "Premature EOF while reading proxied stream",
+                            currentDataSpec!!,
+                            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                            HttpDataSource.HttpDataSourceException.TYPE_READ
+                        )
+                    }
+                    return C.RESULT_END_OF_INPUT
+                }
+                bytesRead += readCount
+                bytesTransferred(readCount)
+                readCount
+            } catch (e: HttpDataSource.HttpDataSourceException) {
+                throw e
+            } catch (e: IOException) {
+                throw HttpDataSource.HttpDataSourceException.createForIOException(
+                    e,
+                    currentDataSpec!!,
+                    HttpDataSource.HttpDataSourceException.TYPE_READ
+                )
+            }
+        }
+
+        @Throws(HttpDataSource.HttpDataSourceException::class)
+        override fun close() {
+            try {
+                inputStream?.close()
+            } catch (e: IOException) {
+                val spec = currentDataSpec
+                closeConnectionQuietly()
+                if (spec != null) {
+                    throw HttpDataSource.HttpDataSourceException(
+                        e,
+                        spec,
+                        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                        HttpDataSource.HttpDataSourceException.TYPE_CLOSE
+                    )
+                }
+            } finally {
+                closeConnectionQuietly()
+                if (opened) {
+                    opened = false
+                    transferEnded()
+                }
+                currentDataSpec = null
+            }
+        }
+
+        private fun closeConnectionQuietly() {
+            runCatching { inputStream?.close() }
+            inputStream = null
+            runCatching { connection?.disconnect() }
+            connection = null
+            lastResponseCode = -1
+        }
     }
 }

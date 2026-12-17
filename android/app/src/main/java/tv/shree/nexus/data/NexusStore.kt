@@ -161,7 +161,6 @@ class NexusStore(context: Context) {
             browserVpnProxyPort = prefs.getInt("browser_vpn_proxy_port", 8118).coerceIn(1, 65535),
             browserVpnAutoBookmarks = prefs.getBoolean("browser_vpn_auto_bookmarks", false),
             browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true),
-            browserVpnWireGuardConfig = prefs.getString("browser_vpn_wg_config", "") ?: "",
             tvUiModeId = prefs.getString("tv_ui_mode", TvUiMode.LEANBACK.id) ?: TvUiMode.LEANBACK.id,
             displayScalePresetId = prefs.getString("display_scale_preset", tv.shree.nexus.model.DisplayScalePreset.NORMAL.id)
                 ?: tv.shree.nexus.model.DisplayScalePreset.NORMAL.id,
@@ -283,7 +282,6 @@ class NexusStore(context: Context) {
                 .putInt("browser_vpn_proxy_port", state.browserVpnProxyPort)
                 .putBoolean("browser_vpn_auto_bookmarks", state.browserVpnAutoBookmarks)
                 .putBoolean("browser_vpn_block_webrtc", state.browserVpnBlockWebRtc)
-                .putString("browser_vpn_wg_config", state.browserVpnWireGuardConfig.trim())
                 .putBoolean("browser_block_3p_redirects", state.browserBlockThirdPartyRedirects)
                 .putString("tv_ui_mode", state.tvUiModeId)
                 .putString("display_scale_preset", state.displayScalePresetId)

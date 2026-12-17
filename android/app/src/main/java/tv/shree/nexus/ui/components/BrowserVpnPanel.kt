@@ -24,7 +24,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.model.BrowserBookmark
@@ -101,7 +99,6 @@ fun BrowserVpnPanel(
     }
     var customHost by remember(settings.browserVpnProxyHost) { mutableStateOf(settings.browserVpnProxyHost) }
     var customPortText by remember(settings.browserVpnProxyPort) { mutableStateOf(settings.browserVpnProxyPort.toString()) }
-    var customWgConfText by remember(settings.browserVpnWireGuardConfig) { mutableStateOf(settings.browserVpnWireGuardConfig) }
     var exitInfo by remember { mutableStateOf<VpnExitInfo?>(null) }
     var isVerifyingIp by remember { mutableStateOf(false) }
 
@@ -111,7 +108,7 @@ fun BrowserVpnPanel(
 
     val isTunnelProtected = settings.browserVpnEnabled || isSystemVpnActive
     val statusBadgeText = when {
-        settings.browserVpnEnabled && activeNode != null -> "ENCRYPTED TUNNEL • ${activeNode.flag} ${activeNode.pingMs}ms"
+        settings.browserVpnEnabled && activeNode != null -> "IN-APP TUNNEL • ${activeNode.flag} ${activeNode.pingMs}ms"
         settings.browserVpnEnabled -> "TUNNEL ACTIVE"
         isSystemVpnActive -> "SYSTEM VPN ACTIVE"
         else -> "DIRECT CONNECTION"
@@ -255,12 +252,12 @@ fun BrowserVpnPanel(
                                     mode = settings.browserVpnMode,
                                     customHost = settings.browserVpnProxyHost,
                                     customPort = settings.browserVpnProxyPort,
-                                    wireGuardConfigText = settings.browserVpnWireGuardConfig
+                                    activeRelay = activeNode
                                 )
                                 exitInfo = result
                                 isVerifyingIp = false
                                 if (result == null) {
-                                    Toast.makeText(context, "Exit IP probe failed - try Next Edge or VPN Off", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Relay probe failed - try Switch Relay or Direct", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
@@ -305,12 +302,9 @@ fun BrowserVpnPanel(
                                 isPingingNodes = isPingingNodes,
                                 customHost = customHost,
                                 customPortText = customPortText,
-                                customWgConfText = customWgConfText,
                                 onCustomHostChange = { customHost = it },
                                 onCustomPortChange = { customPortText = it },
-                                onCustomWgConfChange = { customWgConfText = it },
                                 onSelectCountry = onSelectCountry,
-                                onRefreshNodes = onRefreshNodes,
                                 onUpdateSettings = onUpdateSettings,
                                 onToggleBookmarkVpn = onToggleBookmarkVpn,
                                 onOpenBookmarkWithVpn = onOpenBookmarkWithVpn,
@@ -359,12 +353,9 @@ fun BrowserVpnPanel(
                                 isPingingNodes = isPingingNodes,
                                 customHost = customHost,
                                 customPortText = customPortText,
-                                customWgConfText = customWgConfText,
                                 onCustomHostChange = { customHost = it },
                                 onCustomPortChange = { customPortText = it },
-                                onCustomWgConfChange = { customWgConfText = it },
                                 onSelectCountry = onSelectCountry,
-                                onRefreshNodes = onRefreshNodes,
                                 onUpdateSettings = onUpdateSettings,
                                 onToggleBookmarkVpn = onToggleBookmarkVpn,
                                 onOpenBookmarkWithVpn = onOpenBookmarkWithVpn,
@@ -398,16 +389,8 @@ private fun VpnControlTelemetryPane(
     onVerifyExitIp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    var wgStats by remember { mutableStateOf(BrowserVpnManager.getTunnelStats(context)) }
-    LaunchedEffect(settings.browserVpnEnabled, settings.browserVpnModeId) {
-        while (true) {
-            wgStats = BrowserVpnManager.getTunnelStats(context)
-            delay(2000L)
-        }
-    }
 
     Column(
         modifier = modifier
@@ -444,8 +427,8 @@ private fun VpnControlTelemetryPane(
                     text = when {
                         settings.browserVpnEnabled && activeNode != null -> "${activeNode.flag} ${activeNode.countryName} (${activeNode.pingMs}ms)"
                         settings.browserVpnEnabled -> settings.browserVpnMode.label
-                        fastestGlobal != null -> "WireGuard Ready (${fastestGlobal.pingMs}ms)"
-                        else -> "App-only WireGuard tunnel + WebRTC guard"
+                        fastestGlobal != null -> "Fastest Ready: ${fastestGlobal.flag} ${fastestGlobal.pingMs}ms"
+                        else -> "In-app Browser + Stream tunnel + WebRTC guard"
                     },
                     color = palette.textSecondary,
                     fontSize = metrics.captionSp,
@@ -551,21 +534,10 @@ private fun VpnControlTelemetryPane(
 
         Spacer(Modifier.weight(1f, fill = false))
 
-        wgStats?.let { stats ->
-            val rxKb = stats.rxBytes / 1024L
-            val txKb = stats.txBytes / 1024L
-            Text(
-                text = "WG Handshake: ${if (stats.latestHandshakeEpochMs > 0L) "Verified" else "Negotiating"} • ↓${rxKb}KB ↑${txKb}KB",
-                color = Color(0xFF6EE7B7),
-                fontSize = metrics.microSp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
         Text(
             text = buildString {
-                append("WireGuard VpnService: App-Only (${context.packageName})")
+                append("In-App Scope Only (ShreeSurf + Live TV/Streams)")
+                append(if (proxyOverrideSupported) " • ProxyController: Ready" else " • Stream Proxy Only")
                 if (isSystemVpnActive) append(" • System VPN Detected")
             },
             color = palette.textMuted,
@@ -592,12 +564,9 @@ private fun VpnRightWorkspacePane(
     isPingingNodes: Boolean,
     customHost: String,
     customPortText: String,
-    customWgConfText: String,
     onCustomHostChange: (String) -> Unit,
     onCustomPortChange: (String) -> Unit,
-    onCustomWgConfChange: (String) -> Unit,
     onSelectCountry: (String) -> Unit,
-    onRefreshNodes: () -> Unit,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onToggleBookmarkVpn: (String) -> Unit,
     onOpenBookmarkWithVpn: (BrowserBookmark) -> Unit,
@@ -678,16 +647,16 @@ private fun VpnRightWorkspacePane(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "⚡ Auto — Cloudflare WARP (Zero-Login)",
+                                text = "⚡ Auto — Fastest Live Relay",
                                 color = if (isAutoSelected) palette.accent else palette.textPrimary,
                                 fontSize = metrics.labelSp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = if (fastestGlobal != null) {
-                                    "Instant WireGuard • ${fastestGlobal.flag} ${fastestGlobal.countryName} (${fastestGlobal.pingMs}ms)"
+                                    "Best measured node: ${fastestGlobal.flag} ${fastestGlobal.countryName} (${fastestGlobal.pingMs}ms)"
                                 } else {
-                                    "Auto-registers free WireGuard keypair + app-only split tunnel"
+                                    "Automatically routes ShreeSurf & streams through fastest HTTPS relay"
                                 },
                                 color = palette.textMuted,
                                 fontSize = metrics.microSp
@@ -699,9 +668,6 @@ private fun VpnRightWorkspacePane(
                     }
 
                     // Dynamic 2-Column Country Relay Matrix (SG, JP, NL, DE, GB, US, CA, IN)
-                    val configuredCountries = remember(vpnNodes, settings.browserVpnCountryCode) {
-                        BrowserVpnManager.getConfiguredCountryCodes(context)
-                    }
                     val countryRows = remember { BrowserVpnManager.supportedCountries.chunked(2) }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -714,20 +680,17 @@ private fun VpnRightWorkspacePane(
                             ) {
                                 pair.forEach { spec ->
                                     val best = bestByCountry[spec.code]
-                                    val hasConf = spec.code in configuredCountries
                                     val selected = settings.browserVpnEnabled &&
                                         settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY &&
                                         settings.browserVpnCountryCode.equals(spec.code, ignoreCase = true)
                                     val pingText = when {
                                         best != null -> "${best.pingMs}ms"
                                         isPingingNodes -> "..."
-                                        hasConf -> "Saved"
-                                        else -> "WARP"
+                                        else -> "Probe"
                                     }
                                     val pingColor = when {
-                                        best != null && best.pingMs < 180 -> Color(0xFF34D399)
+                                        best != null && best.pingMs < 400 -> Color(0xFF34D399)
                                         best != null -> Color(0xFFFBBF24)
-                                        hasConf -> palette.accent
                                         else -> palette.textMuted
                                     }
                                     Row(
@@ -774,159 +737,14 @@ private fun VpnRightWorkspacePane(
                             }
                         }
                     }
-
-                    // Per-Country WireGuard .conf Importer (with automatic failover to Cloudflare WARP if absent/unreachable)
-                    val selectedSpec = BrowserVpnManager.supportedCountries.firstOrNull {
-                        it.code.equals(settings.browserVpnCountryCode, ignoreCase = true)
-                    }
-                    if (selectedSpec != null) {
-                        var countryConfInput by remember(selectedSpec.code) {
-                            mutableStateOf(BrowserVpnManager.getCountryWireGuardConfig(context, selectedSpec.code))
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(tokens.radiusMd))
-                                .background(Color(0x36000000))
-                                .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
-                                .padding(tokens.spaceSm),
-                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
-                        ) {
-                            Text(
-                                text = "${selectedSpec.flag} ${selectedSpec.name} WireGuard Profile (.conf)",
-                                color = palette.textPrimary,
-                                fontSize = metrics.captionSp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (BrowserVpnManager.isWireGuardConfigText(countryConfInput)) {
-                                    "Saved ${selectedSpec.code} .conf active (auto-fails over to Cloudflare WARP if unreachable)"
-                                } else {
-                                    "Optional: paste or QR-scan a ${selectedSpec.code} WireGuard .conf (otherwise uses Cloudflare WARP failover)"
-                                },
-                                color = palette.textMuted,
-                                fontSize = metrics.microSp
-                            )
-                            TvGlassTextField(
-                                value = countryConfInput,
-                                onValueChange = { countryConfInput = it },
-                                placeholder = "[Interface] PrivateKey=... [Peer] PublicKey=... Endpoint=...",
-                                palette = palette,
-                                fontSize = metrics.microSp,
-                                cornerRadius = tokens.radiusSm,
-                                horizontalPadding = tokens.spaceSm,
-                                verticalPadding = tokens.spaceXs,
-                                imeAction = ImeAction.Done,
-                                qrButtonLabel = "QR ${selectedSpec.code}",
-                                qrFieldLabel = "${selectedSpec.name} WireGuard .conf",
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
-                            ) {
-                                VpnActionButton(
-                                    label = "Save & Connect ${selectedSpec.code}",
-                                    palette = palette,
-                                    highlighted = BrowserVpnManager.isWireGuardConfigText(countryConfInput),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    val saveRes = BrowserVpnManager.saveCountryWireGuardConfig(
-                                        context = context,
-                                        countryCode = selectedSpec.code,
-                                        rawConf = countryConfInput
-                                    )
-                                    if (saveRes.isSuccess) {
-                                        Toast.makeText(
-                                            context,
-                                            "Saved ${selectedSpec.code} -> ${saveRes.getOrNull()?.endpoint ?: "peer"}",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        onRefreshNodes()
-                                        onSelectCountry(selectedSpec.code)
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            "Invalid ${selectedSpec.code} .conf: ${saveRes.exceptionOrNull()?.message ?: "check syntax"}",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                }
-                                if (countryConfInput.isNotBlank()) {
-                                    VpnActionButton("Remove", palette) {
-                                        countryConfInput = ""
-                                        BrowserVpnManager.clearCountryWireGuardConfig(context, selectedSpec.code)
-                                        onRefreshNodes()
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
 
                 VpnWorkspaceTab.CUSTOM_PROXY -> {
                     Text(
-                        text = "Paste or scan a WireGuard .conf profile (app-only split tunnel) or use a local Orbot HTTP/SOCKS5 relay.",
+                        text = "Route ShreeSurf & in-app streams through Orbot (Tor) or any HTTP/HTTPS/SOCKS5 proxy — zero system-wide VPN.",
                         color = palette.textSecondary,
                         fontSize = metrics.captionSp
                     )
-                    TvGlassTextField(
-                        value = customWgConfText,
-                        onValueChange = onCustomWgConfChange,
-                        placeholder = "[Interface] PrivateKey=... [Peer] PublicKey=... Endpoint=...",
-                        palette = palette,
-                        fontSize = metrics.captionSp,
-                        cornerRadius = tokens.radiusSm,
-                        horizontalPadding = tokens.spaceSm,
-                        verticalPadding = tokens.spaceSm,
-                        imeAction = ImeAction.Done,
-                        qrButtonLabel = "QR Config",
-                        qrFieldLabel = "WireGuard .conf",
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
-                    ) {
-                        VpnActionButton(
-                            label = "Connect WireGuard .conf",
-                            palette = palette,
-                            highlighted = settings.browserVpnEnabled &&
-                                settings.browserVpnMode == BrowserVpnMode.CUSTOM_PROXY &&
-                                BrowserVpnManager.isWireGuardConfigText(settings.browserVpnWireGuardConfig),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            val check = BrowserVpnManager.validateWireGuardConfig(context, customWgConfText)
-                            if (check.isSuccess) {
-                                val summary = check.getOrNull()
-                                Toast.makeText(
-                                    context,
-                                    "WireGuard valid -> ${summary?.endpoint ?: "peer"}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                onUpdateSettings(
-                                    settings.copy(
-                                        browserVpnEnabled = true,
-                                        browserVpnModeId = BrowserVpnMode.CUSTOM_PROXY.id,
-                                        browserVpnWireGuardConfig = customWgConfText.trim()
-                                    )
-                                )
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    "Invalid WireGuard .conf: ${check.exceptionOrNull()?.message ?: "check syntax"}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                        if (customWgConfText.isNotBlank() || settings.browserVpnWireGuardConfig.isNotBlank()) {
-                            VpnActionButton("Clear .conf", palette) {
-                                onCustomWgConfChange("")
-                                onUpdateSettings(settings.copy(browserVpnWireGuardConfig = ""))
-                            }
-                        }
-                    }
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
@@ -939,8 +757,7 @@ private fun VpnRightWorkspacePane(
                                     browserVpnEnabled = true,
                                     browserVpnModeId = BrowserVpnMode.CUSTOM_PROXY.id,
                                     browserVpnProxyHost = "127.0.0.1",
-                                    browserVpnProxyPort = 8118,
-                                    browserVpnWireGuardConfig = ""
+                                    browserVpnProxyPort = 8118
                                 )
                             )
                         }
@@ -952,8 +769,7 @@ private fun VpnRightWorkspacePane(
                                     browserVpnEnabled = true,
                                     browserVpnModeId = BrowserVpnMode.CUSTOM_PROXY.id,
                                     browserVpnProxyHost = "socks5://127.0.0.1",
-                                    browserVpnProxyPort = 9050,
-                                    browserVpnWireGuardConfig = ""
+                                    browserVpnProxyPort = 9050
                                 )
                             )
                         }
@@ -990,9 +806,9 @@ private fun VpnRightWorkspacePane(
                         )
                     }
                     VpnActionButton(
-                        label = "Connect Custom Proxy",
+                        label = "Save & Connect Proxy",
                         palette = palette,
-                        highlighted = false,
+                        highlighted = settings.browserVpnEnabled && settings.browserVpnMode == BrowserVpnMode.CUSTOM_PROXY,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         val port = customPortText.toIntOrNull()?.coerceIn(1, 65535) ?: 8118
@@ -1001,8 +817,7 @@ private fun VpnRightWorkspacePane(
                                 browserVpnEnabled = true,
                                 browserVpnModeId = BrowserVpnMode.CUSTOM_PROXY.id,
                                 browserVpnProxyHost = customHost.trim(),
-                                browserVpnProxyPort = port,
-                                browserVpnWireGuardConfig = ""
+                                browserVpnProxyPort = port
                             )
                         )
                     }

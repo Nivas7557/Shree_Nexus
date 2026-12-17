@@ -30,7 +30,10 @@ object NexusHttpUtils {
         var currentUrl = initialUrl.trim()
         var redirects = 0
         while (true) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            val activeProxy = BrowserVpnManager.currentJavaProxyForUrl(currentUrl)
+            val urlObj = URL(currentUrl)
+            val rawConn = if (activeProxy != null) urlObj.openConnection(activeProxy) else urlObj.openConnection()
+            val conn = (rawConn as HttpURLConnection).apply {
                 this.requestMethod = requestMethod
                 connectTimeout = connectTimeoutMs
                 readTimeout = readTimeoutMs

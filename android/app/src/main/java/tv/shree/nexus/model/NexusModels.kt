@@ -629,17 +629,17 @@ enum class LiveTvStartupMode(val id: String, val label: String, val subtitle: St
     }
 }
 
-// ShreeSurf built-in privacy tunnel & VPN routing modes
+// ShreeSurf built-in lightweight in-app proxy tunnel & VPN routing modes (Browser + In-App Streams)
 enum class BrowserVpnMode(val id: String, val label: String, val subtitle: String) {
     AUTO_COUNTRY(
         id = "auto_country",
-        label = "WireGuard Tunnel",
-        subtitle = "Encrypted WireGuard VpnService tunnel (app-only split tunneling) + WebRTC guard"
+        label = "Auto / Country Relay",
+        subtitle = "Lightweight in-app proxy tunnel (ShreeSurf + Live TV/Streams) + WebRTC guard"
     ),
     CUSTOM_PROXY(
         id = "custom_proxy",
-        label = "Custom WireGuard / Proxy",
-        subtitle = "Connect via your own WireGuard .conf profile or local HTTP/SOCKS5 Orbot relay"
+        label = "Custom Proxy / Orbot",
+        subtitle = "Route ShreeSurf & in-app streams via Orbot (Tor) or custom HTTP/HTTPS/SOCKS5 relay"
     ),
     SYSTEM_VPN(
         id = "system_vpn",
@@ -671,7 +671,7 @@ enum class DisplayScalePreset(
     }
 }
 
-// Live WireGuard / tunnel relay node with real measured latency (ms)
+// Live in-app proxy relay node with verified HTTPS reachability & latency (ms)
 data class VpnServerNode(
     val id: String,
     val countryCode: String,
@@ -679,16 +679,12 @@ data class VpnServerNode(
     val flag: String,
     val host: String,
     val port: Int,
-    val protocol: String = "WG",
+    val protocol: String = "HTTP",
     val pingMs: Int = -1,
-    val reachable: Boolean = false,
-    val endpoint: String = "$host:$port",
-    val publicKey: String = "",
-    val colo: String = ""
+    val reachable: Boolean = false
 ) {
     val proxyRule: String
         get() = when (protocol.uppercase()) {
-            "WG", "WIREGUARD" -> "wg://$endpoint"
             "SOCKS5" -> "socks5://$host:$port"
             "HTTPS" -> "https://$host:$port"
             else -> "http://$host:$port"
@@ -765,7 +761,6 @@ data class NexusSettingsState(
     val browserVpnProxyPort: Int = 8118,
     val browserVpnAutoBookmarks: Boolean = false,
     val browserVpnBlockWebRtc: Boolean = true,
-    val browserVpnWireGuardConfig: String = "",
     val browserBlockThirdPartyRedirects: Boolean = true,
     // Android TV Leanback UI & D-Pad Navigation preferences
     val tvUiModeId: String = TvUiMode.LEANBACK.id,
