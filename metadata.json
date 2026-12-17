@@ -1,0 +1,6 @@
+{
+  "name": "ShreeNexus",
+  "description": "Native Kotlin & Jetpack Compose media hub engineered for 60fps Android TV D-pad navigation and touch devices — featuring Live TV (IPTV & EPG), Media3 Player, YourTube Hub, ShreeSurf Browser, File Manager, and Phone QR Companion.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,2470 @@
+package tv.shree.nexus.ui.screens
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import tv.shree.nexus.BuildConfig
+import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.engine.AppUpdateUiState
+import tv.shree.nexus.engine.AppUpdaterEngine
+import tv.shree.nexus.engine.BackgroundSyncEngine
+import tv.shree.nexus.engine.CrashLogger
+import tv.shree.nexus.engine.SmartTubeBridge
+import tv.shree.nexus.engine.StorageHygieneEngine
+import tv.shree.nexus.engine.StorageUsageSnapshot
+import tv.shree.nexus.engine.SystemMemorySnapshot
+import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.engine.YourTubePluginLoader
+import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.AudioEnhanceMode
+import tv.shree.nexus.model.DISPLAY_SCALE_STEP
+import tv.shree.nexus.model.DisplayScalePreset
+import tv.shree.nexus.model.LiveTvUiMode
+import tv.shree.nexus.model.MAX_DISPLAY_SCALE
+import tv.shree.nexus.model.MIN_DISPLAY_SCALE
+import tv.shree.nexus.model.quantizeDisplayScale
+import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.NexusThemePreset
+import tv.shree.nexus.model.SearchEnginePreset
+import tv.shree.nexus.model.SmartTubeChannel
+import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.model.ThemeSurfaceStyle
+import tv.shree.nexus.model.TvUiMode
+import tv.shree.nexus.model.UiIconStyle
+import tv.shree.nexus.model.YourTubeMode
+import tv.shree.nexus.ui.components.CinemaCommandBar
+import tv.shree.nexus.ui.components.CrashLogViewerDialog
+import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
+import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.NexusWindowClass
+import tv.shree.nexus.ui.components.PluginRepositoryListSection
+import tv.shree.nexus.ui.components.TvDpadDirection
+import tv.shree.nexus.ui.components.TvGlassTextField
+import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.rememberTvDpadLayer
+import tv.shree.nexus.ui.components.tvDpadPaneLayer
+import tv.shree.nexus.ui.components.tvDpadScrollContainer
+import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
+import tv.shree.nexus.ui.components.tvFocusMemory
+import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvInteractive
+import tv.shree.nexus.ui.components.tvSkipFocus
+
+private enum class SettingsCategory(
+    val title: String,
+    val description: String,
+    val iconKey: String
+) {
+    APPEARANCE(
+        title = "Appearance",
+        description = "Glossy surface style, color palette, UI icons & Live TV layout",
+        iconKey = "SETTINGS"
+    ),
+    TV_CONTROLS(
+        title = "TV & Navigation",
+        description = "Android TV Leanback UI, D-Pad navigation & sidebar width",
+        iconKey = "LIVE_TV"
+    ),
+    VIDEO_AI(
+        title = "Video & AI+",
+        description = "Cinema player, GPU GLSL AI+ enhance & default stream quality",
+        iconKey = "VIDEO"
+    ),
+    YOURTUBE(
+        title = "YourTube",
+        description = "SmartTube Hybrid mode or in-app dynamic .dex video engine",
+        iconKey = "YOUTUBE"
+    ),
+    BROWSER_SHIELD(
+        title = "Browser & Shield",
+        description = "ShreeSurf search, tab cap, cursor, ShreeShield & cache hygiene",
+        iconKey = "BROWSER"
+    ),
+    BETA_LABS(
+        title = "Beta Labs",
+        description = "Optional cloud transcoder relay (OFF by default)",
+        iconKey = "SPARKLE"
+    ),
+    UPDATES_SYNC(
+        title = "Updates & Sync",
+        description = "GitHub Releases APK updater & AdBlock / IPTV auto-sync",
+        iconKey = "REFRESH"
+    ),
+    DIAGNOSTICS(
+        title = "Diagnostics",
+        description = "Offline crash reports, OS exit logger & Wi-Fi QR transfer",
+        iconKey = "INFO"
+    )
+}
+
+// Unified 2-column Settings workspace with smooth open-canvas crossfade (no boxed right frame)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    settings: NexusSettingsState,
+    palette: NexusPalette,
+    store: NexusStore,
+    isScreenActive: Boolean = true,
+    activeDownloadUrls: Set<String> = emptySet(),
+    onClearBrowserCacheNow: () -> Unit = {},
+    onUpdateSettings: (NexusSettingsState) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val metrics = LocalNexusMetrics.current
+
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.APPEARANCE) }
+    var storageSnapshot by remember { mutableStateOf<StorageUsageSnapshot?>(null) }
+    var systemMemory by remember { mutableStateOf<SystemMemorySnapshot?>(null) }
+    var isCleaningCache by remember { mutableStateOf(false) }
+    var crashLogCount by remember { mutableIntStateOf(0) }
+    var showCrashLogsDialog by remember { mutableStateOf(false) }
+    var lastApkCheckMs by remember { mutableLongStateOf(store.getLastApkCheckAtMs()) }
+    val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
+    val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
+    val ytPluginStatus by YourTubePluginLoader.status.collectAsStateWithLifecycle()
+    var smartTubeInfo by remember { mutableStateOf(SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)) }
+
+    LaunchedEffect(isScreenActive, settings.smartTubeChannel, settings.youtubeModeId) {
+        if (isScreenActive) {
+            storageSnapshot = StorageHygieneEngine.inspectStorageUsage(context)
+            systemMemory = StorageHygieneEngine.inspectSystemMemory(context)
+            crashLogCount = CrashLogger.listLogs(context).size
+            lastApkCheckMs = store.getLastApkCheckAtMs()
+            BackgroundSyncEngine.refreshSnapshotFromStore(store)
+            smartTubeInfo = SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)
+            YourTubePluginLoader.refreshLocalStatus(context, store)
+        }
+    }
+
+    // Dynamic compact threshold & 2-pane rail sizing derived from active NexusWindowClass
+    val isCompactDetail = metrics.isCompact || metrics.windowClass == NexusWindowClass.WIDE_PHONE
+    val railLayer = rememberTvDpadLayer("settings_rail")
+    val detailLayer = rememberTvDpadLayer("settings_detail")
+    val railScrollState = rememberScrollState()
+    // Track right-pane focus & per-category requesters so pressing Back or Left at (0,0) returns cleanly to the category rail
+    var isRightDetailFocused by remember { mutableStateOf(false) }
+    var focusedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    val categoryFocusRequesters = remember {
+        SettingsCategory.entries.associateWith { FocusRequester() }
+    }
+
+    // Smooth Google TV style focus-dwell auto-switch (85ms debounce prevents rapid D-Pad flicks from thrashing layouts)
+    LaunchedEffect(focusedCategory) {
+        val target = focusedCategory ?: return@LaunchedEffect
+        if (target != selectedCategory) {
+            delay(85L)
+            selectedCategory = target
+        }
+    }
+
+    BackHandler(enabled = isScreenActive && isRightDetailFocused && !showCrashLogsDialog) {
+        runCatching { categoryFocusRequesters[selectedCategory]?.requestFocus() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .tvFocusMemory()
+            .padding(horizontal = metrics.padH, vertical = metrics.padV),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+    ) {
+        // Unified Cinema Command Bar Header + Active Category Identity + Build Pill
+        CinemaCommandBar(palette = palette) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(metrics.badgeSquareSize)
+                        .clip(RoundedCornerShape(metrics.radiusMd))
+                        .background(palette.accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon(selectedCategory.iconKey, palette.accent, Modifier.size(metrics.iconMd))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.25f)) {
+                    Text(
+                        text = "Settings  •  ${selectedCategory.title}",
+                        color = palette.textPrimary,
+                        fontSize = metrics.titleSp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = selectedCategory.description,
+                        color = palette.textSecondary,
+                        fontSize = metrics.labelSp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}  •  Build #${BuildConfig.VERSION_CODE}",
+                color = palette.accent,
+                fontSize = metrics.captionSp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(metrics.radiusSm))
+                    .background(palette.accent.copy(alpha = 0.14f))
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
+            )
+        }
+
+        // 2-Column Open Layout: Left Rounded Floating Category Pills + Right Fluid Interactive Canvas (zero divider lines)
+        val railWidth = metrics.pctW(0.24f, metrics.scaledDp(174f), metrics.scaledDp(238f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(railWidth)
+                    .fillMaxHeight()
+                    .tvDpadWorkspaceLayer(
+                        layerId = "settings_rail",
+                        externalLayer = railLayer,
+                        isScreenActive = isScreenActive && !showCrashLogsDialog,
+                        entryEnabled = !showCrashLogsDialog,
+                        wrapRightToNextRow = false,
+                        onEnterOverride = {
+                            runCatching {
+                                categoryFocusRequesters[selectedCategory]?.requestFocus()
+                                true
+                            }.getOrDefault(false)
+                        },
+                        onEdgeOverflow = { dir ->
+                            if (dir == TvDpadDirection.RIGHT) {
+                                focusedCategory?.let { selectedCategory = it }
+                                detailLayer.focusFirstItem()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    )
+                    .tvDpadScrollContainer(railScrollState, isVertical = true)
+                    .verticalScroll(railScrollState)
+                    .padding(vertical = metrics.gapXs * 0.5f, horizontal = metrics.gapXs * 0.5f),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            ) {
+                SettingsCategory.entries.forEach { category ->
+                    val isSelected = selectedCategory == category
+                    val badgeText = when (category) {
+                        SettingsCategory.APPEARANCE -> settings.theme.label.substringBefore(" ")
+                        SettingsCategory.TV_CONTROLS -> settings.tvUiMode.label.substringBefore(" ")
+                        SettingsCategory.VIDEO_AI -> settings.effectiveAiEnhanceMode.shortLabel
+                        SettingsCategory.YOURTUBE -> if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
+                        SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
+                        SettingsCategory.BETA_LABS -> if (settings.transcoderEnabled) "Active" else "Off"
+                        SettingsCategory.UPDATES_SYNC -> if (settings.joinBetaUpdates) "Beta" else "Stable"
+                        SettingsCategory.DIAGNOSTICS -> if (crashLogCount > 0) "$crashLogCount" else "Clean"
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(categoryFocusRequesters.getValue(category))
+                            .settingsInteractiveSurface(
+                                palette = palette,
+                                isSelected = isSelected,
+                                cornerRadius = metrics.radiusLg,
+                                idleFill = palette.cardSurfaceBase.copy(alpha = 0.72f),
+                                slideOnFocusDp = metrics.gapXs,
+                                onFocusStateChanged = { focused ->
+                                    if (focused) focusedCategory = category
+                                }
+                            ) {
+                                selectedCategory = category
+                                detailLayer.focusFirstItem()
+                            }
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                    ) {
+                        // Sleek glowing pill indicator for active category
+                        Box(
+                            modifier = Modifier
+                                .width(metrics.scaledDp(3f, min = 2.5f, max = 4f))
+                                .height(if (isSelected) metrics.iconMd else metrics.iconXs)
+                                .clip(CircleShape)
+                                .background(if (isSelected) palette.accent else Color(0x28FFFFFF))
+                        )
+                        VectorIcon(
+                            type = category.iconKey,
+                            tint = if (isSelected) palette.accent else palette.textSecondary,
+                            modifier = Modifier.size(metrics.iconMd)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.25f)
+                        ) {
+                            Text(
+                                text = category.title,
+                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                fontSize = metrics.bodySp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = badgeText,
+                                color = if (isSelected) palette.accent.copy(alpha = 0.88f) else palette.textMuted,
+                                fontSize = metrics.captionSp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .tvDpadPaneLayer(
+                        layer = detailLayer,
+                        isActive = isScreenActive && !showCrashLogsDialog,
+                        exitLeftToSidebar = false,
+                        onEdgeOverflow = { dir ->
+                            if (dir == TvDpadDirection.LEFT) {
+                                runCatching { categoryFocusRequesters[selectedCategory]?.requestFocus() }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    )
+                    .onFocusChanged { isRightDetailFocused = it.hasFocus }
+            ) {
+            Crossfade(
+                targetState = selectedCategory,
+                animationSpec = tween(durationMillis = 175),
+                label = "settings_category_crossfade"
+            ) { activeCategory ->
+                val detailScrollState = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvDpadScrollContainer(detailScrollState, isVertical = true)
+                        .verticalScroll(detailScrollState)
+                        .padding(end = metrics.gapXs, bottom = metrics.padV),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                ) {
+                    when (activeCategory) {
+                        SettingsCategory.APPEARANCE -> {
+                            // 1. Live Surface Style Showcase (Fluid Interactive Cards)
+                            SettingsSubLabel("SURFACE ATMOSPHERE", palette)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                            ) {
+                                ThemeSurfaceStyle.entries.forEach { style ->
+                                    val isSelected = settings.surfaceStyle == style
+                                    val isAurora = style == ThemeSurfaceStyle.AURORA_GRADIENT
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .settingsInteractiveSurface(
+                                                palette = palette,
+                                                isSelected = isSelected,
+                                                cornerRadius = metrics.radiusLg,
+                                                idleFill = Color(0x15FFFFFF)
+                                            ) { onUpdateSettings(settings.copy(themeSurfaceStyleId = style.id)) }
+                                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapMd),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = metrics.scaledDp(44f), height = metrics.scaledDp(36f))
+                                                .clip(RoundedCornerShape(metrics.radiusMd))
+                                                .background(
+                                                    if (isAurora) {
+                                                        Brush.linearGradient(
+                                                            listOf(
+                                                                Color(settings.theme.bgTopHex),
+                                                                Color(settings.theme.glowHex),
+                                                                Color(settings.theme.tertiaryGlowHex),
+                                                                Color(settings.theme.secondaryHex)
+                                                            )
+                                                        )
+                                                    } else {
+                                                        Brush.linearGradient(
+                                                            listOf(
+                                                                Color(settings.theme.solidBgHex),
+                                                                Color(settings.theme.solidBgHex)
+                                                            )
+                                                        )
+                                                    }
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (!isAurora) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(metrics.iconXs)
+                                                        .clip(CircleShape)
+                                                        .background(Color(settings.theme.accentHex))
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
+                                        ) {
+                                            Text(
+                                                text = style.label,
+                                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                                fontSize = metrics.headingSp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = style.subtitle,
+                                                color = palette.textMuted,
+                                                fontSize = metrics.labelSp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                    }
+                                }
+                            }
+
+                            // 2. Interactive Color Theme Swatch Gallery (Spacious, Full Untruncated Names)
+                            SettingsSubLabel("COLOR THEME", palette)
+                            val showAuroraSwatch = settings.surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
+                            val themeCols = when (metrics.windowClass) {
+                                NexusWindowClass.COMPACT_PHONE -> 2
+                                NexusWindowClass.WIDE_PHONE, NexusWindowClass.TABLET -> 3
+                                NexusWindowClass.TV_LEANBACK -> 4
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                NexusThemePreset.entries.chunked(themeCols).forEach { rowPresets ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        rowPresets.forEach { preset ->
+                                            val isSelected = settings.themePresetId == preset.id
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .settingsInteractiveSurface(
+                                                        palette = palette,
+                                                        isSelected = isSelected,
+                                                        cornerRadius = metrics.radiusMd,
+                                                        idleFill = Color(0x14FFFFFF)
+                                                    ) { onUpdateSettings(settings.copy(themePresetId = preset.id)) }
+                                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(width = metrics.scaledDp(30f), height = metrics.scaledDp(22f))
+                                                        .clip(RoundedCornerShape(metrics.radiusSm))
+                                                        .background(
+                                                            if (showAuroraSwatch) {
+                                                                Brush.linearGradient(
+                                                                    listOf(
+                                                                        Color(preset.bgTopHex),
+                                                                        Color(preset.glowHex),
+                                                                        Color(preset.tertiaryGlowHex),
+                                                                        Color(preset.secondaryHex)
+                                                                    )
+                                                                )
+                                                            } else {
+                                                                Brush.linearGradient(
+                                                                    listOf(
+                                                                        Color(preset.solidBgHex),
+                                                                        Color(preset.solidBgHex)
+                                                                    )
+                                                                )
+                                                            }
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (!showAuroraSwatch) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(metrics.statusDotSize)
+                                                                .clip(CircleShape)
+                                                                .background(Color(preset.accentHex))
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = preset.label,
+                                                    color = if (isSelected) palette.accent else palette.textPrimary,
+                                                    fontSize = metrics.labelSp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (isSelected) {
+                                                    ActiveSelectionDot(isSelected = true, accent = Color(preset.accentHex))
+                                                }
+                                            }
+                                        }
+                                        repeat(themeCols - rowPresets.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 3. UI Icon Style Interactive Tiles
+                            SettingsSubLabel("UI ICON STYLE", palette)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                            ) {
+                                UiIconStyle.entries.forEach { iconStyle ->
+                                    val isSelected = settings.uiIconStyle == iconStyle
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .settingsInteractiveSurface(
+                                                palette = palette,
+                                                isSelected = isSelected,
+                                                cornerRadius = metrics.radiusLg,
+                                                idleFill = Color(0x14FFFFFF)
+                                            ) { onUpdateSettings(settings.copy(uiIconStyleId = iconStyle.id)) }
+                                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                            ) {
+                                                val previewTint = if (isSelected) palette.accent else palette.textSecondary
+                                                VectorIcon("LIVE_TV", previewTint, Modifier.size(metrics.iconMd), overrideStyle = iconStyle)
+                                                VectorIcon("VIDEO", previewTint, Modifier.size(metrics.iconMd), overrideStyle = iconStyle)
+                                                VectorIcon("BROWSER", previewTint, Modifier.size(metrics.iconMd), overrideStyle = iconStyle)
+                                                VectorIcon("SEARCH", palette.textSecondary, Modifier.size(metrics.iconSm), overrideStyle = iconStyle)
+                                            }
+                                            ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                        }
+                                        Text(
+                                            text = iconStyle.label,
+                                            color = if (isSelected) palette.accent else palette.textPrimary,
+                                            fontSize = metrics.bodySp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = iconStyle.subtitle,
+                                            color = palette.textMuted,
+                                            fontSize = metrics.captionSp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 4. Live TV Layout Interactive Preview Cards
+                            SettingsSubLabel("LIVE TV UI", palette)
+                            val liveUiCols = if (isCompactDetail) 2 else 4
+                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                LiveTvUiMode.entries.chunked(liveUiCols).forEach { chunk ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        chunk.forEach { liveMode ->
+                                            val isSelected = settings.liveTvUiMode == liveMode
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .settingsInteractiveSurface(
+                                                        palette = palette,
+                                                        isSelected = isSelected,
+                                                        cornerRadius = metrics.radiusLg,
+                                                        idleFill = Color(0x14FFFFFF)
+                                                    ) { onUpdateSettings(settings.copy(liveTvUiModeId = liveMode.id)) }
+                                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                            ) {
+                                                LiveTvUiModePreviewThumbnail(
+                                                    mode = liveMode,
+                                                    palette = palette,
+                                                    isSelected = isSelected
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = liveMode.label,
+                                                        color = if (isSelected) palette.accent else palette.textPrimary,
+                                                        fontSize = metrics.bodySp,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                                }
+                                                Text(
+                                                    text = liveMode.subtitle,
+                                                    color = palette.textMuted,
+                                                    fontSize = metrics.captionSp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        repeat(liveUiCols - chunk.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 5. Global UI Display Scaling (0.8x, 1x, 1.2x presets + 0.70x..1.30x fine slider in 0.05 steps)
+                            SettingsSubLabel("DISPLAY SCALING (ENTIRE APP & FONTS)", palette)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                            ) {
+                                DisplayScalePreset.entries.forEach { preset ->
+                                    val isSelected = settings.displayScalePreset == preset
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("display_scale_preset_${preset.id}")
+                                            .settingsInteractiveSurface(
+                                                palette = palette,
+                                                isSelected = isSelected,
+                                                cornerRadius = metrics.radiusLg,
+                                                idleFill = Color(0x14FFFFFF)
+                                            ) {
+                                                // Apply named preset factor directly or switch to persisted custom factor
+                                                val targetScale = if (preset == DisplayScalePreset.CUSTOM) {
+                                                    quantizeDisplayScale(settings.customDisplayScale)
+                                                } else {
+                                                    preset.factor
+                                                }
+                                                onUpdateSettings(
+                                                    settings.copy(
+                                                        displayScalePresetId = preset.id,
+                                                        customDisplayScale = targetScale
+                                                    )
+                                                )
+                                            }
+                                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = preset.label,
+                                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                                fontSize = metrics.bodySp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                            ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                        }
+                                        Text(
+                                            text = when (preset) {
+                                                DisplayScalePreset.SMALL -> "Compact • Fits more"
+                                                DisplayScalePreset.NORMAL -> "Balanced default"
+                                                DisplayScalePreset.LARGE -> "Bigger UI & fonts"
+                                                DisplayScalePreset.CUSTOM -> String.format(
+                                                    java.util.Locale.US,
+                                                    "Slider: %.2fx",
+                                                    settings.effectiveDisplayScale
+                                                )
+                                            },
+                                            color = palette.textMuted,
+                                            fontSize = metrics.microSp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Continuous 0.70x..1.30x Slider (0.05 steps) + TV D-Pad steppers affecting entire app UI & typography
+                            run {
+                                val activeScale = quantizeDisplayScale(settings.effectiveDisplayScale)
+                                var sliderDraftScale by remember(activeScale) { mutableFloatStateOf(activeScale) }
+
+                                // Commit quantized scale and keep preset chip synced automatically
+                                fun commitDisplayScale(rawValue: Float) {
+                                    val snapped = quantizeDisplayScale(rawValue)
+                                    sliderDraftScale = snapped
+                                    val matchedPreset = DisplayScalePreset.matchingPresetFor(snapped)
+                                    onUpdateSettings(
+                                        settings.copy(
+                                            displayScalePresetId = matchedPreset.id,
+                                            customDisplayScale = snapped
+                                        )
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(metrics.radiusLg))
+                                        .background(palette.cardSurfaceBase.copy(alpha = 0.52f))
+                                        .border(
+                                            metrics.hairlineWidth,
+                                            palette.glassHairline,
+                                            RoundedCornerShape(metrics.radiusLg)
+                                        )
+                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Global Display & Font Scale",
+                                                color = palette.textPrimary,
+                                                fontSize = metrics.bodySp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "Scales every screen, sidebar, icon & font uniformly (0.70x – 1.30x)",
+                                                color = palette.textMuted,
+                                                fontSize = metrics.microSp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(palette.accent.copy(alpha = 0.18f))
+                                                    .border(
+                                                        metrics.hairlineWidth,
+                                                        palette.accent.copy(alpha = 0.55f),
+                                                        RoundedCornerShape(999.dp)
+                                                    )
+                                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs)
+                                            ) {
+                                                Text(
+                                                    text = String.format(
+                                                        java.util.Locale.US,
+                                                        "%.2fx (%d%%)",
+                                                        sliderDraftScale,
+                                                        kotlin.math.round(sliderDraftScale * 100f).toInt()
+                                                    ),
+                                                    color = palette.accent,
+                                                    fontSize = metrics.labelSp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            if (kotlin.math.abs(activeScale - 1.0f) > 0.01f) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .testTag("display_scale_reset_button")
+                                                        .minimumInteractiveComponentSize()
+                                                        .tvGlassFocusable(
+                                                            palette = palette,
+                                                            isSelected = false,
+                                                            cornerRadius = metrics.radiusSm
+                                                        ) {
+                                                            commitDisplayScale(1.0f)
+                                                        }
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "Reset 1x",
+                                                        color = palette.textPrimary,
+                                                        fontSize = metrics.captionSp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        // TV D-Pad & Touch -0.05x Stepper
+                                        Box(
+                                            modifier = Modifier
+                                                .testTag("display_scale_decrement")
+                                                .minimumInteractiveComponentSize()
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    isSelected = false,
+                                                    cornerRadius = metrics.radiusMd
+                                                ) {
+                                                    commitDisplayScale(activeScale - DISPLAY_SCALE_STEP)
+                                                }
+                                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "−0.05",
+                                                color = if (activeScale > MIN_DISPLAY_SCALE + 0.01f) palette.textPrimary else palette.textMuted,
+                                                fontSize = metrics.labelSp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+
+                                        // Discrete 0.70x..1.30x slider with 11 interior steps = exact 0.05x intervals
+                                        Slider(
+                                            value = sliderDraftScale,
+                                            onValueChange = { raw ->
+                                                sliderDraftScale = quantizeDisplayScale(raw)
+                                            },
+                                            onValueChangeFinished = {
+                                                commitDisplayScale(sliderDraftScale)
+                                            },
+                                            valueRange = MIN_DISPLAY_SCALE..MAX_DISPLAY_SCALE,
+                                            steps = 11,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = palette.accent,
+                                                activeTrackColor = palette.accent,
+                                                inactiveTrackColor = Color.White.copy(alpha = 0.18f),
+                                                activeTickColor = Color.White.copy(alpha = 0.65f),
+                                                inactiveTickColor = Color.White.copy(alpha = 0.30f)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("display_scale_slider")
+                                                .onKeyEvent { keyEvent ->
+                                                    if (keyEvent.type == KeyEventType.KeyDown) {
+                                                        when (keyEvent.key) {
+                                                            Key.DirectionLeft -> {
+                                                                commitDisplayScale(activeScale - DISPLAY_SCALE_STEP)
+                                                                true
+                                                            }
+                                                            Key.DirectionRight -> {
+                                                                commitDisplayScale(activeScale + DISPLAY_SCALE_STEP)
+                                                                true
+                                                            }
+                                                            else -> false
+                                                        }
+                                                    } else {
+                                                        false
+                                                    }
+                                                }
+                                        )
+
+                                        // TV D-Pad & Touch +0.05x Stepper
+                                        Box(
+                                            modifier = Modifier
+                                                .testTag("display_scale_increment")
+                                                .minimumInteractiveComponentSize()
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    isSelected = false,
+                                                    cornerRadius = metrics.radiusMd
+                                                ) {
+                                                    commitDisplayScale(activeScale + DISPLAY_SCALE_STEP)
+                                                }
+                                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "+0.05",
+                                                color = if (activeScale < MAX_DISPLAY_SCALE - 0.01f) palette.textPrimary else palette.textMuted,
+                                                fontSize = metrics.labelSp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "0.70x",
+                                            color = palette.textMuted,
+                                            fontSize = metrics.microSp
+                                        )
+                                        Text(
+                                            text = "1.00x (Default)",
+                                            color = palette.textSecondary,
+                                            fontSize = metrics.microSp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = "1.30x",
+                                            color = palette.textMuted,
+                                            fontSize = metrics.microSp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsCategory.TV_CONTROLS -> {
+                            SettingsSubLabel("LEANBACK INTERFACE MODE", palette)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                            ) {
+                                TvUiMode.entries.forEach { mode ->
+                                    val isSelected = settings.tvUiMode == mode
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .settingsInteractiveSurface(
+                                                palette = palette,
+                                                isSelected = isSelected,
+                                                cornerRadius = metrics.radiusLg,
+                                                idleFill = Color(0x14FFFFFF)
+                                            ) {
+                                                onUpdateSettings(settings.copy(tvUiModeId = mode.id))
+                                            }
+                                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = mode.label,
+                                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                                fontSize = metrics.bodySp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                        }
+                                        Text(
+                                            text = mode.subtitle,
+                                            color = palette.textMuted,
+                                            fontSize = metrics.captionSp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                    GlassToggleRow(
+                                        label = "Auto-Collapse Leanback Navigation Rail",
+                                        subtitle = "OFF by default (keeps sidebar expanded); turn ON to shrink sidebar into an icon rail during D-Pad browsing",
+                                        checked = settings.leanbackAutoCollapseRail,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(leanbackAutoCollapseRail = it)) }
+                                    GlassToggleRow(
+                                        label = "TV Overscan Safe Margin",
+                                        subtitle = "Adds living-room TV bezel protection padding around edges",
+                                        checked = settings.leanbackOverscanSafeArea,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(leanbackOverscanSafeArea = it)) }
+                                    GlassToggleRow(
+                                        label = "Show D-Pad Remote Shortcut Hints",
+                                        subtitle = "Displays subtle TV remote legend bar at bottom-right in Leanback mode",
+                                        checked = settings.leanbackShowRemoteHints,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(leanbackShowRemoteHints = it)) }
+                                    GlassToggleRow(
+                                        label = "Animated Sidebar Signature Shimmer",
+                                        subtitle = "OFF by default for zero idle GPU load on TV boxes; turn ON for continuous logo sheen",
+                                        checked = settings.sidebarAnimateLogo,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(sidebarAnimateLogo = it)) }
+                                }
+
+                                SettingsSubLabel("SIDEBAR WIDTH RATIO", palette)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    listOf(
+                                        0.18f to "18 : 82 (Wide)",
+                                        0.21f to "21 : 79 (Balanced)",
+                                        0.25f to "25 : 75 (Classic)",
+                                        0.30f to "30 : 70 (Large)"
+                                    ).forEach { (ratio, label) ->
+                                        val selected = kotlin.math.abs(settings.sidebarRatio - ratio) < 0.015f
+                                        GlassOptionPill(label, selected, palette) {
+                                            onUpdateSettings(settings.copy(sidebarRatio = ratio))
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.VIDEO_AI -> {
+                                SettingsSubLabel("AI+ GPU ENHANCEMENT PRESET", palette)
+                                val aiCols = if (isCompactDetail) 2 else AiEnhanceMode.entries.size.coerceAtMost(4)
+                                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                    AiEnhanceMode.entries.chunked(aiCols).forEach { chunk ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        ) {
+                                            chunk.forEach { mode ->
+                                                val active = settings.effectiveAiEnhanceMode == mode
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .settingsInteractiveSurface(
+                                                            palette = palette,
+                                                            isSelected = active,
+                                                            cornerRadius = metrics.radiusMd,
+                                                            idleFill = Color(0x14FFFFFF)
+                                                        ) {
+                                                            onUpdateSettings(
+                                                                settings.copy(
+                                                                    aiEnhanceEnabled = mode != AiEnhanceMode.OFF,
+                                                                    aiEnhanceModeId = mode.id
+                                                                )
+                                                            )
+                                                        }
+                                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = mode.shortLabel,
+                                                            color = if (active) palette.accent else palette.textPrimary,
+                                                            fontSize = metrics.bodySp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        ActiveSelectionDot(isSelected = active, accent = palette.accent)
+                                                    }
+                                                    Text(
+                                                        text = mode.subtitle,
+                                                        color = palette.textMuted,
+                                                        fontSize = metrics.captionSp,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            repeat(aiCols - chunk.size) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                SettingsSubLabel("AUDIO AI+ DSP PRESET (SPEAKER-SAFE)", palette)
+                                val audioCols = if (isCompactDetail) 2 else 3
+                                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                    AudioEnhanceMode.entries.chunked(audioCols).forEach { chunk ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        ) {
+                                            chunk.forEach { audioMode ->
+                                                val active = settings.audioEnhanceMode == audioMode
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .settingsInteractiveSurface(
+                                                            palette = palette,
+                                                            isSelected = active,
+                                                            cornerRadius = metrics.radiusMd,
+                                                            idleFill = Color(0x14FFFFFF)
+                                                        ) {
+                                                            onUpdateSettings(
+                                                                settings.copy(
+                                                                    audioEnhanceModeId = audioMode.id,
+                                                                    dialogueBoostEnabled = audioMode == AudioEnhanceMode.VOICE_CLARITY
+                                                                )
+                                                            )
+                                                        }
+                                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = audioMode.label,
+                                                            color = if (active) palette.accent else palette.textPrimary,
+                                                            fontSize = metrics.bodySp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        ActiveSelectionDot(isSelected = active, accent = palette.accent)
+                                                    }
+                                                    Text(
+                                                        text = audioMode.subtitle,
+                                                        color = palette.textMuted,
+                                                        fontSize = metrics.captionSp,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            repeat(audioCols - chunk.size) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                SettingsSubLabel("DEFAULT STREAM QUALITY CAP", palette)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    StreamQualityCap.entries.forEach { cap ->
+                                        GlassOptionPill(cap.shortLabel, settings.streamQualityCap == cap, palette) {
+                                            onUpdateSettings(settings.copy(streamQualityCapId = cap.id))
+                                        }
+                                    }
+                                }
+
+                                GlassToggleRow(
+                                    label = "Hide Left Banner in Fullscreen Cinema Mode",
+                                    subtitle = "Automatically expands video to 100% full TV screen",
+                                    checked = settings.autoHideSidebarInFullscreen,
+                                    palette = palette
+                                ) { onUpdateSettings(settings.copy(autoHideSidebarInFullscreen = it)) }
+                            }
+
+                            SettingsCategory.YOURTUBE -> {
+                                SettingsSubLabel("YOURTUBE PLAYBACK ENGINE", palette)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    YourTubeMode.entries.forEach { mode ->
+                                        val isSelected = settings.yourTubeMode == mode
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .settingsInteractiveSurface(
+                                                    palette = palette,
+                                                    isSelected = isSelected,
+                                                    cornerRadius = metrics.radiusLg,
+                                                    idleFill = Color(0x14FFFFFF)
+                                                ) {
+                                                    onUpdateSettings(settings.copy(youtubeModeId = mode.id))
+                                                }
+                                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapMd),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = mode.label,
+                                                    color = if (isSelected) palette.accent else palette.textPrimary,
+                                                    fontSize = metrics.bodySp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(end = metrics.gapSm)
+                                                )
+                                                Text(
+                                                    text = if (mode == YourTubeMode.SMARTTUBE_HYBRID) "0 MB RAM" else "~15 MB ACTIVE",
+                                                    color = Color.Black,
+                                                    fontSize = metrics.microSp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(metrics.radiusSm * 0.65f))
+                                                        .background(if (isSelected) palette.accent else Color(0x88FFFFFF))
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs * 0.5f)
+                                                )
+                                            }
+                                            Text(
+                                                text = mode.subtitle,
+                                                color = palette.textMuted,
+                                                fontSize = metrics.captionSp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) {
+                                    SettingsSubLabel("SMARTTUBE RELEASE CHANNEL", palette)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        SmartTubeChannel.entries.forEach { ch ->
+                                            GlassOptionPill(ch.label, settings.smartTubeChannel == ch, palette) {
+                                                onUpdateSettings(settings.copy(smartTubeChannelId = ch.id))
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = if (smartTubeInfo.installed) {
+                                            "Detected SmartTube v${smartTubeInfo.versionName.ifBlank { "?" }}"
+                                        } else {
+                                            "SmartTube not installed yet (install directly from the YourTube tab)"
+                                        },
+                                        color = if (smartTubeInfo.installed) palette.accent else palette.textMuted,
+                                        fontSize = metrics.labelSp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                } else {
+                                    // Enhanced Plugin Repository List UI with smooth TV D-Pad scale & elevation animations
+                                    PluginRepositoryListSection(
+                                        activeRepo = settings.mediaPluginRepo,
+                                        savedRepos = settings.savedPluginRepos,
+                                        pluginStatus = ytPluginStatus,
+                                        palette = palette,
+                                        onSelectRepo = { repoSlug ->
+                                            val merged = (settings.savedPluginRepos + repoSlug).distinct()
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    mediaPluginRepo = repoSlug,
+                                                    savedPluginRepos = merged
+                                                )
+                                            )
+                                            Toast.makeText(context, "Active plugin repo: $repoSlug", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onAddRepo = { newRepoSlug ->
+                                            val merged = (settings.savedPluginRepos + newRepoSlug).distinct()
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    mediaPluginRepo = newRepoSlug,
+                                                    savedPluginRepos = merged
+                                                )
+                                            )
+                                            Toast.makeText(context, "Added & selected $newRepoSlug", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onRemoveRepo = { removeSlug ->
+                                            val remaining = settings.savedPluginRepos
+                                                .filterNot { it.equals(removeSlug, ignoreCase = true) }
+                                                .ifEmpty { listOf("Nivas7557/Shree_Media_Plugins") }
+                                            val nextActive = if (settings.mediaPluginRepo.equals(removeSlug, ignoreCase = true)) {
+                                                remaining.first()
+                                            } else {
+                                                settings.mediaPluginRepo
+                                            }
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    mediaPluginRepo = nextActive,
+                                                    savedPluginRepos = remaining
+                                                )
+                                            )
+                                            Toast.makeText(context, "Removed $removeSlug", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onSyncActiveRepo = {
+                                            if (!ytPluginStatus.isSyncing) {
+                                                scope.launch {
+                                                    val res = YourTubePluginLoader.ensurePluginSynced(
+                                                        context = context,
+                                                        store = store,
+                                                        repoSlugRaw = settings.mediaPluginRepo,
+                                                        force = true
+                                                    )
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (res.isSuccess) "Media extension .dex ready!" else (res.exceptionOrNull()?.message ?: "Extension sync failed"),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            SettingsCategory.BROWSER_SHIELD -> {
+                                SettingsSubLabel("SEARCH ENGINE", palette)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    SearchEnginePreset.entries.forEach { engine ->
+                                        GlassOptionPill(engine.label, settings.searchEngineId == engine.id, palette) {
+                                            onUpdateSettings(settings.copy(searchEngineId = engine.id))
+                                        }
+                                    }
+                                }
+
+                                SettingsSubLabel("BROWSER AGENT & TAB CAP", palette)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    GlassOptionPill("Desktop Agent", settings.desktopUserAgent, palette) {
+                                        onUpdateSettings(settings.copy(desktopUserAgent = true))
+                                    }
+                                    GlassOptionPill("Mobile Agent", !settings.desktopUserAgent, palette) {
+                                        onUpdateSettings(settings.copy(desktopUserAgent = false))
+                                    }
+                                    listOf(
+                                        1 to "1 Tab (Ultra Light)",
+                                        2 to "2 Tabs",
+                                        3 to "3 Tabs (Max)"
+                                    ).forEach { (limit, label) ->
+                                        GlassOptionPill(label, settings.browserMaxTabs.coerceIn(1, 3) == limit, palette) {
+                                            onUpdateSettings(settings.copy(browserMaxTabs = limit))
+                                        }
+                                    }
+                                }
+
+                                SettingsSubLabel("CURSOR SPEED", palette)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    GlassOptionPill("Gentle", settings.cursorSpeed <= 15f, palette) {
+                                        onUpdateSettings(settings.copy(cursorSpeed = 14f))
+                                    }
+                                    GlassOptionPill("Balanced", settings.cursorSpeed in 16f..21f, palette) {
+                                        onUpdateSettings(settings.copy(cursorSpeed = 18f))
+                                    }
+                                    GlassOptionPill("Fast", settings.cursorSpeed >= 22f, palette) {
+                                        onUpdateSettings(settings.copy(cursorSpeed = 26f))
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                    GlassToggleRow(
+                                        label = "Auto-Clean Unwanted Cache (Keeps Logins Safe)",
+                                        subtitle = "Automatically wipes WebView HTTP/GPU cache, Telegram temp files & orphan data while keeping cookies & Telegram logged in",
+                                        checked = settings.browserAutoCleanCache,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(browserAutoCleanCache = it)) }
+
+                                    GlassToggleRow(
+                                        label = "Pause Background Tabs to Save RAM & CPU",
+                                        subtitle = "Freezes hidden browser tabs and JS timers while watching Live TV or Movies",
+                                        checked = settings.browserPauseInactiveTabs,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(browserPauseInactiveTabs = it)) }
+
+                                    GlassToggleRow(
+                                        label = "ShreeShield Ad & Tracker Protection",
+                                        subtitle = "Blocks ad networks and trackers with cached O(1) filter list",
+                                        checked = settings.shieldEnabled,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(shieldEnabled = it)) }
+
+                                    GlassToggleRow(
+                                        label = "Block Spam Popups & Redirect Tabs",
+                                        subtitle = "Prevents streaming sites from hijacking focus with popup windows",
+                                        checked = settings.popupBlockEnabled,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(popupBlockEnabled = it)) }
+
+                                    GlassToggleRow(
+                                        label = "TV Remote Virtual Mouse Cursor",
+                                        subtitle = "Smooth accelerated pointer for clicking web links & video players",
+                                        checked = settings.virtualCursorEnabled,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(virtualCursorEnabled = it)) }
+                                }
+
+                                // Live Storage Hygiene Monitor (Soft frosted card, zero wireframe border)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(metrics.radiusLg))
+                                        .background(Color(0x16FFFFFF))
+                                        .padding(metrics.gapMd),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f).padding(end = metrics.gapSm),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
+                                        ) {
+                                            Text(
+                                                text = "STORAGE HYGIENE & CACHE MONITOR",
+                                                color = palette.accent,
+                                                fontSize = metrics.labelSp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = metrics.scaledSp(0.7f, min = 0.4f, max = 1.1f)
+                                            )
+                                            Text(
+                                                text = "Removes temporary browser/Telegram caches only — logins, cookies & offline videos stay safe",
+                                                color = palette.textMuted,
+                                                fontSize = metrics.captionSp
+                                            )
+                                        }
+                                        GlassOptionPill(
+                                            label = if (isCleaningCache) "Cleaning..." else "Clean Cache Now",
+                                            isSelected = !isCleaningCache,
+                                            palette = palette
+                                        ) {
+                                            if (!isCleaningCache) {
+                                                isCleaningCache = true
+                                                onClearBrowserCacheNow()
+                                                scope.launch {
+                                                    TelegramStreamProxy.cleanupIdleCache(context, activeDownloadUrls)
+                                                    val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeDownloadUrls)
+                                                    val result = StorageHygieneEngine.runSafeAutoHygiene(
+                                                        context = context,
+                                                        store = store,
+                                                        clearWebViewDiskCache = true,
+                                                        activeDownloadUrls = activeDownloadUrls,
+                                                        activeTelegramFiles = protectedTg
+                                                    )
+                                                    storageSnapshot = StorageHygieneEngine.inspectStorageUsage(context)
+                                                    systemMemory = StorageHygieneEngine.inspectSystemMemory(context)
+                                                    isCleaningCache = false
+                                                    val msg = if (result.bytesFreed > 0L) {
+                                                        "Cleaned ${StorageHygieneEngine.formatBytes(result.bytesFreed)} (${result.filesRemoved} files) • Logins kept safe"
+                                                    } else {
+                                                        "Already clean! Zero unwanted cache found"
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    val memSnap = systemMemory
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        SystemResourceMeterTile(
+                                            title = "INTERNAL STORAGE",
+                                            primaryText = memSnap?.takeIf { it.internalTotalBytes > 0L }?.let {
+                                                "${StorageHygieneEngine.formatBytes(it.internalUsedBytes)} / ${StorageHygieneEngine.formatBytes(it.internalTotalBytes)}"
+                                            } ?: "...",
+                                            trailingText = memSnap?.takeIf { it.internalTotalBytes > 0L }?.let {
+                                                "${StorageHygieneEngine.formatBytes(it.internalFreeBytes)} free"
+                                            } ?: "",
+                                            progress = memSnap?.internalUsedRatio ?: 0f,
+                                            barColor = palette.accent,
+                                            palette = palette,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        SystemResourceMeterTile(
+                                            title = "DEVICE RAM",
+                                            primaryText = memSnap?.takeIf { it.totalRamBytes > 0L }?.let {
+                                                "${StorageHygieneEngine.formatBytes(it.usedRamBytes)} / ${StorageHygieneEngine.formatBytes(it.totalRamBytes)}"
+                                            } ?: "...",
+                                            trailingText = memSnap?.takeIf { it.totalRamBytes > 0L }?.let {
+                                                "${StorageHygieneEngine.formatBytes(it.availableRamBytes)} free"
+                                            } ?: "",
+                                            progress = memSnap?.ramUsedRatio ?: 0f,
+                                            barColor = if ((memSnap?.ramUsedRatio ?: 0f) > 0.85f) palette.danger else palette.secondary,
+                                            palette = palette,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    val snap = storageSnapshot
+                                    val statEntries = listOf(
+                                        "Browser Cache" to (snap?.let { StorageHygieneEngine.formatBytes(it.webViewCacheBytes) } ?: "..."),
+                                        "Telegram Temp" to (snap?.let { StorageHygieneEngine.formatBytes(it.telegramTempBytes) } ?: "..."),
+                                        "IPTV Cache" to (snap?.let { StorageHygieneEngine.formatBytes(it.iptvCacheBytes) } ?: "..."),
+                                        "Offline Videos" to (snap?.let { StorageHygieneEngine.formatBytes(it.downloadsBytes) } ?: "...")
+                                    )
+                                    val statCols = if (isCompactDetail) 2 else 4
+                                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                        statEntries.chunked(statCols).forEach { rowStats ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                            ) {
+                                                rowStats.forEach { (label, value) ->
+                                                    StorageStatTile(
+                                                        label = label,
+                                                        value = value,
+                                                        palette = palette,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.BETA_LABS -> {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(metrics.radiusLg))
+                                        .background(if (settings.transcoderEnabled) palette.accent.copy(alpha = 0.08f) else Color(0x16FFFFFF))
+                                        .padding(metrics.gapMd),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "LIVE CLOUD TRANSCODER RELAY",
+                                                color = if (settings.transcoderEnabled) palette.accent else palette.textSecondary,
+                                                fontSize = metrics.labelSp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = metrics.scaledSp(0.7f, min = 0.4f, max = 1.1f)
+                                            )
+                                            Text(
+                                                text = if (settings.transcoderEnabled) "ACTIVE" else "OFF",
+                                                color = if (settings.transcoderEnabled) Color.Black else palette.textMuted,
+                                                fontSize = metrics.microSp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(metrics.radiusSm * 0.7f))
+                                                    .background(if (settings.transcoderEnabled) palette.accent else Color(0x33FFFFFF))
+                                                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs * 0.5f)
+                                            )
+                                        }
+                                        Text(
+                                            text = "HF Space / VPS Compatible",
+                                            color = palette.textMuted,
+                                            fontSize = metrics.captionSp
+                                        )
+                                    }
+
+                                    GlassToggleRow(
+                                        label = "Enable Custom Quality Cloud Transcoder",
+                                        subtitle = if (settings.transcoderEnabled) {
+                                            "When Quality is set to 1080p/720p/540p/480p/360p, streams route via your personal relay server"
+                                        } else {
+                                            "OFF by default — zero impact on normal streaming, Live TV, or downloads"
+                                        },
+                                        checked = settings.transcoderEnabled,
+                                        palette = palette
+                                    ) { enabled ->
+                                        onUpdateSettings(settings.copy(transcoderEnabled = enabled))
+                                    }
+
+                                    AnimatedVisibility(visible = settings.transcoderEnabled) {
+                                        var showToken by remember { mutableStateOf(false) }
+                                        Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                                                Text(
+                                                    text = "Personal Transcoder Server URL (Hugging Face Private Space or Oracle VPS)",
+                                                    color = palette.textSecondary,
+                                                    fontSize = metrics.labelSp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                                TvGlassTextField(
+                                                    value = settings.transcoderServerUrl,
+                                                    onValueChange = { raw ->
+                                                        onUpdateSettings(settings.copy(transcoderServerUrl = raw.trim()))
+                                                    },
+                                                    placeholder = "https://your-name-shree-transcoder.hf.space",
+                                                    palette = palette,
+                                                    fontSize = metrics.bodySp,
+                                                    cornerRadius = metrics.radiusMd,
+                                                    backgroundColor = Color(0x55000000),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+
+                                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "Private Access / HF Token (Optional)",
+                                                        color = palette.textSecondary,
+                                                        fontSize = metrics.labelSp,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    GlassOptionPill(if (showToken) "Hide" else "Show", showToken, palette) {
+                                                        showToken = !showToken
+                                                    }
+                                                }
+                                                TvGlassTextField(
+                                                    value = settings.transcoderAccessToken,
+                                                    onValueChange = { raw ->
+                                                        onUpdateSettings(settings.copy(transcoderAccessToken = raw.trim()))
+                                                    },
+                                                    placeholder = "hf_xxxxxxxxxxxx or custom ACCESS_TOKEN (leave blank if open)",
+                                                    palette = palette,
+                                                    fontSize = metrics.bodySp,
+                                                    cornerRadius = metrics.radiusMd,
+                                                    backgroundColor = Color(0x55000000),
+                                                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Tip: Leave Quality on 'Auto' for direct original playback; pick 720p/540p/480p in Player to transcode live.",
+                                                    color = palette.textMuted,
+                                                    fontSize = metrics.captionSp,
+                                                    modifier = Modifier.weight(1f).padding(end = metrics.gapSm)
+                                                )
+                                                GlassOptionPill("Clear Fields", false, palette) {
+                                                    onUpdateSettings(
+                                                        settings.copy(
+                                                            transcoderServerUrl = "",
+                                                            transcoderAccessToken = ""
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.UPDATES_SYNC -> {
+                                // Join Beta Toggle right before Check Update (Stable only when OFF, Stable + Beta when ON)
+                                GlassToggleRow(
+                                    label = "Join Beta Program",
+                                    subtitle = if (settings.joinBetaUpdates) {
+                                        "Beta channel ON — Check Update fetches both Beta pre-releases and Stable APK builds"
+                                    } else {
+                                        "Stable only — Check Update ignores Beta builds until enabled"
+                                    },
+                                    checked = settings.joinBetaUpdates,
+                                    palette = palette
+                                ) { enabled ->
+                                    onUpdateSettings(settings.copy(joinBetaUpdates = enabled))
+                                }
+
+                                // Card A: In-App GitHub Releases Updater
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(metrics.radiusLg))
+                                        .background(Color(0x16FFFFFF))
+                                        .padding(metrics.gapMd),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    val badgeText = when (val st = appUpdateState) {
+                                        is AppUpdateUiState.Checking -> "CHECKING..."
+                                        is AppUpdateUiState.UpdateAvailable -> if (st.release.isPrerelease) "v${st.release.versionName} BETA" else "v${st.release.versionName} READY"
+                                        is AppUpdateUiState.Downloading -> "${(st.progress * 100).toInt()}% DOWNLOADING"
+                                        is AppUpdateUiState.PermissionRequired -> "PERMISSION NEEDED"
+                                        is AppUpdateUiState.ReadyToInstall -> "READY TO INSTALL"
+                                        is AppUpdateUiState.UpToDate -> "UP TO DATE"
+                                        is AppUpdateUiState.Error -> "CHECK ISSUE"
+                                        AppUpdateUiState.Idle -> "v${BuildConfig.VERSION_NAME}"
+                                    }
+                                    val isUpdateHighlight = appUpdateState is AppUpdateUiState.UpdateAvailable ||
+                                        appUpdateState is AppUpdateUiState.ReadyToInstall ||
+                                        appUpdateState is AppUpdateUiState.PermissionRequired
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f).padding(end = metrics.gapSm),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "GITHUB RELEASES UPDATER",
+                                                    color = palette.accent,
+                                                    fontSize = metrics.labelSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = metrics.scaledSp(0.7f, min = 0.4f, max = 1.1f)
+                                                )
+                                                Text(
+                                                    text = if (settings.joinBetaUpdates) "BETA" else "STABLE",
+                                                    color = palette.textPrimary,
+                                                    fontSize = metrics.microSp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(metrics.radiusSm * 0.7f))
+                                                        .background(if (settings.joinBetaUpdates) Color(0x38FBBF24) else Color(0x28FFFFFF))
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs * 0.5f)
+                                                )
+                                                Text(
+                                                    text = badgeText,
+                                                    color = Color.Black,
+                                                    fontSize = metrics.microSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(metrics.radiusSm * 0.7f))
+                                                        .background(if (isUpdateHighlight) Color(0xFFFBBF24) else palette.accent)
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs * 0.5f)
+                                                )
+                                            }
+                                            Text(
+                                                text = "Installed: v${BuildConfig.VERSION_NAME} (Build #${BuildConfig.VERSION_CODE})  •  Last checked: ${formatRelativeTime(lastApkCheckMs)}",
+                                                color = palette.textSecondary,
+                                                fontSize = metrics.captionSp
+                                            )
+                                        }
+
+                                        Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                            GlassOptionPill(
+                                                label = if (appUpdateState is AppUpdateUiState.Checking) "Checking..." else "Check Update",
+                                                isSelected = true,
+                                                palette = palette
+                                            ) {
+                                                if (appUpdateState !is AppUpdateUiState.Checking) {
+                                                    scope.launch {
+                                                        val res = AppUpdaterEngine.checkForUpdates(
+                                                            context = context,
+                                                            store = store,
+                                                            manual = true,
+                                                            overrideSettings = settings
+                                                        )
+                                                        lastApkCheckMs = store.getLastApkCheckAtMs()
+                                                        when (res) {
+                                                            is AppUpdateUiState.UpToDate -> {
+                                                                Toast.makeText(context, "ShreeNexus v${res.currentVersion} is up to date", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                            is AppUpdateUiState.Error -> {
+                                                                Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                                            }
+                                                            else -> Unit
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if (isUpdateHighlight || appUpdateState is AppUpdateUiState.Downloading) {
+                                                GlassOptionPill(
+                                                    label = "Open Prompt",
+                                                    isSelected = false,
+                                                    palette = palette
+                                                ) {
+                                                    AppUpdaterEngine.openPromptModal()
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (appUpdateState is AppUpdateUiState.Downloading) {
+                                        val dl = appUpdateState as AppUpdateUiState.Downloading
+                                        LinearProgressIndicator(
+                                            progress = { dl.progress },
+                                            color = palette.accent,
+                                            trackColor = Color(0x33FFFFFF),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(metrics.progressBarHeight)
+                                                .clip(CircleShape)
+                                        )
+                                    } else if (appUpdateState is AppUpdateUiState.Error) {
+                                        Text(
+                                            text = (appUpdateState as AppUpdateUiState.Error).message,
+                                            color = Color(0xFFFCA5A5),
+                                            fontSize = metrics.labelSp
+                                        )
+                                    }
+
+                                    GlassToggleRow(
+                                        label = "Silent APK Check on Startup",
+                                        subtitle = "Automatically check GitHub Releases in the background on launch and alert only when a newer build is posted",
+                                        checked = settings.autoCheckAppUpdates,
+                                        palette = palette
+                                    ) { enabled ->
+                                        onUpdateSettings(settings.copy(autoCheckAppUpdates = enabled))
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                                        Text(
+                                            text = "GitHub Releases Repository (owner/repo)",
+                                            color = palette.textSecondary,
+                                            fontSize = metrics.labelSp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        TvGlassTextField(
+                                            value = settings.githubReleaseRepo,
+                                            onValueChange = { raw ->
+                                                onUpdateSettings(settings.copy(githubReleaseRepo = raw.trim()))
+                                            },
+                                            placeholder = "Nivas7557/Shree_Nexus_New",
+                                            palette = palette,
+                                            fontSize = metrics.bodySp,
+                                            cornerRadius = metrics.radiusMd,
+                                            backgroundColor = Color(0x55000000),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+
+                                // Card B: Background Auto-Sync for AdBlock & IPTV/EPG
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(metrics.radiusLg))
+                                        .background(Color(0x16FFFFFF))
+                                        .padding(metrics.gapMd),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f).padding(end = metrics.gapSm),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "ADBLOCK & IPTV AUTO-SYNC",
+                                                    color = palette.accent,
+                                                    fontSize = metrics.labelSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = metrics.scaledSp(0.7f, min = 0.4f, max = 1.1f)
+                                                )
+                                                Text(
+                                                    text = if (contentSyncState.isSyncing) "SYNCING..." else if (settings.autoSyncContentLists) "AUTO ON" else "MANUAL",
+                                                    color = Color.Black,
+                                                    fontSize = metrics.microSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(metrics.radiusSm * 0.7f))
+                                                        .background(if (contentSyncState.isSyncing) Color(0xFFFBBF24) else palette.accent)
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs * 0.5f)
+                                                )
+                                            }
+                                            Text(
+                                                text = "AdBlock: ${formatRelativeTime(contentSyncState.lastAdBlockSyncAtMs)}  •  IPTV/EPG: ${formatRelativeTime(contentSyncState.lastIptvSyncAtMs)}",
+                                                color = palette.textSecondary,
+                                                fontSize = metrics.captionSp
+                                            )
+                                            if (contentSyncState.statusText.isNotBlank() || contentSyncState.lastSummary.isNotBlank()) {
+                                                Text(
+                                                    text = contentSyncState.statusText.ifBlank { contentSyncState.lastSummary },
+                                                    color = palette.accent,
+                                                    fontSize = metrics.captionSp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+
+                                        GlassOptionPill(
+                                            label = if (contentSyncState.isSyncing) "Syncing..." else "Sync Now",
+                                            isSelected = true,
+                                            palette = palette
+                                        ) {
+                                            if (!contentSyncState.isSyncing) {
+                                                scope.launch {
+                                                    val ok = BackgroundSyncEngine.syncAllContent(context, store, force = true)
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (ok) "AdBlock & IPTV lists updated!" else "Check internet connection to sync",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    GlassToggleRow(
+                                        label = "Auto-Update AdBlock Filters & IPTV Lists",
+                                        subtitle = "Quietly refreshes ShreeShield Pro lists, M3U/Xtream channels & XMLTV EPG on startup and on schedule",
+                                        checked = settings.autoSyncContentLists,
+                                        palette = palette
+                                    ) { enabled ->
+                                        val updated = settings.copy(autoSyncContentLists = enabled)
+                                        onUpdateSettings(updated)
+                                        BackgroundSyncEngine.scheduleOrCancelJob(context, updated)
+                                    }
+
+                                    if (settings.autoSyncContentLists) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        ) {
+                                            listOf(24 to "Daily (24h)", 72 to "Every 3 Days", 168 to "Weekly (7d)").forEach { (hours, label) ->
+                                                GlassOptionPill(
+                                                    label = label,
+                                                    isSelected = settings.contentSyncIntervalHours == hours,
+                                                    palette = palette
+                                                ) {
+                                                    val updated = settings.copy(contentSyncIntervalHours = hours)
+                                                    onUpdateSettings(updated)
+                                                    BackgroundSyncEngine.scheduleOrCancelJob(context, updated)
+                                                }
+                                            }
+                                        }
+
+                                        GlassToggleRow(
+                                            label = "Background Sync Only on Wi-Fi / Ethernet",
+                                            subtitle = "Protects mobile hotspots and cellular plans during large AdBlock or IPTV EPG downloads",
+                                            checked = settings.contentSyncWifiOnly,
+                                            palette = palette
+                                        ) { wifiOnly ->
+                                            val updated = settings.copy(contentSyncWifiOnly = wifiOnly)
+                                            onUpdateSettings(updated)
+                                            BackgroundSyncEngine.scheduleOrCancelJob(context, updated)
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.DIAGNOSTICS -> {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(metrics.radiusLg))
+                                        .background(Color(0x16FFFFFF))
+                                        .padding(metrics.gapMd),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f).padding(end = metrics.gapSm),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "LOCAL CRASH & OS EXIT LOGGER",
+                                                    color = palette.accent,
+                                                    fontSize = metrics.labelSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = metrics.scaledSp(0.7f, min = 0.4f, max = 1.1f)
+                                                )
+                                                Text(
+                                                    text = if (crashLogCount > 0) "$crashLogCount SAVED" else "CLEAN",
+                                                    color = Color.Black,
+                                                    fontSize = metrics.microSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(metrics.radiusSm * 0.7f))
+                                                        .background(if (crashLogCount > 0) Color(0xFFFBBF24) else palette.accent)
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs * 0.5f)
+                                                )
+                                            }
+                                            Text(
+                                                text = "Automatically saves Kotlin crashes, Native/WebView kills, ANRs & OOM exits locally. View on screen, copy, or scan QR from your phone over Wi-Fi.",
+                                                color = palette.textMuted,
+                                                fontSize = metrics.captionSp
+                                            )
+                                            Text(
+                                                text = "Folder: ${CrashLogger.getDisplayDirectoryPath(context)}",
+                                                color = palette.textSecondary,
+                                                fontSize = metrics.captionSp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                            GlassOptionPill(
+                                                label = "Open Logs",
+                                                isSelected = true,
+                                                palette = palette
+                                            ) {
+                                                showCrashLogsDialog = true
+                                            }
+                                            if (crashLogCount > 0) {
+                                                GlassOptionPill(
+                                                    label = "Clear",
+                                                    isSelected = false,
+                                                    palette = palette
+                                                ) {
+                                                    scope.launch {
+                                                        CrashLogger.clearAllLogs(context)
+                                                        crashLogCount = 0
+                                                        Toast.makeText(context, "Crash logs cleared", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+            }
+        }
+    }
+
+    if (showCrashLogsDialog) {
+        CrashLogViewerDialog(
+            palette = palette,
+            onLogsChanged = {
+                scope.launch {
+                    crashLogCount = CrashLogger.listLogs(context).size
+                }
+            },
+            onDismiss = { showCrashLogsDialog = false }
+        )
+    }
+}
+
+// Fluid borderless interactive surface for Settings tiles, pills, and rows:
+// 60fps Android TV interactive tile surface for Settings:
+// - Pre-cached obsidian glass brushes (zero per-frame allocations)
+// - Pure GPU scale + lift + horizontal slide springs (zero animated GPU shadow blur thrashing)
+// - Luminous dual-tone focus rim for unmistakable 10-foot TV visibility
+private fun Modifier.settingsInteractiveSurface(
+    palette: NexusPalette,
+    isSelected: Boolean = false,
+    cornerRadius: Dp = Dp.Unspecified,
+    idleFill: Color = Color(0xC80A1116),
+    slideOnFocusDp: Dp = Dp(0f),
+    onFocusStateChanged: ((Boolean) -> Unit)? = null,
+    onClick: () -> Unit
+): Modifier = composed {
+    val metrics = LocalNexusMetrics.current
+    val resolvedCorner = if (cornerRadius == Dp.Unspecified) metrics.radiusLg else cornerRadius
+    var isFocused by remember { mutableStateOf(false) }
+    val hoverSource = remember { MutableInteractionSource() }
+    val isHovered by hoverSource.collectIsHoveredAsState()
+    val shape = remember(resolvedCorner) { RoundedCornerShape(resolvedCorner) }
+
+    // Pre-cache gradient brushes so state transitions never allocate Brush objects on every frame
+    val focusedBrush = remember(palette) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.accent.copy(alpha = 0.28f),
+                palette.cardSurfaceBase.copy(alpha = 0.94f),
+                palette.secondary.copy(alpha = 0.16f)
+            )
+        )
+    }
+    val hoveredBrush = remember(palette) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.accent.copy(alpha = 0.22f),
+                palette.cardSurfaceBase.copy(alpha = 0.92f),
+                palette.secondary.copy(alpha = 0.12f)
+            )
+        )
+    }
+    val selectedBrush = remember(palette) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.accent.copy(alpha = 0.17f),
+                palette.cardSurfaceBase.copy(alpha = 0.88f)
+            )
+        )
+    }
+    val idleBrush = remember(idleFill, palette) {
+        Brush.verticalGradient(
+            listOf(
+                idleFill,
+                palette.cardSurfaceBase.copy(alpha = 0.68f)
+            )
+        )
+    }
+
+    // Tight critically-damped 60fps spring scale on Android TV D-Pad focus and pointer hover (unified 1.04x outside Sidebar)
+    val scale by animateFloatAsState(
+        targetValue = when {
+            isFocused -> 1.04f
+            isHovered -> 1.02f
+            else -> 1.0f
+        },
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        label = "settingsTileScale"
+    )
+    // Gentle upward float lift on focus/hover
+    val liftY by animateFloatAsState(
+        targetValue = when {
+            isFocused -> -2.2f
+            isHovered -> -1.2f
+            else -> 0f
+        },
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        label = "settingsTileLift"
+    )
+    val zeroDp = remember { Dp(0f) }
+    val slideX by animateDpAsState(
+        targetValue = when {
+            slideOnFocusDp <= zeroDp -> zeroDp
+            isFocused -> slideOnFocusDp
+            isHovered -> slideOnFocusDp * 0.65f
+            isSelected -> slideOnFocusDp * 0.45f
+            else -> zeroDp
+        },
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        label = "settingsTileSlideX"
+    )
+    val bgBrush = when {
+        isFocused -> focusedBrush
+        isHovered -> hoveredBrush
+        isSelected -> selectedBrush
+        else -> idleBrush
+    }
+
+    val base = this
+        .zIndex(if (isFocused) 6f else if (isHovered) 4f else if (isSelected) 1f else 0f)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationX = slideX.toPx()
+            translationY = liftY
+            this.shape = shape
+            clip = true
+        }
+        .background(bgBrush, shape)
+
+    val styled = when {
+        isFocused -> base.border(
+            width = metrics.scaledDp(1.85f),
+            brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
+            shape = shape
+        )
+        isHovered -> base.border(
+            width = metrics.scaledDp(1.4f),
+            brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
+            shape = shape
+        )
+        isSelected -> base.border(
+            width = metrics.scaledDp(1.05f),
+            brush = palette.glossyBorderBrush(focused = false, selected = true),
+            shape = shape
+        )
+        else -> base.border(
+            width = metrics.hairlineWidth,
+            brush = palette.glossyBorderBrush(focused = false, selected = false),
+            shape = shape
+        )
+    }
+
+    styled
+        .hoverable(interactionSource = hoverSource)
+        .tvInteractive(
+            onFocusStateChanged = { focused ->
+                isFocused = focused
+                onFocusStateChanged?.invoke(focused)
+            },
+            onClick = onClick
+        )
+}
+
+@Composable
+private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
+    val metrics = LocalNexusMetrics.current
+    Box(
+        modifier = Modifier
+            .size(if (isSelected) metrics.statusDotSize * 1.25f else metrics.statusDotSize)
+            .clip(CircleShape)
+            .background(if (isSelected) accent else Color(0x2AFFFFFF))
+    )
+}
+
+@Composable
+private fun SettingsSubLabel(label: String, palette: NexusPalette) {
+    val metrics = LocalNexusMetrics.current
+    Text(
+        text = label,
+        color = palette.textMuted,
+        fontSize = metrics.captionSp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = metrics.scaledSp(1.1f, min = 0.6f, max = 1.5f),
+        modifier = Modifier.padding(top = metrics.gapXs)
+    )
+}
+
+// Reusable fluid borderless interactive pill for Settings choices
+@Composable
+private fun GlassOptionPill(
+    label: String,
+    isSelected: Boolean,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = metrics.controlPillHeight)
+            .settingsInteractiveSurface(
+                palette = palette,
+                isSelected = isSelected,
+                cornerRadius = metrics.scaledDp(99f),
+                idleFill = Color(0x16FFFFFF),
+                onClick = onClick
+            )
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+    ) {
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .size(metrics.statusDotSize)
+                    .clip(CircleShape)
+                    .background(palette.accent)
+            )
+        }
+        Text(
+            text = label,
+            color = if (isSelected) palette.accent else palette.textPrimary,
+            fontSize = metrics.labelSp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// Reusable D-Pad focusable fluid toggle row (zero idle border box, crisp tactile Switch)
+@Composable
+private fun GlassToggleRow(
+    label: String,
+    subtitle: String,
+    checked: Boolean,
+    palette: NexusPalette,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = metrics.rowHeightStandard)
+            .settingsInteractiveSurface(
+                palette = palette,
+                isSelected = false,
+                cornerRadius = metrics.radiusMd,
+                idleFill = Color(0x12FFFFFF)
+            ) {
+                onCheckedChange(!checked)
+            }
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = metrics.gapMd), verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)) {
+            Text(text = label, color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+            Text(text = subtitle, color = palette.textMuted, fontSize = metrics.captionSp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.tvSkipFocus(),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = palette.accent,
+                uncheckedThumbColor = palette.textSecondary,
+                uncheckedTrackColor = Color(0x28FFFFFF),
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
+    }
+}
+
+// Compact non-focusable device RAM / Internal Storage gauge tile (borderless frosted surface)
+@Composable
+private fun SystemResourceMeterTile(
+    title: String,
+    primaryText: String,
+    trailingText: String,
+    progress: Float,
+    barColor: Color,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier
+) {
+    val metrics = LocalNexusMetrics.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(metrics.radiusMd))
+            .background(Color(0x1CFFFFFF))
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                color = barColor,
+                fontSize = metrics.captionSp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = metrics.scaledSp(0.6f, min = 0.4f, max = 1.0f),
+                maxLines = 1
+            )
+            if (trailingText.isNotEmpty()) {
+                Text(
+                    text = trailingText,
+                    color = palette.textSecondary,
+                    fontSize = metrics.captionSp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+        Text(
+            text = primaryText,
+            color = palette.textPrimary,
+            fontSize = metrics.bodySp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            color = barColor,
+            trackColor = Color(0x22FFFFFF),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(metrics.progressBarHeight)
+                .clip(CircleShape)
+        )
+    }
+}
+
+// Compact non-focusable storage metric tile displayed inside the Storage Hygiene Monitor card
+@Composable
+private fun StorageStatTile(
+    label: String,
+    value: String,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier
+) {
+    val metrics = LocalNexusMetrics.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(metrics.radiusMd))
+            .background(Color(0x18FFFFFF))
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
+    ) {
+        Text(
+            text = label,
+            color = palette.textMuted,
+            fontSize = metrics.captionSp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            color = palette.textPrimary,
+            fontSize = metrics.bodySp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+private fun formatRelativeTime(tsMs: Long): String {
+    if (tsMs <= 0L) return "Never"
+    val diffSec = ((System.currentTimeMillis() - tsMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> "Just now"
+        diffSec < 3600L -> "${diffSec / 60L}m ago"
+        diffSec < 86_400L -> "${diffSec / 3600L}h ago"
+        else -> "${diffSec / 86_400L}d ago"
+    }
+}
