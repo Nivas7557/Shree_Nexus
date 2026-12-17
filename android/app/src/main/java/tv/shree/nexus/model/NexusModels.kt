@@ -633,13 +633,13 @@ enum class LiveTvStartupMode(val id: String, val label: String, val subtitle: St
 enum class BrowserVpnMode(val id: String, val label: String, val subtitle: String) {
     AUTO_COUNTRY(
         id = "auto_country",
-        label = "Auto / Country VPN",
-        subtitle = "Connect via fastest live country relay with real-time TCP ping & WebRTC guard"
+        label = "WireGuard Tunnel",
+        subtitle = "Encrypted WireGuard VpnService tunnel (app-only split tunneling) + WebRTC guard"
     ),
     CUSTOM_PROXY(
         id = "custom_proxy",
-        label = "Custom Proxy / Orbot",
-        subtitle = "Route ShreeSurf WebView via your own HTTP/SOCKS5 or local Orbot gateway"
+        label = "Custom WireGuard / Proxy",
+        subtitle = "Connect via your own WireGuard .conf profile or local HTTP/SOCKS5 Orbot relay"
     ),
     SYSTEM_VPN(
         id = "system_vpn",
@@ -671,7 +671,7 @@ enum class DisplayScalePreset(
     }
 }
 
-// Live country relay node with real measured TCP ping latency (ms)
+// Live WireGuard / tunnel relay node with real measured latency (ms)
 data class VpnServerNode(
     val id: String,
     val countryCode: String,
@@ -679,12 +679,16 @@ data class VpnServerNode(
     val flag: String,
     val host: String,
     val port: Int,
-    val protocol: String = "HTTP",
+    val protocol: String = "WG",
     val pingMs: Int = -1,
-    val reachable: Boolean = false
+    val reachable: Boolean = false,
+    val endpoint: String = "$host:$port",
+    val publicKey: String = "",
+    val colo: String = ""
 ) {
     val proxyRule: String
         get() = when (protocol.uppercase()) {
+            "WG", "WIREGUARD" -> "wg://$endpoint"
             "SOCKS5" -> "socks5://$host:$port"
             "HTTPS" -> "https://$host:$port"
             else -> "http://$host:$port"
@@ -761,6 +765,7 @@ data class NexusSettingsState(
     val browserVpnProxyPort: Int = 8118,
     val browserVpnAutoBookmarks: Boolean = false,
     val browserVpnBlockWebRtc: Boolean = true,
+    val browserVpnWireGuardConfig: String = "",
     val browserBlockThirdPartyRedirects: Boolean = true,
     // Android TV Leanback UI & D-Pad Navigation preferences
     val tvUiModeId: String = TvUiMode.LEANBACK.id,

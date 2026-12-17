@@ -164,9 +164,12 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.0")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
 
-    // AndroidX WebKit for real per-browser WebView ProxyController VPN/Proxy tunnel routing
+    // AndroidX WebKit for WebView DocumentStartScript & local Orbot proxy fallback
     implementation("androidx.webkit:webkit:1.12.1")
 
-    // Core library desugaring for dynamic NewPipeExtractor .dex plugins on Android 8-13 TV boxes
+    // Official WireGuard Android GoBackend & cryptographic tunnel engine (real VpnService + per-app split tunneling)
+    implementation("com.wireguard.android:tunnel:1.0.20260102")
+
+    // Core library desugaring for WireGuard tunnel & dynamic NewPipeExtractor .dex plugins
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 }

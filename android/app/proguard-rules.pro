@@ -26,4 +26,10 @@
 -keep interface tv.shree.nexus.plugin.** { *; }
 -keep class tv.shree.nexus.plugin.** { *; }
 
+# Keep WireGuard Android tunnel JNI bindings, VpnService, Config builders, and crypto classes in release builds
+-keep class com.wireguard.** { *; }
+-keepclassmembers class com.wireguard.** { *; }
+-dontwarn sun.misc.Unsafe
+-dontwarn com.wireguard.android.backend.GoBackend**
+
 

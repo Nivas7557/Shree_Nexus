@@ -1,8 +1,10 @@
 package tv.shree.nexus.engine
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -33,6 +35,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -166,13 +170,15 @@ class ShreeSurfSession(
     var showShieldSettingsDialog by mutableStateOf(false)
     var blockedPopupPrompt by mutableStateOf<Pair<String, String>?>(null)
 
-    // ShreeVPN Pro relay discovery, ping telemetry, and system VPN detection.
+    // ShreeVPN Pro WireGuard tunnel telemetry, Android VpnService consent nonce, and external VPN detection.
     var isSystemVpnActive by mutableStateOf(BrowserVpnManager.isSystemVpnActive(context))
     var vpnNodes by mutableStateOf(BrowserVpnManager.cachedNodes)
     var isPingingVpnNodes by mutableStateOf(false)
     var activeVpnNode by mutableStateOf(BrowserVpnManager.activeRelayNode)
     var vpnStatusText by mutableStateOf("ShreeVPN Off")
     var hasSyncedInitialProxy by mutableStateOf(false)
+    var vpnPermissionNonce by mutableIntStateOf(0)
+    @Volatile var onRequestVpnPermission: (Intent) -> Unit = {}
     var lastAppliedDesktopMode by mutableStateOf(true)
 
     // Interactive element picker, context menus, HTML5 fullscreen video, and Telegram blob saves.
@@ -394,59 +400,101 @@ class ShreeSurfSession(
         }
     }
 
-    // Discovers live country relay servers, measures latency, and optionally connects the WebView proxy.
+    // Synchronizes WireGuard VpnService (or custom Orbot fallback) and handles Android VPN consent prompts cleanly.
+    fun applyVpnSyncResult(res: BrowserVpnManager.VpnSyncResult, onConnected: (() -> Unit)? = null) {
+        when (res) {
+            is BrowserVpnManager.VpnSyncResult.Connected -> {
+                activeVpnNode = res.node
+                isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
+                vpnStatusText = res.status
+                onConnected?.invoke()
+            }
+            is BrowserVpnManager.VpnSyncResult.Disconnected -> {
+                activeVpnNode = null
+                isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
+                vpnStatusText = res.status
+                onConnected?.invoke()
+            }
+            is BrowserVpnManager.VpnSyncResult.PermissionRequired -> {
+                activeVpnNode = null
+                vpnStatusText = res.status
+                onRequestVpnPermission(res.intent)
+            }
+            is BrowserVpnManager.VpnSyncResult.Error -> {
+                activeVpnNode = null
+                vpnStatusText = res.status
+            }
+        }
+    }
+
+    // Discovers live WireGuard WARP edge endpoints, measures latency, and optionally brings the VpnService tunnel UP.
     fun refreshVpnNodesAndConnect(autoConnectIfEnabled: Boolean = true) {
         if (isPingingVpnNodes) return
         isPingingVpnNodes = true
-        vpnStatusText = "Pinging live country relays..."
+        vpnStatusText = "Probing WireGuard edges..."
         scope.launch {
-            val measured = BrowserVpnManager.discoverAndPingCountryNodes()
+            val measured = BrowserVpnManager.discoverAndPingCountryNodes(context)
             vpnNodes = measured
             isPingingVpnNodes = false
             val st = latestSettings
             if (autoConnectIfEnabled && st.browserVpnEnabled && st.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
                 val best = BrowserVpnManager.selectBestNodeForCountry(st.browserVpnCountryCode, measured)
-                activeVpnNode = best
-                BrowserVpnManager.syncWebViewProxy(
+                val res = BrowserVpnManager.syncVpnTunnel(
+                    context = context,
                     enabled = true,
                     mode = st.browserVpnMode,
                     countryCode = st.browserVpnCountryCode,
+                    proxyHost = st.browserVpnProxyHost,
+                    proxyPort = st.browserVpnProxyPort,
+                    wireGuardConfigText = st.browserVpnWireGuardConfig,
                     explicitNode = best
-                ) { status -> mainHandler.post { vpnStatusText = status } }
+                )
+                mainHandler.post { applyVpnSyncResult(res) }
             } else if (!st.browserVpnEnabled) {
-                vpnStatusText = if (measured.isNotEmpty()) "${measured.size} live relays ready" else "ShreeVPN Off"
+                vpnStatusText = if (measured.isNotEmpty()) "${measured.size} WireGuard edges ready" else "ShreeVPN Off"
             }
         }
     }
 
-    // Rotates to the next available relay node for the selected country if current tunnel is slow or blocked.
+    // Rotates to the next WireGuard WARP edge endpoint if the current endpoint stalls or fails handshake.
     fun failoverVpnNode() {
         val st = latestSettings
         val next = BrowserVpnManager.failoverNextNode(st.browserVpnCountryCode)
         if (next != null) {
-            activeVpnNode = next
-            BrowserVpnManager.syncWebViewProxy(
-                enabled = true,
-                mode = BrowserVpnMode.AUTO_COUNTRY,
-                countryCode = st.browserVpnCountryCode,
-                explicitNode = next
-            ) { status -> mainHandler.post { vpnStatusText = status } }
-            Toast.makeText(context, "Switched relay -> ${next.flag} ${next.countryName}", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val res = BrowserVpnManager.syncVpnTunnel(
+                    context = context,
+                    enabled = true,
+                    mode = BrowserVpnMode.AUTO_COUNTRY,
+                    countryCode = st.browserVpnCountryCode,
+                    explicitNode = next
+                )
+                mainHandler.post {
+                    applyVpnSyncResult(res)
+                    if (res is BrowserVpnManager.VpnSyncResult.Connected) {
+                        Toast.makeText(context, "Switched WireGuard edge -> ${next.host}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         } else {
             refreshVpnNodesAndConnect(autoConnectIfEnabled = true)
         }
     }
 
-    // Disables ShreeVPN and reloads the active page directly when recovering from a proxy error.
+    // Disables ShreeVPN WireGuard tunnel and reloads the active page directly.
     fun turnOffVpnAndReload() {
         loadErrorMessage = null
         activeVpnNode = null
         val st = latestSettings
         latestOnUpdateSettings(st.copy(browserVpnEnabled = false))
-        BrowserVpnManager.syncWebViewProxy(enabled = false, mode = st.browserVpnMode) { status ->
+        scope.launch {
+            val res = BrowserVpnManager.syncVpnTunnel(
+                context = context,
+                enabled = false,
+                mode = st.browserVpnMode
+            )
             mainHandler.post {
-                vpnStatusText = status
-                activeWebView?.reload()
+                applyVpnSyncResult(res) { activeWebView?.reload() }
             }
         }
     }
@@ -1267,17 +1315,19 @@ class ShreeSurfSession(
                     val code = errorResponse?.statusCode ?: return
                     if (request?.isForMainFrame == true && tabId == activeTabId) {
                         val st = latestSettings
-                        if (st.browserVpnEnabled && (code == 407 || code == 502 || code == 503 || code == 504)) {
+                        // Only auto-disable for HTTP 407 Proxy Auth errors in custom proxy mode; never drop WireGuard on upstream 5xx
+                        val isProxyAuthError = code == 407 &&
+                            st.browserVpnMode == BrowserVpnMode.CUSTOM_PROXY &&
+                            !BrowserVpnManager.isWireGuardConfigText(st.browserVpnWireGuardConfig)
+                        if (st.browserVpnEnabled && isProxyAuthError) {
                             mainHandler.post {
                                 activeVpnNode = null
                                 latestOnUpdateSettings(st.copy(browserVpnEnabled = false))
-                                BrowserVpnManager.syncWebViewProxy(enabled = false, mode = st.browserVpnMode) { status ->
-                                    mainHandler.post {
-                                        vpnStatusText = status
-                                        view?.reload()
-                                    }
+                                scope.launch {
+                                    val res = BrowserVpnManager.syncVpnTunnel(context, enabled = false, mode = st.browserVpnMode)
+                                    mainHandler.post { applyVpnSyncResult(res) { view?.reload() } }
                                 }
-                                Toast.makeText(context, "VPN relay HTTP $code - switched to Direct", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Proxy HTTP $code - switched to Direct", Toast.LENGTH_SHORT).show()
                             }
                         }
                     }
@@ -1309,35 +1359,25 @@ class ShreeSurfSession(
                             error?.errorCode == WebViewClient.ERROR_TIMEOUT
                         val st = latestSettings
                         if (isProxyFailure && st.browserVpnEnabled && st.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
-                            mainHandler.post {
-                                val nextNode = BrowserVpnManager.failoverNextNode(st.browserVpnCountryCode)
-                                if (nextNode != null) {
-                                    activeVpnNode = nextNode
-                                    BrowserVpnManager.syncWebViewProxy(
+                            val nextNode = BrowserVpnManager.failoverNextNode(st.browserVpnCountryCode)
+                            if (nextNode != null && nextNode.id != activeVpnNode?.id) {
+                                scope.launch {
+                                    val res = BrowserVpnManager.syncVpnTunnel(
+                                        context = context,
                                         enabled = true,
                                         mode = BrowserVpnMode.AUTO_COUNTRY,
                                         countryCode = st.browserVpnCountryCode,
                                         explicitNode = nextNode
-                                    ) { status ->
-                                        mainHandler.post {
-                                            vpnStatusText = status
-                                            view?.reload()
+                                    )
+                                    mainHandler.post {
+                                        applyVpnSyncResult(res) { view?.reload() }
+                                        if (res is BrowserVpnManager.VpnSyncResult.Connected) {
+                                            Toast.makeText(context, "Switched WireGuard edge -> ${nextNode.host}", Toast.LENGTH_SHORT).show()
                                         }
                                     }
-                                    Toast.makeText(context, "Switched relay -> ${nextNode.flag} ${nextNode.countryName}", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    activeVpnNode = null
-                                    latestOnUpdateSettings(st.copy(browserVpnEnabled = false))
-                                    BrowserVpnManager.syncWebViewProxy(enabled = false, mode = st.browserVpnMode) { status ->
-                                        mainHandler.post {
-                                            vpnStatusText = status
-                                            view?.reload()
-                                        }
-                                    }
-                                    Toast.makeText(context, "VPN relay unreachable - switched to Direct", Toast.LENGTH_SHORT).show()
                                 }
+                                return
                             }
-                            return
                         }
                         mainHandler.post {
                             pageProgress = 100
@@ -1659,27 +1699,13 @@ class ShreeSurfSession(
         }
     }
 
-    // Opens a bookmark, automatically enabling ShreeVPN Pro if flagged for VPN or global bookmark routing.
+    // Opens a bookmark, automatically enabling ShreeVPN Pro WireGuard tunnel if flagged for VPN or global bookmark routing.
     fun openBookmarkSmart(bookmark: BrowserBookmark) {
         val st = latestSettings
         val shouldAutoVpn = bookmark.useVpn || st.browserVpnAutoBookmarks
         if (shouldAutoVpn && !st.browserVpnEnabled) {
             val nextSettings = st.copy(browserVpnEnabled = true)
             latestOnUpdateSettings(nextSettings)
-            if (nextSettings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY && vpnNodes.isEmpty()) {
-                refreshVpnNodesAndConnect(autoConnectIfEnabled = true)
-            } else {
-                val chosen = BrowserVpnManager.selectBestNodeForCountry(nextSettings.browserVpnCountryCode, vpnNodes)
-                activeVpnNode = chosen
-                BrowserVpnManager.syncWebViewProxy(
-                    enabled = true,
-                    mode = nextSettings.browserVpnMode,
-                    countryCode = nextSettings.browserVpnCountryCode,
-                    proxyHost = nextSettings.browserVpnProxyHost,
-                    proxyPort = nextSettings.browserVpnProxyPort,
-                    explicitNode = chosen
-                ) { status -> mainHandler.post { vpnStatusText = status } }
-            }
             Toast.makeText(context, "ShreeVPN auto-enabled for ${bookmark.title}", Toast.LENGTH_SHORT).show()
         }
         showVpnPanel = false
@@ -1760,6 +1786,7 @@ class ShreeSurfSession(
         flushBlockedStats()
         CoroutineScope(Dispatchers.IO).launch {
             runCatching { CookieManager.getInstance().flush() }
+            runCatching { BrowserVpnManager.disconnectTunnel(context.applicationContext) }
         }
         activeBlobStreams.entries.forEach { (_, pair) ->
             runCatching { pair.second.close() }
@@ -1890,42 +1917,94 @@ fun rememberShreeSurfSession(
         session.syncScriptsForAllTabs()
     }
 
-    // Synchronizes ProxyController with ShreeVPN mode, selected country, or custom relay settings.
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            session.vpnPermissionNonce++
+        } else {
+            val currentSt = session.latestSettings
+            if (currentSt.browserVpnEnabled) {
+                latestOnUpdateSettings(currentSt.copy(browserVpnEnabled = false))
+            }
+            session.vpnStatusText = "Android VPN permission denied"
+            Toast.makeText(context, "VPN permission is required for WireGuard tunnel", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    SideEffect {
+        session.onRequestVpnPermission = { intent ->
+            runCatching { vpnPermissionLauncher.launch(intent) }.onFailure {
+                session.vpnStatusText = "Unable to open VPN permission prompt"
+            }
+        }
+    }
+
+    // Keep UI/settings synced if user disconnects via foreground notification or Android OS revokes VPN.
+    LaunchedEffect(Unit) {
+        var sawConnected = BrowserVpnManager.isWireGuardTunnelActive()
+        BrowserVpnManager.tunnelStateFlow.collect { state ->
+            session.vpnStatusText = state.statusText
+            if (state.isConnected) {
+                sawConnected = true
+            } else if (sawConnected) {
+                sawConnected = false
+                session.activeVpnNode = null
+                session.isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
+                val currentSt = session.latestSettings
+                if (currentSt.browserVpnEnabled && currentSt.browserVpnMode != BrowserVpnMode.SYSTEM_VPN) {
+                    latestOnUpdateSettings(currentSt.copy(browserVpnEnabled = false))
+                }
+            }
+        }
+    }
+
+    // Synchronizes WireGuard VpnService (or custom Orbot fallback) with ShreeVPN mode, config, or consent grant.
     LaunchedEffect(
         settings.browserVpnEnabled,
         settings.browserVpnModeId,
         settings.browserVpnCountryCode,
         settings.browserVpnProxyHost,
-        settings.browserVpnProxyPort
+        settings.browserVpnProxyPort,
+        settings.browserVpnWireGuardConfig,
+        session.vpnPermissionNonce
     ) {
         session.isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
-        if (!settings.browserVpnEnabled && session.hasSyncedInitialProxy) {
-            session.activeVpnNode = null
-            BrowserVpnManager.syncWebViewProxy(enabled = false, mode = settings.browserVpnMode) { status ->
-                session.mainHandler.post { session.vpnStatusText = status }
-            }
+        if (!settings.browserVpnEnabled && !session.hasSyncedInitialProxy && !BrowserVpnManager.isWireGuardTunnelActive()) {
+            session.hasSyncedInitialProxy = true
             return@LaunchedEffect
         }
         session.hasSyncedInitialProxy = true
-        if (settings.browserVpnEnabled && settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY && session.vpnNodes.isEmpty()) {
+        if (!settings.browserVpnEnabled) {
+            val res = BrowserVpnManager.syncVpnTunnel(
+                context = context,
+                enabled = false,
+                mode = settings.browserVpnMode
+            )
+            session.applyVpnSyncResult(res)
+            return@LaunchedEffect
+        }
+        if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY && session.vpnNodes.isEmpty()) {
             session.refreshVpnNodesAndConnect(autoConnectIfEnabled = true)
         } else {
-            val chosen = if (settings.browserVpnEnabled && settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+            val chosen = if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
                 BrowserVpnManager.selectBestNodeForCountry(settings.browserVpnCountryCode, session.vpnNodes)
             } else null
-            session.activeVpnNode = chosen
-            BrowserVpnManager.syncWebViewProxy(
-                enabled = settings.browserVpnEnabled,
+            val res = BrowserVpnManager.syncVpnTunnel(
+                context = context,
+                enabled = true,
                 mode = settings.browserVpnMode,
                 countryCode = settings.browserVpnCountryCode,
                 proxyHost = settings.browserVpnProxyHost,
                 proxyPort = settings.browserVpnProxyPort,
+                wireGuardConfigText = settings.browserVpnWireGuardConfig,
                 explicitNode = chosen
-            ) { status -> session.mainHandler.post { session.vpnStatusText = status } }
+            )
+            session.applyVpnSyncResult(res)
         }
     }
 
-    // Auto-pings country relays the first time the user opens the ShreeVPN dialog.
+    // Auto-probes WireGuard edge nodes the first time the user opens the ShreeVPN dialog.
     LaunchedEffect(session.showVpnPanel) {
         if (session.showVpnPanel && session.vpnNodes.isEmpty() && !session.isPingingVpnNodes) {
             session.refreshVpnNodesAndConnect(autoConnectIfEnabled = settings.browserVpnEnabled)
