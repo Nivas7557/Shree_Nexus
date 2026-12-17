@@ -151,12 +151,23 @@ jobs:
           gradle-version: '8.10.2'
           cache-read-only: false
 
-      # Compute IST timestamp and strictly monotonic versionCode/versionName for seamless in-place updates.
+      # Dynamically resolve Android project root (supports both flattened root and android/ subfolder)
+      # and compute IST timestamp and strictly monotonic versionCode/versionName for seamless updates.
       - name: Get IST Time, Date & App Version
         id: meta
         run: |
+          if [ -f "settings.gradle.kts" ] && [ -d "app" ]; then
+            ANDROID_DIR="."
+          elif [ -f "android/settings.gradle.kts" ] && [ -d "android/app" ]; then
+            ANDROID_DIR="android"
+          else
+            echo "::error::Could not locate Android Gradle project root (settings.gradle.kts + app/)."
+            exit 1
+          fi
+          echo "ANDROID_DIR=$ANDROID_DIR" >> "$GITHUB_ENV"
+
           STAMP=$(TZ='Asia/Kolkata' date +'%I-%M_%p_%d-%m')
-          PROP_NUM=$(grep -E '^NEXUS_BUILD_NUMBER=' android/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]' || echo "1")
+          PROP_NUM=$(grep -E '^NEXUS_BUILD_NUMBER=' "${ANDROID_DIR}/gradle.properties" | cut -d'=' -f2 | tr -d '[:space:]' || echo "1")
           RUN_NUM=${{ github.run_number }}
           if [ "$RUN_NUM" -ge "$PROP_NUM" ]; then
             CODE=$RUN_NUM
@@ -172,10 +183,10 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "APP_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$VER" >> "$GITHUB_ENV"
-          echo "Building ShreeNexus v${VER} (versionCode=${CODE}, IST=${STAMP})"
+          echo "Building ShreeNexus v${VER} (versionCode=${CODE}, dir=${ANDROID_DIR}, IST=${STAMP})"
 
       - name: Build Fast Release APK
-        working-directory: android
+        working-directory: ${{ env.ANDROID_DIR }}
         run: gradle assembleRelease -PNEXUS_BUILD_NUMBER=${{ steps.meta.outputs.code }} --build-cache --parallel --no-daemon --stacktrace
 
       # Verify APK exists, is non-empty, and parses cleanly with aapt2 before touching private storage.
@@ -183,7 +194,7 @@ jobs:
         id: verify_apk
         run: |
           set -euo pipefail
-          RELEASE_DIR="android/app/build/outputs/apk/release"
+          RELEASE_DIR="${ANDROID_DIR}/app/build/outputs/apk/release"
           APK_PATH=""
           if [ -f "${RELEASE_DIR}/app-universal-release.apk" ]; then
             APK_PATH="${RELEASE_DIR}/app-universal-release.apk"
@@ -336,5 +347,5 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: ShreeNexus-release-apk-v${{ env.APP_VERSION_NAME }}
-          path: android/app/build/outputs/apk/release/*.apk
+          path: ${{ env.ANDROID_DIR }}/app/build/outputs/apk/release/*.apk
           compression-level: 0

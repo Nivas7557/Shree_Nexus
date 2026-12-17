@@ -78,7 +78,17 @@ jobs:
           mkdir -p "$WORK/contract/src/main/kotlin/tv/shree/nexus/plugin"
           mkdir -p "$WORK/plugin_app/src/main/java/tv/shree/nexus/plugin"
 
-          cp android/app/src/main/java/tv/shree/nexus/plugin/YouTubeExtractorPlugin.kt \
+          # Resolve Android project root dynamically so both root and android/ layouts succeed
+          if [ -f "app/src/main/java/tv/shree/nexus/plugin/YouTubeExtractorPlugin.kt" ]; then
+            ANDROID_DIR="."
+          elif [ -f "android/app/src/main/java/tv/shree/nexus/plugin/YouTubeExtractorPlugin.kt" ]; then
+            ANDROID_DIR="android"
+          else
+            echo "::error::Could not locate YouTubeExtractorPlugin.kt in root or android/."
+            exit 1
+          fi
+
+          cp "${ANDROID_DIR}/app/src/main/java/tv/shree/nexus/plugin/YouTubeExtractorPlugin.kt" \
             "$WORK/contract/src/main/kotlin/tv/shree/nexus/plugin/YouTubeExtractorPlugin.kt"
 
           cat > "$WORK/settings.gradle.kts" << 'EOF'
@@ -397,7 +407,7 @@ jobs:
           }
           EOF
 
-          cp android/gradle.properties "$WORK/gradle.properties" || true
+          cp "${ANDROID_DIR}/gradle.properties" "$WORK/gradle.properties" || true
           (cd "$WORK" && gradle :plugin_app:assembleRelease --no-daemon --stacktrace)
 
           APK_OUT="$(find "$WORK/plugin_app/build/outputs/apk/release" -name '*.apk' | head -n 1)"
