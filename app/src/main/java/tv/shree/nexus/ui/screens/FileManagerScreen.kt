@@ -6,8 +6,13 @@ import android.os.Environment
 import android.os.StatFs
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -27,10 +32,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -48,11 +56,13 @@ import tv.shree.nexus.ui.components.TvActionMenuItem
 import tv.shree.nexus.ui.components.TvConfirmDeleteDialog
 import tv.shree.nexus.ui.components.TvItemActionMenuDialog
 import tv.shree.nexus.ui.components.TvItemInfoDialog
+import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvRenameItemDialog
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
 import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
 import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvModalSurface
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -465,6 +475,8 @@ fun FileManagerScreen(
             }
 
             // 2. Slim Filter, Breadcrumb, Sort & View Strip
+            var showSortMenu by remember { mutableStateOf(false) }
+            BackHandler(enabled = isScreenActive && showSortMenu) { showSortMenu = false }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -526,13 +538,17 @@ fun FileManagerScreen(
 
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
-                            val all = FileSortMode.entries
-                            sortMode = all[(all.indexOf(sortMode) + 1) % all.size]
+                        .tvGlassFocusable(palette = palette, isSelected = showSortMenu, cornerRadius = metrics.radiusSm, borderlessWhenIdle = !showSortMenu) {
+                            showSortMenu = !showSortMenu
                         }
                         .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm)
                 ) {
-                    Text("Sort: ${sortMode.label}", color = palette.textSecondary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (showSortMenu) "Sort: ${sortMode.label} ▾" else "Sort: ${sortMode.label}",
+                        color = if (showSortMenu) palette.accent else palette.textSecondary,
+                        fontSize = metrics.labelSp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
 
                 Box(
@@ -616,6 +632,63 @@ fun FileManagerScreen(
                                             onOpenMenu = { actionMenuEntry = entry }
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Animated Roll-Down Sort Selector anchored beneath the top-right Sort pill
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showSortMenu,
+                    enter = expandVertically(tween(170), expandFrom = Alignment.Top) + fadeIn(tween(130)),
+                    exit = shrinkVertically(tween(130), shrinkTowards = Alignment.Top) + fadeOut(tween(90)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = metrics.gapXs, end = metrics.gapMd)
+                        .zIndex(20f)
+                ) {
+                    val sortFocus = remember { FocusRequester() }
+                    TvModalFocusAnchor(focusRequester = sortFocus, enabled = true, keys = arrayOf("fmSortRollDown"))
+                    Column(
+                        modifier = Modifier
+                            .width(metrics.scaledDp(190f))
+                            .clip(RoundedCornerShape(metrics.radiusMd))
+                            .background(Color(0xF0071116))
+                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusMd))
+                            .tvModalSurface(onDismiss = { showSortMenu = false }, lockFocusExit = true)
+                            .padding(metrics.gapXs),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                    ) {
+                        Text(
+                            text = "Sort Files By",
+                            color = palette.accent,
+                            fontSize = metrics.captionSp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
+                        )
+                        FileSortMode.entries.forEachIndexed { idx, mode ->
+                            val selected = sortMode == mode
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (idx == 0) Modifier.focusRequester(sortFocus) else Modifier)
+                                    .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = metrics.radiusSm) {
+                                        sortMode = mode
+                                        showSortMenu = false
+                                    }
+                                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    color = if (selected) palette.accent else palette.textPrimary,
+                                    fontSize = metrics.labelSp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                if (selected) {
+                                    VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconXs))
                                 }
                             }
                         }

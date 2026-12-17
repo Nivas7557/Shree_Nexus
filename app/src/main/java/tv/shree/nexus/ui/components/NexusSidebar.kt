@@ -40,7 +40,7 @@ import tv.shree.nexus.model.NavDestination
  * - Uses ONE permanent stable Row focus node per nav item across expanded/collapsed states.
  * - Pressing OK or Right on ANY sidebar tab activates that tab (if not active) and immediately
  *   moves focus to Item 0 of the active workspace screen.
- * - Keeps a sleek 1.0f non-zooming horizontal glide indicator (reserved 1.04x zoom for workspace tiles).
+ * - Displays a crisp 60fps GPU spring scale (1.04x/1.05x), slide glide, and specular focus ring on every focused tab.
  * - Focus only returns here from a screen via Back (workspace directional exits are locked).
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -291,7 +291,7 @@ private fun SidebarNavItem(
                 palette = palette,
                 isSelected = isSelected,
                 cornerRadius = tokens.radiusLg,
-                scaleOnFocus = 1.0f,
+                scaleOnFocus = if (compactRail) 1.05f else 1.04f,
                 borderlessWhenIdle = !isSelected,
                 onFocusStateChanged = { isFocused = it },
                 onClick = { onEnterWorkspace() }

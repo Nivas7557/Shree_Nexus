@@ -760,7 +760,7 @@ fun AiEnhanceDropUpMenu(
                                 palette = palette,
                                 isSelected = selected,
                                 cornerRadius = tokens.radiusMd,
-                                scaleOnFocus = 1.02f,
+                                scaleOnFocus = 1.03f,
                                 onClick = {
                                     runCatching { modeRequester.requestFocus() }
                                     onSelectMode(mode)
@@ -813,7 +813,7 @@ fun AiEnhanceDropUpMenu(
                                 palette = palette,
                                 isSelected = selected,
                                 cornerRadius = tokens.radiusMd,
-                                scaleOnFocus = 1.02f,
+                                scaleOnFocus = 1.03f,
                                 onClick = {
                                     runCatching { modeRequester.requestFocus() }
                                     onSelectMode(mode)
@@ -1079,7 +1079,7 @@ fun AudioEnhancerDropUpMenu(
                                 palette = palette,
                                 isSelected = selected,
                                 cornerRadius = tokens.radiusMd,
-                                scaleOnFocus = 1.02f,
+                                scaleOnFocus = 1.03f,
                                 onClick = {
                                     runCatching { modeRequester.requestFocus() }
                                     onSelectMode(mode)
@@ -1132,7 +1132,7 @@ fun AudioEnhancerDropUpMenu(
                                 palette = palette,
                                 isSelected = selected,
                                 cornerRadius = tokens.radiusMd,
-                                scaleOnFocus = 1.02f,
+                                scaleOnFocus = 1.03f,
                                 onClick = {
                                     runCatching { modeRequester.requestFocus() }
                                     onSelectMode(mode)

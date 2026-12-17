@@ -312,12 +312,6 @@ enum class AiEnhanceMode(
         warmth = 0.09f
     );
 
-    // Cycle smoothly through enhancement modes if triggered via shortcut
-    fun next(): AiEnhanceMode {
-        val all = entries
-        return all[(ordinal + 1) % all.size]
-    }
-
     companion object {
         // Resolve current and legacy persisted mode IDs cleanly to the active 6-mode hierarchy
         fun fromId(id: String?): AiEnhanceMode = when (id) {

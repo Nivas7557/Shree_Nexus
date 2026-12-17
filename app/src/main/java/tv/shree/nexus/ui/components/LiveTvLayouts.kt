@@ -3,8 +3,10 @@ package tv.shree.nexus.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.model.EpgProgram
@@ -130,6 +133,7 @@ fun LiveTvCinemaStageLayout(
     isBuffering: Boolean,
     isMuted: Boolean,
     streamTechBadge: String,
+    sleepTimerMinutes: Int = 0,
     sleepRemainingMin: Int,
     settings: NexusSettingsState,
     palette: NexusPalette,
@@ -145,7 +149,7 @@ fun LiveTvCinemaStageLayout(
     onSelectChannel: (LiveTvChannel, Boolean) -> Unit,
     onToggleFavorite: (LiveTvChannel) -> Unit,
     onToggleMute: () -> Unit,
-    onCycleSleepTimer: () -> Unit,
+    onSelectSleepTimerMin: (Int) -> Unit,
     onEnterFullscreen: () -> Unit,
     videoSurface: @Composable (Modifier) -> Unit
 ) {
@@ -154,6 +158,7 @@ fun LiveTvCinemaStageLayout(
     val ch = activeChannel
     val (nowProg, nextProg) = resolveNowNext(ch)
     var showRecentFilter by remember { mutableStateOf(false) }
+    var showStageSleepMenu by remember { mutableStateOf(false) }
     val displayChannels = remember(showRecentFilter, recentChannels, filteredChannels) {
         if (showRecentFilter && recentChannels.isNotEmpty()) recentChannels else filteredChannels
     }
@@ -432,7 +437,7 @@ fun LiveTvCinemaStageLayout(
                     }
                 }
 
-                // Top-Right Floating Stage Controls (Sleep • Mute • Fullscreen)
+                // Top-Right Floating Stage Controls (Sleep Roll-Down • Mute • Fullscreen)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -444,17 +449,17 @@ fun LiveTvCinemaStageLayout(
                         modifier = Modifier
                             .clip(RoundedCornerShape(metrics.radiusSm))
                             .background(Color(0x96000000))
-                            .tvGlassFocusable(palette = palette, isSelected = sleepRemainingMin > 0, cornerRadius = metrics.radiusSm) {
-                                onCycleSleepTimer()
+                            .tvGlassFocusable(palette = palette, isSelected = sleepRemainingMin > 0 || showStageSleepMenu, cornerRadius = metrics.radiusSm) {
+                                showStageSleepMenu = !showStageSleepMenu
                             }
                             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        VectorIcon("CLOCK", if (sleepRemainingMin > 0) palette.accent else Color.White, Modifier.size(metrics.iconXs))
+                        VectorIcon("CLOCK", if (sleepRemainingMin > 0 || showStageSleepMenu) palette.accent else Color.White, Modifier.size(metrics.iconXs))
                         Text(
                             text = if (sleepRemainingMin > 0) "${sleepRemainingMin}m" else "Sleep",
-                            color = if (sleepRemainingMin > 0) palette.accent else Color.White,
+                            color = if (sleepRemainingMin > 0 || showStageSleepMenu) palette.accent else Color.White,
                             fontSize = metrics.captionSp,
                             fontWeight = FontWeight.Bold
                         )
@@ -482,6 +487,57 @@ fun LiveTvCinemaStageLayout(
                     }
                 }
 
+                // Animated Roll-Down Sleep Timer Menu inside Stage Preview
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showStageSleepMenu,
+                    enter = expandVertically(tween(180), expandFrom = Alignment.Top) + fadeIn(tween(140)),
+                    exit = shrinkVertically(tween(140), shrinkTowards = Alignment.Top) + fadeOut(tween(100)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = metrics.scaledDp(52f), end = metrics.gapMd)
+                        .zIndex(20f)
+                ) {
+                    val stageSleepFocus = remember { FocusRequester() }
+                    TvModalFocusAnchor(focusRequester = stageSleepFocus, enabled = true, keys = arrayOf("stageSleepRollDown"))
+                    val sleepChoices = remember { listOf(0 to "Off", 15 to "15m", 30 to "30m", 60 to "60m", 90 to "90m") }
+                    Column(
+                        modifier = Modifier
+                            .width(metrics.scaledDp(156f))
+                            .clip(RoundedCornerShape(metrics.radiusMd))
+                            .background(Color(0xF0071116))
+                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusMd))
+                            .tvModalSurface(onDismiss = { showStageSleepMenu = false }, lockFocusExit = true)
+                            .padding(metrics.gapXs),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                    ) {
+                        sleepChoices.forEachIndexed { idx, (mins, label) ->
+                            val selected = if (mins == 0) sleepRemainingMin <= 0 else sleepTimerMinutes == mins && sleepRemainingMin > 0
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (idx == 0) Modifier.focusRequester(stageSleepFocus) else Modifier)
+                                    .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = metrics.radiusSm) {
+                                        onSelectSleepTimerMin(mins)
+                                        showStageSleepMenu = false
+                                    }
+                                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) palette.accent else Color.White,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                if (selected) {
+                                    VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconXs))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Bottom-Left Stage Identity + EPG Hairline (D-Pad OK launches Fullscreen without overlapping top controls)
                 Column(
                     modifier = Modifier
@@ -493,7 +549,7 @@ fun LiveTvCinemaStageLayout(
                             palette = palette,
                             cornerRadius = metrics.radiusLg,
                             borderlessWhenIdle = true,
-                            scaleOnFocus = 1.015f
+                            scaleOnFocus = 1.028f
                         ) { onEnterFullscreen() }
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
@@ -1819,7 +1875,7 @@ fun LiveTvZenTwoPaneLayout(
                             palette = palette,
                             cornerRadius = metrics.radiusLg,
                             borderlessWhenIdle = true,
-                            scaleOnFocus = 1.015f
+                            scaleOnFocus = 1.028f
                         ) {
                             if (ch != null) onEnterFullscreen()
                         },

@@ -24,14 +24,12 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -244,9 +242,9 @@ fun Modifier.tvGlassFocusable(
     onClick: () -> Unit
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
-    val inputMode = LocalInputModeManager.current.inputMode
     var isFocused by remember { mutableStateOf(false) }
-    val isDpadFocused = isFocused && inputMode != InputMode.Touch
+    // tvInteractive uses detectTapGestures without requesting focus on touch, so isFocused exclusively reflects D-Pad/keyboard/programmatic focus even on hybrid TV boxes.
+    val isDpadFocused = isFocused
     val hoverInteractionSource = remember { MutableInteractionSource() }
     val isHovered by hoverInteractionSource.collectIsHoveredAsState()
     val isHighlighted = isDpadFocused || isHovered
@@ -341,9 +339,9 @@ fun Modifier.cinemaCircleFocusable(
     onClick: () -> Unit
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
-    val inputMode = LocalInputModeManager.current.inputMode
     var isFocused by remember { mutableStateOf(false) }
-    val isDpadFocused = isFocused && inputMode != InputMode.Touch
+    // Always display 60fps cinema focus ring and spring scale when node holds D-Pad/programmatic focus.
+    val isDpadFocused = isFocused
     val hoverInteractionSource = remember { MutableInteractionSource() }
     val isHovered by hoverInteractionSource.collectIsHoveredAsState()
     val isHighlighted = isDpadFocused || isHovered
@@ -382,7 +380,7 @@ fun Modifier.cinemaCircleFocusable(
         else -> Color(0x3DFFFFFF)
     }
 
-    val borderWidth = if (isHighlighted) tokens.focusBorderWidth else if (isActive) 1.25.dp else 0.9.dp
+    val borderWidth = if (isHighlighted) tokens.focusBorderWidth.coerceAtLeast(2.2.dp) else if (isActive) 1.25.dp else 0.9.dp
 
     this
         .zIndex(if (isDpadFocused) 8f else if (isHovered) 6f else if (isActive) 2f else 0f)

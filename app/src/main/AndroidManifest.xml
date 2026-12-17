@@ -19,9 +19,15 @@
         <package android:name="org.smarttube.stable" />
         <package android:name="com.liskovsoft.smarttubetv.beta" />
         <package android:name="com.teamsmart.videomanager.tv" />
+        <package android:name="net.openvpn.openvpn" />
+        <package android:name="de.blinkt.openvpn" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/x-openvpn-profile" />
         </intent>
     </queries>
 

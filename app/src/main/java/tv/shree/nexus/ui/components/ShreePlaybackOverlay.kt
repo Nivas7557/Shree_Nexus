@@ -32,7 +32,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.foundation.clickable
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -147,8 +146,6 @@ fun ShreePlaybackOverlay(
     onCancelDownload: () -> Unit,
     onUpdateDownloadValidity: (String, DownloadValidity) -> Unit,
     onDeleteDownload: (String) -> Unit,
-    onCycleAspect: () -> Unit,
-    onCycleSpeed: () -> Unit,
     onSelectAspect: ((String) -> Unit)? = null,
     onSelectSpeed: ((Float) -> Unit)? = null,
     onToggleFullscreen: () -> Unit,
@@ -220,7 +217,6 @@ fun ShreePlaybackOverlay(
     // and returns D-Pad focus to that exact pill upon closing
     val anchorRegistry = rememberPopoverAnchorRegistry()
     val toolsPillRequester = remember { FocusRequester() }
-    val speedPillRequester = remember { FocusRequester() }
     val aspectPillRequester = remember { FocusRequester() }
     val enhancePillRequester = remember { FocusRequester() }
     val audioEnhancePillRequester = remember { FocusRequester() }
@@ -987,7 +983,8 @@ fun ShreePlaybackOverlay(
                                     toggleAnchoredPanel(OverlayPanelMode.QUALITY, "mini_quality", miniQualityRequester)
                                 }
                             }
-                            if (isDownloadableStream || downloadedRecord != null) {
+                            // Show Download pill strictly for active YourTube & Browser/HTTP streams (never local or offline files)
+                            if (isDownloadableStream) {
                                 val dlLabel = when {
                                     activeDownload != null && activeDownload.errorMessage == null -> "${(activeDownload.fraction * 100).roundToInt()}%"
                                     downloadedRecord != null -> "Saved"
@@ -1445,26 +1442,40 @@ fun ShreePlaybackOverlay(
                                 }
                             }
 
-                            // Row 2: Responsive Full-Width Cinema Bar with floating mode badges above Video Enhancement & Audio Enhancer
+                            // Row 2: Compact, overflow-safe Cinema Bar — redundant controls (Speed, Aspect, Brightness, Settings) live cleanly inside Tools roll-up.
+                            val detectedVideoQualities = remember(player, tracksRevision) {
+                                StreamQualityController.collectVideoQualities(player)
+                            }
+                            val showVodQualityPill = qualityVariants.size > 1 ||
+                                (isNetworkStream && (detectedVideoQualities.size > 1 || settings.transcoderEnabled || settings.streamQualityCap != StreamQualityCap.AUTO))
                             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                val useScrollCinemaBar = maxWidth < metrics.scaledDp(940f)
+                                val cinemaBarScrollState = rememberScrollState()
+                                val useScrollCinemaBar = maxWidth < metrics.scaledDp(820f)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(vertical = metrics.scaledDp(6f), horizontal = metrics.scaledDp(2f))
-                                        .then(if (useScrollCinemaBar) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                                        .then(
+                                            if (useScrollCinemaBar) {
+                                                Modifier
+                                                    .tvDpadScrollContainer(cinemaBarScrollState, isVertical = false)
+                                                    .horizontalScroll(cinemaBarScrollState)
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
                                     verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = if (useScrollCinemaBar) Arrangement.spacedBy(metrics.gapSm) else Arrangement.SpaceBetween
+                                    horizontalArrangement = if (useScrollCinemaBar) Arrangement.spacedBy(metrics.gapXs) else Arrangement.SpaceBetween
                                 ) {
                                     if (isLiveTvStyle) {
-                                        // Live TV pills
+                                        // Live TV pills (concise labels prevent 16:9 TV right-edge clipping)
                                         val aiMode = settings.effectiveAiEnhanceMode
                                         val isAiOn = aiMode != AiEnhanceMode.OFF
                                         FloatingBadgeCinemaPill(
                                             badgeText = aiMode.shortLabel,
                                             badgeActive = isAiOn,
                                             icon = "SPARKLE",
-                                            label = "Video Enhancement",
+                                            label = "Video AI",
                                             accentColor = palette.accent,
                                             isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE,
                                             modifier = Modifier
@@ -1478,16 +1489,16 @@ fun ShreePlaybackOverlay(
                                         val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
                                         val audioBadgeText = when {
                                             audioMode != AudioEnhanceMode.OFF && settings.audioBoostDb > 0 ->
-                                                "${audioMode.shortLabel} +${settings.audioBoostDb}dB"
+                                                "${audioMode.shortLabel} +${settings.audioBoostDb}"
                                             audioMode != AudioEnhanceMode.OFF -> audioMode.shortLabel
                                             settings.audioBoostDb > 0 -> "+${settings.audioBoostDb} dB"
-                                            else -> "TV Boost"
+                                            else -> "Off"
                                         }
                                         FloatingBadgeCinemaPill(
                                             badgeText = audioBadgeText,
                                             badgeActive = isAudioDspOn,
                                             icon = "VOLUME",
-                                            label = "Audio Enhancer",
+                                            label = "Audio AI",
                                             accentColor = palette.accent,
                                             isActive = isAudioDspOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
                                             modifier = Modifier
@@ -1499,7 +1510,7 @@ fun ShreePlaybackOverlay(
 
                                         CinemaActionPill(
                                             icon = "AUDIO_TRACK",
-                                            label = "Audio Tracks",
+                                            label = "Audio",
                                             accentColor = palette.accent,
                                             isActive = panelMode == OverlayPanelMode.AUDIO,
                                             modifier = Modifier
@@ -1586,14 +1597,15 @@ fun ShreePlaybackOverlay(
                                             touchOsd()
                                         }
 
-                                        // 2. Quick Tools
+                                        // 2. Quick Tools (rolls up Speed, Aspect, Brightness, Player Settings, Stop Playback cleanly)
                                         val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
                                         CinemaActionPill(
                                             icon = "SLIDERS",
                                             label = toolsLabel,
                                             accentColor = palette.accent,
                                             isActive = panelMode == OverlayPanelMode.MORE_TOOLS ||
-                                                panelMode == OverlayPanelMode.BRIGHTNESS,
+                                                panelMode == OverlayPanelMode.BRIGHTNESS ||
+                                                panelMode == OverlayPanelMode.PLAYER_SETTINGS,
                                             modifier = Modifier
                                                 .focusRequester(toolsPillRequester)
                                                 .popoverAnchorTarget(anchorRegistry, "tools")
@@ -1601,40 +1613,14 @@ fun ShreePlaybackOverlay(
                                             toggleAnchoredPanel(OverlayPanelMode.MORE_TOOLS, "tools", toolsPillRequester)
                                         }
 
-                                        // 3. Playback Speed with direct roll-up popover
-                                        CinemaActionPill(
-                                            icon = "SPEED",
-                                            label = speedLabel,
-                                            accentColor = palette.accent,
-                                            isActive = panelMode == OverlayPanelMode.SPEED,
-                                            modifier = Modifier
-                                                .focusRequester(speedPillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "speed")
-                                        ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.SPEED, "speed", speedPillRequester)
-                                        }
-
-                                        // 4. Aspect Ratio with direct roll-up popover
-                                        CinemaActionPill(
-                                            icon = "ASPECT",
-                                            label = aspectLabel,
-                                            accentColor = palette.accent,
-                                            isActive = panelMode == OverlayPanelMode.ASPECT,
-                                            modifier = Modifier
-                                                .focusRequester(aspectPillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "aspect")
-                                        ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.ASPECT, "aspect", aspectPillRequester)
-                                        }
-
-                                        // 5. Video Enhancement with glowing floating badge
+                                        // 3. Video AI Enhancement with glowing floating badge
                                         val aiMode = settings.effectiveAiEnhanceMode
                                         val isAiOn = aiMode != AiEnhanceMode.OFF
                                         FloatingBadgeCinemaPill(
                                             badgeText = aiMode.shortLabel,
                                             badgeActive = isAiOn,
                                             icon = "SPARKLE",
-                                            label = "Video Enhancement",
+                                            label = "Video AI",
                                             accentColor = palette.accent,
                                             isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE,
                                             modifier = Modifier
@@ -1644,7 +1630,7 @@ fun ShreePlaybackOverlay(
                                             toggleAnchoredPanel(OverlayPanelMode.AI_ENHANCE, "enhance", enhancePillRequester)
                                         }
 
-                                        // 6. Dedicated Audio Enhancer with floating DSP mode badge
+                                        // 4. Dedicated Audio AI Enhancer with floating DSP mode badge
                                         val audioMode = settings.audioEnhanceMode
                                         val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
                                         val audioBadgeText = when {
@@ -1658,7 +1644,7 @@ fun ShreePlaybackOverlay(
                                             badgeText = audioBadgeText,
                                             badgeActive = isAudioDspOn,
                                             icon = "VOLUME",
-                                            label = "Audio Enhancer",
+                                            label = "Audio AI",
                                             accentColor = palette.accent,
                                             isActive = isAudioDspOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
                                             modifier = Modifier
@@ -1668,8 +1654,8 @@ fun ShreePlaybackOverlay(
                                             toggleAnchoredPanel(OverlayPanelMode.AUDIO_ENHANCE, "audio_enhance", audioEnhancePillRequester)
                                         }
 
-                                        // 7. Download (for streams / saved offline copies)
-                                        if (isDownloadableStream || downloadedRecord != null) {
+                                        // 5. Download (strictly for YourTube and active Browser/HTTP streams)
+                                        if (isDownloadableStream) {
                                             val dl = activeDownload
                                             val isDownloading = dl != null && dl.errorMessage == null
                                             val dlLabel = when {
@@ -1690,8 +1676,8 @@ fun ShreePlaybackOverlay(
                                             }
                                         }
 
-                                        // 8. Quality (for network streams and YouTube multi-resolution streams)
-                                        if (isNetworkStream || qualityVariants.isNotEmpty()) {
+                                        // 6. Quality (only when multiple stream qualities/variants exist or a cap/transcoder is active)
+                                        if (showVodQualityPill) {
                                             val qLabel = if (qualityVariants.isNotEmpty()) {
                                                 qualityVariants.find { it.videoUrl == activeVariantUrl }?.label ?: "Quality"
                                             } else {
@@ -1710,7 +1696,7 @@ fun ShreePlaybackOverlay(
                                             }
                                         }
 
-                                        // 8b. ShreeVPN Pro tunnel control for geo-blocked or throttled network streams
+                                        // 7. ShreeVPN Pro tunnel control for geo-blocked or throttled network streams
                                         if (isNetworkStream && onOpenVpn != null) {
                                             ShreeVpnTriggerPill(
                                                 settings = settings,
@@ -1725,10 +1711,10 @@ fun ShreePlaybackOverlay(
                                             }
                                         }
 
-                                        // 9. Audio Tracks
+                                        // 8. Audio Tracks
                                         CinemaActionPill(
                                             icon = "AUDIO_TRACK",
-                                            label = "Audio Tracks",
+                                            label = "Audio",
                                             accentColor = palette.accent,
                                             isActive = panelMode == OverlayPanelMode.AUDIO,
                                             modifier = Modifier
@@ -1738,7 +1724,7 @@ fun ShreePlaybackOverlay(
                                             toggleAnchoredPanel(OverlayPanelMode.AUDIO, "audio", audioPillRequester)
                                         }
 
-                                        // 10. Subtitles / CC
+                                        // 9. Subtitles / CC
                                         CinemaActionPill(
                                             icon = "SUBTITLES",
                                             label = "Subtitles",
@@ -1751,20 +1737,7 @@ fun ShreePlaybackOverlay(
                                             toggleAnchoredPanel(OverlayPanelMode.SUBTITLE, "subtitle", subtitlePillRequester)
                                         }
 
-                                        // 11. Dedicated Player Settings Gear
-                                        CircleIconControl(
-                                            icon = "GEAR",
-                                            accentColor = palette.accent,
-                                            isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
-                                            sizeDp = 38,
-                                            modifier = Modifier
-                                                .focusRequester(playerSettingsPillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "player_settings")
-                                        ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
-                                        }
-
-                                        // 12. Exit Fullscreen
+                                        // 10. Exit Fullscreen
                                         CinemaActionPill(
                                             icon = "EXIT_FULLSCREEN",
                                             label = "Exit",
@@ -1893,7 +1866,6 @@ fun ShreePlaybackOverlay(
                                             onSelectSpeed(spd)
                                         } else {
                                             runCatching { player.setPlaybackSpeed(spd) }
-                                            onCycleSpeed()
                                         }
                                         hudToast = "Playback Speed: $label"
                                     }
@@ -1947,11 +1919,7 @@ fun ShreePlaybackOverlay(
                                     .then(if (idx == 0) Modifier.focusRequester(aspectSubFocus) else Modifier)
                                     .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = metrics.radiusSm) {
                                         touchOsd()
-                                        if (onSelectAspect != null) {
-                                            onSelectAspect(label)
-                                        } else {
-                                            onCycleAspect()
-                                        }
+                                        onSelectAspect?.invoke(label)
                                         hudToast = "Aspect Ratio: $label"
                                     }
                                     .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
@@ -2087,7 +2055,18 @@ fun ShreePlaybackOverlay(
                     }
                 }
 
-                // 4. Stop Playback (unique action not on main cinema bar)
+                // 4. Player Settings (rolls up anchored cleanly above Tools pill)
+                QuickToolRow(
+                    icon = "GEAR",
+                    title = "Player Settings",
+                    value = "Open ›",
+                    accentColor = palette.accent,
+                    palette = palette
+                ) {
+                    toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "tools", toolsPillRequester)
+                }
+
+                // 5. Stop Playback (unique action not on main cinema bar)
                 QuickToolRow(
                     icon = "STOP",
                     title = "Stop Playback",
@@ -2234,7 +2213,6 @@ fun ShreePlaybackOverlay(
                                     onSelectSpeed(spd)
                                 } else {
                                     runCatching { player.setPlaybackSpeed(spd) }
-                                    onCycleSpeed()
                                 }
                                 hudToast = "Speed: ${spd}x"
                                 panelMode = OverlayPanelMode.NONE
@@ -2299,11 +2277,7 @@ fun ShreePlaybackOverlay(
                             .fillMaxWidth()
                             .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd) {
                                 touchOsd()
-                                if (onSelectAspect != null) {
-                                    onSelectAspect(mode)
-                                } else {
-                                    onCycleAspect()
-                                }
+                                onSelectAspect?.invoke(mode)
                                 hudToast = "Aspect Ratio: $mode"
                                 panelMode = OverlayPanelMode.NONE
                             }
@@ -2505,8 +2479,8 @@ fun ShreePlaybackOverlay(
             onClose = { panelMode = OverlayPanelMode.NONE }
         )
 
-        // ANCHORED ROLL-UP DOWNLOAD & VALIDITY SHEET (Rolls up directly above Download or Tools pill)
-        if (panelMode == OverlayPanelMode.DOWNLOAD) {
+        // ANCHORED ROLL-UP DOWNLOAD & VALIDITY SHEET (Strictly gated for YourTube & active HTTP streams)
+        if (panelMode == OverlayPanelMode.DOWNLOAD && isDownloadableStream) {
             StreamDownloadValiditySheet(
                 title = title,
                 palette = palette,
@@ -3429,7 +3403,7 @@ fun FloatingBadgeCinemaPill(
             modifier = modifier
                 .height(pillHeight)
                 .cinemaCircleFocusable(accentColor, isActive = isActive, onClick = onClick)
-                .padding(horizontal = metrics.gapMd),
+                .padding(horizontal = metrics.gapSm + metrics.scaledDp(2f)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
         ) {
@@ -3464,9 +3438,9 @@ private fun CinemaActionPill(
         modifier = modifier
             .height(metrics.scaledDp(38f))
             .cinemaCircleFocusable(accentColor, isActive = isActive, onClick = onClick)
-            .padding(horizontal = metrics.gapMd),
+            .padding(horizontal = metrics.gapSm + metrics.scaledDp(2f)),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
     ) {
         VectorIcon(
             type = icon,

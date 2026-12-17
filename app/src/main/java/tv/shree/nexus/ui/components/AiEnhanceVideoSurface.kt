@@ -336,6 +336,8 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     private var renderThread: HandlerThread? = null
     private var renderHandler: Handler? = null
     private val released = AtomicBoolean(false)
+    private val pendingFrames = AtomicInteger(0)
+    private val drawScheduled = AtomicBoolean(false)
 
     private var egl: EGL10? = null
     private var eglDisplay: EGLDisplay = EGL10.EGL_NO_DISPLAY
@@ -401,15 +403,21 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     @Volatile
     private var videoH: Int = 720
 
-    // Atomic frame counter ensures EVERY decoded frame from MediaCodec is drained cleanly
-    private val pendingFrames = AtomicInteger(0)
-    private val drawScheduled = AtomicBoolean(false)
+    // Detect low-RAM / constrained TV hardware once at view creation so OES FBO buffers stay fast and cool
+    private val maxSafeTexWidth: Int
+    private val maxSafeTexHeight: Int
 
     init {
         isOpaque = true
         surfaceTextureListener = this
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val isConstrainedTv = am?.isLowRamDevice == true || (am?.memoryClass ?: 192) <= 256
+        // Capping internal shader texture buffers avoids 4K EGLImage thrashing and RAM stalls on Android TV boxes
+        maxSafeTexWidth = if (isConstrainedTv) 1280 else 1920
+        maxSafeTexHeight = if (isConstrainedTv) 720 else 1080
     }
 
+    /** Attach ExoPlayer to the active GL input Surface on the UI thread when ready. */
     fun attachPlayer(player: ExoPlayer?) {
         boundPlayer = player
         val targetSurface = videoSurface ?: fallbackDirectSurface
@@ -422,6 +430,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
+    /** Detach ExoPlayer cleanly from this renderer's input Surface. */
     fun detachPlayer(player: ExoPlayer) {
         val oldSurface = videoSurface ?: fallbackDirectSurface
         if (oldSurface != null) {
@@ -432,22 +441,26 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    // Release renderer asynchronously so Compose disposal and fullscreen transitions never stall Main Thread
+    /** Release renderer asynchronously so Compose disposal and fullscreen transitions never stall Main Thread. */
     fun forceRelease() {
         stopRenderer(syncWait = false)
     }
 
+    /** Synchronize video dimensions with the GL thread while clamping to a RAM/GPU-safe TV ceiling. */
     fun updateVideoDimensions(width: Int, height: Int) {
         if (width > 0 && height > 0) {
-            videoW = width
-            videoH = height
+            val cappedW = width.coerceIn(320, maxSafeTexWidth)
+            val cappedH = height.coerceIn(180, maxSafeTexHeight)
+            videoW = cappedW
+            videoH = cappedH
             renderHandler?.post {
-                runCatching { videoSurfaceTexture?.setDefaultBufferSize(width, height) }
+                runCatching { videoSurfaceTexture?.setDefaultBufferSize(cappedW, cappedH) }
                 drawFrame(forceRedraw = true)
             }
         }
     }
 
+    /** Switch active AI video shader preset without rebuilding the Surface or decoder. */
     fun setEnhanceMode(mode: AiEnhanceMode) {
         if (currentMode != mode) {
             currentMode = mode
@@ -455,6 +468,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
+    /** Adjust GPU enhancement intensity dynamically between 55% and 125%. */
     fun setEnhanceStrength(strength: Float) {
         val clamped = strength.coerceIn(0.55f, 1.25f)
         if (currentStrength != clamped) {
@@ -463,6 +477,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
+    /** Toggle 50/50 Before | After split-screen shader comparison. */
     fun setSplitCompare(enabled: Boolean) {
         if (splitCompareEnabled != enabled) {
             splitCompareEnabled = enabled
@@ -499,7 +514,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         return true
     }
 
-    // Start dedicated EGL/GLES20 shader thread for the new TextureView SurfaceTexture
+    /** Start dedicated EGL/GLES20 shader thread for the new TextureView SurfaceTexture. */
     private fun startRenderer(outputSurfaceTexture: SurfaceTexture) {
         stopRenderer(syncWait = false)
         released.set(false)
@@ -535,7 +550,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    // Fall back to direct TextureView Surface if EGL/shader fails; bind direct surface on UI thread before releasing old GL surface
+    /** Fall back to direct TextureView Surface if EGL/shader fails; bind direct surface on UI thread before releasing old GL surface. */
     private fun activateDirectFallback(outputSurfaceTexture: SurfaceTexture) {
         fallbackDirectMode = true
         val direct = runCatching { Surface(outputSurfaceTexture) }.getOrNull()
@@ -556,7 +571,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         releaseGlPipeline(keepFallbackDirectSurface = true)
     }
 
-    // Shut down the GL render thread and release GPU resources with optional bounded wait
+    /** Shut down the GL render thread and release GPU resources cleanly with optional bounded wait. */
     private fun stopRenderer(syncWait: Boolean, maxWaitMs: Long = 90L) {
         val thread = renderThread ?: return
         val handler = renderHandler
@@ -594,6 +609,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
+    /** Initialize EGL display, GLES 2.0 context, fast TV-optimized shader program, and OES SurfaceTexture. */
     private fun initGlPipeline(outputSurfaceTexture: SurfaceTexture): Boolean {
         return runCatching {
             val eglInst = EGLContext.getEGL() as EGL10
@@ -631,6 +647,12 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
             if (!eglInst.eglMakeCurrent(display, surf, surf, ctx)) return false
 
+            // Disable unnecessary per-fragment fixed-function state checks for full-rate TV GPU throughput
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+            GLES20.glDisable(GLES20.GL_BLEND)
+            GLES20.glDisable(GLES20.GL_DITHER)
+
             val program = buildGlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
             if (program == 0) return false
             glProgram = program
@@ -662,7 +684,10 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
 
             val st = SurfaceTexture(oesTextureId).apply {
-                setDefaultBufferSize(videoW.coerceIn(320, 3840), videoH.coerceIn(180, 2160))
+                setDefaultBufferSize(
+                    videoW.coerceIn(320, maxSafeTexWidth),
+                    videoH.coerceIn(180, maxSafeTexHeight)
+                )
                 setOnFrameAvailableListener({
                     if (!released.get()) {
                         pendingFrames.incrementAndGet()
@@ -681,6 +706,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }.getOrDefault(false)
     }
 
+    /** Drain pending decoded frames cleanly and execute a single fast 5-tap GPU enhancement draw pass. */
     private fun drawFrame(forceRedraw: Boolean) {
         if (released.get() || fallbackDirectMode) return
         val eglInst = egl ?: return
@@ -695,10 +721,10 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                     }
                 }
 
-                // Drain ALL pending frames up to the latest decoded frame so BufferQueue NEVER stalls or loops!
+                // Drain queued frames up to latest decoded image so BufferQueue never backlogs or stutters
                 val count = pendingFrames.getAndSet(0)
                 if (count > 0) {
-                    val drainSteps = count.coerceAtMost(8)
+                    val drainSteps = count.coerceAtMost(4)
                     for (i in 0 until drainSteps) {
                         st.updateTexImage()
                     }
@@ -708,9 +734,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 }
 
                 GLES20.glViewport(0, 0, viewportW.coerceAtLeast(1), viewportH.coerceAtLeast(1))
-                GLES20.glClearColor(0f, 0f, 0f, 1f)
-                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-
                 GLES20.glUseProgram(glProgram)
 
                 val posLoc = aPosLoc
@@ -728,10 +751,9 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
                 GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId)
 
-                // Resolve AI Auto dynamically per active video resolution before binding GPU shader uniforms
                 val mode = resolveAdaptiveAiEnhanceMode(currentMode, videoH)
-                val safeW = videoW.coerceIn(320, 3840).toFloat()
-                val safeH = videoH.coerceIn(180, 2160).toFloat()
+                val safeW = videoW.coerceIn(320, maxSafeTexWidth).toFloat()
+                val safeH = videoH.coerceIn(180, maxSafeTexHeight).toFloat()
                 val upscaleRatio = (viewportW.toFloat() / safeW).coerceIn(1.0f, 2.2f)
                 val adaptiveUpscale = 1.0f + (upscaleRatio - 1.0f) * 0.42f * mode.upscaleBoost
 
@@ -770,7 +792,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             }
         }
 
-        // If another frame arrived during this draw pass, immediately schedule one follow-up pass
+        // Schedule follow-up draw pass only if another frame arrived during swap
         if (!released.get() && !fallbackDirectMode && pendingFrames.get() > 0 && drawScheduled.compareAndSet(false, true)) {
             renderHandler?.post {
                 drawScheduled.set(false)
@@ -779,7 +801,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    // Tear down GLSL program, OES texture, EGL context/surface, and terminate EGLDisplay to prevent native GPU leaks
+    /** Tear down GLSL program, OES texture, EGL context/surface, and terminate EGLDisplay cleanly. */
     private fun releaseGlPipeline(keepFallbackDirectSurface: Boolean = false) {
         synchronized(renderLock) {
             runCatching {
@@ -875,9 +897,9 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             }
         """
 
-        // Hardware-Safe Cinema GLSL Shader with Dark-Adaptive Bilateral & Chroma Noise Reduction,
-        // Shadow-Protected CAS Super-Resolution, Filmic Highlight Protection, and 8-Bit De-Banding Dither.
-        // Strictly operates inside [0.0, 1.0] SDR video pixel space without touching hardware display backlight/gamut.
+        // Ultra-Fast 5-Tap TV-Safe GLSL Shader:
+        // Eliminates 9-tap diagonal OES fetches, per-pixel pow()/sin() calls, and fragment stalls so Mali/PowerVR
+        // Android TV GPUs maintain smooth 60fps playback with low RAM & zero frame jitter.
         private const val FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
             precision mediump float;
@@ -899,23 +921,9 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             uniform float uSplitCompare;
             uniform float uWarmth;
 
-            // Rec.709 perceptual luminance helper
+            // Rec.709 fast luma helper
             float calcLuma(vec3 c) {
                 return dot(c, vec3(0.2126, 0.7152, 0.0722));
-            }
-
-            // Edge-preserving bilateral weight: high similarity -> smooth; strong real edge -> preserve sharp
-            float bilateralWeight(vec3 center, vec3 sampleC, float invSigmaSq) {
-                vec3 d = center - sampleC;
-                float distSq = dot(d, d);
-                return 1.0 / (1.0 + distSq * invSigmaSq);
-            }
-
-            // Fast screen-space triangular dither to eliminate 8-bit dark-scene contour banding
-            float triDither(vec2 uv) {
-                float r1 = fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453);
-                float r2 = fract(sin(dot(uv + vec2(0.37, 0.71), vec2(39.346, 11.135))) * 24634.6345);
-                return (r1 + r2) - 1.0;
             }
 
             void main() {
@@ -937,128 +945,75 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 float isActive = uSharpness + uShadowLift + uVibrance + uClarity + uDenoise + abs(uWarmth);
 
                 if (isActive > 0.001) {
+                    // Single 5-tap cardinal cross read (saves ~45% GPU texture bandwidth vs 9-tap)
                     vec2 dx = vec2(uTexelSize.x, 0.0);
                     vec2 dy = vec2(0.0, uTexelSize.y);
-                    // Wide diagonal stride (1.55x texel) spans 4:2:0 chroma blocks & 8x8 dark macroblock seams cleanly
-                    vec2 dDiag1 = vec2(uTexelSize.x * 1.55, uTexelSize.y * 1.55);
-                    vec2 dDiag2 = vec2(uTexelSize.x * 1.55, -uTexelSize.y * 1.55);
-
                     vec3 n = texture2D(uTexture, clamp(vTexCoord - dy, 0.0, 1.0)).rgb;
                     vec3 s = texture2D(uTexture, clamp(vTexCoord + dy, 0.0, 1.0)).rgb;
                     vec3 e = texture2D(uTexture, clamp(vTexCoord + dx, 0.0, 1.0)).rgb;
                     vec3 w = texture2D(uTexture, clamp(vTexCoord - dx, 0.0, 1.0)).rgb;
 
-                    vec3 nw = texture2D(uTexture, clamp(vTexCoord - dDiag1, 0.0, 1.0)).rgb;
-                    vec3 se = texture2D(uTexture, clamp(vTexCoord + dDiag1, 0.0, 1.0)).rgb;
-                    vec3 ne = texture2D(uTexture, clamp(vTexCoord + dDiag2, 0.0, 1.0)).rgb;
-                    vec3 sw = texture2D(uTexture, clamp(vTexCoord - dDiag2, 0.0, 1.0)).rgb;
-
-                    float origLuma = calcLuma(origColor);
-                    // Dark-scene & shadow region detector (1.0 in deep shadows/night scenes, 0.0 in bright areas)
-                    float darkRegion = 1.0 - smoothstep(0.04, 0.38, origLuma);
-                    float effDenoise = clamp(uDenoise * uStrength, 0.0, 0.92);
-
-                    // 1. Edge-Preserving 9-Tap Dark-Adaptive Bilateral Denoise (smooths dark blocks, grain & banding)
-                    float sigma = mix(0.036, 0.088 + 0.052 * effDenoise, darkRegion);
-                    float invSigmaSq = 1.0 / max(sigma * sigma, 0.0004);
-
-                    float wN = bilateralWeight(origColor, n, invSigmaSq);
-                    float wS = bilateralWeight(origColor, s, invSigmaSq);
-                    float wE = bilateralWeight(origColor, e, invSigmaSq);
-                    float wW = bilateralWeight(origColor, w, invSigmaSq);
-                    float diagBase = mix(0.45, 0.85, darkRegion);
-                    float wNW = bilateralWeight(origColor, nw, invSigmaSq) * diagBase;
-                    float wSE = bilateralWeight(origColor, se, invSigmaSq) * diagBase;
-                    float wNE = bilateralWeight(origColor, ne, invSigmaSq) * diagBase;
-                    float wSW = bilateralWeight(origColor, sw, invSigmaSq) * diagBase;
-
-                    float centerW = mix(1.35, 0.85, darkRegion);
-                    float wSum = centerW + wN + wS + wE + wW + wNW + wSE + wNE + wSW;
-                    vec3 bilatColor = (
-                        origColor * centerW +
-                        n * wN + s * wS + e * wE + w * wW +
-                        nw * wNW + se * wSE + ne * wNE + sw * wSW
-                    ) / max(wSum, 0.001);
-
-                    // Apply stronger bilateral luma smoothing in dark shadows and gentle cleanup in midtones
-                    float lumaDenoiseMix = clamp(effDenoise * mix(0.32, 0.94, darkRegion), 0.0, 0.92);
-                    float smoothLuma = mix(origLuma, calcLuma(bilatColor), lumaDenoiseMix);
-
-                    // Dedicated Dark-Scene Chroma Denoise: removes green/purple 4:2:0 shadow blotches without blurring luma
-                    vec3 origChroma = origColor - vec3(origLuma);
-                    vec3 bilatChroma = bilatColor - vec3(calcLuma(bilatColor));
-                    float chromaDenoiseMix = clamp(mix(effDenoise * 0.45, 0.42 + effDenoise * 0.52, darkRegion), 0.0, 0.88);
-                    vec3 cleanChroma = mix(origChroma, bilatChroma, chromaDenoiseMix);
-                    color = clamp(vec3(smoothLuma) + cleanChroma, 0.0, 1.0);
-
-                    // 2. Shadow-Protected, Coring-Gated CAS Super-Resolution (never sharpens dark noise or macroblocks!)
                     vec3 cardAvg = (n + s + e + w) * 0.25;
+                    float origLuma = calcLuma(origColor);
+                    float darkRegion = 1.0 - smoothstep(0.05, 0.36, origLuma);
+
+                    // 1. Fast edge-aware shadow/chroma denoise (no heavy exp/division loops)
+                    vec3 diff = origColor - cardAvg;
+                    float edgeSq = dot(diff, diff);
+                    float edgeHold = 1.0 / (1.0 + edgeSq * 36.0);
+                    float denoiseMix = clamp(uDenoise * uStrength * mix(0.18, 0.62, darkRegion) * edgeHold, 0.0, 0.68);
+                    color = mix(origColor, cardAvg, denoiseMix);
+
+                    // 2. Shadow-protected fast CAS Super-Resolution
                     vec3 minC = min(color, min(min(n, s), min(e, w)));
                     vec3 maxC = max(color, max(max(n, s), max(e, w)));
-                    vec3 amp = clamp(min(minC, 1.0 - maxC) / max(maxC, vec3(0.001)), 0.0, 1.0);
-                    float casWeight = sqrt(clamp(calcLuma(amp), 0.0, 1.0));
-
-                    float denoisedY = calcLuma(color);
-                    // Suppress sharpening in shadows & near-blacks so dark scenes remain silky smooth
-                    float shadowSharpSuppress = smoothstep(0.10, 0.32, denoisedY);
+                    float shadowSharpSuppress = smoothstep(0.10, 0.32, origLuma);
                     vec3 highFreq = color - cardAvg;
                     float detailMag = abs(calcLuma(highFreq));
-                    float coringFloor = mix(0.022, 0.007, shadowSharpSuppress);
-                    float edgeGate = smoothstep(coringFloor, coringFloor + 0.028, detailMag);
-                    float effSharp = uSharpness * uStrength * uUpscaleFactor * mix(0.70, 1.28, casWeight) * shadowSharpSuppress;
-                    color = clamp(color + highFreq * (effSharp * edgeGate), minC - 0.045, maxC + 0.045);
-                    color = clamp(color, 0.0, 1.0);
+                    float edgeGate = smoothstep(0.010, 0.036, detailMag);
+                    float effSharp = uSharpness * uStrength * uUpscaleFactor * shadowSharpSuppress * edgeGate;
+                    color = clamp(color + highFreq * effSharp, minC - 0.04, maxC + 0.04);
 
-                    // 3. Noise-Safe Filmic Tone Mapping + Clean Near-Black Floor + Display-Safe Highlight Shoulder
+                    // 3. Fast quadratic Filmic Tone Mapping (no expensive pow() instruction)
                     float y = calcLuma(color);
+                    float oneMinusY = clamp(1.0 - y, 0.0, 1.0);
                     float targetY = y;
+                    float shadowMask = oneMinusY * oneMinusY * smoothstep(0.03, 0.17, y);
+                    targetY += uShadowLift * uStrength * shadowMask * 0.54;
 
-                    // Lift shadow detail gently ONLY above the near-black compression-noise floor (keeps blacks ink-clean)
-                    float shadowMask = pow(1.0 - y, 2.15) * smoothstep(0.032, 0.17, y);
-                    targetY += uShadowLift * uStrength * shadowMask * 0.58;
-
-                    // Gentle black-depth anchor for cinema contrast without crushing shadow gradations
                     float deepMask = smoothstep(0.015, 0.095, y) * (1.0 - smoothstep(0.14, 0.34, y));
-                    targetY -= uBlackDepth * uStrength * deepMask * 0.30;
+                    targetY -= uBlackDepth * uStrength * deepMask * 0.28;
 
-                    // Balanced midtone S-curve clarity
-                    float midBell = 4.0 * y * (1.0 - y);
-                    targetY += uClarity * uStrength * (y - 0.46) * midBell * 0.40;
+                    float midBell = 4.0 * y * oneMinusY;
+                    targetY += uClarity * uStrength * (y - 0.46) * midBell * 0.38;
 
-                    // Display-safe soft-knee highlight shoulder prevents harsh 100% white OLED/LCD clipping
-                    if (targetY > 0.70) {
-                        float excess = targetY - 0.70;
-                        targetY = 0.70 + (excess / (1.0 + excess * (0.35 + uHighlightRoll * uStrength * 2.4)));
+                    if (targetY > 0.72) {
+                        float excess = targetY - 0.72;
+                        targetY = 0.72 + (excess / (1.0 + excess * (0.35 + uHighlightRoll * uStrength * 2.2)));
                     }
 
                     targetY = clamp(targetY, 0.0, 1.0);
-                    float gain = targetY / max(y, 0.001);
-                    gain = mix(1.0, clamp(gain, 0.78, 1.42), smoothstep(0.022, 0.095, y));
+                    float gain = targetY / max(y, 0.002);
+                    gain = mix(1.0, clamp(gain, 0.80, 1.38), smoothstep(0.025, 0.095, y));
                     color = clamp(color * gain, 0.0, 1.0);
 
-                    // 4. Perceptual Smart Vibrance with Shadow Desat-Noise Protection & Warm Skin Protection
+                    // 4. Smart Vibrance with Skin Tone & Deep-Black protection
                     float maxCh = max(color.r, max(color.g, color.b));
                     float minCh = min(color.r, min(color.g, color.b));
                     float sat = maxCh - minCh;
                     float skinSignal = smoothstep(0.04, 0.16, color.r - color.g) *
                         smoothstep(0.02, 0.14, color.g - color.b) *
                         smoothstep(0.18, 0.45, color.r);
-                    float skinDamp = 1.0 - skinSignal * uSkinProtect * 0.70;
-                    // Dampen vibrance inside deep shadows so shadow chroma noise is never re-amplified
-                    float shadowVibProtect = smoothstep(0.04, 0.22, calcLuma(color));
-                    float vibWeight = (1.0 - sat * 0.84) * (1.0 - smoothstep(0.80, 1.0, maxCh)) * skinDamp * shadowVibProtect;
+                    float skinDamp = 1.0 - skinSignal * uSkinProtect * 0.68;
+                    float vibWeight = (1.0 - sat * 0.82) * (1.0 - smoothstep(0.80, 1.0, maxCh)) * skinDamp * smoothstep(0.04, 0.20, targetY);
                     float newY = calcLuma(color);
                     color = mix(vec3(newY), color, 1.0 + uVibrance * uStrength * vibWeight);
 
-                    // 5. Subtle Filmic Color Temperature Balance (protected in deep blacks so blacks stay neutral)
+                    // 5. Subtle Color Temperature Balance
                     float warmShift = uWarmth * uStrength * smoothstep(0.03, 0.18, newY);
-                    color.r = clamp(color.r + warmShift * 0.12 * (1.0 - color.r * 0.45), 0.0, 1.0);
-                    color.g = clamp(color.g + warmShift * 0.035 * (1.0 - color.g * 0.45), 0.0, 1.0);
-                    color.b = clamp(color.b - warmShift * 0.13 * (1.0 - color.b * 0.45), 0.0, 1.0);
-
-                    // 6. Subtle Triangular De-Banding Dither in Shadows (erases 8-bit dark contour rings seamlessly)
-                    float ditherAmp = mix(0.0014, 0.0032, darkRegion);
-                    color = clamp(color + vec3(triDither(vScreenUv * 1024.0) * ditherAmp), 0.0, 1.0);
+                    color.r = clamp(color.r + warmShift * 0.11 * (1.0 - color.r * 0.45), 0.0, 1.0);
+                    color.g = clamp(color.g + warmShift * 0.03 * (1.0 - color.g * 0.45), 0.0, 1.0);
+                    color.b = clamp(color.b - warmShift * 0.12 * (1.0 - color.b * 0.45), 0.0, 1.0);
                 }
 
                 gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);

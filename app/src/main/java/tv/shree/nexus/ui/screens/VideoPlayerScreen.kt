@@ -94,6 +94,7 @@ import tv.shree.nexus.engine.VideoPlayerEngine
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.BrowserVpnMode
+import tv.shree.nexus.model.CentralPlayerFlavor
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.NexusSettingsState
@@ -357,14 +358,26 @@ fun VideoPlayerScreen(
 
         // Streaming quality controls apply STRICTLY to active network streams (never local/offline files!)
         val isNetworkStream = activeSession.uri.startsWith("http", ignoreCase = true)
+        val isOfflineLocalFile = activeSession.uri.startsWith("file://", ignoreCase = true) ||
+            activeSession.uri.startsWith("content://", ignoreCase = true) ||
+            activeSession.uri.startsWith("/")
+        val isYourTubeSession = activeSession.isYourTube || activeSession.playerFlavor == CentralPlayerFlavor.YOURTUBE
+        val isBrowserOrHttpStream = isNetworkStream && !isOfflineLocalFile && !activeSession.isLiveTv
 
-        // Resolve original stream URL for download/validity tracking (works even when playing local offline copy)
-        val canonicalStreamUrl = activeSession.sourceStreamUrl
-            ?: activeSession.uri.takeIf { it.startsWith("http", ignoreCase = true) }
-        val isDownloadableStream = canonicalStreamUrl != null
+        // Keep source stream URI for watch-progress & offline-copy lookup without exposing Download on local files
+        val historyKeyUri = activeSession.sourceStreamUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+            ?: activeSession.uri
+        // Restrict Download strictly to YourTube and active Browser/HTTP streaming videos
+        val canonicalStreamUrl = if (isYourTubeSession || isBrowserOrHttpStream) {
+            activeSession.sourceStreamUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+                ?: activeSession.uri.takeIf { it.startsWith("http", ignoreCase = true) }
+        } else {
+            null
+        }
+        val isDownloadableStream = (isYourTubeSession || isBrowserOrHttpStream) && canonicalStreamUrl != null
         val activeDownload = canonicalStreamUrl?.let { activeDownloads[it] }
-        val downloadedRecord = remember(downloadedRecords, canonicalStreamUrl, activeSession.uri) {
-            downloadManager.findOfflineRecord(canonicalStreamUrl ?: activeSession.uri)
+        val downloadedRecord = remember(downloadedRecords, historyKeyUri) {
+            downloadManager.findOfflineRecord(historyKeyUri)
         }
 
         // Preserve live playback timestamp across dynamic ExoPlayer rebuilds when user changes buffer/decoder settings
@@ -494,7 +507,7 @@ fun VideoPlayerScreen(
                 tickCount++
                 if (tickCount % 5 == 0 && pos > 2000L && dur > 0L) {
                     onProgressUpdate(
-                        canonicalStreamUrl ?: activeSession.uri,
+                        historyKeyUri,
                         activeSession.title,
                         activeSession.format,
                         activeSession.headers,
@@ -505,7 +518,7 @@ fun VideoPlayerScreen(
                     )
                     if (!watchCountRecorded && dur > 10_000L && (pos.toFloat() / dur.toFloat()) >= 0.90f) {
                         watchCountRecorded = true
-                        downloadManager.recordFullWatch(canonicalStreamUrl ?: activeSession.uri)
+                        downloadManager.recordFullWatch(historyKeyUri)
                     }
                 }
             }
@@ -519,7 +532,7 @@ fun VideoPlayerScreen(
                     if (pos > 0L) livePositionRef.longValue = pos
                     if (pos > 2000L && dur > 0L) {
                         onProgressUpdate(
-                            canonicalStreamUrl ?: activeSession.uri,
+                            historyKeyUri,
                             activeSession.title,
                             activeSession.format,
                             activeSession.headers,
@@ -658,6 +671,7 @@ fun VideoPlayerScreen(
                     playerFailureDiagnostic = diag
                     val detail = error.cause?.message?.take(72) ?: error.errorCodeName
                     playbackErrorMessage = when {
+                        isOfflineLocalFile -> "Could not decode or read this local file ($detail)."
                         isTelegramLiveProxy -> "Telegram stream session expired or closed. Tap Auto Re-Capture to refresh."
                         diag != null && diag.kind != BrowserVpnManager.StreamFailureKind.NONE -> diag.detail
                         else -> "Stream link expired or failed to load ($detail)."
@@ -817,17 +831,6 @@ fun VideoPlayerScreen(
                 onDeleteDownload = { recId ->
                     downloadManager.deleteDownload(recId)
                 },
-                onCycleAspect = {
-                    resizeMode = when (resizeMode) {
-                        AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    }
-                },
-                onCycleSpeed = {
-                    speedIdx = (speedIdx + 1) % speeds.size
-                    exoPlayer.setPlaybackSpeed(speeds[speedIdx])
-                },
                 onSelectAspect = { label ->
                     resizeMode = when (label.lowercase()) {
                         "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -875,12 +878,23 @@ fun VideoPlayerScreen(
                 }
             )
 
-            // Non-stuck Stream Expired / Geo-Block / Failed Recovery Card (1DM-style Auto Re-Capture, ShreeVPN Bypass, Retry, or Back)
+            // Source-aware playback recovery dialog:
+            // - Offline/local files show only Retry & Back (never VPN or Browser Re-Capture)
+            // - Direct streams show ShreeVPN & Retry (never Browser Re-Capture unless captured from an HTTP page)
+            // - Browser/Telegram web streams additionally surface Auto Re-Capture
             playbackErrorMessage?.let { errText ->
                 val diag = playerFailureDiagnostic
                 val offerVpnBypass = isNetworkStream && !isDeadLocalProxy && (diag?.shouldOfferVpnBypass == true || !settings.browserVpnEnabled)
-                val recaptureOrigin = activeSession.originPageUrl.ifBlank {
-                    if (isTelegramLiveProxy) "https://web.telegram.org/k/" else ""
+                val canBrowserRecapture = isNetworkStream &&
+                    !isOfflineLocalFile &&
+                    !activeSession.isYourTube &&
+                    (isTelegramLiveProxy || activeSession.originPageUrl.startsWith("http", ignoreCase = true))
+                val recaptureOrigin = if (canBrowserRecapture) {
+                    activeSession.originPageUrl.ifBlank {
+                        if (isTelegramLiveProxy) "https://web.telegram.org/k/" else ""
+                    }
+                } else {
+                    ""
                 }
                 val errorPrimaryFocus = remember { FocusRequester() }
                 val focusVpnBypass = offerVpnBypass && recaptureOrigin.isBlank()
@@ -934,6 +948,7 @@ fun VideoPlayerScreen(
                         }
                         Text(
                             text = when {
+                                isOfflineLocalFile -> "Local Video Playback Issue"
                                 isTelegramLiveProxy -> "Stream Session Expired"
                                 diag != null && diag.kind != BrowserVpnManager.StreamFailureKind.NONE -> diag.headline
                                 else -> "Stream Unavailable"
@@ -1428,8 +1443,11 @@ fun VideoPlayerScreen(
                                     val offlineRec = downloadManager.findOfflineRecord(stream.url)
                                     val dlTask = activeDownloads[stream.url]
                                     val isExpiredLocal = offlineRec == null && TelegramStreamProxy.isDeadLocalProxyUrl(stream.url)
-                                    val canRefresh = offlineRec == null && (
-                                        stream.originPageUrl.isNotBlank() || TelegramStreamProxy.isLocalTelegramProxyUrl(stream.url)
+                                    val isDirectLocal = stream.url.startsWith("file://", ignoreCase = true) ||
+                                        stream.url.startsWith("content://", ignoreCase = true)
+                                    val canRefresh = offlineRec == null && !isDirectLocal && (
+                                        stream.originPageUrl.startsWith("http", ignoreCase = true) ||
+                                            TelegramStreamProxy.isLocalTelegramProxyUrl(stream.url)
                                     )
                                     Column(
                                         modifier = Modifier
@@ -1448,8 +1466,8 @@ fun VideoPlayerScreen(
                                                             headers = stream.headers,
                                                             resumePositionMs = resumeMs,
                                                             sourceStreamUrl = stream.url,
-                                                            originPageUrl = stream.originPageUrl,
-                                                            telegramSourceUrl = stream.telegramSourceUrl
+                                                            originPageUrl = if (offlineRec != null) "" else stream.originPageUrl,
+                                                            telegramSourceUrl = if (offlineRec != null) "" else stream.telegramSourceUrl
                                                         )
                                                     )
                                                 }
@@ -1786,7 +1804,11 @@ fun VideoPlayerScreen(
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                val hasHistRefresh = isExpiredLocal || item.originPageUrl.isNotBlank()
+                                                val isHistNetwork = item.uri.startsWith("http", ignoreCase = true)
+                                                val isHistYouTube = item.format.equals("YOUTUBE", ignoreCase = true) ||
+                                                    tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(item.originPageUrl) != null
+                                                val hasHistRefresh = isHistNetwork && !isHistYouTube &&
+                                                    (isExpiredLocal || item.originPageUrl.startsWith("http", ignoreCase = true))
                                                 if (hasHistRefresh) {
                                                     Box(
                                                         modifier = Modifier
@@ -2198,8 +2220,8 @@ fun VideoPlayerScreen(
                             headers = stream.headers,
                             resumePositionMs = resumeMs,
                             sourceStreamUrl = stream.url,
-                            originPageUrl = stream.originPageUrl,
-                            telegramSourceUrl = stream.telegramSourceUrl
+                            originPageUrl = if (offlineRec != null) "" else stream.originPageUrl,
+                            telegramSourceUrl = if (offlineRec != null) "" else stream.telegramSourceUrl
                         )
                     )
                 },
@@ -2958,8 +2980,8 @@ private fun LeanbackVideoLibraryHub(
                                                 headers = stream.headers,
                                                 resumePositionMs = resumeMs,
                                                 sourceStreamUrl = stream.url,
-                                                originPageUrl = stream.originPageUrl,
-                                                telegramSourceUrl = stream.telegramSourceUrl
+                                                originPageUrl = if (offlineRec != null) "" else stream.originPageUrl,
+                                                telegramSourceUrl = if (offlineRec != null) "" else stream.telegramSourceUrl
                                             )
                                         )
                                     }

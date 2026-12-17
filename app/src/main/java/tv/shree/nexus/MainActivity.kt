@@ -757,6 +757,8 @@ fun ShreeNexusApp() {
                                             store.updateYourTubeWatchProgress(ytId, posMs, durMs)
                                         }
                                     } else {
+                                        val isLocalUri = uri.startsWith("file://", ignoreCase = true) ||
+                                            uri.startsWith("content://", ignoreCase = true)
                                         val existing = watchHistory.find { it.uri == uri }
                                         val entry = WatchHistoryItem(
                                             uri = uri,
@@ -766,8 +768,8 @@ fun ShreeNexusApp() {
                                             positionMs = posMs,
                                             durationMs = durMs,
                                             updatedAt = System.currentTimeMillis(),
-                                            originPageUrl = originPageUrl.ifBlank { existing?.originPageUrl.orEmpty() },
-                                            telegramSourceUrl = telegramSourceUrl.ifBlank { existing?.telegramSourceUrl.orEmpty() }
+                                            originPageUrl = if (isLocalUri) "" else originPageUrl.ifBlank { existing?.originPageUrl.orEmpty() },
+                                            telegramSourceUrl = if (isLocalUri) "" else telegramSourceUrl.ifBlank { existing?.telegramSourceUrl.orEmpty() }
                                         )
                                         val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
                                         watchHistory = updated

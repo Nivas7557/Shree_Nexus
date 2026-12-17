@@ -1,17 +1,26 @@
 package tv.shree.nexus.ui.components
 
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
@@ -68,6 +77,7 @@ fun LiveTvFullscreenControlsOverlay(
     isFav: Boolean,
     isMuted: Boolean,
     resizeMode: Int,
+    sleepTimerMinutes: Int = 0,
     sleepRemainingMin: Int,
     hasPreviousChannel: Boolean,
     showFullscreenDrawer: Boolean,
@@ -75,6 +85,8 @@ fun LiveTvFullscreenControlsOverlay(
     showAiMenu: Boolean,
     showAudioEnhanceMenu: Boolean = false,
     showQualitySheet: Boolean,
+    showSleepMenu: Boolean = false,
+    showAspectMenu: Boolean = false,
     showLiveSettingsSheet: Boolean,
     showVpnSheet: Boolean = false,
     splitCompareEnabled: Boolean,
@@ -87,11 +99,15 @@ fun LiveTvFullscreenControlsOverlay(
     aiButtonFocus: FocusRequester,
     audioEnhanceButtonFocus: FocusRequester = remember { FocusRequester() },
     qualityButtonFocus: FocusRequester,
+    aspectButtonFocus: FocusRequester = remember { FocusRequester() },
+    sleepButtonFocus: FocusRequester = remember { FocusRequester() },
     settingsButtonFocus: FocusRequester,
     onTouchOsd: () -> Unit,
     onHideOsd: () -> Unit,
     onExitFullscreen: () -> Unit,
-    onCycleSleepTimer: () -> Unit,
+    onToggleSleepMenu: () -> Unit = {},
+    onSelectSleepTimerMin: (Int) -> Unit = {},
+    onDismissSleepMenu: () -> Unit = {},
     onSwapLastChannel: () -> Unit,
     onZapChannel: (Int) -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -104,7 +120,9 @@ fun LiveTvFullscreenControlsOverlay(
     onToggleAiMenu: () -> Unit,
     onToggleAudioEnhanceMenu: () -> Unit = {},
     onToggleQualitySheet: () -> Unit,
-    onCycleAspect: () -> Unit,
+    onToggleAspectMenu: () -> Unit = {},
+    onSelectResizeMode: (Int) -> Unit = {},
+    onDismissAspectMenu: () -> Unit = {},
     onToggleLiveSettings: () -> Unit,
     onOpenVpn: () -> Unit = {},
     onSelectAiMode: (AiEnhanceMode) -> Unit,
@@ -169,7 +187,8 @@ fun LiveTvFullscreenControlsOverlay(
         }
     }
 
-    val hasOpenSubOverlay = showFullscreenDrawer || showLiveSettingsSheet || showVpnSheet || showQualitySheet || showAudioSubSheet || showAiMenu || showAudioEnhanceMenu
+    val hasOpenSubOverlay = showFullscreenDrawer || showLiveSettingsSheet || showVpnSheet ||
+        showQualitySheet || showAudioSubSheet || showAiMenu || showAudioEnhanceMenu || showSleepMenu || showAspectMenu
 
     Box(
         modifier = Modifier
@@ -235,22 +254,23 @@ fun LiveTvFullscreenControlsOverlay(
                 onOpenVpn()
             }
 
-            // 1-Click Sleep Timer pill (Off -> 15m -> 30m -> 60m -> 90m)
+            // Sleep Timer selector pill (opens smooth top-right roll-down menu instead of silent cycle)
             Row(
                 modifier = Modifier
                     .height(pillH)
-                    .cinemaCircleFocusable(palette.accent, isActive = sleepRemainingMin > 0) {
+                    .focusRequester(sleepButtonFocus)
+                    .cinemaCircleFocusable(palette.accent, isActive = sleepRemainingMin > 0 || showSleepMenu) {
                         onTouchOsd()
-                        onCycleSleepTimer()
+                        onToggleSleepMenu()
                     }
                     .padding(horizontal = tokens.spaceSm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
             ) {
-                VectorIcon("CLOCK", if (sleepRemainingMin > 0) palette.accent else Color.White, Modifier.size(metrics.iconSm))
+                VectorIcon("CLOCK", if (sleepRemainingMin > 0 || showSleepMenu) palette.accent else Color.White, Modifier.size(metrics.iconSm))
                 Text(
                     text = if (sleepRemainingMin > 0) "${sleepRemainingMin}m" else "Sleep",
-                    color = if (sleepRemainingMin > 0) palette.accent else Color.White,
+                    color = if (sleepRemainingMin > 0 || showSleepMenu) palette.accent else Color.White,
                     fontSize = metrics.captionSp,
                     fontWeight = FontWeight.Bold
                 )
@@ -424,7 +444,7 @@ fun LiveTvFullscreenControlsOverlay(
                                 .padding(horizontal = tokens.spaceSm),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Audio Tracks", color = if (showAudioSubSheet) palette.accent else Color.White, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                            Text("Audio", color = if (showAudioSubSheet) palette.accent else Color.White, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                         }
 
                         // Video Enhancement trigger pill with floating active-mode badge above it.
@@ -434,7 +454,7 @@ fun LiveTvFullscreenControlsOverlay(
                             badgeText = aiMode.shortLabel,
                             badgeActive = isAiOn,
                             icon = "SPARKLE",
-                            label = "Video Enhancement",
+                            label = "Video AI",
                             accentColor = palette.accent,
                             isActive = isAiOn || showAiMenu,
                             pillHeightDp = pillHeightDpInt,
@@ -460,7 +480,7 @@ fun LiveTvFullscreenControlsOverlay(
                             badgeText = audioBadge,
                             badgeActive = isAudioDspOn,
                             icon = "VOLUME",
-                            label = "Audio Enhancer",
+                            label = "Audio AI",
                             accentColor = palette.accent,
                             isActive = isAudioDspOn || showAudioEnhanceMenu,
                             pillHeightDp = pillHeightDpInt,
@@ -494,12 +514,15 @@ fun LiveTvFullscreenControlsOverlay(
                             )
                         }
 
+                        // Aspect Ratio trigger pill anchored directly beneath its Fit/Fill/Zoom roll-up popover.
                         Box(
                             modifier = Modifier
                                 .height(pillH)
-                                .cinemaCircleFocusable(palette.accent) {
+                                .focusRequester(aspectButtonFocus)
+                                .popoverAnchorTarget(anchorRegistry, "live_aspect")
+                                .cinemaCircleFocusable(palette.accent, isActive = showAspectMenu) {
                                     onTouchOsd()
-                                    onCycleAspect()
+                                    onToggleAspectMenu()
                                 }
                                 .padding(horizontal = tokens.spaceSm),
                             contentAlignment = Alignment.Center
@@ -510,7 +533,7 @@ fun LiveTvFullscreenControlsOverlay(
                                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
                                     else -> "Fit"
                                 },
-                                color = Color.White,
+                                color = if (showAspectMenu) palette.accent else Color.White,
                                 fontSize = metrics.microSp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -594,6 +617,143 @@ fun LiveTvFullscreenControlsOverlay(
                 onSelectBoostDb = onSelectAudioBoostDb,
                 onDismiss = onDismissAudioEnhanceMenu
             )
+        }
+
+        // Roll-Up Aspect Ratio Popover anchored directly above the Fit/Fill/Zoom pill
+        AnchoredRollUpPopover(
+            visible = showAspectMenu,
+            registry = anchorRegistry,
+            anchorKey = "live_aspect",
+            width = metrics.scaledDp(290f),
+            palette = palette,
+            defaultHorizontalBias = 0.84f,
+            onDismiss = onDismissAspectMenu,
+            modifier = Modifier.zIndex(25f)
+        ) {
+            val aspectFocus = remember { FocusRequester() }
+            TvModalFocusAnchor(focusRequester = aspectFocus, enabled = true, keys = arrayOf("liveAspectPopover"))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Aspect Ratio / Fit",
+                    color = palette.textPrimary,
+                    fontSize = metrics.titleSp,
+                    fontWeight = FontWeight.Bold
+                )
+                Box(
+                    modifier = Modifier
+                        .size(metrics.toolbarBtnHeight)
+                        .focusRequester(aspectFocus)
+                        .cinemaCircleFocusable(palette.accent) { onDismissAspectMenu() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("CLOSE", Color.White, Modifier.size(metrics.iconSm))
+                }
+            }
+            val aspectOptions = remember {
+                listOf(
+                    Triple(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Fit", "Original aspect ratio"),
+                    Triple(AspectRatioFrameLayout.RESIZE_MODE_FILL, "Fill", "Stretch to fill 16:9 screen"),
+                    Triple(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Zoom", "Cinema zoom crop")
+                )
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+            ) {
+                aspectOptions.forEach { (modeInt, label, desc) ->
+                    val selected = resizeMode == modeInt
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = tokens.radiusSm) {
+                                onTouchOsd()
+                                onSelectResizeMode(modeInt)
+                            }
+                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = label,
+                                color = if (selected) palette.accent else Color.White,
+                                fontSize = metrics.labelSp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Text(
+                                text = desc,
+                                color = palette.textMuted,
+                                fontSize = metrics.microSp
+                            )
+                        }
+                        if (selected) {
+                            VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Smooth Top-Right Roll-Down Sleep Timer Menu below the top Sleep pill
+        AnimatedVisibility(
+            visible = showSleepMenu,
+            enter = expandVertically(tween(180), expandFrom = Alignment.Top) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(140), shrinkTowards = Alignment.Top) + fadeOut(tween(100)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = pillH + metrics.padV * 1.4f, end = metrics.padH)
+                .zIndex(28f)
+        ) {
+            val sleepMenuFocus = remember { FocusRequester() }
+            TvModalFocusAnchor(focusRequester = sleepMenuFocus, enabled = true, keys = arrayOf("liveSleepRollDown"))
+            val sleepOptions = remember { listOf(0 to "Off (Disabled)", 15 to "15 minutes", 30 to "30 minutes", 60 to "60 minutes", 90 to "90 minutes") }
+            Column(
+                modifier = Modifier
+                    .width(metrics.scaledDp(225f))
+                    .clip(RoundedCornerShape(tokens.radiusLg))
+                    .background(Color(0xF0071116))
+                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(tokens.radiusLg))
+                    .tvModalSurface(onDismiss = onDismissSleepMenu, lockFocusExit = true)
+                    .padding(tokens.spaceSm),
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+            ) {
+                Text(
+                    text = "Sleep Timer",
+                    color = palette.accent,
+                    fontSize = metrics.captionSp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs * 0.5f)
+                )
+                sleepOptions.forEachIndexed { idx, (mins, label) ->
+                    val selected = if (mins == 0) sleepRemainingMin <= 0 else sleepTimerMinutes == mins && sleepRemainingMin > 0
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (idx == 0) Modifier.focusRequester(sleepMenuFocus) else Modifier)
+                            .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = tokens.radiusSm) {
+                                onTouchOsd()
+                                onSelectSleepTimerMin(mins)
+                            }
+                            .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) palette.accent else Color.White,
+                            fontSize = metrics.labelSp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                        if (selected) {
+                            VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconXs))
+                        }
+                    }
+                }
+            }
         }
     }
 }

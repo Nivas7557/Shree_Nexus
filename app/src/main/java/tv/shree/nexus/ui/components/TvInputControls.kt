@@ -2,6 +2,8 @@ package tv.shree.nexus.ui.components
 
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -36,14 +38,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -100,7 +101,6 @@ fun TvGlassTextField(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val inputMode = LocalInputModeManager.current.inputMode
     val resolvedFontSize = if (fontSize != TextUnit.Unspecified) fontSize else metrics.bodySp
     val resolvedCornerRadius = if (cornerRadius != Dp.Unspecified) cornerRadius else tokens.radiusMd
     val resolvedHorizontalPadding = if (horizontalPadding != Dp.Unspecified) horizontalPadding else metrics.padH * 0.72f
@@ -202,17 +202,22 @@ fun TvGlassTextField(
     }
 
     val isEmbeddedTransparent = backgroundColor == Color.Transparent
-    val isDpadDisplayFocused = isDisplayFocused && inputMode != InputMode.Touch
+    val isDpadDisplayFocused = isDisplayFocused
     val shape = remember(resolvedCornerRadius) { RoundedCornerShape(resolvedCornerRadius) }
+    val fieldFocusScale by animateFloatAsState(
+        targetValue = if (isEditing || isDpadDisplayFocused) 1.022f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        label = "tvTextFieldScale"
+    )
     val activeBorder = when {
         isEditing -> palette.accent
-        isDpadDisplayFocused -> palette.accent.copy(alpha = 0.92f)
+        isDpadDisplayFocused -> palette.accent.copy(alpha = 0.95f)
         isEmbeddedTransparent -> Color.Transparent
         else -> palette.glassHairline
     }
     val activeBorderWidth = when {
         isEditing -> tokens.focusBorderWidth
-        isDpadDisplayFocused -> tokens.focusBorderWidth * 0.9f
+        isDpadDisplayFocused -> tokens.focusBorderWidth * 0.92f
         isEmbeddedTransparent -> 0.dp
         else -> metrics.hairlineWidth
     }
@@ -230,13 +235,18 @@ fun TvGlassTextField(
         }
     }
 
+    val scaledModifier = modifier.graphicsLayer {
+        scaleX = fieldFocusScale
+        scaleY = fieldFocusScale
+    }
+
     val borderedContainer = if (activeBorderWidth > 0.dp) {
-        modifier
+        scaledModifier
             .clip(shape)
             .background(effectiveBg, shape)
             .border(activeBorderWidth, activeBorder, shape)
     } else {
-        modifier
+        scaledModifier
             .clip(shape)
             .background(effectiveBg, shape)
     }

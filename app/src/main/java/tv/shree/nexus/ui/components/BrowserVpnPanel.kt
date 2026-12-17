@@ -54,7 +54,7 @@ import tv.shree.nexus.model.VpnServerNode
 private enum class VpnWorkspaceTab(val label: String, val icon: String) {
     LOCATIONS("Locations", "VPN"),
     CUSTOM_PROXY("Custom Proxy", "SLIDERS"),
-    SYSTEM_VPN("System VPN", "LOCK"),
+    SYSTEM_VPN("OpenVPN", "LOCK"),
     SITE_RULES("Site Rules", "BOOKMARK")
 }
 
@@ -827,8 +827,22 @@ private fun VpnRightWorkspacePane(
                         }
                     }
 
-                    // Dynamic 2-Column Country Relay Matrix (SG, JP, NL, DE, GB, US, CA, IN)
-                    val countryRows = remember { BrowserVpnManager.supportedCountries.chunked(2) }
+                    // Dynamic 2-Column Country Relay Matrix across ALL discovered global countries
+                    val displayCountries = remember(vpnNodes, settings.browserVpnCountryCode) {
+                        BrowserVpnManager.countrySpecsFromNodes(
+                            nodes = vpnNodes,
+                            selectedCountryCode = settings.browserVpnCountryCode
+                        )
+                    }
+                    val countryRows = remember(displayCountries) { displayCountries.chunked(2) }
+                    if (bestByCountry.isNotEmpty()) {
+                        Text(
+                            text = "${bestByCountry.size} live countries verified • ${vpnNodes.size} active relays",
+                            color = palette.textSecondary,
+                            fontSize = metrics.microSp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
@@ -846,7 +860,7 @@ private fun VpnRightWorkspacePane(
                                     val pingText = when {
                                         best != null -> "${best.pingMs}ms"
                                         isPingingNodes -> "..."
-                                        else -> "Probe"
+                                        else -> "Standby"
                                     }
                                     val pingColor = when {
                                         best != null && best.pingMs < 400 -> Color(0xFF34D399)
@@ -984,6 +998,17 @@ private fun VpnRightWorkspacePane(
                 }
 
                 VpnWorkspaceTab.SYSTEM_VPN -> {
+                    val openVpnNodes by BrowserVpnManager.openVpnNodesFlow.collectAsStateWithLifecycle()
+                    val isLoadingOpenVpn by BrowserVpnManager.isLoadingOpenVpnFlow.collectAsStateWithLifecycle()
+                    val openVpnStatus by BrowserVpnManager.openVpnStatusFlow.collectAsStateWithLifecycle()
+
+                    // Auto-load public VPNGate open-source OpenVPN servers when tab opens
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        if (openVpnNodes.isEmpty() && !isLoadingOpenVpn) {
+                            BrowserVpnManager.refreshOpenVpnRelays()
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1006,13 +1031,13 @@ private fun VpnRightWorkspacePane(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isSystemVpnActive) "Device System VPN Detected" else "No System VPN Active",
+                                text = if (isSystemVpnActive) "Device System VPN / OpenVPN Active" else "No System VPN Tunnel Active",
                                 color = palette.textPrimary,
                                 fontSize = metrics.labelSp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Detects Android WireGuard, Cloudflare WARP, OpenVPN, or ProtonVPN tunnels.",
+                                text = "Detects OpenVPN, WireGuard, Cloudflare WARP, or ProtonVPN tunnels.",
                                 color = palette.textMuted,
                                 fontSize = metrics.microSp
                             )
@@ -1037,13 +1062,110 @@ private fun VpnRightWorkspacePane(
                                 )
                             )
                         }
-                        VpnActionButton("Re-check Status", palette, Modifier.weight(1f)) {
-                            onRefreshSystemVpn()
+                        VpnActionButton("Android VPN Settings", palette, Modifier.weight(1f)) {
+                            BrowserVpnManager.openSystemVpnSettings(context)
                         }
                     }
 
-                    VpnActionButton("Open Android VPN Settings", palette, Modifier.fillMaxWidth(), highlighted = true) {
-                        BrowserVpnManager.openSystemVpnSettings(context)
+                    // Open-Source VPNGate OpenVPN Relay Directory (.ovpn 1-click import)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = tokens.spaceXs),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "VPNGate Open-Source OpenVPN",
+                                color = palette.textPrimary,
+                                fontSize = metrics.labelSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = openVpnStatus,
+                                color = palette.textMuted,
+                                fontSize = metrics.microSp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .testTag("vpn_refresh_openvpn_btn")
+                                .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                    BrowserVpnManager.refreshOpenVpnRelays()
+                                }
+                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                        ) {
+                            VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconXs))
+                            Text(
+                                text = if (isLoadingOpenVpn) "Loading..." else "Refresh",
+                                color = palette.accent,
+                                fontSize = metrics.microSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (openVpnNodes.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                        ) {
+                            openVpnNodes.forEach { ovpn ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("vpn_openvpn_${ovpn.countryCode}_${ovpn.ip}")
+                                        .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) {
+                                            BrowserVpnManager.connectViaOpenVpnClient(context, ovpn)
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    browserVpnEnabled = true,
+                                                    browserVpnModeId = BrowserVpnMode.SYSTEM_VPN.id
+                                                )
+                                            )
+                                        }
+                                        .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(ovpn.flag, fontSize = metrics.headingSp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ovpn.countryName,
+                                                color = palette.textPrimary,
+                                                fontSize = metrics.labelSp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${String.format(java.util.Locale.US, "%.1f", ovpn.speedMbps)} Mbps • ${ovpn.pingMs}ms • ${ovpn.sessions} users",
+                                                color = palette.textMuted,
+                                                fontSize = metrics.microSp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "OpenVPN",
+                                        color = palette.accent,
+                                        fontSize = metrics.microSp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

@@ -1,22 +1,17 @@
 package tv.shree.nexus.engine
 
-import android.media.audiofx.BassBoost
-import android.media.audiofx.DynamicsProcessing
-import android.media.audiofx.Equalizer
-import android.media.audiofx.LoudnessEnhancer
-import android.os.Build
 import androidx.annotation.OptIn
-import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,9 +21,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Calendar
 import kotlin.math.PI
-import kotlin.math.exp
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -50,22 +48,37 @@ data class AudioAiTelemetry(
 )
 
 /**
- * Real-time, zero-permission on-device AI Acoustic Analyzer for ExoPlayer / Media3.
+ * Real-time, zero-Binder on-device AI Acoustic Analyzer + Lock-Free PCM Mastering DSP for ExoPlayer / Media3.
  *
- * Reads a strided, read-only tap of decoded PCM frames via Media3 [TeeAudioProcessor]
- * without mutating audio samples, allocating heap buffers, or requiring microphone permissions.
- * Computes 3-band spectral balance (Sub <=240Hz, Vocal 240-3400Hz, Air >3400Hz), RMS loudness,
- * Peak dBFS, and Crest Factor to classify content in real time for [AudioEnhanceMode.AUTO]
- * and enforce adaptive speaker-safe headroom trimming on hot-mastered tracks.
+ * Why this replaces Android HAL DynamicsProcessing:
+ * - Hardware HAL `DynamicsProcessing` / `LoudnessEnhancer` on Android TVs uses cross-process Binder IPC and
+ *   heavy FFT blocks that frequently stutter, crackle, or break sound when boosting dB mid-playback.
+ * - [NexusAudioDspProcessor] processes decoded PCM frames in-place inside Media3's audio thread with:
+ *   1. Zero heap allocations per audio frame (reuses BaseAudioProcessor's direct buffer).
+ *   2. Instant pass-through (`outputBuffer.put(inputBuffer)`) when OFF & 0 dB with zero AudioTrack reset.
+ *   3. Exponential sample-by-sample gain ramping so mode or +dB changes NEVER click, pop, or jitter.
+ *   4. Multi-channel (1..8 ch) lightweight 3-band Biquad EQ (Low Shelf + Vocal Presence + High Shelf).
+ *   5. Smooth speaker-safe rational soft-knee peak limiter so +6 dB boosts sound loud & clean with zero breaking.
  */
 @OptIn(UnstableApi::class)
 object AudioAiEngine {
+
+    const val MAX_SAFE_BOOST_DB = 6
 
     private val _telemetry = MutableStateFlow(AudioAiTelemetry())
     val telemetry: StateFlow<AudioAiTelemetry> = _telemetry.asStateFlow()
 
     @Volatile
     private var autoAnalysisActive: Boolean = false
+
+    @Volatile
+    private var activeUserMode: AudioEnhanceMode = AudioEnhanceMode.OFF
+
+    @Volatile
+    private var activeUserBoostDb: Int = 0
+
+    @Volatile
+    private var activeUserCount: Int = 0
 
     @Volatile
     private var contextFlavor: CentralPlayerFlavor = CentralPlayerFlavor.STANDARD_VOD
@@ -76,10 +89,38 @@ object AudioAiEngine {
     @Volatile
     private var sessionEpoch: Long = 0L
 
+    @Volatile
+    private var dspConfigEpoch: Long = 1L
+
+    /** Enable or disable lightweight strided PCM AI classification when AI Auto mode is selected. */
     fun setAutoAnalysisEnabled(enabled: Boolean) {
         autoAnalysisActive = enabled
     }
 
+    /** Push updated Audio Enhancer preset & safe dB boost atomically to all active ExoPlayer DSP processors. */
+    fun updateUserDspConfig(mode: AudioEnhanceMode, boostDb: Int) {
+        val clampedDb = boostDb.coerceIn(0, MAX_SAFE_BOOST_DB)
+        if (activeUserMode != mode || activeUserBoostDb != clampedDb) {
+            activeUserMode = mode
+            activeUserBoostDb = clampedDb
+            dspConfigEpoch++
+        }
+    }
+
+    /** Register active AudioEnhancerEffect UI attachment so cleanup can reset auto-analysis safely. */
+    internal fun retainEffectBinding() {
+        activeUserCount++
+    }
+
+    /** Unregister an AudioEnhancerEffect UI attachment when player UI leaves the tree. */
+    internal fun releaseEffectBinding() {
+        activeUserCount = (activeUserCount - 1).coerceAtLeast(0)
+        if (activeUserCount == 0) {
+            autoAnalysisActive = false
+        }
+    }
+
+    /** Provide stream title & player flavor hint before PCM analysis converges on the initial window. */
     fun setContextHint(flavor: CentralPlayerFlavor, titleHint: String) {
         contextFlavor = flavor
         contextTitleLower = titleHint.lowercase()
@@ -93,8 +134,10 @@ object AudioAiEngine {
         )
     }
 
-    fun createExoAudioProcessor(): AudioProcessor = TeeAudioProcessor(AcousticPcmSink())
+    /** Create the unified Media3 AudioProcessor wired into DefaultAudioSink in VideoPlayerEngine & ExoPlayerPool. */
+    fun createExoAudioProcessor(): AudioProcessor = NexusAudioDspProcessor()
 
+    /** Select an intuitive initial acoustic profile based on title keywords & stream flavor. */
     private fun defaultFallbackForContext(
         flavor: CentralPlayerFlavor,
         titleLower: String
@@ -121,20 +164,48 @@ object AudioAiEngine {
         }
     }
 
-    private class AcousticPcmSink : TeeAudioProcessor.AudioBufferSink {
+    /**
+     * Lock-free Media3 [BaseAudioProcessor] combining low-overhead strided acoustic classification
+     * and smooth per-sample 3-band Biquad EQ + soft-knee peak limiting on 16-bit and Float PCM.
+     */
+    private class NexusAudioDspProcessor : BaseAudioProcessor() {
+
+        companion object {
+            private const val MAX_CHANNELS = 8
+        }
+
         private var sampleRateHz: Int = 48_000
         private var channelCount: Int = 2
         private var encoding: Int = C.ENCODING_PCM_16BIT
-        private var observedEpoch: Long = -1L
 
-        // 1-pole IIR crossover state for fast 3-band energy estimation
+        // Epoch trackers so coefficient recalculations run only when preset/dB/format changes
+        private var observedSessionEpoch: Long = -1L
+        private var observedDspEpoch: Long = -1L
+        private var lastAppliedMode: AudioEnhanceMode = AudioEnhanceMode.OFF
+        private var lastAppliedGainLinear: Float = 1.0f
+
+        // Smooth sample-by-sample gain state (eliminates clicks/pops on +dB slider moves)
+        private var targetLinearGain: Float = 1.0f
+        private var smoothedLinearGain: Float = 1.0f
+        private var limiterCeiling: Float = 0.94f
+        private var limiterKneeStart: Float = 0.72f
+        private var nightCompressStrength: Float = 0f
+
+        // Slow-envelope loudness follower for Night Dynamic leveling
+        private var envLevel: Float = 0.1f
+
+        // 3 Biquad filter stages per channel (Low Shelf @135Hz, Vocal Peak @1.8kHz, High Shelf @6.5kHz)
+        private val lowCoefs = BiquadCoefs()
+        private val midCoefs = BiquadCoefs()
+        private val highCoefs = BiquadCoefs()
+        private val filterStates = Array(MAX_CHANNELS) { ChannelFilterState() }
+
+        // Strided read-only acoustic analyzer state (active only in AudioEnhanceMode.AUTO)
         private var lpAlpha: Float = 0.03f
         private var hpAlpha: Float = 0.68f
         private var lpState: Float = 0f
         private var hpInputPrev: Float = 0f
         private var hpState: Float = 0f
-
-        // Per-window accumulators (~240ms window)
         private var winFrames: Int = 0
         private var targetWindowFrames: Int = 11_500
         private var sumSqTotal: Double = 0.0
@@ -142,8 +213,8 @@ object AudioAiEngine {
         private var sumSqMid: Double = 0.0
         private var sumSqHigh: Double = 0.0
         private var winPeakAbs: Float = 0f
+        private var analyzerStrideCounter: Int = 0
 
-        // Smooth Exponential Moving Averages (EMA)
         private var emaBassRatio: Float = 0.28f
         private var emaVocalRatio: Float = 0.48f
         private var emaAirRatio: Float = 0.24f
@@ -151,29 +222,272 @@ object AudioAiEngine {
         private var emaPeakDb: Float = -12f
         private var emaInitialized: Boolean = false
 
-        // Hysteresis stabilization so mode doesn't flicker rapidly
         private var activeCandidate: AudioEnhanceMode = AudioEnhanceMode.CINEMA_SURROUND
         private var pendingCandidate: AudioEnhanceMode? = null
         private var pendingStreak: Int = 0
         private var lockedInitialWindow: Boolean = false
 
-        override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
-            this.sampleRateHz = sampleRateHz.coerceIn(8_000, 192_000)
-            this.channelCount = channelCount.coerceIn(1, 8)
-            this.encoding = encoding
-            this.targetWindowFrames = (this.sampleRateHz / 4).coerceIn(2_000, 48_000)
+        /** Configure PCM input/output format once without reconfiguring AudioTrack on preset changes. */
+        override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+            if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+                inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
+            ) {
+                throw UnhandledAudioFormatException(inputAudioFormat)
+            }
+            if (inputAudioFormat.channelCount !in 1..MAX_CHANNELS) {
+                throw UnhandledAudioFormatException(inputAudioFormat)
+            }
+            sampleRateHz = inputAudioFormat.sampleRate.coerceIn(8_000, 192_000)
+            channelCount = inputAudioFormat.channelCount.coerceIn(1, MAX_CHANNELS)
+            encoding = inputAudioFormat.encoding
 
-            // Exact 1-pole crossover cutoffs: Low <= 240 Hz, High >= 3400 Hz
-            val dt = 1.0 / this.sampleRateHz.toDouble()
+            // Configure 1-pole crossover cutoffs for strided AI analyzer
+            targetWindowFrames = (sampleRateHz / 4).coerceIn(2_000, 48_000)
+            val dt = 1.0 / sampleRateHz.toDouble()
             val rcLow = 1.0 / (2.0 * PI * 240.0)
             lpAlpha = (dt / (rcLow + dt)).toFloat().coerceIn(0.002f, 0.45f)
-
             val rcHigh = 1.0 / (2.0 * PI * 3_400.0)
             hpAlpha = (rcHigh / (rcHigh + dt)).toFloat().coerceIn(0.25f, 0.96f)
 
-            resetWindowCounters()
+            // Force coefficient recomputation on next buffer
+            observedDspEpoch = -1L
+            resetFilterHistories()
+            return inputAudioFormat
         }
 
+        /** Clear stateful IIR delays and window accumulators on seek or stream flush. */
+        override fun onFlush() {
+            resetFilterHistories()
+            resetWindowCounters()
+            smoothedLinearGain = targetLinearGain
+        }
+
+        /** Reset all DSP states on full processor teardown. */
+        override fun onReset() {
+            resetFilterHistories()
+            resetWindowCounters()
+            smoothedLinearGain = 1.0f
+            targetLinearGain = 1.0f
+        }
+
+        /** Process each decoded PCM buffer cleanly with zero allocations or Binder calls. */
+        override fun queueInput(inputBuffer: ByteBuffer) {
+            val remaining = inputBuffer.remaining()
+            if (remaining <= 0) return
+
+            syncDspParametersIfNeeded()
+
+            // Feed AI Auto classifier if active (subsampled strided tap inside audio callback)
+            if (autoAnalysisActive && activeUserMode == AudioEnhanceMode.AUTO) {
+                analyzeBufferStrided(inputBuffer)
+            }
+
+            val userMode = activeUserMode
+            val userBoostDb = activeUserBoostDb
+            val bypassDsp = (userMode == AudioEnhanceMode.OFF && userBoostDb <= 0 && abs(smoothedLinearGain - 1.0f) < 0.0005f)
+
+            val out = replaceOutputBuffer(remaining)
+            out.order(ByteOrder.LITTLE_ENDIAN)
+
+            if (bypassDsp) {
+                out.put(inputBuffer)
+                out.flip()
+                return
+            }
+
+            val effectiveMode = if (userMode == AudioEnhanceMode.AUTO) {
+                _telemetry.value.resolvedMode
+            } else {
+                userMode
+            }
+            val applyEq = effectiveMode != AudioEnhanceMode.OFF
+
+            if (encoding == C.ENCODING_PCM_16BIT) {
+                processPcm16(inputBuffer, out, applyEq)
+            } else if (encoding == C.ENCODING_PCM_FLOAT) {
+                processPcmFloat(inputBuffer, out, applyEq)
+            } else {
+                out.put(inputBuffer)
+            }
+            out.flip()
+        }
+
+        /** Sync Biquad filter coefficients and target gain when user preset or AI resolved mode updates. */
+        private fun syncDspParametersIfNeeded() {
+            val userMode = activeUserMode
+            val telemetrySnapshot = _telemetry.value
+            val effectiveMode = if (userMode == AudioEnhanceMode.AUTO) {
+                telemetrySnapshot.resolvedMode
+            } else {
+                userMode
+            }
+            val boostDb = activeUserBoostDb.coerceIn(0, MAX_SAFE_BOOST_DB)
+            val headroomTrim = if (userMode == AudioEnhanceMode.AUTO) {
+                telemetrySnapshot.headroomTrimDb.coerceIn(0f, 2.0f)
+            } else {
+                0f
+            }
+
+            val baseDriveDb = if (effectiveMode == AudioEnhanceMode.OFF) 0f else (effectiveMode.baseGainMb / 100f)
+            // Compute conservative gain ceiling so speakers get clean punch without digital mud
+            val totalDb = (baseDriveDb + boostDb.toFloat() - headroomTrim).coerceIn(0f, 7.5f)
+            val linearGain = 10.0.pow((totalDb / 20.0)).toFloat().coerceIn(1.0f, 2.5f)
+
+            val curEpoch = dspConfigEpoch
+            if (observedDspEpoch == curEpoch &&
+                lastAppliedMode == effectiveMode &&
+                abs(lastAppliedGainLinear - linearGain) < 0.002f
+            ) {
+                return
+            }
+
+            observedDspEpoch = curEpoch
+            lastAppliedMode = effectiveMode
+            lastAppliedGainLinear = linearGain
+            targetLinearGain = linearGain
+
+            // Protective ceiling scales safely so even +6 dB boost never hard-clips speaker cones
+            limiterCeiling = when (effectiveMode) {
+                AudioEnhanceMode.NIGHT_LOUDNESS -> 0.78f
+                AudioEnhanceMode.CINEMA_BASS -> 0.89f
+                else -> 0.93f
+            }
+            limiterKneeStart = limiterCeiling * 0.74f
+            nightCompressStrength = if (effectiveMode == AudioEnhanceMode.NIGHT_LOUDNESS) 0.45f else 0f
+
+            if (effectiveMode == AudioEnhanceMode.OFF) {
+                lowCoefs.setUnity()
+                midCoefs.setUnity()
+                highCoefs.setUnity()
+            } else {
+                val sr = sampleRateHz.toDouble()
+                val lowDb = (effectiveMode.eqLowMb / 100.0).coerceIn(-2.2, 3.0)
+                val midDb = ((effectiveMode.eqMidMb + effectiveMode.eqMidHighMb) / 200.0).coerceIn(-1.5, 3.2)
+                val highDb = (effectiveMode.eqHighMb / 100.0).coerceIn(-1.2, 3.0)
+
+                lowCoefs.configureLowShelf(sr, freqHz = 135.0, gainDb = lowDb, slope = 0.85)
+                midCoefs.configurePeakingEq(sr, freqHz = 1_850.0, gainDb = midDb, q = 0.90)
+                highCoefs.configureHighShelf(sr, freqHz = 6_200.0, gainDb = highDb, slope = 0.85)
+            }
+        }
+
+        /** Apply smooth gain ramp, optional 3-band EQ, and soft-knee limiter on 16-bit PCM frames. */
+        private fun processPcm16(input: ByteBuffer, output: ByteBuffer, applyEq: Boolean) {
+            val ro = input.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
+            val totalSamples = ro.remaining() / 2
+            val totalFrames = totalSamples / channelCount
+            val chCount = channelCount
+            val rampCoeff = 0.0025f
+            val targetGain = targetLinearGain
+            var curGain = smoothedLinearGain
+            val knee = limiterKneeStart
+            val ceiling = limiterCeiling
+            val span = (ceiling - knee).coerceAtLeast(0.05f)
+            val nightComp = nightCompressStrength
+            var env = envLevel
+
+            for (f in 0 until totalFrames) {
+                // Smooth per-frame gain transition (zero zipper noise, zero pops)
+                curGain += (targetGain - curGain) * rampCoeff
+
+                // Optional night dynamic gentle leveling factor computed once per frame
+                var dynGain = curGain
+                if (nightComp > 0f) {
+                    val sample0 = ro.getShort(ro.position()) / 32_768f
+                    val a = abs(sample0)
+                    env = if (a > env) env * 0.97f + a * 0.03f else env * 0.9995f + a * 0.0005f
+                    if (env < 0.08f) {
+                        dynGain *= (1.0f + (0.08f - env) * 4.0f * nightComp)
+                    } else if (env > 0.35f) {
+                        dynGain *= (1.0f - ((env - 0.35f) * nightComp).coerceAtMost(0.32f))
+                    }
+                }
+
+                for (c in 0 until chCount) {
+                    var x = ro.short.toFloat() / 32_768f
+                    if (applyEq) {
+                        val st = filterStates[c]
+                        x = lowCoefs.process(x, st, stage = 0)
+                        x = midCoefs.process(x, st, stage = 1)
+                        x = highCoefs.process(x, st, stage = 2)
+                    }
+                    x *= dynGain
+                    x = softKneeLimit(x, knee, ceiling, span)
+                    val pcm = (x * 32_767f).toInt().coerceIn(-32_768, 32_767).toShort()
+                    output.putShort(pcm)
+                }
+            }
+            smoothedLinearGain = curGain
+            envLevel = env
+            input.position(input.limit())
+        }
+
+        /** Apply smooth gain ramp, optional 3-band EQ, and soft-knee limiter on 32-bit Float PCM frames. */
+        private fun processPcmFloat(input: ByteBuffer, output: ByteBuffer, applyEq: Boolean) {
+            val ro = input.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
+            val totalSamples = ro.remaining() / 4
+            val totalFrames = totalSamples / channelCount
+            val chCount = channelCount
+            val rampCoeff = 0.0025f
+            val targetGain = targetLinearGain
+            var curGain = smoothedLinearGain
+            val knee = limiterKneeStart
+            val ceiling = limiterCeiling
+            val span = (ceiling - knee).coerceAtLeast(0.05f)
+            val nightComp = nightCompressStrength
+            var env = envLevel
+
+            for (f in 0 until totalFrames) {
+                curGain += (targetGain - curGain) * rampCoeff
+
+                var dynGain = curGain
+                if (nightComp > 0f) {
+                    val sample0 = ro.getFloat(ro.position())
+                    val a = abs(sample0)
+                    env = if (a > env) env * 0.97f + a * 0.03f else env * 0.9995f + a * 0.0005f
+                    if (env < 0.08f) {
+                        dynGain *= (1.0f + (0.08f - env) * 4.0f * nightComp)
+                    } else if (env > 0.35f) {
+                        dynGain *= (1.0f - ((env - 0.35f) * nightComp).coerceAtMost(0.32f))
+                    }
+                }
+
+                for (c in 0 until chCount) {
+                    var x = ro.float.coerceIn(-1.5f, 1.5f)
+                    if (applyEq) {
+                        val st = filterStates[c]
+                        x = lowCoefs.process(x, st, stage = 0)
+                        x = midCoefs.process(x, st, stage = 1)
+                        x = highCoefs.process(x, st, stage = 2)
+                    }
+                    x *= dynGain
+                    x = softKneeLimit(x, knee, ceiling, span)
+                    output.putFloat(x)
+                }
+            }
+            smoothedLinearGain = curGain
+            envLevel = env
+            input.position(input.limit())
+        }
+
+        /** Rational soft-knee saturating limiter that compresses peaks smoothly below speaker excursion ceiling. */
+        private fun softKneeLimit(sample: Float, knee: Float, ceiling: Float, span: Float): Float {
+            val absX = if (sample < 0f) -sample else sample
+            if (absX <= knee) return sample
+            val excess = absX - knee
+            val compressed = knee + span * (excess / (excess + span))
+            val outMag = compressed.coerceAtMost(ceiling)
+            return if (sample < 0f) -outMag else outMag
+        }
+
+        /** Zero all channel Biquad delay states cleanly without allocating new objects. */
+        private fun resetFilterHistories() {
+            for (c in 0 until MAX_CHANNELS) {
+                filterStates[c].reset()
+            }
+        }
+
+        /** Clear acoustic classifier window accumulators. */
         private fun resetWindowCounters() {
             lpState = 0f
             hpInputPrev = 0f
@@ -186,13 +500,11 @@ object AudioAiEngine {
             winPeakAbs = 0f
         }
 
-        override fun handleBuffer(buffer: ByteBuffer) {
-            // Fast 1-cycle bypass whenever AI Auto is off and nothing needs acoustic profiling
-            if (!autoAnalysisActive) return
-
+        /** Subsampled acoustic energy profiler (~64 samples/buffer) driving AudioEnhanceMode.AUTO classification. */
+        private fun analyzeBufferStrided(buffer: ByteBuffer) {
             val currentEpoch = sessionEpoch
-            if (observedEpoch != currentEpoch) {
-                observedEpoch = currentEpoch
+            if (observedSessionEpoch != currentEpoch) {
+                observedSessionEpoch = currentEpoch
                 emaInitialized = false
                 lockedInitialWindow = false
                 pendingCandidate = null
@@ -201,11 +513,11 @@ object AudioAiEngine {
                 resetWindowCounters()
             }
 
-            val bytesPerSample = when (encoding) {
-                C.ENCODING_PCM_16BIT -> 2
-                C.ENCODING_PCM_FLOAT -> 4
-                else -> return
-            }
+            // Analyze every 2nd buffer to hold CPU <0.15% on low-clock TV CPUs
+            analyzerStrideCounter++
+            if ((analyzerStrideCounter and 1) == 1) return
+
+            val bytesPerSample = if (encoding == C.ENCODING_PCM_16BIT) 2 else 4
             val frameStrideBytes = bytesPerSample * channelCount
             if (frameStrideBytes <= 0) return
 
@@ -213,18 +525,26 @@ object AudioAiEngine {
             val totalFrames = view.remaining() / frameStrideBytes
             if (totalFrames <= 0) return
 
-            // Strided subsampling (~96 frames max per buffer) keeps CPU <0.2% even on 5.1 96kHz audio
-            val frameStep = max(1, totalFrames / 96)
+            val frameStep = max(1, totalFrames / 64)
             val startPos = view.position()
-
             var frameIdx = 0
+
             while (frameIdx < totalFrames) {
                 val frameOffset = startPos + frameIdx * frameStrideBytes
-                val mono = readMonoFrame(view, frameOffset, bytesPerSample)
+                var sum = 0f
+                for (c in 0 until channelCount) {
+                    val pos = frameOffset + c * bytesPerSample
+                    val s = if (bytesPerSample == 2) {
+                        view.getShort(pos).toFloat() / 32_768f
+                    } else {
+                        view.getFloat(pos).coerceIn(-1.5f, 1.5f)
+                    }
+                    sum += s
+                }
+                val mono = sum / channelCount.toFloat()
                 val absSample = if (mono < 0f) -mono else mono
                 if (absSample > winPeakAbs) winPeakAbs = absSample
 
-                // 3-band spectral separation
                 lpState += lpAlpha * (mono - lpState)
                 val low = lpState
                 val high = hpAlpha * (hpState + mono - hpInputPrev)
@@ -237,32 +557,16 @@ object AudioAiEngine {
                 sumSqMid += (mid * mid).toDouble()
                 sumSqHigh += (high * high).toDouble()
                 winFrames++
-
                 frameIdx += frameStep
             }
 
-            // Update classifier approximately 4 times per second (every ~240ms of decoded audio)
-            val effectiveThreshold = max(160, targetWindowFrames / frameStep)
+            val effectiveThreshold = max(140, targetWindowFrames / (frameStep * 2))
             if (winFrames >= effectiveThreshold) {
                 evaluateWindowAndPublish()
             }
         }
 
-        private fun readMonoFrame(view: ByteBuffer, frameOffset: Int, bytesPerSample: Int): Float {
-            var sum = 0f
-            val ch = channelCount
-            for (c in 0 until ch) {
-                val pos = frameOffset + c * bytesPerSample
-                val s = if (bytesPerSample == 2) {
-                    view.getShort(pos).toFloat() / 32_768f
-                } else {
-                    view.getFloat(pos).coerceIn(-1.5f, 1.5f)
-                }
-                sum += s
-            }
-            return sum / ch.toFloat()
-        }
-
+        /** Compute smoothed spectral ratios, crest factor, and publish AI Auto telemetry. */
         private fun evaluateWindowAndPublish() {
             val count = winFrames.coerceAtLeast(1).toDouble()
             val rms = sqrt(sumSqTotal / count).toFloat().coerceAtLeast(1e-5f)
@@ -280,7 +584,6 @@ object AudioAiEngine {
             val vocalR = (midE / bandTotal).coerceIn(0f, 1f)
             val airR = (highE / bandTotal).coerceIn(0f, 1f)
 
-            // Reset accumulators before classification
             winFrames = 0
             sumSqTotal = 0.0
             sumSqLow = 0.0
@@ -288,7 +591,6 @@ object AudioAiEngine {
             sumSqHigh = 0.0
             winPeakAbs = 0f
 
-            // Skip silence windows so pauses/black screens never sway classification
             if (rmsDb < -52f) return
 
             if (!emaInitialized) {
@@ -310,14 +612,18 @@ object AudioAiEngine {
             val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             val isLateNight = hour >= 22 || hour < 6
 
-            val (detectedMode, sceneLabel) = classifyAcousticVector(
-                bassRatio = emaBassRatio,
-                vocalRatio = emaVocalRatio,
-                airRatio = emaAirRatio,
-                crestDb = crestDb,
-                channels = channelCount,
-                isLateNight = isLateNight
-            )
+            val (detectedMode, sceneLabel) = when {
+                crestDb >= 14.5f || (isLateNight && crestDb >= 12.2f && emaRmsDb < -18f) ->
+                    AudioEnhanceMode.NIGHT_LOUDNESS to "Wide Dynamic Peaks"
+                emaVocalRatio >= 0.54f && emaBassRatio <= 0.30f ->
+                    AudioEnhanceMode.VOICE_CLARITY to "Speech & Dialogue"
+                emaBassRatio >= 0.40f && crestDb < 13.5f ->
+                    AudioEnhanceMode.CINEMA_BASS to "Deep Bass Rhythm"
+                channelCount >= 6 || (crestDb >= 10.2f && emaBassRatio >= 0.22f) ->
+                    AudioEnhanceMode.CINEMA_SURROUND to "Theater Surround"
+                else ->
+                    AudioEnhanceMode.STUDIO_HIFI to if (emaAirRatio >= 0.16f) "Studio Music & Air" else "Balanced Fidelity"
+            }
 
             if (!lockedInitialWindow) {
                 activeCandidate = detectedMode
@@ -339,14 +645,21 @@ object AudioAiEngine {
                 pendingStreak = 1
             }
 
-            // Speaker-safe automatic headroom protection: if source is already mastered hot, ease input drive
             val trimDb = when {
                 emaRmsDb > -10.5f || emaPeakDb > -1.2f -> 1.8f
                 emaRmsDb > -13.5f || emaPeakDb > -2.5f -> 1.0f
                 else -> 0f
             }
 
-            val finalScene = sceneLabelForMode(activeCandidate, sceneLabel)
+            val finalScene = when (activeCandidate) {
+                AudioEnhanceMode.STUDIO_HIFI -> "Studio Music & Air"
+                AudioEnhanceMode.CINEMA_SURROUND -> if (channelCount >= 6) "${channelCount}ch Theater Mix" else "Theater Surround"
+                AudioEnhanceMode.VOICE_CLARITY -> "Speech & Dialogue"
+                AudioEnhanceMode.CINEMA_BASS -> "Deep Bass Rhythm"
+                AudioEnhanceMode.NIGHT_LOUDNESS -> "Wide Dynamic Peaks"
+                else -> sceneLabel
+            }
+
             _telemetry.value = AudioAiTelemetry(
                 resolvedMode = activeCandidate,
                 sceneLabel = finalScene,
@@ -362,330 +675,115 @@ object AudioAiEngine {
                 isLiveAnalyzed = true
             )
         }
+    }
 
-        private fun classifyAcousticVector(
-            bassRatio: Float,
-            vocalRatio: Float,
-            airRatio: Float,
-            crestDb: Float,
-            channels: Int,
-            isLateNight: Boolean
-        ): Pair<AudioEnhanceMode, String> {
-            return when {
-                // 1. Extreme dynamic range (loud blasts + quiet dialogue) or late-night wide cinema peaks
-                crestDb >= 14.5f || (isLateNight && crestDb >= 12.2f && emaRmsDb < -18f) ->
-                    AudioEnhanceMode.NIGHT_LOUDNESS to "Wide Dynamic Peaks"
+    /** Normalized Direct-Form II Transposed Biquad coefficients with unity bypass helper. */
+    private class BiquadCoefs {
+        @Volatile var b0: Float = 1f
+        @Volatile var b1: Float = 0f
+        @Volatile var b2: Float = 0f
+        @Volatile var a1: Float = 0f
+        @Volatile var a2: Float = 0f
 
-                // 2. Dominant vocal spectrum with light sub-bass (news, talk, interview, drama dialogue)
-                vocalRatio >= 0.54f && bassRatio <= 0.30f ->
-                    AudioEnhanceMode.VOICE_CLARITY to "Speech & Dialogue"
-
-                // 3. Heavy low-frequency rhythm & beat energy (EDM, action trailers, bass-rich mixes)
-                bassRatio >= 0.40f && crestDb < 13.5f ->
-                    AudioEnhanceMode.CINEMA_BASS to "Deep Bass Rhythm"
-
-                // 4. Multichannel 5.1/7.1 source or theatrical wide-band mix
-                channels >= 6 || (crestDb >= 10.2f && bassRatio >= 0.22f) ->
-                    AudioEnhanceMode.CINEMA_SURROUND to "Theater Surround"
-
-                // 5. Balanced full-spectrum music / clear high-air studio content
-                else ->
-                    AudioEnhanceMode.STUDIO_HIFI to if (airRatio >= 0.16f) "Studio Music & Air" else "Balanced Fidelity"
-            }
+        /** Reset filter to flat 0 dB pass-through. */
+        fun setUnity() {
+            b0 = 1f; b1 = 0f; b2 = 0f; a1 = 0f; a2 = 0f
         }
 
-        private fun sceneLabelForMode(mode: AudioEnhanceMode, fallback: String): String = when (mode) {
-            AudioEnhanceMode.STUDIO_HIFI -> "Studio Music & Air"
-            AudioEnhanceMode.CINEMA_SURROUND -> if (channelCount >= 6) "${channelCount}ch Theater Mix" else "Theater Surround"
-            AudioEnhanceMode.VOICE_CLARITY -> "Speech & Dialogue"
-            AudioEnhanceMode.CINEMA_BASS -> "Deep Bass Rhythm"
-            AudioEnhanceMode.NIGHT_LOUDNESS -> "Wide Dynamic Peaks"
-            else -> fallback
+        /** Compute RBJ Audio EQ Cookbook Low Shelf filter coefficients. */
+        fun configureLowShelf(sampleRate: Double, freqHz: Double, gainDb: Double, slope: Double) {
+            if (abs(gainDb) < 0.05) { setUnity(); return }
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * freqHz / sampleRate
+            val cosW = cos(w0)
+            val sinW = sin(w0)
+            val alpha = sinW / 2.0 * sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
+            val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+
+            val rawB0 = a * ((a + 1.0) - (a - 1.0) * cosW + twoSqrtAAlpha)
+            val rawB1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cosW)
+            val rawB2 = a * ((a + 1.0) - (a - 1.0) * cosW - twoSqrtAAlpha)
+            val rawA0 = (a + 1.0) + (a - 1.0) * cosW + twoSqrtAAlpha
+            val rawA1 = -2.0 * ((a - 1.0) + (a + 1.0) * cosW)
+            val rawA2 = (a + 1.0) + (a - 1.0) * cosW - twoSqrtAAlpha
+            normalize(rawB0, rawB1, rawB2, rawA0, rawA1, rawA2)
+        }
+
+        /** Compute RBJ Audio EQ Cookbook High Shelf filter coefficients. */
+        fun configureHighShelf(sampleRate: Double, freqHz: Double, gainDb: Double, slope: Double) {
+            if (abs(gainDb) < 0.05) { setUnity(); return }
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * freqHz / sampleRate
+            val cosW = cos(w0)
+            val sinW = sin(w0)
+            val alpha = sinW / 2.0 * sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
+            val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+
+            val rawB0 = a * ((a + 1.0) + (a - 1.0) * cosW + twoSqrtAAlpha)
+            val rawB1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cosW)
+            val rawB2 = a * ((a + 1.0) + (a - 1.0) * cosW - twoSqrtAAlpha)
+            val rawA0 = (a + 1.0) - (a - 1.0) * cosW + twoSqrtAAlpha
+            val rawA1 = 2.0 * ((a - 1.0) - (a + 1.0) * cosW)
+            val rawA2 = (a + 1.0) - (a - 1.0) * cosW - twoSqrtAAlpha
+            normalize(rawB0, rawB1, rawB2, rawA0, rawA1, rawA2)
+        }
+
+        /** Compute RBJ Audio EQ Cookbook Peaking EQ filter coefficients. */
+        fun configurePeakingEq(sampleRate: Double, freqHz: Double, gainDb: Double, q: Double) {
+            if (abs(gainDb) < 0.05) { setUnity(); return }
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2.0 * PI * freqHz / sampleRate
+            val cosW = cos(w0)
+            val alpha = sin(w0) / (2.0 * q)
+
+            val rawB0 = 1.0 + alpha * a
+            val rawB1 = -2.0 * cosW
+            val rawB2 = 1.0 - alpha * a
+            val rawA0 = 1.0 + alpha / a
+            val rawA1 = -2.0 * cosW
+            val rawA2 = 1.0 - alpha / a
+            normalize(rawB0, rawB1, rawB2, rawA0, rawA1, rawA2)
+        }
+
+        private fun normalize(rb0: Double, rb1: Double, rb2: Double, ra0: Double, ra1: Double, ra2: Double) {
+            val invA0 = 1.0 / ra0
+            b0 = (rb0 * invA0).toFloat()
+            b1 = (rb1 * invA0).toFloat()
+            b2 = (rb2 * invA0).toFloat()
+            a1 = (ra1 * invA0).toFloat()
+            a2 = (ra2 * invA0).toFloat()
+        }
+
+        /** Execute single-sample Direct-Form II Transposed biquad recurrence with denormal clamp. */
+        fun process(x: Float, st: ChannelFilterState, stage: Int): Float {
+            val z1 = st.z1[stage]
+            val z2 = st.z2[stage]
+            val y = b0 * x + z1
+            val nextZ1 = b1 * x - a1 * y + z2
+            val nextZ2 = b2 * x - a2 * y
+            st.z1[stage] = if (abs(nextZ1) < 1e-18f) 0f else nextZ1
+            st.z2[stage] = if (abs(nextZ2) < 1e-18f) 0f else nextZ2
+            return y
+        }
+    }
+
+    /** Pre-allocated 3-stage filter delay lines for a single PCM channel. */
+    private class ChannelFilterState {
+        val z1 = FloatArray(3)
+        val z2 = FloatArray(3)
+
+        fun reset() {
+            for (i in 0 until 3) {
+                z1[i] = 0f
+                z2[i] = 0f
+            }
         }
     }
 }
 
 /**
- * Speaker-safe native Android AudioEffect DSP pipeline bound to ExoPlayer's active audioSessionId.
- *
- * Acoustic & Speaker Protection Principles:
- * 1. Pure Bit-Exact Pass-Through when OFF + 0 dB: zero AudioEffect instances attached.
- * 2. Zero Unnecessary Gain Bloat (API 28+): runs a SINGLE unified 32-bit float DynamicsProcessing chain
- *    (Headroom-guarded Drive + 5-band PreEQ + 3-band Multi-Band Compressor + Soft Brickwall Peak Limiter)
- *    with base preset drives strictly bounded to 0.0..+1.8 dB.
- * 3. Excursion & Thermal Protection: sub-bass shelves trim cabinet boom in speech/night modes, MBC clamps
- *    heavy bass spikes, and the stereo-linked peak limiter locks ceiling strictly below -0.5 dBFS
- *    (-0.8 dBFS Bass Pro, -2.5 dBFS Night Dynamic) so speakers never distort, rattle, or overheat.
- */
-private class NativeAudioDspSession(audioSessionId: Int) {
-    private var dynamicsProcessing: DynamicsProcessing? = null
-    private var legacyLoudness: LoudnessEnhancer? = null
-    private var legacyEqualizer: Equalizer? = null
-    private var legacyBassBoost: BassBoost? = null
-    private val usesUnifiedMasteringChain: Boolean
-
-    init {
-        var unifiedOk = false
-        if (audioSessionId > 0) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                dynamicsProcessing = createUnifiedDynamicsChain(audioSessionId)?.also {
-                    unifiedOk = true
-                }
-            }
-            if (!unifiedOk) {
-                legacyLoudness = runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull()
-                legacyEqualizer = runCatching { Equalizer(0, audioSessionId) }.getOrNull()
-                legacyBassBoost = runCatching { BassBoost(0, audioSessionId) }.getOrNull()
-            }
-        }
-        usesUnifiedMasteringChain = unifiedOk
-    }
-
-    @RequiresApi(Build.VERSION_CODES.P)
-    private fun createUnifiedDynamicsChain(audioSessionId: Int): DynamicsProcessing? = runCatching {
-        val config = DynamicsProcessing.Config.Builder(
-            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-            2,      // stereo
-            true, 5, // 5-band PreEQ (140 Hz / 450 Hz / 1.65 kHz / 5.2 kHz / 18 kHz)
-            true, 3, // 3-band Multi-Band Compressor (Sub/Bass / Vocals / Air)
-            false, 0,
-            true    // Protective Peak Limiter
-        ).build()
-        DynamicsProcessing(0, audioSessionId, config)
-    }.getOrNull()
-
-    fun apply(mode: AudioEnhanceMode, boostDb: Int, headroomTrimDb: Float = 0f) {
-        val clampedBoostDb = boostDb.coerceIn(0, MAX_SAFE_BOOST_DB)
-        val hasEnhancement = mode != AudioEnhanceMode.OFF || clampedBoostDb > 0
-
-        if (usesUnifiedMasteringChain && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            applyUnifiedMasteringChain(mode, clampedBoostDb, headroomTrimDb, hasEnhancement)
-        } else {
-            applyLegacyDspChain(mode, clampedBoostDb, headroomTrimDb, hasEnhancement)
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.P)
-    private fun applyUnifiedMasteringChain(
-        mode: AudioEnhanceMode,
-        clampedBoostDb: Int,
-        headroomTrimDb: Float,
-        hasEnhancement: Boolean
-    ) {
-        val dp = dynamicsProcessing ?: return
-        runCatching {
-            if (!hasEnhancement) {
-                dp.enabled = false
-                return
-            }
-
-            // 1. Clean conservative drive guarded by real-time headroom trimming (never clips hot masters)
-            val baseDriveDb = mode.baseGainMb / 100f
-            val totalInputGainDb = (baseDriveDb + clampedBoostDb.toFloat() - headroomTrimDb.coerceIn(0f, 2.0f))
-                .coerceIn(0f, MAX_UNIFIED_DRIVE_DB)
-            dp.setInputGainAllChannelsTo(totalInputGainDb)
-
-            // 2. Precision 5-band PreEQ tuned per acoustic profile
-            val cutoffsHz = floatArrayOf(140f, 450f, 1_650f, 5_200f, 18_000f)
-            val bandGainsDb = if (mode == AudioEnhanceMode.OFF) {
-                floatArrayOf(0f, 0f, 0f, 0f, 0f)
-            } else {
-                floatArrayOf(
-                    (mode.eqLowMb / 100f).coerceIn(-2.0f, 3.2f),
-                    (mode.eqMidLowMb / 100f).coerceIn(-1.5f, 2.5f),
-                    (mode.eqMidMb / 100f).coerceIn(-1.0f, 3.2f),
-                    (mode.eqMidHighMb / 100f).coerceIn(-1.0f, 3.2f),
-                    (mode.eqHighMb / 100f).coerceIn(-1.0f, 3.0f)
-                )
-            }
-            val preEq = DynamicsProcessing.Eq(true, mode != AudioEnhanceMode.OFF, 5)
-            for (i in 0 until 5) {
-                val band = DynamicsProcessing.EqBand(true, cutoffsHz[i], bandGainsDb[i])
-                preEq.setBand(i, band)
-            }
-            dp.setPreEqAllChannelsTo(preEq)
-
-            // 3. 3-band Multi-Band Compressor for tonal cohesion, clarity & excursion control
-            val mbc = buildMusicalMbc(mode)
-            dp.setMbcAllChannelsTo(mbc)
-
-            // 4. Stereo-linked Brickwall Peak Limiter for strict speaker & amplifier protection
-            val limiterThresholdDb = when (mode) {
-                AudioEnhanceMode.NIGHT_LOUDNESS -> -2.5f
-                AudioEnhanceMode.CINEMA_BASS -> -0.8f
-                else -> -0.5f
-            }
-            val limiter = DynamicsProcessing.Limiter(
-                true,   // inUse
-                true,   // enabled
-                0,      // stereo-linked
-                2.5f,   // fast transparent attack
-                80.0f,  // smooth natural release without pumping
-                8.0f,   // soft brickwall ratio
-                limiterThresholdDb,
-                0.0f    // zero post-gain so output never exceeds ceiling
-            )
-            dp.setLimiterAllChannelsTo(limiter)
-            dp.enabled = true
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.P)
-    private fun buildMusicalMbc(mode: AudioEnhanceMode): DynamicsProcessing.Mbc {
-        val enabled = mode != AudioEnhanceMode.OFF
-        val mbc = DynamicsProcessing.Mbc(true, enabled, 3)
-
-        // (cutoffHz, preGainDb, thresholdDb, ratio, postGainDb, attackMs, releaseMs)
-        val lowBand = when (mode) {
-            AudioEnhanceMode.STUDIO_HIFI -> MbcBandSpec(240f, 0.3f, -22f, 1.35f, 0.2f, 12f, 120f)
-            AudioEnhanceMode.CINEMA_SURROUND -> MbcBandSpec(240f, 1.2f, -22f, 1.75f, 0.7f, 10f, 115f)
-            AudioEnhanceMode.VOICE_CLARITY -> MbcBandSpec(240f, -0.5f, -20f, 2.2f, 0.0f, 8f, 100f)
-            AudioEnhanceMode.CINEMA_BASS -> MbcBandSpec(240f, 1.8f, -20f, 2.4f, 0.9f, 8f, 120f)
-            AudioEnhanceMode.NIGHT_LOUDNESS -> MbcBandSpec(240f, -0.3f, -26f, 3.2f, 0.3f, 6f, 130f)
-            else -> MbcBandSpec(240f, 0f, -12f, 1f, 0f, 10f, 100f)
-        }
-        val midBand = when (mode) {
-            AudioEnhanceMode.STUDIO_HIFI -> MbcBandSpec(3_400f, 0.4f, -22f, 1.35f, 0.3f, 10f, 110f)
-            AudioEnhanceMode.CINEMA_SURROUND -> MbcBandSpec(3_400f, 1.1f, -22f, 1.7f, 0.9f, 8f, 100f)
-            AudioEnhanceMode.VOICE_CLARITY -> MbcBandSpec(3_400f, 1.8f, -24f, 2.1f, 1.3f, 6f, 95f)
-            AudioEnhanceMode.CINEMA_BASS -> MbcBandSpec(3_400f, 0.6f, -22f, 1.6f, 0.5f, 8f, 100f)
-            AudioEnhanceMode.NIGHT_LOUDNESS -> MbcBandSpec(3_400f, 2.0f, -27f, 3.4f, 1.6f, 5f, 115f)
-            else -> MbcBandSpec(3_400f, 0f, -12f, 1f, 0f, 10f, 100f)
-        }
-        val highBand = when (mode) {
-            AudioEnhanceMode.STUDIO_HIFI -> MbcBandSpec(18_000f, 1.2f, -24f, 1.4f, 0.9f, 5f, 85f)
-            AudioEnhanceMode.CINEMA_SURROUND -> MbcBandSpec(18_000f, 1.4f, -24f, 1.7f, 1.0f, 5f, 85f)
-            AudioEnhanceMode.VOICE_CLARITY -> MbcBandSpec(18_000f, 0.9f, -24f, 1.6f, 0.6f, 5f, 85f)
-            AudioEnhanceMode.CINEMA_BASS -> MbcBandSpec(18_000f, 0.8f, -24f, 1.6f, 0.6f, 5f, 85f)
-            AudioEnhanceMode.NIGHT_LOUDNESS -> MbcBandSpec(18_000f, 0.8f, -26f, 2.6f, 0.7f, 5f, 95f)
-            else -> MbcBandSpec(18_000f, 0f, -12f, 1f, 0f, 10f, 100f)
-        }
-
-        listOf(lowBand, midBand, highBand).forEachIndexed { idx, spec ->
-            mbc.setBand(
-                idx,
-                DynamicsProcessing.MbcBand(
-                    true,             // enabled
-                    spec.cutoffHz,    // cutoffFrequency
-                    spec.attackMs,    // attackTime
-                    spec.releaseMs,   // releaseTime
-                    spec.ratio,       // ratio
-                    spec.thresholdDb, // threshold
-                    6.0f,             // kneeWidth
-                    -72.0f,           // noiseGateThreshold
-                    1.0f,             // expanderRatio (zero pumping)
-                    spec.preGainDb,   // preGain
-                    spec.postGainDb   // postGain
-                )
-            )
-        }
-        return mbc
-    }
-
-    private fun applyLegacyDspChain(
-        mode: AudioEnhanceMode,
-        clampedBoostDb: Int,
-        headroomTrimDb: Float,
-        hasEnhancement: Boolean
-    ) {
-        val trimMb = (headroomTrimDb * 100f).toInt().coerceIn(0, 200)
-        val totalGainMb = (mode.baseGainMb + clampedBoostDb * 100 - trimMb)
-            .coerceIn(0, MAX_LEGACY_GAIN_MB)
-
-        legacyLoudness?.let { le ->
-            runCatching {
-                le.setTargetGain(totalGainMb)
-                le.enabled = hasEnhancement && totalGainMb > 0
-            }
-        }
-
-        legacyEqualizer?.let { eq ->
-            runCatching {
-                if (mode == AudioEnhanceMode.OFF) {
-                    eq.enabled = false
-                } else {
-                    val numBands = eq.numberOfBands.toInt().coerceAtLeast(0)
-                    val range = eq.bandLevelRange
-                    val minMb = range.getOrElse(0) { -1500 }.toInt().coerceAtLeast(-200)
-                    val maxMb = range.getOrElse(1) { 1500 }.toInt().coerceAtMost(320)
-                    for (bandIdx in 0 until numBands) {
-                        val band = bandIdx.toShort()
-                        val centerHz = eq.getCenterFreq(band) / 1000
-                        val targetMb = when {
-                            centerHz <= 140 -> mode.eqLowMb.toInt()
-                            centerHz <= 450 -> mode.eqMidLowMb.toInt()
-                            centerHz <= 1500 -> mode.eqMidMb.toInt()
-                            centerHz <= 5000 -> mode.eqMidHighMb.toInt()
-                            else -> mode.eqHighMb.toInt()
-                        }
-                        eq.setBandLevel(band, targetMb.coerceIn(minMb, maxMb).toShort())
-                    }
-                    eq.enabled = true
-                }
-            }
-        }
-
-        legacyBassBoost?.let { bb ->
-            runCatching {
-                if (mode == AudioEnhanceMode.OFF || mode.bassStrength <= 0) {
-                    bb.enabled = false
-                } else {
-                    if (bb.strengthSupported) {
-                        bb.setStrength(mode.bassStrength.coerceIn(0, MAX_SAFE_BASS_STRENGTH))
-                    }
-                    bb.enabled = true
-                }
-            }
-        }
-    }
-
-    fun release() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching {
-                dynamicsProcessing?.enabled = false
-                dynamicsProcessing?.release()
-            }
-        }
-        runCatching {
-            legacyLoudness?.enabled = false
-            legacyLoudness?.release()
-        }
-        runCatching {
-            legacyEqualizer?.enabled = false
-            legacyEqualizer?.release()
-        }
-        runCatching {
-            legacyBassBoost?.enabled = false
-            legacyBassBoost?.release()
-        }
-        dynamicsProcessing = null
-        legacyLoudness = null
-        legacyEqualizer = null
-        legacyBassBoost = null
-    }
-
-    private data class MbcBandSpec(
-        val cutoffHz: Float,
-        val preGainDb: Float,
-        val thresholdDb: Float,
-        val ratio: Float,
-        val postGainDb: Float,
-        val attackMs: Float,
-        val releaseMs: Float
-    )
-
-    companion object {
-        const val MAX_SAFE_BOOST_DB = 6
-        private const val MAX_UNIFIED_DRIVE_DB = 7.5f
-        private const val MAX_LEGACY_GAIN_MB = 650
-        private const val MAX_SAFE_BASS_STRENGTH: Short = 350
-    }
-}
-
-/**
- * Lifecycle-aware Composable binding native speaker-safe AudioEffect DSP ONLY when requested.
- * When [AudioEnhanceMode.AUTO] is active, consumes real-time acoustic telemetry from [AudioAiEngine]
- * to dynamically select the ideal mastering preset and apply headroom protection.
+ * Lifecycle-aware Composable synchronizing user Audio Enhancer preset & safe boost dB directly
+ * into the zero-jitter, lock-free [AudioAiEngine] PCM mastering pipeline inside ExoPlayer.
  */
 @Composable
 fun AudioEnhancerEffect(
@@ -693,7 +791,7 @@ fun AudioEnhancerEffect(
     mode: AudioEnhanceMode,
     boostDb: Int
 ) {
-    val safeBoostDb = boostDb.coerceIn(0, NativeAudioDspSession.MAX_SAFE_BOOST_DB)
+    val safeBoostDb = boostDb.coerceIn(0, AudioAiEngine.MAX_SAFE_BOOST_DB)
     val shouldEngageDsp = audioSessionId > 0 && (mode != AudioEnhanceMode.OFF || safeBoostDb > 0)
     val aiTelemetry by AudioAiEngine.telemetry.collectAsStateWithLifecycle()
 
@@ -701,32 +799,17 @@ fun AudioEnhancerEffect(
         AudioAiEngine.setAutoAnalysisEnabled(shouldEngageDsp && mode == AudioEnhanceMode.AUTO)
     }
 
-    val effectiveMode = if (mode == AudioEnhanceMode.AUTO) {
-        aiTelemetry.resolvedMode
-    } else {
-        mode
-    }
-    // Quantize headroom trim to 0.5 dB steps so DSP only updates on meaningful loudness changes
-    val effectiveHeadroomTrim = if (mode == AudioEnhanceMode.AUTO) {
-        ((aiTelemetry.headroomTrimDb * 2f).toInt() / 2f)
-    } else {
-        0f
+    LaunchedEffect(audioSessionId, mode, safeBoostDb, aiTelemetry.resolvedMode, aiTelemetry.headroomTrimDb) {
+        AudioAiEngine.updateUserDspConfig(
+            mode = if (audioSessionId > 0) mode else AudioEnhanceMode.OFF,
+            boostDb = if (audioSessionId > 0) safeBoostDb else 0
+        )
     }
 
-    val session = remember(audioSessionId, shouldEngageDsp) {
-        if (shouldEngageDsp) NativeAudioDspSession(audioSessionId) else null
-    }
-
-    LaunchedEffect(session, effectiveMode, safeBoostDb, effectiveHeadroomTrim) {
-        session?.apply(effectiveMode, safeBoostDb, effectiveHeadroomTrim)
-    }
-
-    DisposableEffect(session) {
+    DisposableEffect(Unit) {
+        AudioAiEngine.retainEffectBinding()
         onDispose {
-            if (mode == AudioEnhanceMode.AUTO) {
-                AudioAiEngine.setAutoAnalysisEnabled(false)
-            }
-            session?.release()
+            AudioAiEngine.releaseEffectBinding()
         }
     }
 }
