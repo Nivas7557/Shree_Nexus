@@ -139,9 +139,7 @@ class MainActivity : ComponentActivity() {
         insetsController.hide(WindowInsetsCompat.Type.systemBars())
 
         setContent {
-            tv.shree.nexus.ui.components.ProvideNexusResponsiveScale {
-                ShreeNexusApp()
-            }
+            ShreeNexusApp()
         }
     }
 
@@ -568,6 +566,7 @@ fun ShreeNexusApp() {
     val dpadDirector = remember { TvDpadDirector() }
 
     ProvideNexusDesignTokens(isLeanbackMode = isLeanbackMode) {
+    tv.shree.nexus.ui.components.ProvideNexusResponsiveScale(userScaleFactor = settings.effectiveDisplayScale) {
     CompositionLocalProvider(
         LocalUiIconStyle provides settings.uiIconStyle,
         LocalTvDpadDirector provides dpadDirector,
@@ -1102,6 +1101,7 @@ fun ShreeNexusApp() {
                 )
             }
         }
+    }
     }
     }
     }

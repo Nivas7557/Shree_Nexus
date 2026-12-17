@@ -161,8 +161,10 @@ class NexusStore(context: Context) {
             browserVpnProxyPort = prefs.getInt("browser_vpn_proxy_port", 8118).coerceIn(1, 65535),
             browserVpnAutoBookmarks = prefs.getBoolean("browser_vpn_auto_bookmarks", false),
             browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true),
-            browserBlockThirdPartyRedirects = prefs.getBoolean("browser_block_3p_redirects", true),
-            tvUiModeId = prefs.getString("tv_ui_mode", TvUiMode.AUTO.id) ?: TvUiMode.AUTO.id,
+            tvUiModeId = prefs.getString("tv_ui_mode", TvUiMode.LEANBACK.id) ?: TvUiMode.LEANBACK.id,
+            displayScalePresetId = prefs.getString("display_scale_preset", tv.shree.nexus.model.DisplayScalePreset.NORMAL.id)
+                ?: tv.shree.nexus.model.DisplayScalePreset.NORMAL.id,
+            customDisplayScale = prefs.getFloat("custom_display_scale", 1.0f).coerceIn(0.75f, 1.35f),
             leanbackAutoCollapseRail = prefs.getBoolean("leanback_auto_collapse_rail_v2", false),
             leanbackOverscanSafeArea = prefs.getBoolean("leanback_overscan_safe_area", false),
             leanbackShowRemoteHints = prefs.getBoolean("leanback_show_remote_hints", true),
@@ -282,6 +284,8 @@ class NexusStore(context: Context) {
                 .putBoolean("browser_vpn_block_webrtc", state.browserVpnBlockWebRtc)
                 .putBoolean("browser_block_3p_redirects", state.browserBlockThirdPartyRedirects)
                 .putString("tv_ui_mode", state.tvUiModeId)
+                .putString("display_scale_preset", state.displayScalePresetId)
+                .putFloat("custom_display_scale", state.customDisplayScale.coerceIn(0.75f, 1.35f))
                 .putBoolean("leanback_auto_collapse_rail_v2", state.leanbackAutoCollapseRail)
                 .putBoolean("leanback_overscan_safe_area", state.leanbackOverscanSafeArea)
                 .putBoolean("leanback_show_remote_hints", state.leanbackShowRemoteHints)

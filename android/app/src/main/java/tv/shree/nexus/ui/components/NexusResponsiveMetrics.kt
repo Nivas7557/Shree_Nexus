@@ -251,6 +251,7 @@ fun NexusResponsiveDialogHost(
  */
 @Composable
 fun ProvideNexusResponsiveScale(
+    userScaleFactor: Float = 1.0f,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -261,6 +262,7 @@ fun ProvideNexusResponsiveScale(
         val hasLeanback = context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         isTvUi || hasLeanback
     }
+    val clampedUserFactor = userScaleFactor.coerceIn(0.75f, 1.35f)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // Ignore tiny 1-24dp transient IME/system-bar shifts so root LocalDensity never thrashes
@@ -288,7 +290,7 @@ fun ProvideNexusResponsiveScale(
             }
         }
 
-        val uiScale = remember(effectiveW, effectiveH, windowClass) {
+        val baseUiScale = remember(effectiveW, effectiveH, windowClass) {
             when (windowClass) {
                 // Calibrated 10-foot TV normalization: crisp 1024x576 reference, tight cap prevents bloat on 2K TVs
                 NexusWindowClass.TV_LEANBACK ->
@@ -301,11 +303,12 @@ fun ProvideNexusResponsiveScale(
                     minOf(effectiveW / 860f, effectiveH / 440f).coerceIn(0.76f, 0.96f)
             }
         }
+        val uiScale = baseUiScale * clampedUserFactor
 
-        val scaledDensity = remember(baseDensity, uiScale) {
+        val scaledDensity = remember(baseDensity, uiScale, clampedUserFactor) {
             Density(
                 density = baseDensity.density * uiScale,
-                fontScale = baseDensity.fontScale.coerceIn(0.85f, 1.15f)
+                fontScale = (baseDensity.fontScale * clampedUserFactor).coerceIn(0.75f, 1.35f)
             )
         }
 

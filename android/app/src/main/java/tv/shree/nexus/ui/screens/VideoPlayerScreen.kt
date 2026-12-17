@@ -987,8 +987,8 @@ fun VideoPlayerScreen(
             val classicContentLayer = rememberTvDpadLayer("video_classic_content")
             val classicFolderGridState = rememberLazyGridState()
             val classicVideoGridState = rememberLazyGridState()
-            val classicSavedListState = rememberLazyListState()
-            val classicHistoryListState = rememberLazyListState()
+            val classicSavedGridState = rememberLazyGridState()
+            val classicHistoryGridState = rememberLazyGridState()
             val folderKeyList = remember(folderVideos) { folderVideos.keys.toList() }
             val activeFolderList = remember(folderVideos, selectedFolder) {
                 selectedFolder?.let { folderVideos[it].orEmpty() }.orEmpty()
@@ -1012,7 +1012,7 @@ fun VideoPlayerScreen(
                     }
                 )
                 .padding(
-                    start = metrics.scaledDp(66f),
+                    start = metrics.scaledDp(84f),
                     end = metrics.padH,
                     top = metrics.padH,
                     bottom = metrics.gapLg
@@ -1226,43 +1226,44 @@ fun VideoPlayerScreen(
                             subtitle = "Browse in ShreeSurf — when StreamRadar rolls in from the right, tap 'Save' to pin streams here for 1-click cinema playback or offline downloads."
                         )
                     } else {
-                        LazyColumn(
-                            state = classicSavedListState,
-                            modifier = Modifier.tvDpadScrollContainer(classicSavedListState, isVertical = true),
-                            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                        ) {
-                            itemsIndexed(savedStreams, key = { idx, stream -> "saved_${stream.id}_$idx" }) { _, stream ->
-                                val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
-                                val offlineRec = downloadManager.findOfflineRecord(stream.url)
-                                val dlTask = activeDownloads[stream.url]
-                                val isExpiredLocal = offlineRec == null && TelegramStreamProxy.isDeadLocalProxyUrl(stream.url)
-                                val canRefresh = offlineRec == null && (
-                                    stream.originPageUrl.isNotBlank() || TelegramStreamProxy.isLocalTelegramProxyUrl(stream.url)
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(metrics.radiusLg))
-                                        .background(palette.glossyCardBrush(false, false))
-                                        .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusLg))
-                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .tvGlassFocusable(
-                                                    palette = palette,
-                                                    cornerRadius = metrics.radiusMd,
-                                                    borderlessWhenIdle = true,
-                                                    onLongClick = { menuSavedStream = stream }
-                                                ) {
-                                                    // Play instant offline copy if saved & valid, otherwise stream live with auth headers
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val streamCols = metrics.gridColumnsFor(
+                                availableWidth = maxWidth,
+                                targetCardWidth = metrics.scaledDp(220f),
+                                minCols = 2,
+                                maxCols = 4
+                            )
+                            LazyVerticalGrid(
+                                state = classicSavedGridState,
+                                columns = GridCells.Fixed(streamCols),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                                verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                                contentPadding = PaddingValues(
+                                    start = metrics.gapMd,
+                                    end = metrics.gapMd,
+                                    top = metrics.gapMd,
+                                    bottom = metrics.scaledDp(24f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .tvDpadScrollContainer(classicSavedGridState, isVertical = true)
+                            ) {
+                                itemsIndexed(savedStreams, key = { idx, stream -> "saved_${stream.id}_$idx" }) { _, stream ->
+                                    val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
+                                    val offlineRec = downloadManager.findOfflineRecord(stream.url)
+                                    val dlTask = activeDownloads[stream.url]
+                                    val isExpiredLocal = offlineRec == null && TelegramStreamProxy.isDeadLocalProxyUrl(stream.url)
+                                    val canRefresh = offlineRec == null && (
+                                        stream.originPageUrl.isNotBlank() || TelegramStreamProxy.isLocalTelegramProxyUrl(stream.url)
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .tvGlassFocusable(
+                                                palette = palette,
+                                                cornerRadius = metrics.radiusLg,
+                                                onLongClick = { menuSavedStream = stream },
+                                                onClick = {
                                                     val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
                                                     onPlaySession(
                                                         ActiveMediaSession(
@@ -1277,158 +1278,189 @@ fun VideoPlayerScreen(
                                                         )
                                                     )
                                                 }
-                                                .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                                            )
+                                            .padding(metrics.gapSm),
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(16f / 9f)
+                                                .clip(RoundedCornerShape(metrics.radiusMd))
+                                                .background(palette.cardSurfaceBase),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             SavedStreamThumbnailBox(
                                                 stream = stream,
                                                 offlineActive = offlineRec != null,
                                                 palette = palette,
-                                                modifier = Modifier
-                                                    .width(metrics.scaledDp(72f, 54f, 92f))
-                                                    .height(metrics.scaledDp(42f, 34f, 54f))
+                                                modifier = Modifier.fillMaxSize()
                                             )
-                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f))) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                                ) {
-                                                    Text(
-                                                        text = stream.title,
-                                                        color = palette.textPrimary,
-                                                        fontSize = metrics.headingSp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
-                                                    )
-                                                    Text(
-                                                        text = stream.format,
-                                                        color = Color.Black,
-                                                        fontSize = metrics.microSp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier
-                                                            .background(palette.accent, RoundedCornerShape(metrics.scaledDp(5f)))
-                                                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
-                                                    )
-                                                    if (offlineRec != null) {
-                                                        Text(
-                                                            text = "OFFLINE • ${offlineRec.remainingLabel()}",
-                                                            color = palette.accent,
-                                                            fontSize = metrics.microSp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier
-                                                                .background(palette.accent.copy(alpha = 0.16f), RoundedCornerShape(metrics.scaledDp(5f)))
-                                                                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
-                                                        )
-                                                    } else if (isExpiredLocal) {
-                                                        Text(
-                                                            text = "EXPIRED",
-                                                            color = Color(0xFFFFB74D),
-                                                            fontSize = metrics.microSp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier
-                                                                .background(Color(0x28FFB74D), RoundedCornerShape(metrics.scaledDp(5f)))
-                                                                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
-                                                        )
-                                                    }
-                                                }
-                                                Text(
-                                                    text = when {
-                                                        offlineRec != null -> "Saved locally (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)}) • Zero-buffer playback"
-                                                        isExpiredLocal -> "Tap Refresh icon to auto re-capture in ShreeSurf"
-                                                        else -> stream.url
-                                                    },
-                                                    color = palette.textMuted,
-                                                    fontSize = metrics.labelSp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        // 1DM-Style Refresh / Re-Capture Button
-                                        if (canRefresh) {
                                             Box(
                                                 modifier = Modifier
-                                                    .tvGlassFocusable(
-                                                        palette = palette,
-                                                        isSelected = isExpiredLocal,
-                                                        cornerRadius = metrics.radiusSm,
-                                                        borderlessWhenIdle = !isExpiredLocal
-                                                    ) {
-                                                        onRequestRecapture(
-                                                            PendingRecaptureRequest(
-                                                                oldUri = stream.url,
-                                                                title = stream.title,
-                                                                format = stream.format,
-                                                                originPageUrl = stream.originPageUrl.ifBlank { "https://web.telegram.org/k/" },
-                                                                telegramSourceUrl = stream.telegramSourceUrl,
-                                                                resumePositionMs = resumeMs
-                                                            )
-                                                        )
-                                                    }
+                                                    .align(Alignment.TopStart)
                                                     .padding(metrics.gapSm)
+                                                    .clip(RoundedCornerShape(metrics.radiusSm))
+                                                    .background(palette.accent)
+                                                    .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
                                             ) {
-                                                VectorIcon(
-                                                    type = "REFRESH",
-                                                    tint = if (isExpiredLocal) Color(0xFFFFB74D) else palette.secondary,
-                                                    modifier = Modifier.size(metrics.iconMd)
+                                                Text(
+                                                    text = stream.format,
+                                                    color = Color.Black,
+                                                    fontSize = metrics.microSp,
+                                                    fontWeight = FontWeight.Bold
                                                 )
                                             }
-                                        }
-                                        // Download / Manage Offline Validity Button
-                                        Box(
-                                            modifier = Modifier
-                                                .tvGlassFocusable(
-                                                    palette = palette,
-                                                    isSelected = offlineRec != null || (dlTask != null && dlTask.errorMessage == null),
-                                                    cornerRadius = metrics.radiusSm,
-                                                    borderlessWhenIdle = offlineRec == null
+                                            if (offlineRec != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(metrics.gapSm)
+                                                        .clip(RoundedCornerShape(metrics.radiusSm))
+                                                        .background(Color(0xCC000000))
+                                                        .border(metrics.hairlineWidth, palette.accent, RoundedCornerShape(metrics.radiusSm))
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
                                                 ) {
-                                                    downloadDialogStream = stream
+                                                    Text(
+                                                        text = "OFFLINE • ${offlineRec.remainingLabel()}",
+                                                        color = palette.accent,
+                                                        fontSize = metrics.microSp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
                                                 }
-                                                .padding(metrics.gapSm)
-                                        ) {
-                                            VectorIcon(
-                                                type = if (offlineRec != null) "CHECK" else "DOWNLOAD",
-                                                tint = palette.accent,
-                                                modifier = Modifier.size(metrics.iconMd)
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
-                                                    onDeleteSavedStream(stream.id)
+                                            } else if (isExpiredLocal) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(metrics.gapSm)
+                                                        .clip(RoundedCornerShape(metrics.radiusSm))
+                                                        .background(Color(0xCC000000))
+                                                        .border(metrics.hairlineWidth, Color(0xFFFFB74D), RoundedCornerShape(metrics.radiusSm))
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                                ) {
+                                                    Text(
+                                                        text = "EXPIRED",
+                                                        color = Color(0xFFFFB74D),
+                                                        fontSize = metrics.microSp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
                                                 }
-                                                .padding(metrics.gapSm)
-                                        ) {
-                                            VectorIcon("TRASH", palette.danger, Modifier.size(metrics.iconMd))
+                                            }
+                                            if (resumeMs > 0L) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .padding(metrics.gapSm)
+                                                        .clip(RoundedCornerShape(metrics.radiusSm))
+                                                        .background(Color(0x99000000))
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                                ) {
+                                                    Text(
+                                                        text = "Resume ${formatTime(resumeMs)}",
+                                                        color = palette.accent,
+                                                        fontSize = metrics.microSp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
                                         }
-                                    }
-
-                                    // Inline live download progress bar when downloading from Saved Streams
-                                    if (dlTask != null && dlTask.errorMessage == null) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                                        ) {
+                                        Text(
+                                            text = stream.title,
+                                            color = palette.textPrimary,
+                                            fontSize = metrics.headingSp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = when {
+                                                offlineRec != null -> "Saved locally (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)})"
+                                                isExpiredLocal -> "Tap Refresh to auto re-capture"
+                                                else -> stream.originPageUrl.takeIf { it.isNotBlank() } ?: stream.url
+                                            },
+                                            color = palette.textMuted,
+                                            fontSize = metrics.microSp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (dlTask != null && dlTask.errorMessage == null) {
                                             LinearProgressIndicator(
                                                 progress = { dlTask.fraction.coerceIn(0f, 1f) },
                                                 color = palette.accent,
                                                 trackColor = Color(0x22FFFFFF),
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(metrics.scaledDp(4f))
-                                                    .clip(RoundedCornerShape(metrics.scaledDp(2f)))
+                                                    .fillMaxWidth()
+                                                    .height(metrics.scaledDp(3f))
+                                                    .clip(RoundedCornerShape(metrics.scaledDp(1.5f)))
                                             )
-                                            Text(
-                                                text = "${(dlTask.fraction * 100f).roundToInt()}% • ${StreamDownloadManager.formatBytes(dlTask.speedBytesPerSec)}/s",
-                                                color = palette.accent,
-                                                fontSize = metrics.labelSp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (canRefresh) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .tvGlassFocusable(
+                                                            palette = palette,
+                                                            isSelected = isExpiredLocal,
+                                                            cornerRadius = metrics.radiusSm,
+                                                            borderlessWhenIdle = !isExpiredLocal
+                                                        ) {
+                                                            onRequestRecapture(
+                                                                PendingRecaptureRequest(
+                                                                    oldUri = stream.url,
+                                                                    title = stream.title,
+                                                                    format = stream.format,
+                                                                    originPageUrl = stream.originPageUrl.ifBlank { "https://web.telegram.org/k/" },
+                                                                    telegramSourceUrl = stream.telegramSourceUrl,
+                                                                    resumePositionMs = resumeMs
+                                                                )
+                                                            )
+                                                        }
+                                                        .padding(metrics.scaledDp(6f))
+                                                ) {
+                                                    VectorIcon(
+                                                        type = "REFRESH",
+                                                        tint = if (isExpiredLocal) Color(0xFFFFB74D) else palette.secondary,
+                                                        modifier = Modifier.size(metrics.iconSm)
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(metrics.gapXs))
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .tvGlassFocusable(
+                                                        palette = palette,
+                                                        isSelected = offlineRec != null || (dlTask != null && dlTask.errorMessage == null),
+                                                        cornerRadius = metrics.radiusSm,
+                                                        borderlessWhenIdle = offlineRec == null
+                                                    ) {
+                                                        downloadDialogStream = stream
+                                                    }
+                                                    .padding(metrics.scaledDp(6f))
+                                            ) {
+                                                VectorIcon(
+                                                    type = if (offlineRec != null) "CHECK" else "DOWNLOAD",
+                                                    tint = palette.accent,
+                                                    modifier = Modifier.size(metrics.iconSm)
+                                                )
+                                            }
+                                            Spacer(Modifier.width(metrics.gapXs))
+                                            Box(
+                                                modifier = Modifier
+                                                    .tvGlassFocusable(
+                                                        palette = palette,
+                                                        cornerRadius = metrics.radiusSm,
+                                                        borderlessWhenIdle = true
+                                                    ) {
+                                                        onDeleteSavedStream(stream.id)
+                                                    }
+                                                    .padding(metrics.scaledDp(6f))
+                                            ) {
+                                                VectorIcon("TRASH", palette.danger, Modifier.size(metrics.iconSm))
+                                            }
                                         }
                                     }
                                 }
@@ -1445,141 +1477,186 @@ fun VideoPlayerScreen(
                             subtitle = "Local videos and streams automatically save your position here so you can resume effortlessly."
                         )
                     } else {
-                        LazyColumn(
-                            state = classicHistoryListState,
-                            modifier = Modifier.tvDpadScrollContainer(classicHistoryListState, isVertical = true),
-                            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                        ) {
-                            itemsIndexed(watchHistory, key = { idx, item -> "hist_${item.uri}_$idx" }) { _, item ->
-                                val progress = if (item.durationMs > 0L) {
-                                    (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
-                                } else 0f
-                                val isExpiredLocal = TelegramStreamProxy.isDeadLocalProxyUrl(item.uri)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(metrics.radiusLg))
-                                        .background(palette.glossyCardBrush(false, false))
-                                        .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusLg))
-                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val histCols = metrics.gridColumnsFor(
+                                availableWidth = maxWidth,
+                                targetCardWidth = metrics.scaledDp(220f),
+                                minCols = 2,
+                                maxCols = 4
+                            )
+                            LazyVerticalGrid(
+                                state = classicHistoryGridState,
+                                columns = GridCells.Fixed(histCols),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                                verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                                contentPadding = PaddingValues(
+                                    start = metrics.gapMd,
+                                    end = metrics.gapMd,
+                                    top = metrics.gapMd,
+                                    bottom = metrics.scaledDp(24f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .tvDpadScrollContainer(classicHistoryGridState, isVertical = true)
+                            ) {
+                                itemsIndexed(watchHistory, key = { idx, item -> "hist_${item.uri}_$idx" }) { _, item ->
+                                    val progress = if (item.durationMs > 0L) {
+                                        (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
+                                    } else 0f
+                                    val isExpiredLocal = TelegramStreamProxy.isDeadLocalProxyUrl(item.uri)
                                     Column(
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .fillMaxWidth()
                                             .tvGlassFocusable(
                                                 palette = palette,
-                                                cornerRadius = metrics.radiusMd,
-                                                borderlessWhenIdle = true,
-                                                onLongClick = { menuHistoryItem = item }
-                                            ) {
-                                                onPlaySession(
-                                                    ActiveMediaSession(
-                                                        uri = item.uri,
-                                                        title = item.title,
-                                                        format = item.format,
-                                                        headers = item.headers,
-                                                        resumePositionMs = item.positionMs,
-                                                        originPageUrl = item.originPageUrl,
-                                                        telegramSourceUrl = item.telegramSourceUrl
+                                                cornerRadius = metrics.radiusLg,
+                                                onLongClick = { menuHistoryItem = item },
+                                                onClick = {
+                                                    onPlaySession(
+                                                        ActiveMediaSession(
+                                                            uri = item.uri,
+                                                            title = item.title,
+                                                            format = item.format,
+                                                            headers = item.headers,
+                                                            resumePositionMs = item.positionMs,
+                                                            originPageUrl = item.originPageUrl,
+                                                            telegramSourceUrl = item.telegramSourceUrl
+                                                        )
                                                     )
-                                                )
-                                            }
-                                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
+                                                }
+                                            )
+                                            .padding(metrics.gapSm),
                                         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(16f / 9f)
+                                                .clip(RoundedCornerShape(metrics.radiusMd))
+                                                .background(palette.cardSurfaceBase),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        Brush.linearGradient(
+                                                            listOf(palette.accent.copy(alpha = 0.22f), Color(0xFF071114))
+                                                        )
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconLg))
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(metrics.gapSm)
+                                                    .clip(RoundedCornerShape(metrics.radiusSm))
+                                                    .background(palette.accent)
+                                                    .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                            ) {
+                                                Text(
+                                                    text = item.format,
+                                                    color = Color.Black,
+                                                    fontSize = metrics.microSp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            if (isExpiredLocal) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(metrics.gapSm)
+                                                        .clip(RoundedCornerShape(metrics.radiusSm))
+                                                        .background(Color(0xCC000000))
+                                                        .border(metrics.hairlineWidth, Color(0xFFFFB74D), RoundedCornerShape(metrics.radiusSm))
+                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                                ) {
+                                                    Text(
+                                                        text = "EXPIRED",
+                                                        color = Color(0xFFFFB74D),
+                                                        fontSize = metrics.microSp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { progress },
+                                                color = palette.accent,
+                                                trackColor = Color(0x33FFFFFF),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth()
+                                                    .height(metrics.scaledDp(4f))
+                                            )
+                                        }
+                                        Text(
+                                            text = item.title,
+                                            color = palette.textPrimary,
+                                            fontSize = metrics.headingSp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Row(
-                                                modifier = Modifier.weight(1f),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                            ) {
-                                                Text(
-                                                    text = item.title,
-                                                    color = palette.textPrimary,
-                                                    fontSize = metrics.headingSp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                if (isExpiredLocal) {
-                                                    Text(
-                                                        text = "EXPIRED",
-                                                        color = Color(0xFFFFB74D),
-                                                        fontSize = metrics.microSp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier
-                                                            .background(Color(0x28FFB74D), RoundedCornerShape(metrics.scaledDp(5f)))
-                                                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
-                                                    )
-                                                }
-                                            }
-                                            Spacer(Modifier.width(metrics.gapSm))
                                             Text(
                                                 text = "Resume ${formatTime(item.positionMs)}",
                                                 color = palette.accent,
-                                                fontSize = metrics.labelSp,
+                                                fontSize = metrics.microSp,
                                                 fontWeight = FontWeight.SemiBold
                                             )
-                                        }
-                                        LinearProgressIndicator(
-                                            progress = { progress },
-                                            color = palette.accent,
-                                            trackColor = Color(0x22FFFFFF),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(metrics.scaledDp(4f))
-                                                .clip(RoundedCornerShape(metrics.scaledDp(2f)))
-                                        )
-                                    }
-                                    val hasHistRefresh = isExpiredLocal || item.originPageUrl.isNotBlank()
-                                    if (hasHistRefresh) {
-                                        Box(
-                                            modifier = Modifier
-                                                .tvGlassFocusable(
-                                                    palette = palette,
-                                                    isSelected = isExpiredLocal,
-                                                    cornerRadius = metrics.radiusSm,
-                                                    borderlessWhenIdle = !isExpiredLocal
-                                                ) {
-                                                    onRequestRecapture(
-                                                        PendingRecaptureRequest(
-                                                            oldUri = item.uri,
-                                                            title = item.title,
-                                                            format = item.format,
-                                                            originPageUrl = item.originPageUrl.ifBlank { "https://web.telegram.org/k/" },
-                                                            telegramSourceUrl = item.telegramSourceUrl,
-                                                            resumePositionMs = item.positionMs
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                val hasHistRefresh = isExpiredLocal || item.originPageUrl.isNotBlank()
+                                                if (hasHistRefresh) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .tvGlassFocusable(
+                                                                palette = palette,
+                                                                isSelected = isExpiredLocal,
+                                                                cornerRadius = metrics.radiusSm,
+                                                                borderlessWhenIdle = !isExpiredLocal
+                                                            ) {
+                                                                onRequestRecapture(
+                                                                    PendingRecaptureRequest(
+                                                                        oldUri = item.uri,
+                                                                        title = item.title,
+                                                                        format = item.format,
+                                                                        originPageUrl = item.originPageUrl.ifBlank { "https://web.telegram.org/k/" },
+                                                                        telegramSourceUrl = item.telegramSourceUrl,
+                                                                        resumePositionMs = item.positionMs
+                                                                    )
+                                                                )
+                                                            }
+                                                            .padding(metrics.scaledDp(6f))
+                                                    ) {
+                                                        VectorIcon(
+                                                            type = "REFRESH",
+                                                            tint = if (isExpiredLocal) Color(0xFFFFB74D) else palette.secondary,
+                                                            modifier = Modifier.size(metrics.iconSm)
                                                         )
-                                                    )
+                                                    }
+                                                    Spacer(Modifier.width(metrics.gapXs))
                                                 }
-                                                .padding(metrics.gapMd)
-                                        ) {
-                                            VectorIcon(
-                                                type = "REFRESH",
-                                                tint = if (isExpiredLocal) Color(0xFFFFB74D) else palette.secondary,
-                                                modifier = Modifier.size(metrics.iconMd)
-                                            )
-                                        }
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .tvGlassFocusable(
-                                                palette = palette,
-                                                cornerRadius = metrics.radiusSm,
-                                                borderlessWhenIdle = true
-                                            ) {
-                                                onDeleteWatchHistoryItem(item.uri)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .tvGlassFocusable(
+                                                            palette = palette,
+                                                            cornerRadius = metrics.radiusSm,
+                                                            borderlessWhenIdle = true
+                                                        ) {
+                                                            onDeleteWatchHistoryItem(item.uri)
+                                                        }
+                                                        .padding(metrics.scaledDp(6f))
+                                                    ) {
+                                                        VectorIcon("TRASH", palette.danger, Modifier.size(metrics.iconSm))
+                                                    }
                                             }
-                                            .padding(metrics.gapMd)
-                                    ) {
-                                        VectorIcon("TRASH", palette.danger, Modifier.size(metrics.iconMd))
+                                        }
                                     }
                                 }
                             }

@@ -87,7 +87,9 @@ private enum class OverlayPanelMode {
     DOWNLOAD,
     BRIGHTNESS,
     AI_ENHANCE,
-    AUDIO_ENHANCE
+    AUDIO_ENHANCE,
+    SPEED,
+    ASPECT
 }
 
 // Inline drop-down sub-menus opened directly inside the single Playback Tools card
@@ -215,6 +217,8 @@ fun ShreePlaybackOverlay(
     // and returns D-Pad focus to that exact pill upon closing
     val anchorRegistry = rememberPopoverAnchorRegistry()
     val toolsPillRequester = remember { FocusRequester() }
+    val speedPillRequester = remember { FocusRequester() }
+    val aspectPillRequester = remember { FocusRequester() }
     val enhancePillRequester = remember { FocusRequester() }
     val audioEnhancePillRequester = remember { FocusRequester() }
     val downloadPillRequester = remember { FocusRequester() }
@@ -1429,165 +1433,29 @@ fun ShreePlaybackOverlay(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .padding(vertical = metrics.scaledDp(6f), horizontal = metrics.scaledDp(2f))
                                         .then(if (useScrollCinemaBar) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
                                     verticalAlignment = Alignment.Bottom,
                                     horizontalArrangement = if (useScrollCinemaBar) Arrangement.spacedBy(metrics.gapSm) else Arrangement.SpaceBetween
                                 ) {
-                                    if (isYourTubeStyle) {
-                                        // 1. Play/Pause Hero button
-                                        HeroPlayPauseButton(
-                                            isPlaying = isPlaying,
-                                            isBuffering = isBuffering,
-                                            accentColor = palette.accent,
-                                            sizeDp = if (isLeanbackMode) 50 else 44,
-                                            modifier = Modifier
-                                                .focusRequester(playPauseRequester)
-                                                .focusProperties {
-                                                    up = seekBarRequester
-                                                    right = rewindRequester
-                                                }
-                                        ) {
-                                            touchOsd()
-                                            if (player.isPlaying) player.pause() else player.play()
-                                        }
-
-                                        // 2. Rewind 10s
-                                        CircleIconControl(
-                                            icon = "REWIND_10",
-                                            accentColor = palette.accent,
-                                            isActive = false,
-                                            sizeDp = if (isLeanbackMode) 44 else 38,
-                                            modifier = Modifier
-                                                .focusRequester(rewindRequester)
-                                                .focusProperties {
-                                                    up = seekBarRequester
-                                                    left = playPauseRequester
-                                                    right = forwardRequester
-                                                }
-                                        ) {
-                                            touchOsd()
-                                            val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
-                                            player.seekTo(target)
-                                            hudToast = "-${settings.seekStepSec}s  •  ${formatTime(target)}"
-                                        }
-
-                                        // 3. Forward 10s
-                                        CircleIconControl(
-                                            icon = "FORWARD_10",
-                                            accentColor = palette.accent,
-                                            isActive = false,
-                                            sizeDp = if (isLeanbackMode) 44 else 38,
-                                            modifier = Modifier
-                                                .focusRequester(forwardRequester)
-                                                .focusProperties {
-                                                    up = seekBarRequester
-                                                    left = rewindRequester
-                                                    right = qualityPillRequester
-                                                }
-                                        ) {
-                                            touchOsd()
-                                            val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
-                                            player.seekTo(target)
-                                            hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
-                                        }
-
-                                        // 4. Quality variant
-                                        val qLabel = if (qualityVariants.isNotEmpty()) {
-                                            qualityVariants.find { it.videoUrl == activeVariantUrl }?.label ?: "Quality"
-                                        } else {
-                                            StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
-                                        }
-                                        CinemaActionPill(
-                                            icon = "VIDEO",
-                                            label = qLabel,
-                                            accentColor = palette.accent,
-                                            isActive = panelMode == OverlayPanelMode.QUALITY,
-                                            modifier = Modifier
-                                                .focusRequester(qualityPillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "quality")
-                                        ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.QUALITY, "quality", qualityPillRequester)
-                                        }
-
-                                        // 5. Audio Enhancer & TV Loudness Boost
-                                        val audioMode = settings.audioEnhanceMode
-                                        val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
-                                        val audioBadgeText = when {
-                                            audioMode != AudioEnhanceMode.OFF && settings.audioBoostDb > 0 ->
-                                                "${audioMode.shortLabel} +${settings.audioBoostDb}dB"
-                                            audioMode != AudioEnhanceMode.OFF -> audioMode.shortLabel
-                                            settings.audioBoostDb > 0 -> "+${settings.audioBoostDb} dB"
-                                            else -> "TV Boost"
-                                        }
-                                        FloatingBadgeCinemaPill(
-                                            badgeText = audioBadgeText,
-                                            badgeActive = isAudioDspOn,
-                                            icon = "VOLUME",
-                                            label = "Loudness",
-                                            accentColor = palette.accent,
-                                            isActive = isAudioDspOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
-                                            modifier = Modifier
-                                                .focusRequester(audioEnhancePillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "audio_enhance")
-                                        ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.AUDIO_ENHANCE, "audio_enhance", audioEnhancePillRequester)
-                                        }
-
-                                        // 6. Speed
-                                        CinemaActionPill(
-                                            icon = "SPEED",
-                                            label = speedLabel,
-                                            accentColor = palette.accent,
-                                            isActive = false
-                                        ) { onCycleSpeed() }
-
-                                        // 7. Aspect
-                                        CinemaActionPill(
-                                            icon = "ASPECT",
-                                            label = aspectLabel,
-                                            accentColor = palette.accent,
-                                            isActive = false
-                                        ) { onCycleAspect() }
-
-                                        // 8. Subtitles / CC
-                                        CinemaActionPill(
-                                            icon = "SUBTITLES",
-                                            label = "CC",
-                                            accentColor = palette.accent,
-                                            isActive = panelMode == OverlayPanelMode.SUBTITLE,
-                                            modifier = Modifier
-                                                .focusRequester(subtitlePillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "subtitle")
-                                        ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.SUBTITLE, "subtitle", subtitlePillRequester)
-                                        }
-
-                                        // 9. Gear Settings
-                                        CircleIconControl(
-                                            icon = "GEAR",
-                                            accentColor = palette.accent,
-                                            isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
-                                            sizeDp = 38,
-                                            modifier = Modifier
-                                                .focusRequester(playerSettingsPillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "player_settings")
-                                        ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
-                                        }
-
-                                        // 10. Exit Fullscreen
-                                        CinemaActionPill(
-                                            icon = "EXIT_FULLSCREEN",
-                                            label = "Exit",
-                                            accentColor = palette.accent,
-                                            isActive = false
-                                        ) {
-                                            activeToolsSubPanel = ToolsSubPanel.NONE
-                                            panelMode = OverlayPanelMode.NONE
-                                            onToggleFullscreen()
-                                        }
-                                    } else if (isLiveTvStyle) {
+                                    if (isLiveTvStyle) {
                                         // Live TV pills
+                                        val aiMode = settings.effectiveAiEnhanceMode
+                                        val isAiOn = aiMode != AiEnhanceMode.OFF
+                                        FloatingBadgeCinemaPill(
+                                            badgeText = aiMode.shortLabel,
+                                            badgeActive = isAiOn,
+                                            icon = "SPARKLE",
+                                            label = "Video Enhancement",
+                                            accentColor = palette.accent,
+                                            isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE,
+                                            modifier = Modifier
+                                                .focusRequester(enhancePillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "enhance")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.AI_ENHANCE, "enhance", enhancePillRequester)
+                                        }
+
                                         val audioMode = settings.audioEnhanceMode
                                         val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
                                         val audioBadgeText = when {
@@ -1601,7 +1469,7 @@ fun ShreePlaybackOverlay(
                                             badgeText = audioBadgeText,
                                             badgeActive = isAudioDspOn,
                                             icon = "VOLUME",
-                                            label = "Loudness",
+                                            label = "Audio Enhancer",
                                             accentColor = palette.accent,
                                             isActive = isAudioDspOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
                                             modifier = Modifier
@@ -1610,6 +1478,7 @@ fun ShreePlaybackOverlay(
                                         ) {
                                             toggleAnchoredPanel(OverlayPanelMode.AUDIO_ENHANCE, "audio_enhance", audioEnhancePillRequester)
                                         }
+
                                         CinemaActionPill(
                                             icon = "AUDIO_TRACK",
                                             label = "Audio Tracks",
@@ -1621,12 +1490,34 @@ fun ShreePlaybackOverlay(
                                         ) {
                                             toggleAnchoredPanel(OverlayPanelMode.AUDIO, "audio", audioPillRequester)
                                         }
+
                                         CinemaActionPill(
                                             icon = "ASPECT",
                                             label = aspectLabel,
                                             accentColor = palette.accent,
-                                            isActive = false
-                                        ) { onCycleAspect() }
+                                            isActive = panelMode == OverlayPanelMode.ASPECT,
+                                            modifier = Modifier
+                                                .focusRequester(aspectPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "aspect")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.ASPECT, "aspect", aspectPillRequester)
+                                        }
+
+                                        if (isNetworkStream) {
+                                            val qLabel = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                                            CinemaActionPill(
+                                                icon = "VIDEO",
+                                                label = qLabel,
+                                                accentColor = palette.accent,
+                                                isActive = panelMode == OverlayPanelMode.QUALITY || settings.streamQualityCap != StreamQualityCap.AUTO,
+                                                modifier = Modifier
+                                                    .focusRequester(qualityPillRequester)
+                                                    .popoverAnchorTarget(anchorRegistry, "quality")
+                                            ) {
+                                                toggleAnchoredPanel(OverlayPanelMode.QUALITY, "quality", qualityPillRequester)
+                                            }
+                                        }
+
                                         CircleIconControl(
                                             icon = "GEAR",
                                             accentColor = palette.accent,
@@ -1638,6 +1529,7 @@ fun ShreePlaybackOverlay(
                                         ) {
                                             toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
                                         }
+
                                         CinemaActionPill(
                                             icon = "EXIT_FULLSCREEN",
                                             label = "Exit",
@@ -1649,7 +1541,7 @@ fun ShreePlaybackOverlay(
                                             onToggleFullscreen()
                                         }
                                     } else {
-                                        // 1. Left-most: Lock
+                                        // 1. Lock
                                         CinemaActionPill(
                                             icon = "LOCK",
                                             label = "Lock",
@@ -1662,7 +1554,7 @@ fun ShreePlaybackOverlay(
                                             touchOsd()
                                         }
 
-                                        // 2. Tools (opens cascading side-by-side Speed, Aspect, Brightness, Download & Settings sub-panels)
+                                        // 2. Quick Tools
                                         val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
                                         CinemaActionPill(
                                             icon = "SLIDERS",
@@ -1677,135 +1569,165 @@ fun ShreePlaybackOverlay(
                                             toggleAnchoredPanel(OverlayPanelMode.MORE_TOOLS, "tools", toolsPillRequester)
                                         }
 
-                                    // 3. Video Enhancement with glowing floating badge above showing the currently selected mode
-                                    val aiMode = settings.effectiveAiEnhanceMode
-                                    val isAiOn = aiMode != AiEnhanceMode.OFF
-                                    FloatingBadgeCinemaPill(
-                                        badgeText = aiMode.shortLabel,
-                                        badgeActive = isAiOn,
-                                        icon = "SPARKLE",
-                                        label = "Video Enhancement",
-                                        accentColor = palette.accent,
-                                        isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE,
-                                        modifier = Modifier
-                                            .focusRequester(enhancePillRequester)
-                                            .popoverAnchorTarget(anchorRegistry, "enhance")
-                                    ) {
-                                        toggleAnchoredPanel(OverlayPanelMode.AI_ENHANCE, "enhance", enhancePillRequester)
-                                    }
-
-                                    // 4. Dedicated Audio Enhancer right next to Video Enhancement with floating DSP mode badge
-                                    val audioMode = settings.audioEnhanceMode
-                                    val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
-                                    val audioBadgeText = when {
-                                        audioMode != AudioEnhanceMode.OFF && settings.audioBoostDb > 0 ->
-                                            "${audioMode.shortLabel} +${settings.audioBoostDb}"
-                                        audioMode != AudioEnhanceMode.OFF -> audioMode.shortLabel
-                                        settings.audioBoostDb > 0 -> "+${settings.audioBoostDb} dB"
-                                        else -> "Off"
-                                    }
-                                    FloatingBadgeCinemaPill(
-                                        badgeText = audioBadgeText,
-                                        badgeActive = isAudioDspOn,
-                                        icon = "VOLUME",
-                                        label = "Audio Enhancer",
-                                        accentColor = palette.accent,
-                                        isActive = isAudioDspOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
-                                        modifier = Modifier
-                                            .focusRequester(audioEnhancePillRequester)
-                                            .popoverAnchorTarget(anchorRegistry, "audio_enhance")
-                                    ) {
-                                        toggleAnchoredPanel(OverlayPanelMode.AUDIO_ENHANCE, "audio_enhance", audioEnhancePillRequester)
-                                    }
-
-                                    // 5. Download (for streams / saved offline copies) -> rolls up above Download pill
-                                    if (isDownloadableStream || downloadedRecord != null) {
-                                        val dl = activeDownload
-                                        val isDownloading = dl != null && dl.errorMessage == null
-                                        val dlLabel = when {
-                                            dl != null && dl.errorMessage == null -> "${(dl.fraction * 100).roundToInt()}%"
-                                            downloadedRecord != null -> "Saved"
-                                            else -> "Download"
-                                        }
+                                        // 3. Playback Speed with direct roll-up popover
                                         CinemaActionPill(
-                                            icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
-                                            label = dlLabel,
+                                            icon = "SPEED",
+                                            label = speedLabel,
                                             accentColor = palette.accent,
-                                            isActive = isDownloading || downloadedRecord != null || panelMode == OverlayPanelMode.DOWNLOAD,
+                                            isActive = panelMode == OverlayPanelMode.SPEED,
                                             modifier = Modifier
-                                                .focusRequester(downloadPillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "download")
+                                                .focusRequester(speedPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "speed")
                                         ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.DOWNLOAD, "download", downloadPillRequester)
+                                            toggleAnchoredPanel(OverlayPanelMode.SPEED, "speed", speedPillRequester)
                                         }
-                                    }
 
-                                    // 6. Quality (for network streams) -> rolls up directly above Quality pill
-                                    if (isNetworkStream) {
-                                        val qLabel = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                                        // 4. Aspect Ratio with direct roll-up popover
                                         CinemaActionPill(
-                                            icon = "VIDEO",
-                                            label = qLabel,
+                                            icon = "ASPECT",
+                                            label = aspectLabel,
                                             accentColor = palette.accent,
-                                            isActive = panelMode == OverlayPanelMode.QUALITY || settings.streamQualityCap != StreamQualityCap.AUTO,
+                                            isActive = panelMode == OverlayPanelMode.ASPECT,
                                             modifier = Modifier
-                                                .focusRequester(qualityPillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "quality")
+                                                .focusRequester(aspectPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "aspect")
                                         ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.QUALITY, "quality", qualityPillRequester)
+                                            toggleAnchoredPanel(OverlayPanelMode.ASPECT, "aspect", aspectPillRequester)
                                         }
-                                    }
 
-                                    // 7. Audio Tracks (explicitly named so it never confuses with Audio Enhancer)
-                                    CinemaActionPill(
-                                        icon = "AUDIO_TRACK",
-                                        label = "Audio Tracks",
-                                        accentColor = palette.accent,
-                                        isActive = panelMode == OverlayPanelMode.AUDIO,
-                                        modifier = Modifier
-                                            .focusRequester(audioPillRequester)
-                                            .popoverAnchorTarget(anchorRegistry, "audio")
-                                    ) {
-                                        toggleAnchoredPanel(OverlayPanelMode.AUDIO, "audio", audioPillRequester)
-                                    }
+                                        // 5. Video Enhancement with glowing floating badge
+                                        val aiMode = settings.effectiveAiEnhanceMode
+                                        val isAiOn = aiMode != AiEnhanceMode.OFF
+                                        FloatingBadgeCinemaPill(
+                                            badgeText = aiMode.shortLabel,
+                                            badgeActive = isAiOn,
+                                            icon = "SPARKLE",
+                                            label = "Video Enhancement",
+                                            accentColor = palette.accent,
+                                            isActive = isAiOn || panelMode == OverlayPanelMode.AI_ENHANCE,
+                                            modifier = Modifier
+                                                .focusRequester(enhancePillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "enhance")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.AI_ENHANCE, "enhance", enhancePillRequester)
+                                        }
 
-                                    // 8. Subtitles -> rolls up directly above Subtitles pill
-                                    CinemaActionPill(
-                                        icon = "SUBTITLES",
-                                        label = "Subtitles",
-                                        accentColor = palette.accent,
-                                        isActive = panelMode == OverlayPanelMode.SUBTITLE,
-                                        modifier = Modifier
-                                            .focusRequester(subtitlePillRequester)
-                                            .popoverAnchorTarget(anchorRegistry, "subtitle")
-                                    ) {
-                                        toggleAnchoredPanel(OverlayPanelMode.SUBTITLE, "subtitle", subtitlePillRequester)
-                                    }
+                                        // 6. Dedicated Audio Enhancer with floating DSP mode badge
+                                        val audioMode = settings.audioEnhanceMode
+                                        val isAudioDspOn = audioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
+                                        val audioBadgeText = when {
+                                            audioMode != AudioEnhanceMode.OFF && settings.audioBoostDb > 0 ->
+                                                "${audioMode.shortLabel} +${settings.audioBoostDb}"
+                                            audioMode != AudioEnhanceMode.OFF -> audioMode.shortLabel
+                                            settings.audioBoostDb > 0 -> "+${settings.audioBoostDb} dB"
+                                            else -> "Off"
+                                        }
+                                        FloatingBadgeCinemaPill(
+                                            badgeText = audioBadgeText,
+                                            badgeActive = isAudioDspOn,
+                                            icon = "VOLUME",
+                                            label = "Audio Enhancer",
+                                            accentColor = palette.accent,
+                                            isActive = isAudioDspOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
+                                            modifier = Modifier
+                                                .focusRequester(audioEnhancePillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "audio_enhance")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.AUDIO_ENHANCE, "audio_enhance", audioEnhancePillRequester)
+                                        }
 
-                                    // 9. Dedicated Player Settings Gear Icon Button right on the bottom bar
-                                    CircleIconControl(
-                                        icon = "GEAR",
-                                        accentColor = palette.accent,
-                                        isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
-                                        sizeDp = 38,
-                                        modifier = Modifier
-                                            .focusRequester(playerSettingsPillRequester)
-                                            .popoverAnchorTarget(anchorRegistry, "player_settings")
-                                    ) {
-                                        toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
-                                    }
+                                        // 7. Download (for streams / saved offline copies)
+                                        if (isDownloadableStream || downloadedRecord != null) {
+                                            val dl = activeDownload
+                                            val isDownloading = dl != null && dl.errorMessage == null
+                                            val dlLabel = when {
+                                                dl != null && dl.errorMessage == null -> "${(dl.fraction * 100).roundToInt()}%"
+                                                downloadedRecord != null -> "Saved"
+                                                else -> "Download"
+                                            }
+                                            CinemaActionPill(
+                                                icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
+                                                label = dlLabel,
+                                                accentColor = palette.accent,
+                                                isActive = isDownloading || downloadedRecord != null || panelMode == OverlayPanelMode.DOWNLOAD,
+                                                modifier = Modifier
+                                                    .focusRequester(downloadPillRequester)
+                                                    .popoverAnchorTarget(anchorRegistry, "download")
+                                            ) {
+                                                toggleAnchoredPanel(OverlayPanelMode.DOWNLOAD, "download", downloadPillRequester)
+                                            }
+                                        }
 
-                                    // 10. Right-most: Exit Fullscreen
-                                    CinemaActionPill(
-                                        icon = "EXIT_FULLSCREEN",
-                                        label = "Exit",
-                                        accentColor = palette.accent,
-                                        isActive = false
-                                    ) {
-                                        activeToolsSubPanel = ToolsSubPanel.NONE
-                                        panelMode = OverlayPanelMode.NONE
-                                        onToggleFullscreen()
-                                    }
+                                        // 8. Quality (for network streams and YouTube multi-resolution streams)
+                                        if (isNetworkStream || qualityVariants.isNotEmpty()) {
+                                            val qLabel = if (qualityVariants.isNotEmpty()) {
+                                                qualityVariants.find { it.videoUrl == activeVariantUrl }?.label ?: "Quality"
+                                            } else {
+                                                StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
+                                            }
+                                            CinemaActionPill(
+                                                icon = "VIDEO",
+                                                label = qLabel,
+                                                accentColor = palette.accent,
+                                                isActive = panelMode == OverlayPanelMode.QUALITY || settings.streamQualityCap != StreamQualityCap.AUTO,
+                                                modifier = Modifier
+                                                    .focusRequester(qualityPillRequester)
+                                                    .popoverAnchorTarget(anchorRegistry, "quality")
+                                            ) {
+                                                toggleAnchoredPanel(OverlayPanelMode.QUALITY, "quality", qualityPillRequester)
+                                            }
+                                        }
+
+                                        // 9. Audio Tracks
+                                        CinemaActionPill(
+                                            icon = "AUDIO_TRACK",
+                                            label = "Audio Tracks",
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.AUDIO,
+                                            modifier = Modifier
+                                                .focusRequester(audioPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "audio")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.AUDIO, "audio", audioPillRequester)
+                                        }
+
+                                        // 10. Subtitles / CC
+                                        CinemaActionPill(
+                                            icon = "SUBTITLES",
+                                            label = "Subtitles",
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.SUBTITLE,
+                                            modifier = Modifier
+                                                .focusRequester(subtitlePillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "subtitle")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.SUBTITLE, "subtitle", subtitlePillRequester)
+                                        }
+
+                                        // 11. Dedicated Player Settings Gear
+                                        CircleIconControl(
+                                            icon = "GEAR",
+                                            accentColor = palette.accent,
+                                            isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
+                                            sizeDp = 38,
+                                            modifier = Modifier
+                                                .focusRequester(playerSettingsPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "player_settings")
+                                        ) {
+                                            toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
+                                        }
+
+                                        // 12. Exit Fullscreen
+                                        CinemaActionPill(
+                                            icon = "EXIT_FULLSCREEN",
+                                            label = "Exit",
+                                            accentColor = palette.accent,
+                                            isActive = false
+                                        ) {
+                                            activeToolsSubPanel = ToolsSubPanel.NONE
+                                            panelMode = OverlayPanelMode.NONE
+                                            onToggleFullscreen()
+                                        }
                                     }
                                 }
                             }
@@ -2221,6 +2143,146 @@ fun ShreePlaybackOverlay(
                     touchOsd()
                 }
             )
+        }
+
+        // ANCHORED ROLL-UP PLAYBACK SPEED POPOVER (Rolls up directly above Speed pill)
+        AnchoredRollUpPopover(
+            visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.SPEED,
+            registry = anchorRegistry,
+            anchorKey = "speed",
+            width = metrics.scaledDp(280f),
+            palette = palette,
+            defaultHorizontalBias = 0.22f,
+            onDismiss = {
+                panelMode = OverlayPanelMode.NONE
+                touchOsd()
+            }
+        ) {
+            val speedFocusRequester = remember { FocusRequester() }
+            TvModalFocusAnchor(focusRequester = speedFocusRequester, enabled = true, keys = arrayOf("speedPopover"))
+            SheetHeader(
+                title = "Playback Speed",
+                palette = palette,
+                closeFocusRequester = speedFocusRequester,
+                onClose = {
+                    panelMode = OverlayPanelMode.NONE
+                    touchOsd()
+                }
+            )
+            val speedOptions = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            ) {
+                speedOptions.forEach { spd ->
+                    val label = if (spd == 1.0f) "1.0x (Normal)" else "${spd}x"
+                    val isSelected = (spd == 1.0f && (speedLabel == "1x" || speedLabel == "1.0x")) ||
+                        speedLabel.equals("${spd}x", ignoreCase = true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd) {
+                                touchOsd()
+                                if (onSelectSpeed != null) {
+                                    onSelectSpeed(spd)
+                                } else {
+                                    runCatching { player.setPlaybackSpeed(spd) }
+                                    onCycleSpeed()
+                                }
+                                hudToast = "Speed: ${spd}x"
+                                panelMode = OverlayPanelMode.NONE
+                            }
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (isSelected) palette.accent else Color.White,
+                            fontSize = metrics.bodySp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        )
+                        if (isSelected) {
+                            VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
+                        }
+                    }
+                }
+            }
+        }
+
+        // ANCHORED ROLL-UP ASPECT RATIO POPOVER (Rolls up directly above Aspect pill)
+        AnchoredRollUpPopover(
+            visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.ASPECT,
+            registry = anchorRegistry,
+            anchorKey = "aspect",
+            width = metrics.scaledDp(310f),
+            palette = palette,
+            defaultHorizontalBias = 0.32f,
+            onDismiss = {
+                panelMode = OverlayPanelMode.NONE
+                touchOsd()
+            }
+        ) {
+            val aspectFocusRequester = remember { FocusRequester() }
+            TvModalFocusAnchor(focusRequester = aspectFocusRequester, enabled = true, keys = arrayOf("aspectPopover"))
+            SheetHeader(
+                title = "Aspect Ratio / Fit",
+                palette = palette,
+                closeFocusRequester = aspectFocusRequester,
+                onClose = {
+                    panelMode = OverlayPanelMode.NONE
+                    touchOsd()
+                }
+            )
+            val aspectOptions = remember {
+                listOf(
+                    "Fit" to "Fit to Screen (Original Ratio)",
+                    "Fill" to "Stretch to Fill (16:9 Fullscreen)",
+                    "Zoom" to "Crop to Fill (Cinema Zoom Crop)"
+                )
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            ) {
+                aspectOptions.forEach { (mode, desc) ->
+                    val isSelected = aspectLabel.equals(mode, ignoreCase = true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd) {
+                                touchOsd()
+                                if (onSelectAspect != null) {
+                                    onSelectAspect(mode)
+                                } else {
+                                    onCycleAspect()
+                                }
+                                hudToast = "Aspect Ratio: $mode"
+                                panelMode = OverlayPanelMode.NONE
+                            }
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mode,
+                                color = if (isSelected) palette.accent else Color.White,
+                                fontSize = metrics.bodySp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Text(
+                                text = desc,
+                                color = palette.textMuted,
+                                fontSize = metrics.microSp
+                            )
+                        }
+                        if (isSelected) {
+                            VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
+                        }
+                    }
+                }
+            }
         }
 
         // ANCHORED ROLL-UP BRIGHTNESS POPOVER (Fallback standalone sheet if opened directly)
@@ -3538,69 +3600,66 @@ fun BoxScope.StreamQualitySheet(
                         }
                     }
                 }
-            }
-
-            // 1. Custom Resolution Cap Tiers (1080p / 720p / 540p / 480p / 360p / Auto)
-            SettingSectionLabel(
-                if (qualityVariants.isNotEmpty()) "Default Quality Preference" else "Custom Stream Quality Limit",
-                palette
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-                StreamQualityCap.entries.forEach { cap ->
-                    val isSelected = currentCap == cap
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd) {
-                                onSelectCap(cap)
-                            }
-                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = cap.label,
-                                color = if (isSelected) palette.accent else Color.White,
-                                fontSize = metrics.bodySp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                            Text(
-                                text = cap.subtitle,
-                                color = palette.textMuted,
-                                fontSize = metrics.microSp
-                            )
-                        }
-                        if (isSelected) {
-                            VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
-                        }
-                    }
-                }
-            }
-
-            // 2. Exact Adaptive Server Variants (when HLS/DASH manifest exposes multiple tracks)
-            if (detectedTracks.size > 1) {
-                SettingSectionLabel("Server Adaptive Variants", palette)
+            } else {
+                // 1. Custom Resolution Cap Tiers (1080p / 720p / 540p / 480p / 360p / Auto)
+                SettingSectionLabel("Custom Stream Quality Limit", palette)
                 Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-                    detectedTracks.forEach { tr ->
+                    StreamQualityCap.entries.forEach { cap ->
+                        val isSelected = currentCap == cap
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, isSelected = tr.isSelected, cornerRadius = metrics.radiusMd) {
-                                    onSelectExactTrack(tr)
+                                .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd) {
+                                    onSelectCap(cap)
                                 }
                                 .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = tr.label,
-                                color = if (tr.isSelected) palette.accent else Color.White,
-                                fontSize = metrics.bodySp,
-                                fontWeight = if (tr.isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                            if (tr.isSelected) {
-                                Text("ACTIVE", color = palette.accent, fontSize = metrics.microSp, fontWeight = FontWeight.ExtraBold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = cap.label,
+                                    color = if (isSelected) palette.accent else Color.White,
+                                    fontSize = metrics.bodySp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                Text(
+                                    text = cap.subtitle,
+                                    color = palette.textMuted,
+                                    fontSize = metrics.microSp
+                                )
+                            }
+                            if (isSelected) {
+                                VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconSm))
+                            }
+                        }
+                    }
+                }
+
+                // 2. Exact Adaptive Server Variants (when HLS/DASH manifest exposes multiple tracks)
+                if (detectedTracks.size > 1) {
+                    SettingSectionLabel("Server Adaptive Variants", palette)
+                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                        detectedTracks.forEach { tr ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvGlassFocusable(palette = palette, isSelected = tr.isSelected, cornerRadius = metrics.radiusMd) {
+                                        onSelectExactTrack(tr)
+                                    }
+                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = tr.label,
+                                    color = if (tr.isSelected) palette.accent else Color.White,
+                                    fontSize = metrics.bodySp,
+                                    fontWeight = if (tr.isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                if (tr.isSelected) {
+                                    Text("ACTIVE", color = palette.accent, fontSize = metrics.microSp, fontWeight = FontWeight.ExtraBold)
+                                }
                             }
                         }
                     }

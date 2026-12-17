@@ -62,6 +62,7 @@ import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.engine.YourTubePluginLoader
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
+import tv.shree.nexus.model.DisplayScalePreset
 import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
@@ -87,6 +88,7 @@ import tv.shree.nexus.ui.components.tvDpadPaneLayer
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
 import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
 import tv.shree.nexus.ui.components.tvFocusMemory
+import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvInteractive
 import tv.shree.nexus.ui.components.tvSkipFocus
 
@@ -678,6 +680,98 @@ fun SettingsScreen(
                                         }
                                         repeat(liveUiCols - chunk.size) {
                                             Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 5. Global UI Display Scaling (Small 0.85x, Normal 1.0x, Large 1.15x, Custom)
+                            SettingsSubLabel("UI DISPLAY SCALING", palette)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                            ) {
+                                DisplayScalePreset.entries.forEach { preset ->
+                                    val isSelected = settings.displayScalePreset == preset
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .settingsInteractiveSurface(
+                                                palette = palette,
+                                                isSelected = isSelected,
+                                                cornerRadius = metrics.radiusLg,
+                                                idleFill = Color(0x14FFFFFF)
+                                            ) {
+                                                onUpdateSettings(settings.copy(displayScalePresetId = preset.id))
+                                            }
+                                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = preset.label,
+                                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                                fontSize = metrics.bodySp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                            ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                        }
+                                        Text(
+                                            text = when (preset) {
+                                                DisplayScalePreset.SMALL -> "Compact (0.85x) • Fits more items"
+                                                DisplayScalePreset.NORMAL -> "Default (1.0x) • Balanced layout"
+                                                DisplayScalePreset.LARGE -> "Large (1.15x) • Bigger text & cards"
+                                                DisplayScalePreset.CUSTOM -> String.format(java.util.Locale.US, "Custom: %.2fx", settings.effectiveDisplayScale)
+                                            },
+                                            color = palette.textMuted,
+                                            fontSize = metrics.microSp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            if (settings.displayScalePreset == DisplayScalePreset.CUSTOM) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(metrics.radiusMd))
+                                        .background(palette.cardSurfaceBase.copy(alpha = 0.5f))
+                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                                ) {
+                                    Text(
+                                        text = "Scale Factor: ${String.format(java.util.Locale.US, "%.2fx", settings.effectiveDisplayScale)}",
+                                        color = palette.textPrimary,
+                                        fontSize = metrics.bodySp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                        listOf(0.80f, 0.90f, 1.05f, 1.10f, 1.20f, 1.30f).forEach { scaleOption ->
+                                            val isOptSelected = kotlin.math.abs(settings.customDisplayScale - scaleOption) < 0.02f
+                                            Box(
+                                                modifier = Modifier
+                                                    .tvGlassFocusable(
+                                                        palette = palette,
+                                                        isSelected = isOptSelected,
+                                                        cornerRadius = metrics.radiusSm
+                                                    ) {
+                                                        onUpdateSettings(settings.copy(customDisplayScale = scaleOption))
+                                                    }
+                                                    .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
+                                            ) {
+                                                Text(
+                                                    text = "${scaleOption}x",
+                                                    color = if (isOptSelected) palette.accent else palette.textSecondary,
+                                                    fontSize = metrics.captionSp,
+                                                    fontWeight = if (isOptSelected) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            }
                                         }
                                     }
                                 }

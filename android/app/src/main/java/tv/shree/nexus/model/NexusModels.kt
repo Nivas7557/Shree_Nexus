@@ -655,6 +655,22 @@ enum class BrowserVpnMode(val id: String, val label: String, val subtitle: Strin
     }
 }
 
+// Global UI Display Scaling preset (Small, Normal, Large, Custom)
+enum class DisplayScalePreset(
+    val id: String,
+    val label: String,
+    val factor: Float
+) {
+    SMALL("small", "Small", 0.85f),
+    NORMAL("normal", "Normal", 1.0f),
+    LARGE("large", "Large", 1.15f),
+    CUSTOM("custom", "Custom", 1.0f);
+
+    companion object {
+        fun fromId(id: String?): DisplayScalePreset = entries.firstOrNull { it.id == id } ?: NORMAL
+    }
+}
+
 // Live country relay node with real measured TCP ping latency (ms)
 data class VpnServerNode(
     val id: String,
@@ -747,10 +763,13 @@ data class NexusSettingsState(
     val browserVpnBlockWebRtc: Boolean = true,
     val browserBlockThirdPartyRedirects: Boolean = true,
     // Android TV Leanback UI & D-Pad Navigation preferences
-    val tvUiModeId: String = TvUiMode.AUTO.id,
+    val tvUiModeId: String = TvUiMode.LEANBACK.id,
     val leanbackAutoCollapseRail: Boolean = false,
     val leanbackOverscanSafeArea: Boolean = false,
     val leanbackShowRemoteHints: Boolean = true,
+    // Global UI Display Scaling preset & custom factor (Small 0.85x, Normal 1.0x, Large 1.15x, Custom 0.75x..1.35x)
+    val displayScalePresetId: String = DisplayScalePreset.NORMAL.id,
+    val customDisplayScale: Float = 1.0f,
     // Global UI Icon Rendering Style (Colourful Gradients, Smart Focus Glow, or Normal single-color tint)
     val uiIconStyleId: String = UiIconStyle.COLORFUL_GRADIENTS.id,
     // Live TV Hub Layout Mode (Cinema Stage, Ambient Curtain, Zen 2-Pane, Classic 3-Column)
@@ -790,6 +809,14 @@ data class NexusSettingsState(
     val liveTvStartupMode: LiveTvStartupMode get() = LiveTvStartupMode.fromId(liveTvStartupModeId)
     val browserVpnMode: BrowserVpnMode get() = BrowserVpnMode.fromId(browserVpnModeId)
     val tvUiMode: TvUiMode get() = TvUiMode.fromId(tvUiModeId)
+    val displayScalePreset: DisplayScalePreset get() = DisplayScalePreset.fromId(displayScalePresetId)
+    val effectiveDisplayScale: Float
+        get() = when (displayScalePreset) {
+            DisplayScalePreset.SMALL -> 0.85f
+            DisplayScalePreset.NORMAL -> 1.0f
+            DisplayScalePreset.LARGE -> 1.15f
+            DisplayScalePreset.CUSTOM -> customDisplayScale.coerceIn(0.75f, 1.35f)
+        }
     val uiIconStyle: UiIconStyle get() = UiIconStyle.fromId(uiIconStyleId)
     val liveTvUiMode: LiveTvUiMode get() = LiveTvUiMode.fromId(liveTvUiModeId)
     val yourTubeMode: YourTubeMode get() = YourTubeMode.fromId(youtubeModeId)
