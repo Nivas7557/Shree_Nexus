@@ -40,8 +40,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -1318,6 +1320,8 @@ fun VideoPlayerScreen(
                 selectedFolder?.let { folderVideos[it].orEmpty() }.orEmpty()
             }
 
+            val railWidth = metrics.scaledDp(60f, 52f, 68f)
+            val contentStartPad = railWidth + metrics.gapMd
             Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -1336,7 +1340,7 @@ fun VideoPlayerScreen(
                     }
                 )
                 .padding(
-                    start = metrics.scaledDp(84f),
+                    start = contentStartPad,
                     end = metrics.padH,
                     top = metrics.padH,
                     bottom = metrics.gapLg
@@ -1388,6 +1392,7 @@ fun VideoPlayerScreen(
                     if (activeSubSection == VideoSubSection.LOCAL_VIDEOS && selectedFolder != null) {
                         Row(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
                                     selectedFolder = null
                                 }
@@ -1401,6 +1406,7 @@ fun VideoPlayerScreen(
                     } else if (activeSubSection == VideoSubSection.RECENT && watchHistory.isNotEmpty()) {
                         Row(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
                                     onClearWatchHistory()
                                 }
@@ -1437,7 +1443,7 @@ fun VideoPlayerScreen(
                             val folderCols = metrics.gridColumnsFor(
                                 availableWidth = maxWidth,
                                 targetCardWidth = metrics.scaledDp(200f),
-                                minCols = 2,
+                                minCols = if (maxWidth < metrics.scaledDp(360f)) 1 else 2,
                                 maxCols = 4
                             )
                             LazyVerticalGrid(
@@ -1514,7 +1520,7 @@ fun VideoPlayerScreen(
                             val videoCols = metrics.gridColumnsFor(
                                 availableWidth = maxWidth,
                                 targetCardWidth = metrics.scaledDp(205f),
-                                minCols = 2,
+                                minCols = if (maxWidth < metrics.scaledDp(360f)) 1 else 2,
                                 maxCols = 4
                             )
                             LazyVerticalGrid(
@@ -1568,7 +1574,7 @@ fun VideoPlayerScreen(
                             val streamCols = metrics.gridColumnsFor(
                                 availableWidth = maxWidth,
                                 targetCardWidth = metrics.scaledDp(220f),
-                                minCols = 2,
+                                minCols = if (maxWidth < metrics.scaledDp(360f)) 1 else 2,
                                 maxCols = 4
                             )
                             LazyVerticalGrid(
@@ -1600,153 +1606,187 @@ fun VideoPlayerScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .tvGlassFocusable(
-                                                palette = palette,
-                                                cornerRadius = metrics.radiusLg,
-                                                onLongClick = { menuSavedStream = stream },
-                                                onClick = {
-                                                    val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
-                                                    onPlaySession(
-                                                        ActiveMediaSession(
-                                                            uri = playUri,
-                                                            title = stream.title,
-                                                            format = offlineRec?.format ?: stream.format,
-                                                            headers = stream.headers,
-                                                            resumePositionMs = resumeMs,
-                                                            sourceStreamUrl = stream.url,
-                                                            originPageUrl = if (offlineRec != null) "" else stream.originPageUrl,
-                                                            telegramSourceUrl = if (offlineRec != null) "" else stream.telegramSourceUrl
-                                                        )
-                                                    )
-                                                }
+                                            .clip(RoundedCornerShape(metrics.radiusLg))
+                                            .background(palette.glossyCardBrush(focused = false, selected = offlineRec != null))
+                                            .border(
+                                                metrics.hairlineWidth,
+                                                palette.glossyBorderBrush(focused = false, selected = offlineRec != null),
+                                                RoundedCornerShape(metrics.radiusLg)
                                             )
                                             .padding(metrics.gapSm),
-                                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                     ) {
-                                        Box(
+                                        // Main clickable/focusable card body (zero nested focusables inside!)
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .aspectRatio(16f / 9f)
-                                                .clip(RoundedCornerShape(metrics.radiusMd))
-                                                .background(palette.cardSurfaceBase),
-                                            contentAlignment = Alignment.Center
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    cornerRadius = metrics.radiusMd,
+                                                    borderlessWhenIdle = true,
+                                                    onLongClick = { menuSavedStream = stream },
+                                                    onClick = {
+                                                        val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
+                                                        onPlaySession(
+                                                            ActiveMediaSession(
+                                                                uri = playUri,
+                                                                title = stream.title,
+                                                                format = offlineRec?.format ?: stream.format,
+                                                                headers = stream.headers,
+                                                                resumePositionMs = resumeMs,
+                                                                sourceStreamUrl = stream.url,
+                                                                originPageUrl = if (offlineRec != null) "" else stream.originPageUrl,
+                                                                telegramSourceUrl = if (offlineRec != null) "" else stream.telegramSourceUrl
+                                                            )
+                                                        )
+                                                    }
+                                                )
+                                                .padding(metrics.gapXs),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                         ) {
-                                            SavedStreamThumbnailBox(
-                                                stream = stream,
-                                                offlineActive = offlineRec != null,
-                                                palette = palette,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
                                             Box(
                                                 modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .padding(metrics.gapSm)
-                                                    .clip(RoundedCornerShape(metrics.radiusSm))
-                                                    .background(palette.accent)
-                                                    .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(16f / 9f)
+                                                    .clip(RoundedCornerShape(metrics.radiusMd))
+                                                    .background(palette.cardSurfaceBase),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                Text(
-                                                    text = stream.format,
-                                                    color = Color.Black,
-                                                    fontSize = metrics.microSp,
-                                                    fontWeight = FontWeight.Bold
+                                                SavedStreamThumbnailBox(
+                                                    stream = stream,
+                                                    offlineActive = offlineRec != null,
+                                                    palette = palette,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                if (offlineRec != null) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(metrics.gapSm)
+                                                            .clip(RoundedCornerShape(metrics.radiusSm))
+                                                            .background(Color(0xCC000000))
+                                                            .border(metrics.hairlineWidth, palette.accent, RoundedCornerShape(metrics.radiusSm))
+                                                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                                    ) {
+                                                        Text(
+                                                            text = "OFFLINE • ${offlineRec.remainingLabel()}",
+                                                            color = palette.accent,
+                                                            fontSize = metrics.microSp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                } else if (isExpiredLocal) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(metrics.gapSm)
+                                                            .clip(RoundedCornerShape(metrics.radiusSm))
+                                                            .background(Color(0xCC000000))
+                                                            .border(metrics.hairlineWidth, Color(0xFFFFB74D), RoundedCornerShape(metrics.radiusSm))
+                                                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                                    ) {
+                                                        Text(
+                                                            text = "EXPIRED",
+                                                            color = Color(0xFFFFB74D),
+                                                            fontSize = metrics.microSp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                                if (resumeMs > 0L) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomStart)
+                                                            .padding(metrics.gapSm)
+                                                            .clip(RoundedCornerShape(metrics.radiusSm))
+                                                            .background(Color(0xB8000000))
+                                                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                                    ) {
+                                                        Text(
+                                                            text = "Resume ${formatTime(resumeMs)}",
+                                                            color = palette.accent,
+                                                            fontSize = metrics.microSp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = stream.title,
+                                                color = palette.textPrimary,
+                                                fontSize = metrics.headingSp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = when {
+                                                    dlTask != null && dlTask.errorMessage == null -> {
+                                                        val pct = (dlTask.fraction * 100f).toInt()
+                                                        if (dlTask.isPaused) "Paused • $pct%" else "Downloading • $pct%"
+                                                    }
+                                                    offlineRec != null -> "Saved locally (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)})"
+                                                    isExpiredLocal -> "Tap Refresh to auto re-capture"
+                                                    else -> stream.originPageUrl.takeIf { it.isNotBlank() } ?: stream.url
+                                                },
+                                                color = if (dlTask?.isPaused == true) Color(0xFFFFB74D) else palette.textMuted,
+                                                fontSize = metrics.microSp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (dlTask != null && dlTask.errorMessage == null) {
+                                                LinearProgressIndicator(
+                                                    progress = { dlTask.fraction.coerceIn(0f, 1f) },
+                                                    color = palette.accent,
+                                                    trackColor = Color(0x22FFFFFF),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(metrics.progressBarHeight)
+                                                        .clip(RoundedCornerShape(metrics.radiusSm))
                                                 )
                                             }
-                                            if (offlineRec != null) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(metrics.gapSm)
-                                                        .clip(RoundedCornerShape(metrics.radiusSm))
-                                                        .background(Color(0xCC000000))
-                                                        .border(metrics.hairlineWidth, palette.accent, RoundedCornerShape(metrics.radiusSm))
-                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
-                                                ) {
-                                                    Text(
-                                                        text = "OFFLINE • ${offlineRec.remainingLabel()}",
-                                                        color = palette.accent,
-                                                        fontSize = metrics.microSp,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            } else if (isExpiredLocal) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(metrics.gapSm)
-                                                        .clip(RoundedCornerShape(metrics.radiusSm))
-                                                        .background(Color(0xCC000000))
-                                                        .border(metrics.hairlineWidth, Color(0xFFFFB74D), RoundedCornerShape(metrics.radiusSm))
-                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
-                                                ) {
-                                                    Text(
-                                                        text = "EXPIRED",
-                                                        color = Color(0xFFFFB74D),
-                                                        fontSize = metrics.microSp,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            }
-                                            if (resumeMs > 0L) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomStart)
-                                                        .padding(metrics.gapSm)
-                                                        .clip(RoundedCornerShape(metrics.radiusSm))
-                                                        .background(Color(0x99000000))
-                                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
-                                                ) {
-                                                    Text(
-                                                        text = "Resume ${formatTime(resumeMs)}",
-                                                        color = palette.accent,
-                                                        fontSize = metrics.microSp,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                }
-                                            }
                                         }
-                                        Text(
-                                            text = stream.title,
-                                            color = palette.textPrimary,
-                                            fontSize = metrics.headingSp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = when {
-                                                dlTask != null && dlTask.errorMessage == null -> {
-                                                    val pct = (dlTask.fraction * 100f).toInt()
-                                                    if (dlTask.isPaused) "Paused • $pct%" else "Downloading • $pct%"
-                                                }
-                                                offlineRec != null -> "Saved locally (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)})"
-                                                isExpiredLocal -> "Tap Refresh to auto re-capture"
-                                                else -> stream.originPageUrl.takeIf { it.isNotBlank() } ?: stream.url
-                                            },
-                                            color = if (dlTask?.isPaused == true) Color(0xFFFFB74D) else palette.textMuted,
-                                            fontSize = metrics.microSp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (dlTask != null && dlTask.errorMessage == null) {
-                                            LinearProgressIndicator(
-                                                progress = { dlTask.fraction.coerceIn(0f, 1f) },
-                                                color = palette.accent,
-                                                trackColor = Color(0x22FFFFFF),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(metrics.scaledDp(3f))
-                                                    .clip(RoundedCornerShape(metrics.scaledDp(1.5f)))
-                                            )
-                                        }
+
+                                        // Separate sibling action row (clean D-Pad row + 48dp touch targets)
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.End,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            if (dlTask != null && dlTask.errorMessage == null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .tvGlassFocusable(
+                                                            palette = palette,
+                                                            isSelected = !dlTask.isPaused,
+                                                            cornerRadius = metrics.radiusSm,
+                                                            borderlessWhenIdle = true
+                                                        ) {
+                                                            if (dlTask.isPaused) {
+                                                                downloadManager.resumeDownload(stream.url)
+                                                            } else {
+                                                                downloadManager.pauseDownload(stream.url)
+                                                            }
+                                                        }
+                                                        .padding(metrics.gapXs),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    VectorIcon(
+                                                        type = if (dlTask.isPaused) "PLAY" else "PAUSE",
+                                                        tint = if (dlTask.isPaused) palette.accent else Color(0xFFFFB74D),
+                                                        modifier = Modifier.size(metrics.iconSm)
+                                                    )
+                                                }
+                                            }
                                             if (canRefresh) {
                                                 Box(
                                                     modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
                                                         .tvGlassFocusable(
                                                             palette = palette,
                                                             isSelected = isExpiredLocal,
@@ -1764,7 +1804,8 @@ fun VideoPlayerScreen(
                                                                 )
                                                             )
                                                         }
-                                                        .padding(metrics.scaledDp(6f))
+                                                        .padding(metrics.gapXs),
+                                                    contentAlignment = Alignment.Center
                                                 ) {
                                                     VectorIcon(
                                                         type = "REFRESH",
@@ -1772,10 +1813,10 @@ fun VideoPlayerScreen(
                                                         modifier = Modifier.size(metrics.iconSm)
                                                     )
                                                 }
-                                                Spacer(Modifier.width(metrics.gapXs))
                                             }
                                             Box(
                                                 modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
                                                     .tvGlassFocusable(
                                                         palette = palette,
                                                         isSelected = offlineRec != null || (dlTask != null && dlTask.errorMessage == null),
@@ -1784,7 +1825,8 @@ fun VideoPlayerScreen(
                                                     ) {
                                                         downloadDialogStream = stream
                                                     }
-                                                    .padding(metrics.scaledDp(6f))
+                                                    .padding(metrics.gapXs),
+                                                contentAlignment = Alignment.Center
                                             ) {
                                                 VectorIcon(
                                                     type = if (offlineRec != null) "CHECK" else "DOWNLOAD",
@@ -1792,9 +1834,9 @@ fun VideoPlayerScreen(
                                                     modifier = Modifier.size(metrics.iconSm)
                                                 )
                                             }
-                                            Spacer(Modifier.width(metrics.gapXs))
                                             Box(
                                                 modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
                                                     .tvGlassFocusable(
                                                         palette = palette,
                                                         cornerRadius = metrics.radiusSm,
@@ -1802,7 +1844,8 @@ fun VideoPlayerScreen(
                                                     ) {
                                                         onDeleteSavedStream(stream.id)
                                                     }
-                                                    .padding(metrics.scaledDp(6f))
+                                                    .padding(metrics.gapXs),
+                                                contentAlignment = Alignment.Center
                                             ) {
                                                 VectorIcon("TRASH", palette.danger, Modifier.size(metrics.iconSm))
                                             }
@@ -1826,7 +1869,7 @@ fun VideoPlayerScreen(
                             val histCols = metrics.gridColumnsFor(
                                 availableWidth = maxWidth,
                                 targetCardWidth = metrics.scaledDp(220f),
-                                minCols = 2,
+                                minCols = if (maxWidth < metrics.scaledDp(360f)) 1 else 2,
                                 maxCols = 4
                             )
                             LazyVerticalGrid(
@@ -1849,103 +1892,130 @@ fun VideoPlayerScreen(
                                         (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
                                     } else 0f
                                     val isExpiredLocal = TelegramStreamProxy.isDeadLocalProxyUrl(item.uri)
+                                    val isHistNetwork = item.uri.startsWith("http", ignoreCase = true)
+                                    val isHistYouTube = item.format.equals("YOUTUBE", ignoreCase = true) ||
+                                        tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(item.originPageUrl) != null
+                                    val hasHistRefresh = isHistNetwork && !isHistYouTube &&
+                                        (isExpiredLocal || item.originPageUrl.startsWith("http", ignoreCase = true))
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .tvGlassFocusable(
-                                                palette = palette,
-                                                cornerRadius = metrics.radiusLg,
-                                                onLongClick = { menuHistoryItem = item },
-                                                onClick = {
-                                                    onPlaySession(
-                                                        ActiveMediaSession(
-                                                            uri = item.uri,
-                                                            title = item.title,
-                                                            format = item.format,
-                                                            headers = item.headers,
-                                                            resumePositionMs = item.positionMs,
-                                                            originPageUrl = item.originPageUrl,
-                                                            telegramSourceUrl = item.telegramSourceUrl
-                                                        )
-                                                    )
-                                                }
+                                            .clip(RoundedCornerShape(metrics.radiusLg))
+                                            .background(palette.glossyCardBrush(focused = false, selected = false))
+                                            .border(
+                                                metrics.hairlineWidth,
+                                                palette.glossyBorderBrush(focused = false, selected = false),
+                                                RoundedCornerShape(metrics.radiusLg)
                                             )
                                             .padding(metrics.gapSm),
-                                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                     ) {
-                                        Box(
+                                        // Main clickable/focusable card body (zero nested focusables inside!)
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .aspectRatio(16f / 9f)
-                                                .clip(RoundedCornerShape(metrics.radiusMd))
-                                                .background(palette.cardSurfaceBase),
-                                            contentAlignment = Alignment.Center
+                                                .tvGlassFocusable(
+                                                    palette = palette,
+                                                    cornerRadius = metrics.radiusMd,
+                                                    borderlessWhenIdle = true,
+                                                    onLongClick = { menuHistoryItem = item },
+                                                    onClick = {
+                                                        onPlaySession(
+                                                            ActiveMediaSession(
+                                                                uri = item.uri,
+                                                                title = item.title,
+                                                                format = item.format,
+                                                                headers = item.headers,
+                                                                resumePositionMs = item.positionMs,
+                                                                originPageUrl = item.originPageUrl,
+                                                                telegramSourceUrl = item.telegramSourceUrl
+                                                            )
+                                                        )
+                                                    }
+                                                )
+                                                .padding(metrics.gapXs),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(
-                                                        Brush.linearGradient(
-                                                            listOf(palette.accent.copy(alpha = 0.22f), Color(0xFF071114))
-                                                        )
-                                                    ),
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(16f / 9f)
+                                                    .clip(RoundedCornerShape(metrics.radiusMd))
+                                                    .background(palette.cardSurfaceBase),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconLg))
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .padding(metrics.gapSm)
-                                                    .clip(RoundedCornerShape(metrics.radiusSm))
-                                                    .background(palette.accent)
-                                                    .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
-                                            ) {
-                                                Text(
-                                                    text = item.format,
-                                                    color = Color.Black,
-                                                    fontSize = metrics.microSp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                            if (isExpiredLocal) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .align(Alignment.TopEnd)
+                                                        .fillMaxSize()
+                                                        .background(
+                                                            Brush.linearGradient(
+                                                                listOf(palette.accent.copy(alpha = 0.22f), Color(0xFF071114))
+                                                            )
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconLg))
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
                                                         .padding(metrics.gapSm)
                                                         .clip(RoundedCornerShape(metrics.radiusSm))
-                                                        .background(Color(0xCC000000))
-                                                        .border(metrics.hairlineWidth, Color(0xFFFFB74D), RoundedCornerShape(metrics.radiusSm))
+                                                        .background(palette.accent)
                                                         .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
                                                 ) {
                                                     Text(
-                                                        text = "EXPIRED",
-                                                        color = Color(0xFFFFB74D),
+                                                        text = item.format,
+                                                        color = Color.Black,
                                                         fontSize = metrics.microSp,
-                                                        fontWeight = FontWeight.Bold
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
                                                     )
                                                 }
+                                                if (isExpiredLocal) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(metrics.gapSm)
+                                                            .clip(RoundedCornerShape(metrics.radiusSm))
+                                                            .background(Color(0xCC000000))
+                                                            .border(metrics.hairlineWidth, Color(0xFFFFB74D), RoundedCornerShape(metrics.radiusSm))
+                                                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                                    ) {
+                                                        Text(
+                                                            text = "EXPIRED",
+                                                            color = Color(0xFFFFB74D),
+                                                            fontSize = metrics.microSp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                                LinearProgressIndicator(
+                                                    progress = { progress },
+                                                    color = palette.accent,
+                                                    trackColor = Color(0x33FFFFFF),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomCenter)
+                                                        .fillMaxWidth()
+                                                        .height(metrics.scaledDp(4f))
+                                                )
                                             }
-                                            LinearProgressIndicator(
-                                                progress = { progress },
-                                                color = palette.accent,
-                                                trackColor = Color(0x33FFFFFF),
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomCenter)
-                                                    .fillMaxWidth()
-                                                    .height(metrics.scaledDp(4f))
+                                            Text(
+                                                text = item.title,
+                                                color = palette.textPrimary,
+                                                fontSize = metrics.headingSp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        Text(
-                                            text = item.title,
-                                            color = palette.textPrimary,
-                                            fontSize = metrics.headingSp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+
+                                        // Separate sibling action row (clean D-Pad row + 48dp touch targets)
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = metrics.gapXs),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -1953,17 +2023,16 @@ fun VideoPlayerScreen(
                                                 text = "Resume ${formatTime(item.positionMs)}",
                                                 color = palette.accent,
                                                 fontSize = metrics.microSp,
-                                                fontWeight = FontWeight.SemiBold
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
                                             )
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                val isHistNetwork = item.uri.startsWith("http", ignoreCase = true)
-                                                val isHistYouTube = item.format.equals("YOUTUBE", ignoreCase = true) ||
-                                                    tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(item.originPageUrl) != null
-                                                val hasHistRefresh = isHistNetwork && !isHistYouTube &&
-                                                    (isExpiredLocal || item.originPageUrl.startsWith("http", ignoreCase = true))
                                                 if (hasHistRefresh) {
                                                     Box(
                                                         modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
                                                             .tvGlassFocusable(
                                                                 palette = palette,
                                                                 isSelected = isExpiredLocal,
@@ -1981,7 +2050,8 @@ fun VideoPlayerScreen(
                                                                     )
                                                                 )
                                                             }
-                                                            .padding(metrics.scaledDp(6f))
+                                                            .padding(metrics.gapXs),
+                                                        contentAlignment = Alignment.Center
                                                     ) {
                                                         VectorIcon(
                                                             type = "REFRESH",
@@ -1989,10 +2059,10 @@ fun VideoPlayerScreen(
                                                             modifier = Modifier.size(metrics.iconSm)
                                                         )
                                                     }
-                                                    Spacer(Modifier.width(metrics.gapXs))
                                                 }
                                                 Box(
                                                     modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
                                                         .tvGlassFocusable(
                                                             palette = palette,
                                                             cornerRadius = metrics.radiusSm,
@@ -2000,10 +2070,11 @@ fun VideoPlayerScreen(
                                                         ) {
                                                             onDeleteWatchHistoryItem(item.uri)
                                                         }
-                                                        .padding(metrics.scaledDp(6f))
-                                                    ) {
-                                                        VectorIcon("TRASH", palette.danger, Modifier.size(metrics.iconSm))
-                                                    }
+                                                        .padding(metrics.gapXs),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    VectorIcon("TRASH", palette.danger, Modifier.size(metrics.iconSm))
+                                                }
                                             }
                                         }
                                     }
@@ -2014,52 +2085,45 @@ fun VideoPlayerScreen(
                 }
 
                 VideoSubSection.CAST_URL -> {
+                    val castScrollState = rememberScrollState()
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(metrics.radiusLg))
-                            .background(palette.glossyCardBrush(false, false))
-                            .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusLg))
-                            .padding(metrics.padH),
-                        verticalArrangement = Arrangement.spacedBy(metrics.gapLg)
+                            .fillMaxSize()
+                            .verticalScroll(castScrollState)
+                            .tvDpadScrollContainer(castScrollState, isVertical = true),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
                     ) {
-                        Text(
-                            "Direct Stream URL (HLS / DASH / MKV / MP4)",
-                            color = palette.textPrimary,
-                            fontSize = metrics.headingSp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(metrics.radiusLg))
+                                .background(palette.glossyCardBrush(false, false))
+                                .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusLg))
+                                .padding(metrics.padH),
+                            verticalArrangement = Arrangement.spacedBy(metrics.gapLg)
                         ) {
-                            TvGlassTextField(
-                                value = customStreamUrl,
-                                onValueChange = { customStreamUrl = it },
-                                placeholder = "Paste .m3u8, .mpd, or direct video link...",
-                                palette = palette,
-                                fontSize = metrics.bodySp,
-                                cornerRadius = metrics.radiusMd,
-                                horizontalPadding = metrics.padH,
-                                verticalPadding = metrics.gapMd,
-                                backgroundColor = Color(0x40000000),
-                                imeAction = ImeAction.Go,
-                                onSubmit = {
-                                    if (customStreamUrl.isNotBlank()) {
-                                        onPlaySession(
-                                            ActiveMediaSession(
-                                                uri = customStreamUrl.trim(),
-                                                title = "Network Stream",
-                                                format = "STREAM"
-                                            )
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
+                            Text(
+                                "Direct Stream URL (HLS / DASH / MKV / MP4)",
+                                color = palette.textPrimary,
+                                fontSize = metrics.headingSp,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Row(
-                                modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusMd) {
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TvGlassTextField(
+                                    value = customStreamUrl,
+                                    onValueChange = { customStreamUrl = it },
+                                    placeholder = "Paste .m3u8, .mpd, or direct video link...",
+                                    palette = palette,
+                                    fontSize = metrics.bodySp,
+                                    cornerRadius = metrics.radiusMd,
+                                    horizontalPadding = metrics.padH,
+                                    verticalPadding = metrics.gapMd,
+                                    backgroundColor = Color(0x40000000),
+                                    imeAction = ImeAction.Go,
+                                    onSubmit = {
                                         if (customStreamUrl.isNotBlank()) {
                                             onPlaySession(
                                                 ActiveMediaSession(
@@ -2069,43 +2133,61 @@ fun VideoPlayerScreen(
                                                 )
                                             )
                                         }
-                                    }
-                                    .padding(horizontal = metrics.scaledDp(16f), vertical = metrics.gapMd),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                            ) {
-                                VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
-                                Text("Play", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusMd) {
+                                            if (customStreamUrl.isNotBlank()) {
+                                                onPlaySession(
+                                                    ActiveMediaSession(
+                                                        uri = customStreamUrl.trim(),
+                                                        title = "Network Stream",
+                                                        format = "STREAM"
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        .padding(horizontal = metrics.scaledDp(16f), vertical = metrics.gapMd),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
+                                    Text("Play", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                                }
                             }
-                        }
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(metrics.hairlineWidth)
-                                .background(palette.glassHairline)
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(2f))) {
-                                Text("Wireless TV Cast", color = palette.textPrimary, fontSize = metrics.headingSp, fontWeight = FontWeight.SemiBold)
-                                Text("Open Android system cast receiver settings", color = palette.textSecondary, fontSize = metrics.bodySp)
-                            }
-                            Row(
+                            Box(
                                 modifier = Modifier
-                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
-                                        runCatching { context.startActivity(Intent("android.settings.CAST_SETTINGS")) }
-                                    }
-                                    .padding(horizontal = metrics.padH, vertical = metrics.gapSm),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    .fillMaxWidth()
+                                    .height(metrics.hairlineWidth)
+                                    .background(palette.glassHairline)
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                VectorIcon("CAST", palette.accent, Modifier.size(metrics.iconSm))
-                                Text("Cast Settings", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(2f))) {
+                                    Text("Wireless TV Cast", color = palette.textPrimary, fontSize = metrics.headingSp, fontWeight = FontWeight.SemiBold)
+                                    Text("Open Android system cast receiver settings", color = palette.textSecondary, fontSize = metrics.bodySp)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
+                                            runCatching { context.startActivity(Intent("android.settings.CAST_SETTINGS")) }
+                                        }
+                                        .padding(horizontal = metrics.padH, vertical = metrics.gapSm),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    VectorIcon("CAST", palette.accent, Modifier.size(metrics.iconSm))
+                                    Text("Cast Settings", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
@@ -2114,13 +2196,21 @@ fun VideoPlayerScreen(
         }
 
         // FLOATING Left Sub-Menu Rail Overlay scaled to active viewport (zero right-side resizing)
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(metrics.scaledDp(56f))
+                .width(railWidth)
                 .background(Color(0x28000000))
                 .align(Alignment.CenterStart)
-        )
+        ) {
+            Spacer(modifier = Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .width(metrics.hairlineWidth)
+                    .fillMaxHeight()
+                    .background(palette.glassHairline)
+            )
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -2156,6 +2246,7 @@ fun VideoPlayerScreen(
                     isSelected = activeSubSection == section,
                     count = badgeCount,
                     palette = palette,
+                    modifier = Modifier.testTag("video_sub_${section.name.lowercase()}"),
                     onSelect = {
                         onSelectSubSection(section)
                         if (section == VideoSubSection.LOCAL_VIDEOS) selectedFolder = null
@@ -2512,7 +2603,7 @@ fun VideoPlayerScreen(
     }
 }
 
-// Floating sub-menu icon that smoothly rolls out its label to the right on focus without resizing content
+// Floating sub-menu icon that smoothly rolls out its label to the right on focus without clipping glow or shifting content
 @Composable
 private fun FloatingRollingSubIcon(
     section: VideoSubSection,
@@ -2528,11 +2619,7 @@ private fun FloatingRollingSubIcon(
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(metrics.radiusMd))
-            .background(
-                if (isFocused) palette.cardSurfaceBase.copy(alpha = 0.96f) else Color.Transparent,
-                RoundedCornerShape(metrics.radiusMd)
-            )
+            .minimumInteractiveComponentSize()
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = isSelected,
@@ -2541,13 +2628,13 @@ private fun FloatingRollingSubIcon(
                 onFocusStateChanged = { isFocused = it },
                 onClick = onSelect
             )
-            .padding(horizontal = metrics.scaledDp(10f), vertical = metrics.scaledDp(10f)),
+            .padding(horizontal = metrics.scaledDp(11f, 9f, 14f), vertical = metrics.scaledDp(11f, 9f, 14f)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         VectorIcon(
             type = section.iconType,
-            tint = if (isFocused || isSelected) palette.accent else palette.textSecondary,
-            modifier = Modifier.size(metrics.scaledDp(19f))
+            tint = if (isFocused) Color.White else if (isSelected) palette.accent else palette.textSecondary,
+            modifier = Modifier.size(metrics.scaledDp(20f, 17f, 24f))
         )
         AnimatedVisibility(
             visible = isFocused,
@@ -2557,7 +2644,7 @@ private fun FloatingRollingSubIcon(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
-                modifier = Modifier.padding(start = metrics.scaledDp(10f), end = metrics.scaledDp(4f))
+                modifier = Modifier.padding(start = metrics.scaledDp(10f, 8f, 12f), end = metrics.scaledDp(4f, 3f, 6f))
             ) {
                 Text(
                     text = section.label,
@@ -2885,7 +2972,7 @@ private fun LeanbackVideoLibraryHub(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(metrics.pctH(0.21f, min = metrics.scaledDp(104f), max = metrics.scaledDp(140f)))
+                    .heightIn(min = metrics.pctH(0.20f, min = metrics.scaledDp(104f), max = metrics.scaledDp(136f)))
                     .clip(RoundedCornerShape(metrics.radiusXl))
                     .background(heroBgBrush)
                     .border(metrics.hairlineWidth, palette.glossyBorderBrush(focused = false, selected = true), RoundedCornerShape(metrics.radiusXl))
@@ -2982,6 +3069,7 @@ private fun LeanbackVideoLibraryHub(
                     headerAction = {
                         Row(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
                                     onClearWatchHistory()
                                 }
@@ -3155,29 +3243,33 @@ private fun LeanbackVideoLibraryHub(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val statusBadgeText = when {
+                                        dlTask != null && dlTask.errorMessage == null -> {
+                                            val pct = (dlTask.fraction * 100f).toInt()
+                                            if (dlTask.isPaused) "PAUSED • $pct%" else "DL • $pct%"
+                                        }
+                                        offlineRec != null -> "OFFLINE • ${offlineRec.remainingLabel()}"
+                                        else -> "STREAM"
+                                    }
+                                    val statusBadgeColor = when {
+                                        dlTask?.isPaused == true -> Color(0xFFFFB74D)
+                                        offlineRec != null || dlTask != null -> palette.accent
+                                        else -> palette.secondary
+                                    }
                                     Text(
-                                        text = stream.format,
-                                        color = Color.Black,
+                                        text = statusBadgeText,
+                                        color = statusBadgeColor,
                                         fontSize = metrics.microSp,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .background(palette.accent, RoundedCornerShape(tokens.radiusSm * 0.6f))
-                                            .padding(horizontal = tokens.spaceXs, vertical = tokens.spaceXs * 0.4f)
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    if (offlineRec != null) {
-                                        Text(
-                                            text = "OFFLINE",
-                                            color = palette.accent,
-                                            fontSize = metrics.microSp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "Hold OK = Menu",
-                                            color = palette.textMuted,
-                                            fontSize = metrics.microSp
-                                        )
-                                    }
+                                    Text(
+                                        text = "Hold OK = Menu",
+                                        color = palette.textMuted,
+                                        fontSize = metrics.microSp,
+                                        maxLines = 1
+                                    )
                                 }
                                 Text(
                                     text = stream.title,
@@ -3312,6 +3404,7 @@ private fun LeanbackVideoLibraryHub(
                     )
                     Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusMd) {
                                 if (customStreamUrl.isNotBlank()) {
                                     onPlaySession(
