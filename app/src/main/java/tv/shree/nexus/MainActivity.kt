@@ -85,6 +85,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import androidx.media3.exoplayer.ExoPlayer
 import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.data.db.RecentMediaRepository
 import tv.shree.nexus.engine.AppUpdateUiState
 import tv.shree.nexus.engine.AppUpdaterEngine
 import tv.shree.nexus.engine.BackgroundSyncEngine
@@ -343,6 +344,7 @@ fun ShreeNexusApp(
 ) {
     val context = LocalContext.current
     val store = remember { NexusStore(context) }
+    val recentMediaRepo = remember { RecentMediaRepository.create(context) }
     val downloadManager = remember { StreamDownloadManager(context, store) }
 
     // Core reactive states loaded dynamically from persistent local storage (Live TV leads as primary tab)
@@ -534,9 +536,10 @@ fun ShreeNexusApp(
             store.prunePreferencesBounds()
         }
 
-        // Schedule native periodic JobScheduler sync and run silent startup AdBlock + IPTV + APK checks
+        // Schedule native periodic JobScheduler sync, migrate legacy watch history to Room, and run startup checks
         BackgroundSyncEngine.scheduleOrCancelJob(context, latestSettings)
         launch(Dispatchers.IO) {
+            recentMediaRepo.migrateLegacyIfNeeded(store)
             BackgroundSyncEngine.syncAllContent(context, store, force = false)
             delay(2_200L)
             AppUpdaterEngine.checkForUpdates(context, store, manual = false)
@@ -916,6 +919,7 @@ fun ShreeNexusApp(
                                 settings = settings,
                                 palette = palette,
                                 store = store,
+                                recentMediaRepo = recentMediaRepo,
                                 onToggleAiEnhance = {
                                     updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
                                 },
@@ -941,6 +945,7 @@ fun ShreeNexusApp(
                                 settings = settings,
                                 palette = palette,
                                 store = store,
+                                recentMediaRepo = recentMediaRepo,
                                 onUpdateSettings = { updated -> updateSettings(updated) },
                                 onPlaySession = { session -> launchInUnifiedPlayer(session, returnDestination = NavDestination.YOUTUBE) },
                                 onOpenSettings = { selectDestination(NavDestination.SETTINGS) }
@@ -1294,6 +1299,14 @@ fun ShreeNexusApp(
                                     val ytId = tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(originPageUrl)
                                         ?: tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(uri)
                                     if (!ytId.isNullOrBlank()) {
+                                        appScope.launch {
+                                            recentMediaRepo.updateYourTubeProgress(
+                                                videoId = ytId,
+                                                positionMs = posMs,
+                                                durationMs = durMs,
+                                                fallbackTitle = title
+                                            )
+                                        }
                                         store.updateYourTubeWatchProgress(ytId, posMs, durMs)
                                     }
                                 } else {

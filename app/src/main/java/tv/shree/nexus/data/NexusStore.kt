@@ -13,6 +13,7 @@ import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserHistoryItem
 import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.BrowserVpnMode
+import tv.shree.nexus.model.CompiledSettingDefaults
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.DownloadedStreamRecord
@@ -83,45 +84,49 @@ class NexusStore(context: Context) {
                 .putBoolean("browser_vpn_v3_migrated", true)
                 .apply()
         }
-        // One-time safe migration: enable Video Enhancement AI Auto by default so playback looks crisp immediately
+        // One-time safe migration: align AI Video Enhance with compiled defaults on legacy builds lacking explicit key
         if (!prefs.getBoolean("ai_enhance_auto_v2_migrated", false)) {
             val prevEnabled = prefs.getBoolean("ai_enhance_enabled", false)
             val prevMode = prefs.getString("ai_enhance_mode", null)
             val editor = prefs.edit().putBoolean("ai_enhance_auto_v2_migrated", true)
-            if (!prevEnabled || prevMode.isNullOrBlank() || prevMode == AiEnhanceMode.OFF.id) {
-                editor.putBoolean("ai_enhance_enabled", true)
-                editor.putString("ai_enhance_mode", AiEnhanceMode.AI_AUTO.id)
+            if (!prevEnabled || prevMode.isNullOrBlank()) {
+                editor.putBoolean("ai_enhance_enabled", CompiledSettingDefaults.aiEnhanceEnabled)
+                editor.putString("ai_enhance_mode", CompiledSettingDefaults.aiEnhanceModeId)
             }
             editor.apply()
         }
-        val savedDialogueBoost = prefs.getBoolean("dialogue_boost_enabled", false)
+        val savedDialogueBoost = prefs.getBoolean("dialogue_boost_enabled", CompiledSettingDefaults.dialogueBoostEnabled)
         val savedAudioEnhanceMode = prefs.getString("audio_enhance_mode", null)
-            ?: if (savedDialogueBoost) AudioEnhanceMode.VOICE_CLARITY.id else AudioEnhanceMode.OFF.id
+            ?: if (savedDialogueBoost) AudioEnhanceMode.VOICE_CLARITY.id else CompiledSettingDefaults.audioEnhanceModeId
+        val resolvedPluginRepo = prefs.getString("media_plugin_repo", CompiledSettingDefaults.mediaPluginRepo)
+            ?.trim()
+            ?.ifBlank { CompiledSettingDefaults.mediaPluginRepo }
+            ?: CompiledSettingDefaults.mediaPluginRepo
         return NexusSettingsState(
-            sidebarRatio = prefs.getFloat("sidebar_ratio", 0.21f).coerceIn(0.18f, 0.30f),
-            autoHideSidebarInFullscreen = prefs.getBoolean("auto_hide_sidebar", true),
-            themePresetId = prefs.getString("theme_preset", NexusThemePreset.EMERALD_GARDEN.id)
-                ?: NexusThemePreset.EMERALD_GARDEN.id,
-            themeSurfaceStyleId = prefs.getString("theme_surface_style", ThemeSurfaceStyle.AURORA_GRADIENT.id)
-                ?: ThemeSurfaceStyle.AURORA_GRADIENT.id,
-            searchEngineId = prefs.getString("search_engine", SearchEnginePreset.DUCKDUCKGO.id)
-                ?: SearchEnginePreset.DUCKDUCKGO.id,
-            shieldEnabled = prefs.getBoolean("shield_enabled", true),
+            sidebarRatio = prefs.getFloat("sidebar_ratio", CompiledSettingDefaults.sidebarRatio).coerceIn(0.18f, 0.30f),
+            autoHideSidebarInFullscreen = prefs.getBoolean("auto_hide_sidebar", CompiledSettingDefaults.autoHideSidebarInFullscreen),
+            themePresetId = prefs.getString("theme_preset", CompiledSettingDefaults.themePresetId)
+                ?: CompiledSettingDefaults.themePresetId,
+            themeSurfaceStyleId = prefs.getString("theme_surface_style", CompiledSettingDefaults.themeSurfaceStyleId)
+                ?: CompiledSettingDefaults.themeSurfaceStyleId,
+            searchEngineId = prefs.getString("search_engine", CompiledSettingDefaults.searchEngineId)
+                ?: CompiledSettingDefaults.searchEngineId,
+            shieldEnabled = prefs.getBoolean("shield_enabled", CompiledSettingDefaults.shieldEnabled),
             aggressiveAdBlock = prefs.getBoolean("aggressive_ad_block", false),
-            popupBlockEnabled = prefs.getBoolean("popup_block", true),
+            popupBlockEnabled = prefs.getBoolean("popup_block", CompiledSettingDefaults.popupBlockEnabled),
             elementBlockMode = prefs.getBoolean("element_block", false),
-            virtualCursorEnabled = prefs.getBoolean("virtual_cursor", true),
-            cursorSpeed = prefs.getFloat("cursor_speed", 18f).coerceIn(10f, 32f),
-            aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", true),
-            aiEnhanceModeId = prefs.getString("ai_enhance_mode", AiEnhanceMode.AI_AUTO.id)
-                ?: AiEnhanceMode.AI_AUTO.id,
+            virtualCursorEnabled = prefs.getBoolean("virtual_cursor", CompiledSettingDefaults.virtualCursorEnabled),
+            cursorSpeed = prefs.getFloat("cursor_speed", CompiledSettingDefaults.cursorSpeed).coerceIn(10f, 32f),
+            aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", CompiledSettingDefaults.aiEnhanceEnabled),
+            aiEnhanceModeId = prefs.getString("ai_enhance_mode", CompiledSettingDefaults.aiEnhanceModeId)
+                ?: CompiledSettingDefaults.aiEnhanceModeId,
             aiEnhanceStrength = prefs.getFloat("ai_enhance_strength", 1.0f).coerceIn(0.55f, 1.25f),
             dialogueBoostEnabled = savedDialogueBoost,
             audioEnhanceModeId = savedAudioEnhanceMode,
             audioBoostDb = prefs.getInt("audio_boost_db", 0).coerceIn(0, 6),
-            streamQualityCapId = prefs.getString("stream_quality_cap", StreamQualityCap.AUTO.id)
-                ?: StreamQualityCap.AUTO.id,
-            desktopUserAgent = prefs.getBoolean("desktop_user_agent", true),
+            streamQualityCapId = prefs.getString("stream_quality_cap", CompiledSettingDefaults.streamQualityCapId)
+                ?: CompiledSettingDefaults.streamQualityCapId,
+            desktopUserAgent = prefs.getBoolean("desktop_user_agent", CompiledSettingDefaults.desktopUserAgent),
             minBufferSec = prefs.getInt("player_min_buffer_sec", 15).coerceIn(5, 120),
             maxBufferSec = prefs.getInt("player_max_buffer_sec", 50).coerceIn(15, 300),
             startBufferMs = prefs.getInt("player_start_buffer_ms", 1200).coerceIn(500, 10_000),
@@ -154,7 +159,7 @@ class NexusStore(context: Context) {
             liveTvLastChannelUrl = prefs.getString("livetv_last_channel_url", "") ?: "",
             liveTvLastChannelName = prefs.getString("livetv_last_channel_name", "") ?: "",
             liveTvLastCategory = prefs.getString("livetv_last_category", "All") ?: "All",
-            transcoderEnabled = prefs.getBoolean("exp_transcoder_enabled", false),
+            transcoderEnabled = prefs.getBoolean("exp_transcoder_enabled", CompiledSettingDefaults.transcoderEnabled),
             transcoderServerUrl = prefs.getString("exp_transcoder_url", "") ?: "",
             transcoderAccessToken = prefs.getString("exp_transcoder_token", "") ?: "",
             browserVpnEnabled = prefs.getBoolean("browser_vpn_enabled", false),
@@ -165,21 +170,24 @@ class NexusStore(context: Context) {
             browserVpnProxyPort = prefs.getInt("browser_vpn_proxy_port", 8118).coerceIn(1, 65535),
             browserVpnAutoBookmarks = prefs.getBoolean("browser_vpn_auto_bookmarks", false),
             browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true),
-            tvUiModeId = prefs.getString("tv_ui_mode", TvUiMode.LEANBACK.id) ?: TvUiMode.LEANBACK.id,
-            displayScalePresetId = prefs.getString("display_scale_preset", tv.shree.nexus.model.DisplayScalePreset.NORMAL.id)
-                ?: tv.shree.nexus.model.DisplayScalePreset.NORMAL.id,
-            customDisplayScale = tv.shree.nexus.model.quantizeDisplayScale(prefs.getFloat("custom_display_scale", 1.0f)),
-            leanbackAutoCollapseRail = prefs.getBoolean("leanback_auto_collapse_rail_v2", false),
-            leanbackOverscanSafeArea = prefs.getBoolean("leanback_overscan_safe_area", false),
-            leanbackShowRemoteHints = prefs.getBoolean("leanback_show_remote_hints", true),
-            uiIconStyleId = prefs.getString("ui_icon_style", UiIconStyle.COLORFUL_GRADIENTS.id)
-                ?: UiIconStyle.COLORFUL_GRADIENTS.id,
-            liveTvUiModeId = prefs.getString("livetv_ui_mode", LiveTvUiMode.CINEMA_STAGE.id)
-                ?: LiveTvUiMode.CINEMA_STAGE.id,
-            browserMaxTabs = prefs.getInt("browser_max_tabs", 3).coerceIn(1, 3),
-            browserAutoCleanCache = prefs.getBoolean("browser_auto_clean_cache", true),
-            browserPauseInactiveTabs = prefs.getBoolean("browser_pause_inactive_tabs", true),
-            sidebarAnimateLogo = prefs.getBoolean("sidebar_animate_logo", false),
+            tvUiModeId = prefs.getString("tv_ui_mode", CompiledSettingDefaults.tvUiModeId)
+                ?: CompiledSettingDefaults.tvUiModeId,
+            displayScalePresetId = prefs.getString("display_scale_preset", CompiledSettingDefaults.displayScalePresetId)
+                ?: CompiledSettingDefaults.displayScalePresetId,
+            customDisplayScale = tv.shree.nexus.model.quantizeDisplayScale(
+                prefs.getFloat("custom_display_scale", CompiledSettingDefaults.customDisplayScale)
+            ),
+            leanbackAutoCollapseRail = prefs.getBoolean("leanback_auto_collapse_rail_v2", CompiledSettingDefaults.leanbackAutoCollapseRail),
+            leanbackOverscanSafeArea = prefs.getBoolean("leanback_overscan_safe_area", CompiledSettingDefaults.leanbackOverscanSafeArea),
+            leanbackShowRemoteHints = prefs.getBoolean("leanback_show_remote_hints", CompiledSettingDefaults.leanbackShowRemoteHints),
+            uiIconStyleId = prefs.getString("ui_icon_style", CompiledSettingDefaults.uiIconStyleId)
+                ?: CompiledSettingDefaults.uiIconStyleId,
+            liveTvUiModeId = prefs.getString("livetv_ui_mode", CompiledSettingDefaults.liveTvUiModeId)
+                ?: CompiledSettingDefaults.liveTvUiModeId,
+            browserMaxTabs = prefs.getInt("browser_max_tabs", CompiledSettingDefaults.browserMaxTabs).coerceIn(1, 3),
+            browserAutoCleanCache = prefs.getBoolean("browser_auto_clean_cache", CompiledSettingDefaults.browserAutoCleanCache),
+            browserPauseInactiveTabs = prefs.getBoolean("browser_pause_inactive_tabs", CompiledSettingDefaults.browserPauseInactiveTabs),
+            sidebarAnimateLogo = prefs.getBoolean("sidebar_animate_logo", CompiledSettingDefaults.sidebarAnimateLogo),
             githubReleaseRepo = prefs.getString("updater_github_repo", null)
                 ?.trim()
                 ?.takeIf {
@@ -189,81 +197,84 @@ class NexusStore(context: Context) {
                         !it.equals("Nivas7557/Shree_Nexus_New", ignoreCase = true)
                 }
                 ?: tv.shree.nexus.BuildConfig.DEFAULT_GITHUB_REPO,
-            joinBetaUpdates = prefs.getBoolean("updater_join_beta", false),
-            autoCheckAppUpdates = prefs.getBoolean("updater_auto_check_apk", true),
+            joinBetaUpdates = prefs.getBoolean("updater_join_beta", CompiledSettingDefaults.joinBetaUpdates),
+            autoCheckAppUpdates = prefs.getBoolean("updater_auto_check_apk", CompiledSettingDefaults.autoCheckAppUpdates),
             skippedUpdateTag = prefs.getString("updater_skipped_tag", "") ?: "",
-            autoSyncContentLists = prefs.getBoolean("updater_auto_sync_content", true),
-            contentSyncIntervalHours = prefs.getInt("updater_sync_interval_hours", 24).coerceIn(24, 168),
-            contentSyncWifiOnly = prefs.getBoolean("updater_sync_wifi_only", true),
-            youtubeModeId = prefs.getString("youtube_mode_id", tv.shree.nexus.model.YourTubeMode.SMARTTUBE_HYBRID.id)
-                ?: tv.shree.nexus.model.YourTubeMode.SMARTTUBE_HYBRID.id,
-            smartTubeChannelId = prefs.getString("smarttube_channel_id", tv.shree.nexus.model.SmartTubeChannel.STABLE.id)
-                ?: tv.shree.nexus.model.SmartTubeChannel.STABLE.id,
-            mediaPluginRepo = prefs.getString("media_plugin_repo", "Nivas7557/Shree_Media_Plugins")
-                ?.trim()
-                ?.ifBlank { "Nivas7557/Shree_Media_Plugins" }
-                ?: "Nivas7557/Shree_Media_Plugins",
+            autoSyncContentLists = prefs.getBoolean("updater_auto_sync_content", CompiledSettingDefaults.autoSyncContentLists),
+            contentSyncIntervalHours = prefs.getInt("updater_sync_interval_hours", CompiledSettingDefaults.contentSyncIntervalHours).coerceIn(24, 168),
+            contentSyncWifiOnly = prefs.getBoolean("updater_sync_wifi_only", CompiledSettingDefaults.contentSyncWifiOnly),
+            youtubeModeId = prefs.getString("youtube_mode_id", CompiledSettingDefaults.youtubeModeId)
+                ?: CompiledSettingDefaults.youtubeModeId,
+            smartTubeChannelId = prefs.getString("smarttube_channel_id", CompiledSettingDefaults.smartTubeChannelId)
+                ?: CompiledSettingDefaults.smartTubeChannelId,
+            mediaPluginRepo = resolvedPluginRepo,
             savedPluginRepos = parseSavedPluginRepos(
                 raw = prefs.getString("saved_media_plugin_repos", null),
-                activeRepo = prefs.getString("media_plugin_repo", "Nivas7557/Shree_Media_Plugins")
-                    ?.trim()
-                    ?.ifBlank { "Nivas7557/Shree_Media_Plugins" }
-                    ?: "Nivas7557/Shree_Media_Plugins"
+                activeRepo = resolvedPluginRepo
             ),
-            pipAutoEnterOnHome = prefs.getBoolean("pip_auto_enter_on_home", true),
-            videoMiniPopupEnabled = prefs.getBoolean("video_mini_popup_enabled", false),
-            pipCornerId = prefs.getString("pip_corner_id", PipCorner.BOTTOM_END.id)
-                ?: PipCorner.BOTTOM_END.id,
-            liveTvPipOnHome = prefs.getBoolean("livetv_pip_on_home", false),
+            pipAutoEnterOnHome = prefs.getBoolean("pip_auto_enter_on_home", CompiledSettingDefaults.pipAutoEnterOnHome),
+            videoMiniPopupEnabled = prefs.getBoolean("video_mini_popup_enabled", CompiledSettingDefaults.videoMiniPopupEnabled),
+            pipCornerId = prefs.getString("pip_corner_id", CompiledSettingDefaults.pipCornerId)
+                ?: CompiledSettingDefaults.pipCornerId,
+            liveTvPipOnHome = prefs.getBoolean("livetv_pip_on_home", CompiledSettingDefaults.liveTvPipOnHome),
             browserVpnSortId = prefs.getString("browser_vpn_sort_id", VpnSortOption.PING_ASC.id)
                 ?: VpnSortOption.PING_ASC.id,
             browserVpnAutoPingOnOpen = prefs.getBoolean("browser_vpn_auto_ping_on_open", true),
-            liveKeyUpId = prefs.getString("live_key_up", LiveTvRemoteAction.CHANNEL_UP.id)
-                ?: LiveTvRemoteAction.CHANNEL_UP.id,
-            liveKeyDownId = prefs.getString("live_key_down", LiveTvRemoteAction.CHANNEL_DOWN.id)
-                ?: LiveTvRemoteAction.CHANNEL_DOWN.id,
-            liveKeyLeftId = prefs.getString("live_key_left", LiveTvRemoteAction.OPEN_GUIDE.id)
-                ?: LiveTvRemoteAction.OPEN_GUIDE.id,
-            liveKeyRightId = prefs.getString("live_key_right", LiveTvRemoteAction.SHOW_OSD.id)
-                ?: LiveTvRemoteAction.SHOW_OSD.id,
-            liveKeyOkId = prefs.getString("live_key_ok", LiveTvRemoteAction.SHOW_OSD.id)
-                ?: LiveTvRemoteAction.SHOW_OSD.id,
-            liveKeyMenuId = prefs.getString("live_key_menu", LiveTvRemoteAction.OPEN_EPG.id)
-                ?: LiveTvRemoteAction.OPEN_EPG.id,
-            liveKeyChannelUpId = prefs.getString("live_key_ch_up", LiveTvRemoteAction.CHANNEL_UP.id)
-                ?: LiveTvRemoteAction.CHANNEL_UP.id,
-            liveKeyChannelDownId = prefs.getString("live_key_ch_down", LiveTvRemoteAction.CHANNEL_DOWN.id)
-                ?: LiveTvRemoteAction.CHANNEL_DOWN.id,
-            liveKeyPlayPauseId = prefs.getString("live_key_play_pause", LiveTvRemoteAction.PLAY_PAUSE.id)
-                ?: LiveTvRemoteAction.PLAY_PAUSE.id,
-            liveKeyRewindId = prefs.getString("live_key_rewind", LiveTvRemoteAction.TIMESHIFT_BACK.id)
-                ?: LiveTvRemoteAction.TIMESHIFT_BACK.id,
-            liveKeyFastForwardId = prefs.getString("live_key_ff", LiveTvRemoteAction.TIMESHIFT_FORWARD.id)
-                ?: LiveTvRemoteAction.TIMESHIFT_FORWARD.id,
-            playerKeyLeftId = prefs.getString("player_key_left", PlayerRemoteAction.SEEK_BACK.id)
-                ?: PlayerRemoteAction.SEEK_BACK.id,
-            playerKeyRightId = prefs.getString("player_key_right", PlayerRemoteAction.SEEK_FORWARD.id)
-                ?: PlayerRemoteAction.SEEK_FORWARD.id,
-            playerKeyUpId = prefs.getString("player_key_up", PlayerRemoteAction.SHOW_CONTROLS.id)
-                ?: PlayerRemoteAction.SHOW_CONTROLS.id,
-            playerKeyDownId = prefs.getString("player_key_down", PlayerRemoteAction.PLAYBACK_TOOLS.id)
-                ?: PlayerRemoteAction.PLAYBACK_TOOLS.id,
-            playerKeyOkId = prefs.getString("player_key_ok", PlayerRemoteAction.PLAY_PAUSE.id)
-                ?: PlayerRemoteAction.PLAY_PAUSE.id,
-            playerKeyMenuId = prefs.getString("player_key_menu", PlayerRemoteAction.PLAYBACK_TOOLS.id)
-                ?: PlayerRemoteAction.PLAYBACK_TOOLS.id,
-            playerKeyPlayPauseId = prefs.getString("player_key_play_pause", PlayerRemoteAction.PLAY_PAUSE.id)
-                ?: PlayerRemoteAction.PLAY_PAUSE.id,
-            playerKeyRewindId = prefs.getString("player_key_rewind", PlayerRemoteAction.SEEK_BACK.id)
-                ?: PlayerRemoteAction.SEEK_BACK.id,
-            playerKeyFastForwardId = prefs.getString("player_key_ff", PlayerRemoteAction.SEEK_FORWARD.id)
-                ?: PlayerRemoteAction.SEEK_FORWARD.id
+            liveKeyUpId = prefs.getString("live_key_up", CompiledSettingDefaults.liveKeyUpId)
+                ?: CompiledSettingDefaults.liveKeyUpId,
+            liveKeyDownId = prefs.getString("live_key_down", CompiledSettingDefaults.liveKeyDownId)
+                ?: CompiledSettingDefaults.liveKeyDownId,
+            liveKeyLeftId = prefs.getString("live_key_left", CompiledSettingDefaults.liveKeyLeftId)
+                ?: CompiledSettingDefaults.liveKeyLeftId,
+            liveKeyRightId = prefs.getString("live_key_right", CompiledSettingDefaults.liveKeyRightId)
+                ?: CompiledSettingDefaults.liveKeyRightId,
+            liveKeyOkId = prefs.getString("live_key_ok", CompiledSettingDefaults.liveKeyOkId)
+                ?: CompiledSettingDefaults.liveKeyOkId,
+            liveKeyMenuId = prefs.getString("live_key_menu", CompiledSettingDefaults.liveKeyMenuId)
+                ?: CompiledSettingDefaults.liveKeyMenuId,
+            liveKeyChannelUpId = prefs.getString("live_key_ch_up", CompiledSettingDefaults.liveKeyChannelUpId)
+                ?: CompiledSettingDefaults.liveKeyChannelUpId,
+            liveKeyChannelDownId = prefs.getString("live_key_ch_down", CompiledSettingDefaults.liveKeyChannelDownId)
+                ?: CompiledSettingDefaults.liveKeyChannelDownId,
+            liveKeyPlayPauseId = prefs.getString("live_key_play_pause", CompiledSettingDefaults.liveKeyPlayPauseId)
+                ?: CompiledSettingDefaults.liveKeyPlayPauseId,
+            liveKeyRewindId = prefs.getString("live_key_rewind", CompiledSettingDefaults.liveKeyRewindId)
+                ?: CompiledSettingDefaults.liveKeyRewindId,
+            liveKeyFastForwardId = prefs.getString("live_key_ff", CompiledSettingDefaults.liveKeyFastForwardId)
+                ?: CompiledSettingDefaults.liveKeyFastForwardId,
+            playerKeyLeftId = prefs.getString("player_key_left", CompiledSettingDefaults.playerKeyLeftId)
+                ?: CompiledSettingDefaults.playerKeyLeftId,
+            playerKeyRightId = prefs.getString("player_key_right", CompiledSettingDefaults.playerKeyRightId)
+                ?: CompiledSettingDefaults.playerKeyRightId,
+            playerKeyUpId = prefs.getString("player_key_up", CompiledSettingDefaults.playerKeyUpId)
+                ?: CompiledSettingDefaults.playerKeyUpId,
+            playerKeyDownId = prefs.getString("player_key_down", CompiledSettingDefaults.playerKeyDownId)
+                ?: CompiledSettingDefaults.playerKeyDownId,
+            playerKeyOkId = prefs.getString("player_key_ok", CompiledSettingDefaults.playerKeyOkId)
+                ?: CompiledSettingDefaults.playerKeyOkId,
+            playerKeyMenuId = prefs.getString("player_key_menu", CompiledSettingDefaults.playerKeyMenuId)
+                ?: CompiledSettingDefaults.playerKeyMenuId,
+            playerKeyPlayPauseId = prefs.getString("player_key_play_pause", CompiledSettingDefaults.playerKeyPlayPauseId)
+                ?: CompiledSettingDefaults.playerKeyPlayPauseId,
+            playerKeyRewindId = prefs.getString("player_key_rewind", CompiledSettingDefaults.playerKeyRewindId)
+                ?: CompiledSettingDefaults.playerKeyRewindId,
+            playerKeyFastForwardId = prefs.getString("player_key_ff", CompiledSettingDefaults.playerKeyFastForwardId)
+                ?: CompiledSettingDefaults.playerKeyFastForwardId
         )
+    }
+
+    /**
+     * Restore settings to the compile-time DEFAULT_SETTINGS.txt defaults while keeping IPTV channel history.
+     */
+    fun resetSettingsToCompiledDefaults(current: NexusSettingsState): NexusSettingsState {
+        val reset = NexusSettingsState.fromCompiledDefaults(preservingHistoryFrom = current)
+        saveSettings(reset)
+        return reset
     }
 
     // Parse saved plugin repository slugs from newline-delimited preferences while always keeping default & active repo
     private fun parseSavedPluginRepos(raw: String?, activeRepo: String): List<String> {
-        val defaultRepo = "Nivas7557/Shree_Media_Plugins"
+        val defaultRepo = CompiledSettingDefaults.mediaPluginRepo
         val parsed = raw.orEmpty()
             .lineSequence()
             .map { it.trim() }

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
@@ -90,12 +91,17 @@ import tv.shree.nexus.ui.components.CinemaCommandBar
 import tv.shree.nexus.ui.components.CrashLogViewerDialog
 import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
 import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.NexusDialogProperties
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.NexusWindowClass
 import tv.shree.nexus.ui.components.PluginRepositoryListSection
 import tv.shree.nexus.ui.components.TvDpadDirection
 import tv.shree.nexus.ui.components.TvGlassTextField
+import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.cinemaCircleFocusable
+import tv.shree.nexus.ui.components.nexusDialogSafePadding
 import tv.shree.nexus.ui.components.rememberTvDpadLayer
 import tv.shree.nexus.ui.components.tvDpadPaneLayer
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
@@ -103,6 +109,8 @@ import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
 import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvInteractive
+import tv.shree.nexus.ui.components.tvModalSurface
+import tv.shree.nexus.ui.components.tvScrimDismiss
 import tv.shree.nexus.ui.components.tvSkipFocus
 
 private enum class SettingsCategory(
@@ -179,6 +187,7 @@ fun SettingsScreen(
     var isCleaningCache by remember { mutableStateOf(false) }
     var crashLogCount by remember { mutableIntStateOf(0) }
     var showCrashLogsDialog by remember { mutableStateOf(false) }
+    var showResetDefaultsDialog by remember { mutableStateOf(false) }
     var lastApkCheckMs by remember { mutableLongStateOf(store.getLastApkCheckAtMs()) }
     val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
     val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
@@ -218,7 +227,7 @@ fun SettingsScreen(
         }
     }
 
-    BackHandler(enabled = isScreenActive && isRightDetailFocused && !showCrashLogsDialog) {
+    BackHandler(enabled = isScreenActive && isRightDetailFocused && !showCrashLogsDialog && !showResetDefaultsDialog) {
         runCatching { categoryFocusRequesters[selectedCategory]?.requestFocus() }
     }
 
@@ -229,7 +238,7 @@ fun SettingsScreen(
             .padding(horizontal = metrics.padH, vertical = metrics.padV),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
-        // Unified Cinema Command Bar Header + Active Category Identity + Build Pill
+        // Unified Cinema Command Bar Header + Active Category Identity + Reset Defaults & Build Pill
         CinemaCommandBar(palette = palette) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -240,7 +249,15 @@ fun SettingsScreen(
                     modifier = Modifier
                         .size(metrics.badgeSquareSize)
                         .clip(RoundedCornerShape(metrics.radiusMd))
-                        .background(palette.accent.copy(alpha = 0.16f)),
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    palette.accent.copy(alpha = 0.24f),
+                                    palette.secondary.copy(alpha = 0.14f)
+                                )
+                            )
+                        )
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusMd)),
                     contentAlignment = Alignment.Center
                 ) {
                     VectorIcon(selectedCategory.iconKey, palette.accent, Modifier.size(metrics.iconMd))
@@ -263,21 +280,52 @@ fun SettingsScreen(
                     )
                 }
             }
-            Text(
-                text = "v${BuildConfig.VERSION_NAME}  •  Build #${BuildConfig.VERSION_CODE}",
-                color = palette.accent,
-                fontSize = metrics.captionSp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(metrics.radiusSm))
-                    .background(palette.accent.copy(alpha = 0.14f))
-                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .testTag("reset_compiled_defaults_button")
+                        .minimumInteractiveComponentSize()
+                        .settingsInteractiveSurface(
+                            palette = palette,
+                            isSelected = false,
+                            cornerRadius = metrics.radiusSm,
+                            idleFill = Color(0x18FFFFFF)
+                        ) {
+                            showResetDefaultsDialog = true
+                        }
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                ) {
+                    VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconXs))
+                    Text(
+                        text = "Reset Defaults",
+                        color = palette.textPrimary,
+                        fontSize = metrics.captionSp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME}  •  #${BuildConfig.VERSION_CODE}",
+                    color = palette.accent,
+                    fontSize = metrics.captionSp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(metrics.radiusSm))
+                        .background(palette.accent.copy(alpha = 0.14f))
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(metrics.radiusSm))
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
+                )
+            }
         }
 
-        // 2-Column Open Layout: Left Rounded Floating Category Pills + Right Fluid Interactive Canvas (zero divider lines)
-        val railWidth = metrics.pctW(0.24f, metrics.scaledDp(174f), metrics.scaledDp(238f))
+        // 2-Column Cinema Glass Settings Console: Docked Category Rail + Structured Glass Detail Canvas
+        val railWidth = metrics.pctW(0.24f, metrics.scaledDp(176f), metrics.scaledDp(242f))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -288,11 +336,21 @@ fun SettingsScreen(
                 modifier = Modifier
                     .width(railWidth)
                     .fillMaxHeight()
+                    .clip(RoundedCornerShape(metrics.radiusXl))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                palette.cardSurfaceBase.copy(alpha = 0.62f),
+                                palette.solidBg.copy(alpha = 0.48f)
+                            )
+                        )
+                    )
+                    .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.10f), RoundedCornerShape(metrics.radiusXl))
                     .tvDpadWorkspaceLayer(
                         layerId = "settings_rail",
                         externalLayer = railLayer,
-                        isScreenActive = isScreenActive && !showCrashLogsDialog,
-                        entryEnabled = !showCrashLogsDialog,
+                        isScreenActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
+                        entryEnabled = !showCrashLogsDialog && !showResetDefaultsDialog,
                         wrapRightToNextRow = false,
                         onEnterOverride = {
                             runCatching {
@@ -312,8 +370,8 @@ fun SettingsScreen(
                     )
                     .tvDpadScrollContainer(railScrollState, isVertical = true)
                     .verticalScroll(railScrollState)
-                    .padding(vertical = metrics.gapXs * 0.5f, horizontal = metrics.gapXs * 0.5f),
-                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                    .padding(metrics.gapSm),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
             ) {
                 SettingsCategory.entries.forEach { category ->
                     val isSelected = selectedCategory == category
@@ -337,8 +395,8 @@ fun SettingsScreen(
                                 palette = palette,
                                 isSelected = isSelected,
                                 cornerRadius = metrics.radiusLg,
-                                idleFill = palette.cardSurfaceBase.copy(alpha = 0.72f),
-                                slideOnFocusDp = metrics.gapXs,
+                                idleFill = Color(0x0DFFFFFF),
+                                slideOnFocusDp = metrics.gapXs * 0.7f,
                                 onFocusStateChanged = { focused ->
                                     if (focused) focusedCategory = category
                                 }
@@ -346,11 +404,10 @@ fun SettingsScreen(
                                 selectedCategory = category
                                 detailLayer.focusFirstItem()
                             }
-                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
-                        // Sleek glowing pill indicator for active category
                         Box(
                             modifier = Modifier
                                 .width(metrics.scaledDp(3f, min = 2.5f, max = 4f))
@@ -358,11 +415,19 @@ fun SettingsScreen(
                                 .clip(CircleShape)
                                 .background(if (isSelected) palette.accent else Color(0x28FFFFFF))
                         )
-                        VectorIcon(
-                            type = category.iconKey,
-                            tint = if (isSelected) palette.accent else palette.textSecondary,
-                            modifier = Modifier.size(metrics.iconMd)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(metrics.scaledDp(30f, min = 26f, max = 36f))
+                                .clip(RoundedCornerShape(metrics.radiusSm))
+                                .background(if (isSelected) palette.accent.copy(alpha = 0.18f) else Color(0x14FFFFFF)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon(
+                                type = category.iconKey,
+                                tint = if (isSelected) palette.accent else palette.textSecondary,
+                                modifier = Modifier.size(metrics.iconSm)
+                            )
+                        }
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.25f)
@@ -394,7 +459,7 @@ fun SettingsScreen(
                     .fillMaxHeight()
                     .tvDpadPaneLayer(
                         layer = detailLayer,
-                        isActive = isScreenActive && !showCrashLogsDialog,
+                        isActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
                         exitLeftToSidebar = false,
                         onEdgeOverflow = { dir ->
                             if (dir == TvDpadDirection.LEFT) {
@@ -423,282 +488,310 @@ fun SettingsScreen(
                 ) {
                     when (activeCategory) {
                         SettingsCategory.APPEARANCE -> {
-                            // 1. Live Surface Style Showcase (Fluid Interactive Cards)
-                            SettingsSubLabel("SURFACE ATMOSPHERE", palette)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                            ) {
-                                ThemeSurfaceStyle.entries.forEach { style ->
-                                    val isSelected = settings.surfaceStyle == style
-                                    val isAurora = style == ThemeSurfaceStyle.AURORA_GRADIENT
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .settingsInteractiveSurface(
-                                                palette = palette,
-                                                isSelected = isSelected,
-                                                cornerRadius = metrics.radiusLg,
-                                                idleFill = Color(0x15FFFFFF)
-                                            ) { onUpdateSettings(settings.copy(themeSurfaceStyleId = style.id)) }
-                                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapMd),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(width = metrics.scaledDp(44f), height = metrics.scaledDp(36f))
-                                                .clip(RoundedCornerShape(metrics.radiusMd))
-                                                .background(
-                                                    if (isAurora) {
-                                                        Brush.linearGradient(
-                                                            listOf(
-                                                                Color(settings.theme.bgTopHex),
-                                                                Color(settings.theme.glowHex),
-                                                                Color(settings.theme.tertiaryGlowHex),
-                                                                Color(settings.theme.secondaryHex)
-                                                            )
-                                                        )
-                                                    } else {
-                                                        Brush.linearGradient(
-                                                            listOf(
-                                                                Color(settings.theme.solidBgHex),
-                                                                Color(settings.theme.solidBgHex)
-                                                            )
-                                                        )
-                                                    }
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (!isAurora) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(metrics.iconXs)
-                                                        .clip(CircleShape)
-                                                        .background(Color(settings.theme.accentHex))
-                                                )
-                                            }
-                                        }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
-                                        ) {
-                                            Text(
-                                                text = style.label,
-                                                color = if (isSelected) palette.accent else palette.textPrimary,
-                                                fontSize = metrics.headingSp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = style.subtitle,
-                                                color = palette.textMuted,
-                                                fontSize = metrics.labelSp,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
-                                    }
-                                }
-                            }
-
-                            // 2. Interactive Color Theme Swatch Gallery (Spacious, Full Untruncated Names)
-                            SettingsSubLabel("COLOR THEME", palette)
-                            val showAuroraSwatch = settings.surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
-                            val themeCols = when (metrics.windowClass) {
-                                NexusWindowClass.COMPACT_PHONE -> 2
-                                NexusWindowClass.WIDE_PHONE, NexusWindowClass.TABLET -> 3
-                                NexusWindowClass.TV_LEANBACK -> 4
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-                                NexusThemePreset.entries.chunked(themeCols).forEach { rowPresets ->
+                            // 1. Theme Surface Style (Gradient Aura vs Pure Solid Glass)
+                            SettingsGlassCard(palette = palette) {
+                                SettingsSubLabel("THEME", palette)
+                                val surfaceCols = if (metrics.isCompact) 1 else 2
+                                ThemeSurfaceStyle.entries.chunked(surfaceCols).forEach { rowStyles ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                                     ) {
-                                        rowPresets.forEach { preset ->
-                                            val isSelected = settings.themePresetId == preset.id
+                                        rowStyles.forEach { style ->
+                                            val isSelected = settings.surfaceStyle == style
+                                            val isAurora = style == ThemeSurfaceStyle.AURORA_GRADIENT
                                             Row(
                                                 modifier = Modifier
                                                     .weight(1f)
+                                                    .testTag("theme_surface_style_${style.id}")
                                                     .settingsInteractiveSurface(
                                                         palette = palette,
                                                         isSelected = isSelected,
-                                                        cornerRadius = metrics.radiusMd,
-                                                        idleFill = Color(0x14FFFFFF)
-                                                    ) { onUpdateSettings(settings.copy(themePresetId = preset.id)) }
-                                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                                        cornerRadius = metrics.radiusLg,
+                                                        idleFill = Color(0x15FFFFFF)
+                                                    ) { onUpdateSettings(settings.copy(themeSurfaceStyleId = style.id)) }
+                                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapMd),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                                             ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(width = metrics.scaledDp(30f), height = metrics.scaledDp(22f))
-                                                        .clip(RoundedCornerShape(metrics.radiusSm))
+                                                        .size(width = metrics.scaledDp(42f), height = metrics.scaledDp(34f))
+                                                        .clip(RoundedCornerShape(metrics.radiusMd))
                                                         .background(
-                                                            if (showAuroraSwatch) {
+                                                            if (isAurora) {
                                                                 Brush.linearGradient(
                                                                     listOf(
-                                                                        Color(preset.bgTopHex),
-                                                                        Color(preset.glowHex),
-                                                                        Color(preset.tertiaryGlowHex),
-                                                                        Color(preset.secondaryHex)
+                                                                        Color(settings.theme.bgTopHex),
+                                                                        Color(settings.theme.glowHex),
+                                                                        Color(settings.theme.tertiaryGlowHex),
+                                                                        Color(settings.theme.secondaryHex)
                                                                     )
                                                                 )
                                                             } else {
                                                                 Brush.linearGradient(
                                                                     listOf(
-                                                                        Color(preset.solidBgHex),
-                                                                        Color(preset.solidBgHex)
+                                                                        Color(settings.theme.solidBgHex),
+                                                                        Color(settings.theme.solidBgHex)
                                                                     )
                                                                 )
                                                             }
+                                                        )
+                                                        .border(
+                                                            metrics.hairlineWidth,
+                                                            Color.White.copy(alpha = 0.16f),
+                                                            RoundedCornerShape(metrics.radiusMd)
                                                         ),
                                                     contentAlignment = Alignment.Center
                                                 ) {
-                                                    if (!showAuroraSwatch) {
+                                                    if (!isAurora) {
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(metrics.statusDotSize)
+                                                                .size(metrics.iconXs)
                                                                 .clip(CircleShape)
-                                                                .background(Color(preset.accentHex))
+                                                                .background(Color(settings.theme.accentHex))
                                                         )
                                                     }
                                                 }
-                                                Text(
-                                                    text = preset.label,
-                                                    color = if (isSelected) palette.accent else palette.textPrimary,
-                                                    fontSize = metrics.labelSp,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                if (isSelected) {
-                                                    ActiveSelectionDot(isSelected = true, accent = Color(preset.accentHex))
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.45f)
+                                                ) {
+                                                    Text(
+                                                        text = style.label,
+                                                        color = if (isSelected) palette.accent else palette.textPrimary,
+                                                        fontSize = metrics.headingSp,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = style.subtitle,
+                                                        color = palette.textMuted,
+                                                        fontSize = metrics.labelSp,
+                                                        lineHeight = metrics.scaledSp(14.5f),
+                                                        maxLines = 3
+                                                    )
                                                 }
+                                                ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
                                             }
-                                        }
-                                        repeat(themeCols - rowPresets.size) {
-                                            Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
                             }
 
-                            // 3. UI Icon Style Interactive Tiles
-                            SettingsSubLabel("UI ICON STYLE", palette)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                            ) {
-                                UiIconStyle.entries.forEach { iconStyle ->
-                                    val isSelected = settings.uiIconStyle == iconStyle
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .settingsInteractiveSurface(
-                                                palette = palette,
-                                                isSelected = isSelected,
-                                                cornerRadius = metrics.radiusLg,
-                                                idleFill = Color(0x14FFFFFF)
-                                            ) { onUpdateSettings(settings.copy(uiIconStyleId = iconStyle.id)) }
-                                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                    ) {
+                            // 2. Color Theme Swatch Gallery (Wider 3-col TV / 2-col Phone grid so full theme names never clip)
+                            SettingsGlassCard(palette = palette) {
+                                SettingsSubLabel("COLOR THEME", palette)
+                                val showAuroraSwatch = settings.surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
+                                val themeCols = if (metrics.windowClass == NexusWindowClass.TV_LEANBACK) 3 else 2
+                                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                    NexusThemePreset.entries.chunked(themeCols).forEach { rowPresets ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                            ) {
-                                                val previewTint = if (isSelected) palette.accent else palette.textSecondary
-                                                VectorIcon("LIVE_TV", previewTint, Modifier.size(metrics.iconMd), overrideStyle = iconStyle)
-                                                VectorIcon("VIDEO", previewTint, Modifier.size(metrics.iconMd), overrideStyle = iconStyle)
-                                                VectorIcon("BROWSER", previewTint, Modifier.size(metrics.iconMd), overrideStyle = iconStyle)
-                                                VectorIcon("SEARCH", palette.textSecondary, Modifier.size(metrics.iconSm), overrideStyle = iconStyle)
+                                            rowPresets.forEach { preset ->
+                                                val isSelected = settings.themePresetId == preset.id
+                                                Row(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("theme_preset_${preset.id}")
+                                                        .settingsInteractiveSurface(
+                                                            palette = palette,
+                                                            isSelected = isSelected,
+                                                            cornerRadius = metrics.radiusMd,
+                                                            idleFill = Color(0x14FFFFFF)
+                                                        ) { onUpdateSettings(settings.copy(themePresetId = preset.id)) }
+                                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(width = metrics.scaledDp(26f), height = metrics.scaledDp(20f))
+                                                            .clip(RoundedCornerShape(metrics.radiusSm))
+                                                            .background(
+                                                                if (showAuroraSwatch) {
+                                                                    Brush.linearGradient(
+                                                                        listOf(
+                                                                            Color(preset.bgTopHex),
+                                                                            Color(preset.glowHex),
+                                                                            Color(preset.tertiaryGlowHex),
+                                                                            Color(preset.secondaryHex)
+                                                                        )
+                                                                    )
+                                                                } else {
+                                                                    Brush.linearGradient(
+                                                                        listOf(
+                                                                            Color(preset.solidBgHex),
+                                                                            Color(preset.solidBgHex)
+                                                                        )
+                                                                    )
+                                                                }
+                                                            )
+                                                            .border(
+                                                                metrics.hairlineWidth,
+                                                                Color.White.copy(alpha = 0.14f),
+                                                                RoundedCornerShape(metrics.radiusSm)
+                                                            ),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (!showAuroraSwatch) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(metrics.statusDotSize)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color(preset.accentHex))
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = preset.label,
+                                                        color = if (isSelected) palette.accent else palette.textPrimary,
+                                                        fontSize = metrics.labelSp,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                        lineHeight = metrics.scaledSp(14f),
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    if (isSelected) {
+                                                        ActiveSelectionDot(isSelected = true, accent = Color(preset.accentHex))
+                                                    }
+                                                }
                                             }
-                                            ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                            repeat(themeCols - rowPresets.size) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
                                         }
-                                        Text(
-                                            text = iconStyle.label,
-                                            color = if (isSelected) palette.accent else palette.textPrimary,
-                                            fontSize = metrics.bodySp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = iconStyle.subtitle,
-                                            color = palette.textMuted,
-                                            fontSize = metrics.captionSp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
                                 }
                             }
 
-                            // 4. Live TV Layout Interactive Preview Cards
-                            SettingsSubLabel("LIVE TV UI", palette)
-                            val liveUiCols = if (isCompactDetail) 2 else 4
-                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-                                LiveTvUiMode.entries.chunked(liveUiCols).forEach { chunk ->
+                            // 3. UI Icon Style Interactive Tiles (Full untruncated subtitles)
+                            SettingsGlassCard(palette = palette) {
+                                SettingsSubLabel("UI ICON STYLE", palette)
+                                val iconCols = if (isCompactDetail) 2 else 3
+                                UiIconStyle.entries.chunked(iconCols).forEach { chunk ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                     ) {
-                                        chunk.forEach { liveMode ->
-                                            val isSelected = settings.liveTvUiMode == liveMode
+                                        chunk.forEach { iconStyle ->
+                                            val isSelected = settings.uiIconStyle == iconStyle
                                             Column(
                                                 modifier = Modifier
                                                     .weight(1f)
+                                                    .testTag("ui_icon_style_${iconStyle.id}")
                                                     .settingsInteractiveSurface(
                                                         palette = palette,
                                                         isSelected = isSelected,
                                                         cornerRadius = metrics.radiusLg,
                                                         idleFill = Color(0x14FFFFFF)
-                                                    ) { onUpdateSettings(settings.copy(liveTvUiModeId = liveMode.id)) }
+                                                    ) { onUpdateSettings(settings.copy(uiIconStyleId = iconStyle.id)) }
                                                     .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                                                 verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                             ) {
-                                                LiveTvUiModePreviewThumbnail(
-                                                    mode = liveMode,
-                                                    palette = palette,
-                                                    isSelected = isSelected
-                                                )
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text(
-                                                        text = liveMode.label,
-                                                        color = if (isSelected) palette.accent else palette.textPrimary,
-                                                        fontSize = metrics.bodySp,
-                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                                    ) {
+                                                        val previewTint = if (isSelected) palette.accent else palette.textSecondary
+                                                        VectorIcon("LIVE_TV", previewTint, Modifier.size(metrics.iconSm), overrideStyle = iconStyle)
+                                                        VectorIcon("VIDEO", previewTint, Modifier.size(metrics.iconSm), overrideStyle = iconStyle)
+                                                        VectorIcon("BROWSER", previewTint, Modifier.size(metrics.iconSm), overrideStyle = iconStyle)
+                                                        VectorIcon("SEARCH", palette.textSecondary, Modifier.size(metrics.iconXs), overrideStyle = iconStyle)
+                                                    }
                                                     ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
                                                 }
                                                 Text(
-                                                    text = liveMode.subtitle,
+                                                    text = iconStyle.label,
+                                                    color = if (isSelected) palette.accent else palette.textPrimary,
+                                                    fontSize = metrics.bodySp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = iconStyle.subtitle,
                                                     color = palette.textMuted,
                                                     fontSize = metrics.captionSp,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    lineHeight = metrics.scaledSp(13.5f),
+                                                    maxLines = 3
                                                 )
                                             }
                                         }
-                                        repeat(liveUiCols - chunk.size) {
+                                        repeat(iconCols - chunk.size) {
                                             Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 4. Live TV Layout Interactive Preview Cards
+                            SettingsGlassCard(palette = palette) {
+                                SettingsSubLabel("LIVE TV UI", palette)
+                                val liveUiCols = if (isCompactDetail) 2 else 4
+                                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                    LiveTvUiMode.entries.chunked(liveUiCols).forEach { chunk ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        ) {
+                                            chunk.forEach { liveMode ->
+                                                val isSelected = settings.liveTvUiMode == liveMode
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("livetv_ui_mode_${liveMode.id}")
+                                                        .settingsInteractiveSurface(
+                                                            palette = palette,
+                                                            isSelected = isSelected,
+                                                            cornerRadius = metrics.radiusLg,
+                                                            idleFill = Color(0x14FFFFFF)
+                                                        ) { onUpdateSettings(settings.copy(liveTvUiModeId = liveMode.id)) }
+                                                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                                ) {
+                                                    LiveTvUiModePreviewThumbnail(
+                                                        mode = liveMode,
+                                                        palette = palette,
+                                                        isSelected = isSelected
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = liveMode.label,
+                                                            color = if (isSelected) palette.accent else palette.textPrimary,
+                                                            fontSize = metrics.bodySp,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                                    }
+                                                    Text(
+                                                        text = liveMode.subtitle,
+                                                        color = palette.textMuted,
+                                                        fontSize = metrics.captionSp,
+                                                        lineHeight = metrics.scaledSp(13.5f),
+                                                        maxLines = 3
+                                                    )
+                                                }
+                                            }
+                                            repeat(liveUiCols - chunk.size) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
                                         }
                                     }
                                 }
@@ -994,53 +1087,54 @@ fun SettingsScreen(
                         }
 
                         SettingsCategory.TV_CONTROLS -> {
-                            SettingsSubLabel("LEANBACK INTERFACE MODE", palette)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                            ) {
-                                TvUiMode.entries.forEach { mode ->
-                                    val isSelected = settings.tvUiMode == mode
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .settingsInteractiveSurface(
-                                                palette = palette,
-                                                isSelected = isSelected,
-                                                cornerRadius = metrics.radiusLg,
-                                                idleFill = Color(0x14FFFFFF)
-                                            ) {
-                                                onUpdateSettings(settings.copy(tvUiModeId = mode.id))
-                                            }
-                                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                            SettingsGlassCard(palette = palette) {
+                                SettingsSubLabel("LEANBACK INTERFACE MODE", palette)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    TvUiMode.entries.forEach { mode ->
+                                        val isSelected = settings.tvUiMode == mode
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .settingsInteractiveSurface(
+                                                    palette = palette,
+                                                    isSelected = isSelected,
+                                                    cornerRadius = metrics.radiusLg,
+                                                    idleFill = Color(0x14FFFFFF)
+                                                ) {
+                                                    onUpdateSettings(settings.copy(tvUiModeId = mode.id))
+                                                }
+                                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                         ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = mode.label,
+                                                    color = if (isSelected) palette.accent else palette.textPrimary,
+                                                    fontSize = metrics.bodySp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                            }
                                             Text(
-                                                text = mode.label,
-                                                color = if (isSelected) palette.accent else palette.textPrimary,
-                                                fontSize = metrics.bodySp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
+                                                text = mode.subtitle,
+                                                color = palette.textMuted,
+                                                fontSize = metrics.captionSp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                            ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
                                         }
-                                        Text(
-                                            text = mode.subtitle,
-                                            color = palette.textMuted,
-                                            fontSize = metrics.captionSp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
                                 }
-                            }
 
                                 Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                                     GlassToggleRow(
@@ -1068,7 +1162,9 @@ fun SettingsScreen(
                                         palette = palette
                                     ) { onUpdateSettings(settings.copy(sidebarAnimateLogo = it)) }
                                 }
+                            }
 
+                            SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("SIDEBAR WIDTH RATIO", palette)
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
@@ -1087,8 +1183,10 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
 
-                            SettingsCategory.VIDEO_AI -> {
+                        SettingsCategory.VIDEO_AI -> {
+                            SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("AI+ GPU ENHANCEMENT PRESET", palette)
                                 val aiCols = if (isCompactDetail) 2 else AiEnhanceMode.entries.size.coerceAtMost(4)
                                 Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
@@ -1138,7 +1236,7 @@ fun SettingsScreen(
                                                         text = mode.subtitle,
                                                         color = palette.textMuted,
                                                         fontSize = metrics.captionSp,
-                                                        maxLines = 2,
+                                                        maxLines = 3,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
@@ -1199,7 +1297,7 @@ fun SettingsScreen(
                                                         text = audioMode.subtitle,
                                                         color = palette.textMuted,
                                                         fontSize = metrics.captionSp,
-                                                        maxLines = 2,
+                                                        maxLines = 3,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
@@ -1210,7 +1308,9 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                            }
 
+                            SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("DEFAULT STREAM QUALITY CAP", palette)
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
@@ -1230,8 +1330,10 @@ fun SettingsScreen(
                                     palette = palette
                                 ) { onUpdateSettings(settings.copy(autoHideSidebarInFullscreen = it)) }
                             }
+                        }
 
-                            SettingsCategory.YOURTUBE -> {
+                        SettingsCategory.YOURTUBE -> {
+                            SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("YOURTUBE PLAYBACK ENGINE", palette)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1375,8 +1477,10 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                        }
 
-                            SettingsCategory.BROWSER_SHIELD -> {
+                        SettingsCategory.BROWSER_SHIELD -> {
+                            SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("SEARCH ENGINE", palette)
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
@@ -1463,17 +1567,11 @@ fun SettingsScreen(
                                         palette = palette
                                     ) { onUpdateSettings(settings.copy(virtualCursorEnabled = it)) }
                                 }
+                            }
 
-                                // Live Storage Hygiene Monitor (Soft frosted card, zero wireframe border)
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(metrics.radiusLg))
-                                        .background(Color(0x16FFFFFF))
-                                        .padding(metrics.gapMd),
-                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
-                                    Row(
+                            // Live Storage Hygiene Monitor (Elevated glass card)
+                            SettingsGlassCard(palette = palette) {
+                                Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
@@ -1586,18 +1684,11 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                            }
+                        }
 
-                            SettingsCategory.BETA_LABS -> {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(metrics.radiusLg))
-                                        .background(if (settings.transcoderEnabled) palette.accent.copy(alpha = 0.08f) else Color(0x16FFFFFF))
-                                        .padding(metrics.gapMd),
-                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
-                                    Row(
+                        SettingsCategory.BETA_LABS -> {
+                            SettingsGlassCard(palette = palette) {
+                                Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
@@ -1722,9 +1813,10 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                            }
+                        }
 
-                            SettingsCategory.UPDATES_SYNC -> {
+                        SettingsCategory.UPDATES_SYNC -> {
+                            SettingsGlassCard(palette = palette) {
                                 // Join Beta Toggle right before Check Update (Stable only when OFF, Stable + Beta when ON)
                                 GlassToggleRow(
                                     label = "Join Beta Program",
@@ -1738,16 +1830,10 @@ fun SettingsScreen(
                                 ) { enabled ->
                                     onUpdateSettings(settings.copy(joinBetaUpdates = enabled))
                                 }
+                            }
 
-                                // Card A: In-App GitHub Releases Updater
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(metrics.radiusLg))
-                                        .background(Color(0x16FFFFFF))
-                                        .padding(metrics.gapMd),
-                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
+                            // Card A: In-App GitHub Releases Updater
+                            SettingsGlassCard(palette = palette) {
                                     val badgeText = when (val st = appUpdateState) {
                                         is AppUpdateUiState.Checking -> "CHECKING..."
                                         is AppUpdateUiState.UpdateAvailable -> if (st.release.isPrerelease) "v${st.release.versionName} BETA" else "v${st.release.versionName} READY"
@@ -1901,14 +1987,7 @@ fun SettingsScreen(
                                 }
 
                                 // Card B: Background Auto-Sync for AdBlock & IPTV/EPG
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(metrics.radiusLg))
-                                        .background(Color(0x16FFFFFF))
-                                        .padding(metrics.gapMd),
-                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
+                            SettingsGlassCard(palette = palette) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2014,17 +2093,10 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                            }
+                        }
 
-                            SettingsCategory.DIAGNOSTICS -> {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(metrics.radiusLg))
-                                        .background(Color(0x16FFFFFF))
-                                        .padding(metrics.gapMd),
-                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
+                        SettingsCategory.DIAGNOSTICS -> {
+                            SettingsGlassCard(palette = palette) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2106,6 +2178,82 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
+        }
+    }
+
+    if (showResetDefaultsDialog) {
+        val confirmFocus = remember { FocusRequester() }
+        Dialog(
+            onDismissRequest = { showResetDefaultsDialog = false },
+            properties = NexusDialogProperties
+        ) {
+            NexusResponsiveDialogHost {
+                val dlgMetrics = LocalNexusMetrics.current
+                BackHandler { showResetDefaultsDialog = false }
+                TvModalFocusAnchor(focusRequester = confirmFocus, enabled = true, keys = arrayOf("resetDefaults"))
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x66020507))
+                        .tvScrimDismiss { showResetDefaultsDialog = false }
+                        .nexusDialogSafePadding(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(dlgMetrics.dialogWidthCompact)
+                            .clip(RoundedCornerShape(dlgMetrics.radiusXl))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .border(dlgMetrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(dlgMetrics.radiusXl))
+                            .tvModalSurface(onDismiss = { showResetDefaultsDialog = false })
+                            .padding(dlgMetrics.dialogInnerPad),
+                        verticalArrangement = Arrangement.spacedBy(dlgMetrics.gapMd)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(dlgMetrics.gapSm)
+                        ) {
+                            VectorIcon("REFRESH", palette.accent, Modifier.size(dlgMetrics.iconMd))
+                            Text(
+                                text = "Reset Settings to Defaults?",
+                                color = palette.textPrimary,
+                                fontSize = dlgMetrics.headingSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Restores all Appearance, TV & Navigation, Remote & PiP, Video & AI+, YourTube, Browser & Update settings to your compiled DEFAULT_SETTINGS.txt values. Saved IPTV playlists and watch history stay safe.",
+                            color = palette.textSecondary,
+                            fontSize = dlgMetrics.labelSp,
+                            lineHeight = dlgMetrics.scaledSp(16f)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(dlgMetrics.gapSm, Alignment.End)
+                        ) {
+                            GlassOptionPill(
+                                label = "Cancel",
+                                isSelected = false,
+                                palette = palette,
+                                modifier = Modifier.focusRequester(confirmFocus)
+                            ) {
+                                showResetDefaultsDialog = false
+                            }
+                            GlassOptionPill(
+                                label = "Reset Defaults",
+                                isSelected = true,
+                                palette = palette,
+                                modifier = Modifier.testTag("confirm_reset_defaults_button")
+                            ) {
+                                val reset = store.resetSettingsToCompiledDefaults(settings)
+                                onUpdateSettings(reset)
+                                showResetDefaultsDialog = false
+                                Toast.makeText(context, "Restored compiled default settings", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2277,16 +2425,76 @@ private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
 }
 
 @Composable
+internal fun SettingsGlassCard(
+    palette: NexusPalette,
+    highlighted: Boolean = false,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    val shape = remember(metrics.radiusLg) { RoundedCornerShape(metrics.radiusLg) }
+    val borderColor = if (highlighted) {
+        palette.accent.copy(alpha = 0.42f)
+    } else {
+        Color.White.copy(alpha = 0.11f)
+    }
+    val bgBrush = remember(palette, highlighted) {
+        Brush.verticalGradient(
+            listOf(
+                if (highlighted) palette.accent.copy(alpha = 0.12f) else palette.cardSurfaceBase.copy(alpha = 0.70f),
+                palette.solidBg.copy(alpha = 0.56f)
+            )
+        )
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bgBrush)
+            .border(metrics.hairlineWidth, borderColor, shape)
+            .padding(metrics.gapMd),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+        content = content
+    )
+}
+
+@Composable
 internal fun SettingsSubLabel(label: String, palette: NexusPalette) {
     val metrics = LocalNexusMetrics.current
-    Text(
-        text = label,
-        color = palette.textMuted,
-        fontSize = metrics.captionSp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = metrics.scaledSp(1.1f, min = 0.6f, max = 1.5f),
-        modifier = Modifier.padding(top = metrics.gapXs)
-    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = metrics.gapXs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+    ) {
+        Box(
+            modifier = Modifier
+                .width(metrics.scaledDp(3f, min = 2.5f, max = 4f))
+                .height(metrics.scaledDp(12f, min = 10f, max = 16f))
+                .clip(CircleShape)
+                .background(palette.accent)
+        )
+        Text(
+            text = label,
+            color = palette.textSecondary,
+            fontSize = metrics.captionSp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = metrics.scaledSp(1.1f, min = 0.6f, max = 1.5f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(metrics.hairlineWidth)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.White.copy(alpha = 0.16f), Color.Transparent)
+                    )
+                )
+        )
+    }
 }
 
 // Reusable fluid borderless interactive pill for Settings choices
@@ -2301,6 +2509,7 @@ internal fun GlassOptionPill(
     val metrics = LocalNexusMetrics.current
     Row(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .defaultMinSize(minHeight = metrics.controlPillHeight)
             .settingsInteractiveSurface(
                 palette = palette,

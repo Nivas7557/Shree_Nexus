@@ -105,15 +105,8 @@ internal fun RemoteAndPipSettingsPane(
 
     Column(verticalArrangement = Arrangement.spacedBy(metrics.gapMd)) {
         // Section 1: Android OS Picture-in-Picture & Optional Mini Pop-Up Player
-        SettingsSubLabel("PICTURE-IN-PICTURE & MINI POP-UP", palette)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(metrics.radiusLg))
-                .background(Color(0x16FFFFFF))
-                .padding(metrics.gapMd),
-            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-        ) {
+        SettingsGlassCard(palette = palette) {
+            SettingsSubLabel("PICTURE-IN-PICTURE & MINI POP-UP", palette)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -207,25 +200,28 @@ internal fun RemoteAndPipSettingsPane(
         }
 
         // Section 2: Customizable Live TV Fullscreen Remote Key Map
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SettingsSubLabel("LIVE TV FULLSCREEN REMOTE KEYS", palette)
-            GlassOptionPill(
-                label = "Reset Live TV Keys",
-                isSelected = false,
-                palette = palette,
-                modifier = Modifier.testTag("reset_live_tv_keys_button")
+        SettingsGlassCard(palette = palette) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                expandedLiveSlotId = null
-                onUpdateSettings(settings.withResetLiveTvKeys())
-                Toast.makeText(context, "Live TV remote keys reset to defaults", Toast.LENGTH_SHORT).show()
+                Box(modifier = Modifier.weight(1f).padding(end = metrics.gapSm)) {
+                    SettingsSubLabel("LIVE TV FULLSCREEN REMOTE KEYS", palette)
+                }
+                GlassOptionPill(
+                    label = "Reset Live TV Keys",
+                    isSelected = false,
+                    palette = palette,
+                    modifier = Modifier.testTag("reset_live_tv_keys_button")
+                ) {
+                    expandedLiveSlotId = null
+                    onUpdateSettings(settings.withResetLiveTvKeys())
+                    Toast.makeText(context, "Live TV remote keys reset to defaults", Toast.LENGTH_SHORT).show()
+                }
             }
-        }
 
-        Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             LIVE_TV_KEY_SLOTS.forEach { slot ->
                 val activeAction = slot.currentAction(settings)
                 val isExpanded = expandedLiveSlotId == slot.id
@@ -257,54 +253,59 @@ internal fun RemoteAndPipSettingsPane(
                     }
                 }
             }
-        }
-
-        // Section 3: Customizable Media3 Video Player Fullscreen Remote Key Map
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SettingsSubLabel("MEDIA3 PLAYER FULLSCREEN REMOTE KEYS", palette)
-            GlassOptionPill(
-                label = "Reset Media3 Keys",
-                isSelected = false,
-                palette = palette,
-                modifier = Modifier.testTag("reset_player_keys_button")
-            ) {
-                expandedPlayerSlotId = null
-                onUpdateSettings(settings.withResetPlayerKeys())
-                Toast.makeText(context, "Media3 player remote keys reset to defaults", Toast.LENGTH_SHORT).show()
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-            PLAYER_KEY_SLOTS.forEach { slot ->
-                val activeAction = slot.currentAction(settings)
-                val isExpanded = expandedPlayerSlotId == slot.id
-                RemoteKeyAccordionRow(
-                    keyLabel = slot.keyLabel,
-                    assignedLabel = activeAction.label,
-                    isDefault = activeAction == slot.defaultAction,
-                    isExpanded = isExpanded,
+        // Section 3: Customizable Media3 Video Player Fullscreen Remote Key Map
+        SettingsGlassCard(palette = palette) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f).padding(end = metrics.gapSm)) {
+                    SettingsSubLabel("MEDIA3 PLAYER FULLSCREEN REMOTE KEYS", palette)
+                }
+                GlassOptionPill(
+                    label = "Reset Media3 Keys",
+                    isSelected = false,
                     palette = palette,
-                    testTag = "remote_key_row_${slot.id}",
-                    onToggleExpand = {
-                        expandedPlayerSlotId = if (isExpanded) null else slot.id
-                    }
+                    modifier = Modifier.testTag("reset_player_keys_button")
                 ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
-                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                    expandedPlayerSlotId = null
+                    onUpdateSettings(settings.withResetPlayerKeys())
+                    Toast.makeText(context, "Media3 player remote keys reset to defaults", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                PLAYER_KEY_SLOTS.forEach { slot ->
+                    val activeAction = slot.currentAction(settings)
+                    val isExpanded = expandedPlayerSlotId == slot.id
+                    RemoteKeyAccordionRow(
+                        keyLabel = slot.keyLabel,
+                        assignedLabel = activeAction.label,
+                        isDefault = activeAction == slot.defaultAction,
+                        isExpanded = isExpanded,
+                        palette = palette,
+                        testTag = "remote_key_row_${slot.id}",
+                        onToggleExpand = {
+                            expandedPlayerSlotId = if (isExpanded) null else slot.id
+                        }
                     ) {
-                        PlayerRemoteAction.entries.forEach { action ->
-                            GlassOptionPill(
-                                label = action.label,
-                                isSelected = activeAction == action,
-                                palette = palette
-                            ) {
-                                onUpdateSettings(slot.onApply(settings, action))
-                                expandedPlayerSlotId = null
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                        ) {
+                            PlayerRemoteAction.entries.forEach { action ->
+                                GlassOptionPill(
+                                    label = action.label,
+                                    isSelected = activeAction == action,
+                                    palette = palette
+                                ) {
+                                    onUpdateSettings(slot.onApply(settings, action))
+                                    expandedPlayerSlotId = null
+                                }
                             }
                         }
                     }

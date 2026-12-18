@@ -69,6 +69,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.data.WorkspaceSessionCache
+import tv.shree.nexus.data.db.RecentMediaRepository
 import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.engine.ExoPlayerPool
 import tv.shree.nexus.engine.LivePlayerPoolConfig
@@ -159,6 +160,7 @@ fun LiveTvScreen(
     settings: NexusSettingsState,
     palette: NexusPalette,
     store: NexusStore,
+    recentMediaRepo: RecentMediaRepository? = null,
     onToggleAiEnhance: () -> Unit,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onToggleFullscreen: (Boolean) -> Unit,
@@ -167,6 +169,7 @@ fun LiveTvScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val repo = recentMediaRepo ?: remember { RecentMediaRepository.create(context) }
     // Single viewport-responsive metrics instance driving Live TV fullscreen overlays and 3-column hub
     val metrics = LocalNexusMetrics.current
 
@@ -181,6 +184,7 @@ fun LiveTvScreen(
         )
     }
     var favorites by remember { mutableStateOf(store.loadLiveTvFavorites()) }
+    val recentLiveEntities by repo.recentLiveChannels.collectAsStateWithLifecycle(initialValue = emptyList())
     var recentChannelUrls by remember { mutableStateOf(store.loadRecentLiveChannels()) }
     var deadChannelUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
@@ -273,12 +277,16 @@ fun LiveTvScreen(
         }
     }
 
-    // Resolve persisted Recently Watched channels against the loaded playlist (up to 8 quick-switch pills, deduplicated by id)
-    val recentChannels = remember(allChannels, recentChannelUrls) {
-        if (allChannels.isEmpty() || recentChannelUrls.isEmpty()) emptyList()
-        else {
+    // Resolve Room-persisted Recently Watched channels against current playlist, falling back to saved cross-source metadata
+    val recentChannels = remember(allChannels, recentLiveEntities) {
+        if (recentLiveEntities.isEmpty()) {
+            emptyList()
+        } else {
             val byUrl = allChannels.associateBy { it.streamUrl }
-            recentChannelUrls.mapNotNull { byUrl[it] }.distinctBy { it.id }.take(8)
+            recentLiveEntities
+                .map { entity -> byUrl[entity.channelUrl] ?: entity.toLiveTvChannel() }
+                .distinctBy { it.streamUrl }
+                .take(12)
         }
     }
 
@@ -304,7 +312,7 @@ fun LiveTvScreen(
         }
     }
 
-    // Helper: select a channel cleanly while remembering previousChannel & persisted Recent Channels strip
+    // Helper: select a channel cleanly while remembering previousChannel & persisted Room recent channels
     fun tuneChannel(target: LiveTvChannel, enterFullscreen: Boolean = false) {
         val current = activeChannel
         if (current != null && current.id != target.id) {
@@ -313,10 +321,18 @@ fun LiveTvScreen(
         channelFailCount = 0
         liveFailureDiagnostic = null
         failedChannelForDiagnostic = null
+        if (target.sourceId.isNotBlank() && target.sourceId != activeSourceId && sources.any { it.id == target.sourceId }) {
+            activeSourceId = target.sourceId
+        }
         activeChannel = target
-        val updatedRecents = (listOf(target.streamUrl) + recentChannelUrls.filterNot { it == target.streamUrl }).take(8)
+        val updatedRecents = (listOf(target.streamUrl) + recentChannelUrls.filterNot { it == target.streamUrl }).take(12)
         recentChannelUrls = updatedRecents
         store.saveRecentLiveChannels(updatedRecents)
+        val resolvedSrcName = sources.find { it.id == target.sourceId }?.name
+            ?: sources.find { it.id == activeSourceId }?.name.orEmpty()
+        scope.launch {
+            repo.recordLiveChannel(target, resolvedSrcName)
+        }
         onUpdateSettings(
             settings.copy(
                 liveTvLastSourceId = target.sourceId.ifBlank { activeSourceId.orEmpty() },

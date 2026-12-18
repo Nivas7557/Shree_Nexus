@@ -22,8 +22,8 @@ enum class NavDestination(val title: String, val iconType: String) {
 
 // Surface backdrop mode: rich multi-hue aurora gradients vs calm monochrome solid glass
 enum class ThemeSurfaceStyle(val id: String, val label: String, val subtitle: String) {
-    AURORA_GRADIENT("aurora_gradient", "Multi-Tone Aurora", "Rich layered glossy gradients with soft ambient depth"),
-    SOLID_GLASS("solid_glass", "Pure Solid Glass", "Calm single-tone matte obsidian surface with low eye strain");
+    AURORA_GRADIENT("aurora_gradient", "Gradient Aura", "Layered glossy gradients with soft ambient depth"),
+    SOLID_GLASS("solid_glass", "Pure Solid Glass", "Calm matte obsidian glass for low eye strain");
 
     companion object {
         fun fromId(id: String?): ThemeSurfaceStyle = entries.find { it.id == id } ?: AURORA_GRADIENT
@@ -789,25 +789,25 @@ enum class PlayerRemoteAction(val id: String, val label: String, val subtitle: S
 
 // Persisted user configuration across layout, theme, surface style, shield, cursor, AI+ enhance, VPN, Experiments, and ExoPlayer tuning
 data class NexusSettingsState(
-    val sidebarRatio: Float = 0.21f,
-    val autoHideSidebarInFullscreen: Boolean = true,
-    val themePresetId: String = NexusThemePreset.EMERALD_GARDEN.id,
-    val themeSurfaceStyleId: String = ThemeSurfaceStyle.AURORA_GRADIENT.id,
-    val searchEngineId: String = SearchEnginePreset.DUCKDUCKGO.id,
-    val shieldEnabled: Boolean = true,
+    val sidebarRatio: Float = CompiledSettingDefaults.sidebarRatio,
+    val autoHideSidebarInFullscreen: Boolean = CompiledSettingDefaults.autoHideSidebarInFullscreen,
+    val themePresetId: String = CompiledSettingDefaults.themePresetId,
+    val themeSurfaceStyleId: String = CompiledSettingDefaults.themeSurfaceStyleId,
+    val searchEngineId: String = CompiledSettingDefaults.searchEngineId,
+    val shieldEnabled: Boolean = CompiledSettingDefaults.shieldEnabled,
     val aggressiveAdBlock: Boolean = false,
-    val popupBlockEnabled: Boolean = true,
+    val popupBlockEnabled: Boolean = CompiledSettingDefaults.popupBlockEnabled,
     val elementBlockMode: Boolean = false,
-    val virtualCursorEnabled: Boolean = true,
-    val cursorSpeed: Float = 18f,
-    val aiEnhanceEnabled: Boolean = true,
-    val aiEnhanceModeId: String = AiEnhanceMode.AI_AUTO.id,
+    val virtualCursorEnabled: Boolean = CompiledSettingDefaults.virtualCursorEnabled,
+    val cursorSpeed: Float = CompiledSettingDefaults.cursorSpeed,
+    val aiEnhanceEnabled: Boolean = CompiledSettingDefaults.aiEnhanceEnabled,
+    val aiEnhanceModeId: String = CompiledSettingDefaults.aiEnhanceModeId,
     val aiEnhanceStrength: Float = 1.0f,
-    val dialogueBoostEnabled: Boolean = false,
-    val audioEnhanceModeId: String = AudioEnhanceMode.OFF.id,
+    val dialogueBoostEnabled: Boolean = CompiledSettingDefaults.dialogueBoostEnabled,
+    val audioEnhanceModeId: String = CompiledSettingDefaults.audioEnhanceModeId,
     val audioBoostDb: Int = 0,
-    val streamQualityCapId: String = StreamQualityCap.AUTO.id,
-    val desktopUserAgent: Boolean = true,
+    val streamQualityCapId: String = CompiledSettingDefaults.streamQualityCapId,
+    val desktopUserAgent: Boolean = CompiledSettingDefaults.desktopUserAgent,
     // In-player ExoPlayer buffer, decoder, seek, subtitle & fullscreen brightness preferences
     val minBufferSec: Int = 15,
     val maxBufferSec: Int = 50,
@@ -837,7 +837,7 @@ data class NexusSettingsState(
     val liveTvLastChannelName: String = "",
     val liveTvLastCategory: String = "All",
     // Experiments (OFF by default — zero impact on standard playback unless explicitly enabled)
-    val transcoderEnabled: Boolean = false,
+    val transcoderEnabled: Boolean = CompiledSettingDefaults.transcoderEnabled,
     val transcoderServerUrl: String = "",
     val transcoderAccessToken: String = "",
     // ShreeSurf Browser VPN & Per-Bookmark Privacy Tunnel configuration
@@ -850,66 +850,80 @@ data class NexusSettingsState(
     val browserVpnBlockWebRtc: Boolean = true,
     val browserBlockThirdPartyRedirects: Boolean = true,
     // Android TV Leanback UI & D-Pad Navigation preferences
-    val tvUiModeId: String = TvUiMode.LEANBACK.id,
-    val leanbackAutoCollapseRail: Boolean = false,
-    val leanbackOverscanSafeArea: Boolean = false,
-    val leanbackShowRemoteHints: Boolean = true,
+    val tvUiModeId: String = CompiledSettingDefaults.tvUiModeId,
+    val leanbackAutoCollapseRail: Boolean = CompiledSettingDefaults.leanbackAutoCollapseRail,
+    val leanbackOverscanSafeArea: Boolean = CompiledSettingDefaults.leanbackOverscanSafeArea,
+    val leanbackShowRemoteHints: Boolean = CompiledSettingDefaults.leanbackShowRemoteHints,
     // Global UI Display Scaling preset & custom factor (0.8x, 1x, 1.2x, or Custom 0.70x..1.30x in 0.05 steps)
-    val displayScalePresetId: String = DisplayScalePreset.NORMAL.id,
-    val customDisplayScale: Float = 1.0f,
+    val displayScalePresetId: String = CompiledSettingDefaults.displayScalePresetId,
+    val customDisplayScale: Float = CompiledSettingDefaults.customDisplayScale,
     // Global UI Icon Rendering Style (Colourful Gradients, Smart Focus Glow, or Normal single-color tint)
-    val uiIconStyleId: String = UiIconStyle.COLORFUL_GRADIENTS.id,
+    val uiIconStyleId: String = CompiledSettingDefaults.uiIconStyleId,
     // Live TV Hub Layout Mode (Cinema Stage, Ambient Curtain, Zen 2-Pane, Classic 3-Column)
-    val liveTvUiModeId: String = LiveTvUiMode.CINEMA_STAGE.id,
+    val liveTvUiModeId: String = CompiledSettingDefaults.liveTvUiModeId,
     // Browser RAM & Long-Term Storage Hygiene controls (strictly capped tabs + safe cache cleanup keeping logins)
-    val browserMaxTabs: Int = 3,
-    val browserAutoCleanCache: Boolean = true,
-    val browserPauseInactiveTabs: Boolean = true,
-    val sidebarAnimateLogo: Boolean = false,
+    val browserMaxTabs: Int = CompiledSettingDefaults.browserMaxTabs,
+    val browserAutoCleanCache: Boolean = CompiledSettingDefaults.browserAutoCleanCache,
+    val browserPauseInactiveTabs: Boolean = CompiledSettingDefaults.browserPauseInactiveTabs,
+    val sidebarAnimateLogo: Boolean = CompiledSettingDefaults.sidebarAnimateLogo,
     // In-app GitHub Releases APK updater & background AdBlock/IPTV auto-sync preferences
     val githubReleaseRepo: String = tv.shree.nexus.BuildConfig.DEFAULT_GITHUB_REPO,
-    val joinBetaUpdates: Boolean = false,
-    val autoCheckAppUpdates: Boolean = true,
+    val joinBetaUpdates: Boolean = CompiledSettingDefaults.joinBetaUpdates,
+    val autoCheckAppUpdates: Boolean = CompiledSettingDefaults.autoCheckAppUpdates,
     val skippedUpdateTag: String = "",
-    val autoSyncContentLists: Boolean = true,
-    val contentSyncIntervalHours: Int = 24,
-    val contentSyncWifiOnly: Boolean = true,
+    val autoSyncContentLists: Boolean = CompiledSettingDefaults.autoSyncContentLists,
+    val contentSyncIntervalHours: Int = CompiledSettingDefaults.contentSyncIntervalHours,
+    val contentSyncWifiOnly: Boolean = CompiledSettingDefaults.contentSyncWifiOnly,
     // YourTube Workspace Mode + decoupled companion extension repos (Option B: kept strictly separate from main releases)
-    val youtubeModeId: String = YourTubeMode.SMARTTUBE_HYBRID.id,
-    val smartTubeChannelId: String = SmartTubeChannel.STABLE.id,
-    val mediaPluginRepo: String = "Nivas7557/Shree_Media_Plugins",
-    val savedPluginRepos: List<String> = listOf("Nivas7557/Shree_Media_Plugins"),
+    val youtubeModeId: String = CompiledSettingDefaults.youtubeModeId,
+    val smartTubeChannelId: String = CompiledSettingDefaults.smartTubeChannelId,
+    val mediaPluginRepo: String = CompiledSettingDefaults.mediaPluginRepo,
+    val savedPluginRepos: List<String> = listOf(CompiledSettingDefaults.mediaPluginRepo),
     // Android OS Picture-in-Picture & Optional In-App Mini Pop-Up Player preferences
-    val pipAutoEnterOnHome: Boolean = true,
-    val videoMiniPopupEnabled: Boolean = false,
-    val pipCornerId: String = PipCorner.BOTTOM_END.id,
-    val liveTvPipOnHome: Boolean = false,
+    val pipAutoEnterOnHome: Boolean = CompiledSettingDefaults.pipAutoEnterOnHome,
+    val videoMiniPopupEnabled: Boolean = CompiledSettingDefaults.videoMiniPopupEnabled,
+    val pipCornerId: String = CompiledSettingDefaults.pipCornerId,
+    val liveTvPipOnHome: Boolean = CompiledSettingDefaults.liveTvPipOnHome,
     // ShreeVPN ping sorting & auto-ping preferences
     val browserVpnSortId: String = VpnSortOption.PING_ASC.id,
     val browserVpnAutoPingOnOpen: Boolean = true,
     // Customizable Live TV Fullscreen remote key bindings
-    val liveKeyUpId: String = LiveTvRemoteAction.CHANNEL_UP.id,
-    val liveKeyDownId: String = LiveTvRemoteAction.CHANNEL_DOWN.id,
-    val liveKeyLeftId: String = LiveTvRemoteAction.OPEN_GUIDE.id,
-    val liveKeyRightId: String = LiveTvRemoteAction.SHOW_OSD.id,
-    val liveKeyOkId: String = LiveTvRemoteAction.SHOW_OSD.id,
-    val liveKeyMenuId: String = LiveTvRemoteAction.OPEN_EPG.id,
-    val liveKeyChannelUpId: String = LiveTvRemoteAction.CHANNEL_UP.id,
-    val liveKeyChannelDownId: String = LiveTvRemoteAction.CHANNEL_DOWN.id,
-    val liveKeyPlayPauseId: String = LiveTvRemoteAction.PLAY_PAUSE.id,
-    val liveKeyRewindId: String = LiveTvRemoteAction.TIMESHIFT_BACK.id,
-    val liveKeyFastForwardId: String = LiveTvRemoteAction.TIMESHIFT_FORWARD.id,
+    val liveKeyUpId: String = CompiledSettingDefaults.liveKeyUpId,
+    val liveKeyDownId: String = CompiledSettingDefaults.liveKeyDownId,
+    val liveKeyLeftId: String = CompiledSettingDefaults.liveKeyLeftId,
+    val liveKeyRightId: String = CompiledSettingDefaults.liveKeyRightId,
+    val liveKeyOkId: String = CompiledSettingDefaults.liveKeyOkId,
+    val liveKeyMenuId: String = CompiledSettingDefaults.liveKeyMenuId,
+    val liveKeyChannelUpId: String = CompiledSettingDefaults.liveKeyChannelUpId,
+    val liveKeyChannelDownId: String = CompiledSettingDefaults.liveKeyChannelDownId,
+    val liveKeyPlayPauseId: String = CompiledSettingDefaults.liveKeyPlayPauseId,
+    val liveKeyRewindId: String = CompiledSettingDefaults.liveKeyRewindId,
+    val liveKeyFastForwardId: String = CompiledSettingDefaults.liveKeyFastForwardId,
     // Customizable Media3 Video Player Fullscreen remote key bindings
-    val playerKeyLeftId: String = PlayerRemoteAction.SEEK_BACK.id,
-    val playerKeyRightId: String = PlayerRemoteAction.SEEK_FORWARD.id,
-    val playerKeyUpId: String = PlayerRemoteAction.SHOW_CONTROLS.id,
-    val playerKeyDownId: String = PlayerRemoteAction.PLAYBACK_TOOLS.id,
-    val playerKeyOkId: String = PlayerRemoteAction.PLAY_PAUSE.id,
-    val playerKeyMenuId: String = PlayerRemoteAction.PLAYBACK_TOOLS.id,
-    val playerKeyPlayPauseId: String = PlayerRemoteAction.PLAY_PAUSE.id,
-    val playerKeyRewindId: String = PlayerRemoteAction.SEEK_BACK.id,
-    val playerKeyFastForwardId: String = PlayerRemoteAction.SEEK_FORWARD.id
+    val playerKeyLeftId: String = CompiledSettingDefaults.playerKeyLeftId,
+    val playerKeyRightId: String = CompiledSettingDefaults.playerKeyRightId,
+    val playerKeyUpId: String = CompiledSettingDefaults.playerKeyUpId,
+    val playerKeyDownId: String = CompiledSettingDefaults.playerKeyDownId,
+    val playerKeyOkId: String = CompiledSettingDefaults.playerKeyOkId,
+    val playerKeyMenuId: String = CompiledSettingDefaults.playerKeyMenuId,
+    val playerKeyPlayPauseId: String = CompiledSettingDefaults.playerKeyPlayPauseId,
+    val playerKeyRewindId: String = CompiledSettingDefaults.playerKeyRewindId,
+    val playerKeyFastForwardId: String = CompiledSettingDefaults.playerKeyFastForwardId
 ) {
+    companion object {
+        /**
+         * Build a fresh settings state hydrated strictly from compile-time DEFAULT_SETTINGS.txt,
+         * optionally preserving the user's last tuned Live TV channel/category metadata.
+         */
+        fun fromCompiledDefaults(preservingHistoryFrom: NexusSettingsState? = null): NexusSettingsState =
+            NexusSettingsState(
+                liveTvLastSourceId = preservingHistoryFrom?.liveTvLastSourceId.orEmpty(),
+                liveTvLastChannelUrl = preservingHistoryFrom?.liveTvLastChannelUrl.orEmpty(),
+                liveTvLastChannelName = preservingHistoryFrom?.liveTvLastChannelName.orEmpty(),
+                liveTvLastCategory = preservingHistoryFrom?.liveTvLastCategory ?: "All"
+            )
+    }
+
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
     val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
@@ -965,29 +979,29 @@ data class NexusSettingsState(
     val playerKeyFastForward: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyFastForwardId, PlayerRemoteAction.SEEK_FORWARD)
 
     fun withResetLiveTvKeys(): NexusSettingsState = copy(
-        liveKeyUpId = LiveTvRemoteAction.CHANNEL_UP.id,
-        liveKeyDownId = LiveTvRemoteAction.CHANNEL_DOWN.id,
-        liveKeyLeftId = LiveTvRemoteAction.OPEN_GUIDE.id,
-        liveKeyRightId = LiveTvRemoteAction.SHOW_OSD.id,
-        liveKeyOkId = LiveTvRemoteAction.SHOW_OSD.id,
-        liveKeyMenuId = LiveTvRemoteAction.OPEN_EPG.id,
-        liveKeyChannelUpId = LiveTvRemoteAction.CHANNEL_UP.id,
-        liveKeyChannelDownId = LiveTvRemoteAction.CHANNEL_DOWN.id,
-        liveKeyPlayPauseId = LiveTvRemoteAction.PLAY_PAUSE.id,
-        liveKeyRewindId = LiveTvRemoteAction.TIMESHIFT_BACK.id,
-        liveKeyFastForwardId = LiveTvRemoteAction.TIMESHIFT_FORWARD.id
+        liveKeyUpId = CompiledSettingDefaults.liveKeyUpId,
+        liveKeyDownId = CompiledSettingDefaults.liveKeyDownId,
+        liveKeyLeftId = CompiledSettingDefaults.liveKeyLeftId,
+        liveKeyRightId = CompiledSettingDefaults.liveKeyRightId,
+        liveKeyOkId = CompiledSettingDefaults.liveKeyOkId,
+        liveKeyMenuId = CompiledSettingDefaults.liveKeyMenuId,
+        liveKeyChannelUpId = CompiledSettingDefaults.liveKeyChannelUpId,
+        liveKeyChannelDownId = CompiledSettingDefaults.liveKeyChannelDownId,
+        liveKeyPlayPauseId = CompiledSettingDefaults.liveKeyPlayPauseId,
+        liveKeyRewindId = CompiledSettingDefaults.liveKeyRewindId,
+        liveKeyFastForwardId = CompiledSettingDefaults.liveKeyFastForwardId
     )
 
     fun withResetPlayerKeys(): NexusSettingsState = copy(
-        playerKeyLeftId = PlayerRemoteAction.SEEK_BACK.id,
-        playerKeyRightId = PlayerRemoteAction.SEEK_FORWARD.id,
-        playerKeyUpId = PlayerRemoteAction.SHOW_CONTROLS.id,
-        playerKeyDownId = PlayerRemoteAction.PLAYBACK_TOOLS.id,
-        playerKeyOkId = PlayerRemoteAction.PLAY_PAUSE.id,
-        playerKeyMenuId = PlayerRemoteAction.PLAYBACK_TOOLS.id,
-        playerKeyPlayPauseId = PlayerRemoteAction.PLAY_PAUSE.id,
-        playerKeyRewindId = PlayerRemoteAction.SEEK_BACK.id,
-        playerKeyFastForwardId = PlayerRemoteAction.SEEK_FORWARD.id
+        playerKeyLeftId = CompiledSettingDefaults.playerKeyLeftId,
+        playerKeyRightId = CompiledSettingDefaults.playerKeyRightId,
+        playerKeyUpId = CompiledSettingDefaults.playerKeyUpId,
+        playerKeyDownId = CompiledSettingDefaults.playerKeyDownId,
+        playerKeyOkId = CompiledSettingDefaults.playerKeyOkId,
+        playerKeyMenuId = CompiledSettingDefaults.playerKeyMenuId,
+        playerKeyPlayPauseId = CompiledSettingDefaults.playerKeyPlayPauseId,
+        playerKeyRewindId = CompiledSettingDefaults.playerKeyRewindId,
+        playerKeyFastForwardId = CompiledSettingDefaults.playerKeyFastForwardId
     )
 }
 
@@ -1075,9 +1089,9 @@ enum class UiIconStyle(
     val label: String,
     val subtitle: String
 ) {
-    COLORFUL_GRADIENTS("colorful", "Colourful Gradients", "Vibrant multi-color gradient icons across all menus"),
-    SMART_FOCUS("smart_focus", "Smart Focus Glow", "Sidebar stays colourful; action icons glow when active"),
-    NORMAL("normal", "Normal", "Clean single-color icons synced with your active theme");
+    COLORFUL_GRADIENTS("colorful", "Colourful Gradients", "Multi-color gradient icons across all menus"),
+    SMART_FOCUS("smart_focus", "Smart Focus Glow", "Colourful sidebar; action icons glow on focus"),
+    NORMAL("normal", "Normal", "Clean single-color icons matching active theme");
 
     companion object {
         fun fromId(id: String?): UiIconStyle = entries.firstOrNull { it.id == id } ?: COLORFUL_GRADIENTS

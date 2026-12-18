@@ -59,6 +59,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.data.WorkspaceSessionCache
+import tv.shree.nexus.data.db.RecentMediaRepository
 import tv.shree.nexus.engine.AppUpdaterEngine
 import tv.shree.nexus.engine.QrRemoteInputMode
 import tv.shree.nexus.engine.SmartTubeBridge
@@ -116,6 +117,7 @@ fun YourTubeScreen(
     settings: NexusSettingsState,
     palette: NexusPalette,
     store: NexusStore,
+    recentMediaRepo: RecentMediaRepository? = null,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onPlaySession: (ActiveMediaSession) -> Unit,
     onOpenSettings: () -> Unit
@@ -124,6 +126,7 @@ fun YourTubeScreen(
     val metrics = LocalNexusMetrics.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val repo = recentMediaRepo ?: remember { RecentMediaRepository.create(context) }
 
     val isSmartTubeMode = settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID
     val smartTubeUpdateState by SmartTubeBridge.updateState.collectAsStateWithLifecycle()
@@ -134,7 +137,13 @@ fun YourTubeScreen(
     }
     var pinnedChannels by remember { mutableStateOf(store.loadYouTubeChannels()) }
     var recentSearches by remember { mutableStateOf(store.loadYourTubeSearchHistory()) }
-    var recentWatches by remember { mutableStateOf(store.loadYourTubeWatchHistory()) }
+    val recentVideoEntities by repo.recentYourTubeVideos.collectAsStateWithLifecycle(initialValue = emptyList())
+    val recentWatches = remember(recentVideoEntities) {
+        recentVideoEntities.map { it.toYourTubeVideoItem() }
+    }
+    val recentWatchesById = remember(recentWatches) {
+        recentWatches.associateBy { it.videoId }
+    }
 
     // Instant browse state cached across navigation via WorkspaceSessionCache
     var selectedChannelId by remember { mutableStateOf(WorkspaceSessionCache.yourTubeSelectedChannelId) }
@@ -208,25 +217,21 @@ fun YourTubeScreen(
 
     fun recordRecentWatch(item: YourTubeVideoItem) {
         if (item.videoId.isBlank()) return
-        val existing = recentWatches.find { it.videoId == item.videoId }
-        val merged = item.copy(
-            lastPositionMs = if (item.lastPositionMs > 0L) item.lastPositionMs else (existing?.lastPositionMs ?: 0L),
-            durationMs = if (item.durationMs > 0L) item.durationMs else (existing?.durationMs ?: 0L)
-        )
-        val updated = (listOf(merged) + recentWatches.filterNot { it.videoId == item.videoId }).take(8)
-        recentWatches = updated
-        store.saveYourTubeWatchHistory(updated)
+        scope.launch {
+            repo.recordYourTubeWatch(item)
+        }
     }
 
     fun removeRecentWatch(videoId: String) {
-        val updated = recentWatches.filterNot { it.videoId == videoId }
-        recentWatches = updated
-        store.saveYourTubeWatchHistory(updated)
+        scope.launch {
+            repo.removeYourTubeVideo(videoId)
+        }
     }
 
     fun clearAllRecentWatches() {
-        recentWatches = emptyList()
-        store.saveYourTubeWatchHistory(emptyList())
+        scope.launch {
+            repo.clearYourTubeVideos()
+        }
     }
 
     // Refresh SmartTube install status on resume
@@ -241,10 +246,9 @@ fun YourTubeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Refresh recent items when screen becomes active
+    // Refresh engine status when screen becomes active (watch history streams live from Room)
     LaunchedEffect(isScreenActive, settings.yourTubeMode, settings.smartTubeChannel) {
         if (!isScreenActive) return@LaunchedEffect
-        recentWatches = store.loadYourTubeWatchHistory()
         installInfo = SmartTubeBridge.detectInstalled(context, settings.smartTubeChannel)
         if (isSmartTubeMode) {
             YourTubePluginLoader.unload()
@@ -351,14 +355,17 @@ fun YourTubeScreen(
                 title = "YourTube Video ($directVid)",
                 channelName = "YourTube"
             )
-            recordRecentWatch(item)
             if (isSmartTubeMode && installInfo.installed) {
+                recordRecentWatch(item)
                 SmartTubeBridge.openVideo(context, directVid, settings.smartTubeChannel)
             } else {
                 resolveStreamJob?.cancel()
                 resolveStreamJob = scope.launch {
                     isResolvingStream = true
                     try {
+                        val savedResumeMs = if (settings.autoResumeEnabled) {
+                            repo.getYourTubeResumePositionMs(directVid)
+                        } else 0L
                         val res = YourTubePluginLoader.extractPlayableSession(
                             context = context,
                             store = store,
@@ -367,8 +374,13 @@ fun YourTubeScreen(
                             qualityCap = settings.streamQualityCap
                         )
                         res.onSuccess { session ->
-                            recordRecentWatch(item.copy(title = session.title.ifBlank { item.title }))
-                            onPlaySession(session.copy(playerFlavor = CentralPlayerFlavor.YOURTUBE))
+                            repo.recordYourTubeWatch(item.copy(title = session.title.ifBlank { item.title }))
+                            onPlaySession(
+                                session.copy(
+                                    playerFlavor = CentralPlayerFlavor.YOURTUBE,
+                                    resumePositionMs = savedResumeMs
+                                )
+                            )
                         }.onFailure {
                             errorBanner = it.message ?: "Unable to extract stream"
                         }
@@ -421,8 +433,8 @@ fun YourTubeScreen(
     }
 
     fun playVideoItem(item: YourTubeVideoItem) {
-        recordRecentWatch(item)
         if (isSmartTubeMode && installInfo.installed) {
+            recordRecentWatch(item)
             SmartTubeBridge.openVideo(context, item.videoId, settings.smartTubeChannel)
             return
         }
@@ -432,6 +444,9 @@ fun YourTubeScreen(
             isResolvingStream = true
             errorBanner = null
             try {
+                val savedResumeMs = if (settings.autoResumeEnabled) {
+                    repo.getYourTubeResumePositionMs(item.videoId)
+                } else 0L
                 if (!pluginStatus.isInstalled) {
                     val syncRes = YourTubePluginLoader.ensurePluginSynced(
                         context = context,
@@ -453,8 +468,13 @@ fun YourTubeScreen(
                     qualityCap = settings.streamQualityCap
                 )
                 res.onSuccess { session ->
-                    recordRecentWatch(item.copy(title = session.title.ifBlank { item.title }))
-                    onPlaySession(session.copy(playerFlavor = CentralPlayerFlavor.YOURTUBE))
+                    repo.recordYourTubeWatch(item.copy(title = session.title.ifBlank { item.title }))
+                    onPlaySession(
+                        session.copy(
+                            playerFlavor = CentralPlayerFlavor.YOURTUBE,
+                            resumePositionMs = savedResumeMs
+                        )
+                    )
                 }.onFailure { err ->
                     errorBanner = err.message ?: "Unable to resolve stream: ${item.title}"
                 }
@@ -1117,10 +1137,19 @@ fun YourTubeScreen(
                             }
 
                             gridItemsIndexed(videos, key = { _, v -> v.videoId }) { _, video ->
+                                val savedWatch = recentWatchesById[video.videoId]
+                                val displayVideo = if (savedWatch != null && savedWatch.lastPositionMs > 5_000L) {
+                                    video.copy(
+                                        lastPositionMs = savedWatch.lastPositionMs,
+                                        durationMs = maxOf(video.durationMs, savedWatch.durationMs)
+                                    )
+                                } else {
+                                    video
+                                }
                                 YourTubeVideoCard(
-                                    video = video,
+                                    video = displayVideo,
                                     palette = palette,
-                                    onClick = { playVideoItem(video) }
+                                    onClick = { playVideoItem(displayVideo) }
                                 )
                             }
                         }
@@ -1301,6 +1330,7 @@ fun YouTubeScreen(
     settings: NexusSettingsState,
     palette: NexusPalette,
     store: NexusStore,
+    recentMediaRepo: RecentMediaRepository? = null,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onPlaySession: (ActiveMediaSession) -> Unit,
     onOpenSettings: () -> Unit
@@ -1310,6 +1340,7 @@ fun YouTubeScreen(
         settings = settings,
         palette = palette,
         store = store,
+        recentMediaRepo = recentMediaRepo,
         onUpdateSettings = onUpdateSettings,
         onPlaySession = onPlaySession,
         onOpenSettings = onOpenSettings

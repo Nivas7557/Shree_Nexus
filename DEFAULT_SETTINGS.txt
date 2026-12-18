@@ -1,0 +1,286 @@
+================================================================================
+---------------- Settings ----------------
+================================================================================
+ShreeNexus Pre-Compile Default Settings Configuration
+Edit any selector (`= a`, `= b`, etc.) below BEFORE compiling the APK.
+At compile time, Gradle reads this file and bakes your chosen options into
+`CompiledSettingDefaults`, making them the active defaults on fresh installs
+and whenever you tap "Reset to Defaults" in Settings.
+
+Quick rules:
+- Change only the value after `=` (for example: `= a` -> `= b`).
+- Inline `# comments` after a value are allowed and ignored during build.
+- Text/numeric fields can use an option letter or direct value where shown.
+================================================================================
+
+---------------- 1. Appearance ----------------
+i) Theme (Surface Atmosphere):
+   a) Gradient Aura
+   b) Pure Solid Glass
+1. Appearance -> i) Theme = a
+
+ii) Color Theme:
+   a) Emerald Botanical
+   b) Northern Aurora
+   c) Oceanic Lagoon
+   d) Velvet Dusk
+   e) Terracotta Sunset
+   f) Rose Quartz Mist
+   g) Sage Garden
+   h) Obsidian Platinum
+1. Appearance -> ii) Color Theme = a
+
+iii) UI Icon Style:
+   a) Colourful Gradients
+   b) Smart Focus Glow
+   c) Normal
+1. Appearance -> iii) UI Icon Style = a
+
+iv) Live TV UI:
+   a) Cinema Stage
+   b) Ambient Curtain
+   c) Zen 2-Pane
+   d) Classic 3-Col
+1. Appearance -> iv) Live TV UI = a
+
+v) Display Scaling (Presets a/b/c or custom 0.70..1.30 in 0.05 steps):
+   a) 0.8x (Compact)
+   b) 1x (Normal Balanced)
+   c) 1.2x (Large)
+1. Appearance -> v) Display Scaling = b
+
+---------------- 2. TV & Navigation ----------------
+i) Leanback Interface Mode:
+   a) Auto (TV Detect)
+   b) Leanback TV
+   c) Classic Split
+2. TV & Navigation -> i) Leanback Interface Mode = b
+
+ii) Auto-Collapse Leanback Navigation Rail:
+   a) ON
+   b) OFF
+2. TV & Navigation -> ii) Auto-Collapse Navigation Rail = b
+
+iii) TV Overscan Safe Margin:
+   a) ON
+   b) OFF
+2. TV & Navigation -> iii) TV Overscan Safe Margin = b
+
+iv) Show D-Pad Remote Shortcut Hints:
+   a) ON
+   b) OFF
+2. TV & Navigation -> iv) Show D-Pad Remote Shortcut Hints = a
+
+v) Animated Sidebar Signature Shimmer:
+   a) ON
+   b) OFF
+2. TV & Navigation -> v) Animated Sidebar Signature Shimmer = b
+
+vi) Sidebar Width Ratio:
+   a) 18 : 82 (Wide)
+   b) 21 : 79 (Balanced)
+   c) 25 : 75 (Classic)
+   d) 30 : 70 (Large)
+2. TV & Navigation -> vi) Sidebar Width Ratio = b
+
+---------------- 3. Remote & PiP ----------------
+i) Auto-Enter Android PiP on Home:
+   a) ON
+   b) OFF
+3. Remote & PiP -> i) Auto-Enter Android PiP on Home = a
+
+ii) Media3 In-App Mini Pop-Up Player (Optional):
+   a) ON
+   b) OFF
+3. Remote & PiP -> ii) Media3 Mini Pop-Up Player = b
+
+iii) Mini Pop-Up Screen Corner:
+   a) Top Left
+   b) Top Right
+   c) Bottom Left
+   d) Bottom Right
+3. Remote & PiP -> iii) Mini Pop-Up Screen Corner = d
+
+iv) Live TV Android PiP on Home (Optional):
+   a) ON
+   b) OFF
+3. Remote & PiP -> iv) Live TV Android PiP on Home = b
+
+-- Live TV Fullscreen Remote Key Options --
+   a) Next Channel
+   b) Previous Channel
+   c) Play / Pause
+   d) Rewind Timeshift
+   e) Forward Timeshift
+   f) Channel List / Guide
+   g) TV Guide (EPG)
+   h) Show Controls (OSD)
+   i) Toggle Favorite
+   j) Reload Channel
+   k) System PiP Mode
+   l) Disabled
+3. Remote & PiP -> v) Live TV D-Pad Up = a
+3. Remote & PiP -> vi) Live TV D-Pad Down = b
+3. Remote & PiP -> vii) Live TV D-Pad Left = f
+3. Remote & PiP -> viii) Live TV D-Pad Right = h
+3. Remote & PiP -> ix) Live TV Center OK = h
+3. Remote & PiP -> x) Live TV Menu / Info = g
+3. Remote & PiP -> xi) Live TV Channel + = a
+3. Remote & PiP -> xii) Live TV Channel - = b
+3. Remote & PiP -> xiii) Live TV Play / Pause = c
+3. Remote & PiP -> xiv) Live TV Rewind = d
+3. Remote & PiP -> xv) Live TV Fast-Forward = e
+
+-- Media3 Player Fullscreen Remote Key Options --
+   a) Play / Pause
+   b) Seek Backward
+   c) Seek Forward
+   d) Show Controls
+   e) Playback Tools
+   f) Audio Tracks
+   g) Subtitles
+   h) Brightness Panel
+   i) Cycle AI Enhance
+   j) System PiP Mode
+   k) Mini Pop-Up Player
+   l) Disabled
+3. Remote & PiP -> xvi) Media3 D-Pad Left = b
+3. Remote & PiP -> xvii) Media3 D-Pad Right = c
+3. Remote & PiP -> xviii) Media3 D-Pad Up = d
+3. Remote & PiP -> xix) Media3 D-Pad Down = e
+3. Remote & PiP -> xx) Media3 Center OK = a
+3. Remote & PiP -> xxi) Media3 Menu / Info = e
+3. Remote & PiP -> xxii) Media3 Play / Pause = a
+3. Remote & PiP -> xxiii) Media3 Rewind = b
+3. Remote & PiP -> xxiv) Media3 Fast-Forward = c
+
+---------------- 4. Video & AI+ ----------------
+i) AI+ GPU Enhancement Preset:
+   a) Off
+   b) AI Auto
+   c) Cinema HDR
+   d) Vivid OLED
+   e) Crisp 4K
+   f) Night Clarity
+4. Video & AI+ -> i) AI+ GPU Enhancement Preset = b
+
+ii) Audio AI+ DSP Preset (Speaker-Safe):
+   a) Off
+   b) AI Auto
+   c) Pure Hi-Fi
+   d) Cinema Surround
+   e) Vocal Clarity
+   f) Deep Bass Pro
+   g) Night Dynamic
+4. Video & AI+ -> ii) Audio AI+ DSP Preset = a
+
+iii) Default Stream Quality Cap:
+   a) Auto (Best)
+   b) 1080p Full HD
+   c) 720p HD
+   d) 540p Balanced
+   e) 480p Data Saver
+   f) 360p Low Data
+4. Video & AI+ -> iii) Default Stream Quality Cap = a
+
+iv) Hide Left Banner in Fullscreen Cinema Mode:
+   a) ON
+   b) OFF
+4. Video & AI+ -> iv) Hide Left Banner in Fullscreen = a
+
+---------------- 5. YourTube ----------------
+i) YourTube Playback Engine:
+   a) SmartTube Hub (0 MB RAM)
+   b) In-App Engine (~15 MB RAM)
+5. YourTube -> i) YourTube Playback Engine = a
+
+ii) SmartTube Release Channel:
+   a) Stable
+   b) Beta
+5. YourTube -> ii) SmartTube Release Channel = a
+
+iii) Media Extension Plugin Repository (owner/repo):
+5. YourTube -> iii) Media Plugin Repo = Nivas7557/Shree_Media_Plugins
+
+---------------- 6. Browser & Shield ----------------
+i) Search Engine:
+   a) DuckDuckGo
+   b) Google
+   c) Startpage
+   d) Bing
+6. Browser & Shield -> i) Search Engine = a
+
+ii) Browser User Agent:
+   a) Desktop Agent
+   b) Mobile Agent
+6. Browser & Shield -> ii) Browser Agent = a
+
+iii) Browser Tab Cap:
+   a) 1 Tab (Ultra Light)
+   b) 2 Tabs
+   c) 3 Tabs (Max)
+6. Browser & Shield -> iii) Browser Tab Cap = c
+
+iv) Virtual Mouse Cursor Speed:
+   a) Gentle (14)
+   b) Balanced (18)
+   c) Fast (26)
+6. Browser & Shield -> iv) Cursor Speed = b
+
+v) Auto-Clean Unwanted Cache (Keeps Logins Safe):
+   a) ON
+   b) OFF
+6. Browser & Shield -> v) Auto-Clean Unwanted Cache = a
+
+vi) Pause Background Tabs to Save RAM & CPU:
+   a) ON
+   b) OFF
+6. Browser & Shield -> vi) Pause Background Tabs = a
+
+vii) ShreeShield Ad & Tracker Protection:
+   a) ON
+   b) OFF
+6. Browser & Shield -> vii) ShreeShield Ad Protection = a
+
+viii) Block Spam Popups & Redirect Tabs:
+   a) ON
+   b) OFF
+6. Browser & Shield -> viii) Block Spam Popups = a
+
+ix) TV Remote Virtual Mouse Cursor:
+   a) ON
+   b) OFF
+6. Browser & Shield -> ix) TV Remote Virtual Cursor = a
+
+---------------- 7. Beta Labs ----------------
+i) Live Cloud Transcoder Relay:
+   a) ON
+   b) OFF
+7. Beta Labs -> i) Cloud Transcoder Relay = b
+
+---------------- 8. Updates & Sync ----------------
+i) Join Beta Program:
+   a) ON
+   b) OFF
+8. Updates & Sync -> i) Join Beta Program = b
+
+ii) Silent APK Check on Startup:
+   a) ON
+   b) OFF
+8. Updates & Sync -> ii) Silent APK Check on Startup = a
+
+iii) Auto-Update AdBlock Filters & IPTV Lists:
+   a) ON
+   b) OFF
+8. Updates & Sync -> iii) Auto-Update Content Lists = a
+
+iv) Content Sync Schedule Interval:
+   a) Daily (24h)
+   b) Every 3 Days (72h)
+   c) Weekly (7d)
+8. Updates & Sync -> iv) Content Sync Interval = a
+
+v) Background Sync Only on Wi-Fi / Ethernet:
+   a) ON
+   b) OFF
+8. Updates & Sync -> v) Background Sync Wi-Fi Only = a
