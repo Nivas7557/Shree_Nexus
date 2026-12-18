@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -41,10 +42,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -194,6 +198,9 @@ fun VideoPlayerScreen(
     activeSubSection: VideoSubSection,
     onSelectSubSection: (VideoSubSection) -> Unit,
     isFullscreen: Boolean,
+    isOsPipMode: Boolean = false,
+    isMiniPopupMode: Boolean = false,
+    supportsSystemPip: Boolean = false,
     isLeanbackMode: Boolean = false,
     isScreenActive: Boolean = true,
     hasStoragePermission: Boolean,
@@ -208,6 +215,10 @@ fun VideoPlayerScreen(
     onPlaySession: (ActiveMediaSession) -> Unit,
     onExitPlayback: () -> Unit,
     onToggleFullscreen: () -> Unit,
+    onEnterOsPip: () -> Unit = {},
+    onDockMiniPopup: (() -> Unit)? = null,
+    onExpandFromMiniPopup: () -> Unit = {},
+    onPlaybackTelemetry: ((ExoPlayer?, Int, Int, Boolean) -> Unit)? = null,
     onDeleteSavedStream: (String) -> Unit,
     onDeleteWatchHistoryItem: (String) -> Unit,
     onClearWatchHistory: () -> Unit,
@@ -526,6 +537,7 @@ fun VideoPlayerScreen(
 
         DisposableEffect(playerConfigKey) {
             onDispose {
+                onPlaybackTelemetry?.invoke(null, 16, 9, false)
                 val posDur = runCatching { exoPlayer.currentPosition to exoPlayer.duration }.getOrNull()
                 if (posDur != null) {
                     val (pos, dur) = posDur
@@ -565,7 +577,22 @@ fun VideoPlayerScreen(
         var subtitleViewRef by remember { mutableStateOf<SubtitleView?>(null) }
         var splitCompareEnabled by remember { mutableStateOf(false) }
         var videoIsPlaying by remember { mutableStateOf(true) }
+        var videoWidthPx by remember { mutableIntStateOf(16) }
+        var videoHeightPx by remember { mutableIntStateOf(9) }
         var videoAudioSessionId by remember { mutableIntStateOf(0) }
+        val isLiveTvStreaming by ExoPlayerPool.liveStreamActive.collectAsStateWithLifecycle()
+
+        // Report active Media3 player aspect & playing telemetry to MainActivity for OS PiP controls
+        LaunchedEffect(exoPlayer, videoWidthPx, videoHeightPx, videoIsPlaying) {
+            onPlaybackTelemetry?.invoke(exoPlayer, videoWidthPx, videoHeightPx, videoIsPlaying)
+        }
+
+        // Pause docked In-App Mini Pop-Up cleanly whenever Live TV starts streaming so two audio feeds never collide
+        LaunchedEffect(isLiveTvStreaming, isMiniPopupMode, exoPlayer) {
+            if (isLiveTvStreaming && isMiniPopupMode) {
+                runCatching { exoPlayer.pause() }
+            }
+        }
 
         LaunchedEffect(activeSession.uri, activeSession.title, activeSession.playerFlavor) {
             AudioAiEngine.setContextHint(activeSession.playerFlavor, activeSession.title)
@@ -589,6 +616,8 @@ fun VideoPlayerScreen(
             val listener = object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     if (videoSize.width > 0 && videoSize.height > 0) {
+                        videoWidthPx = videoSize.width
+                        videoHeightPx = videoSize.height
                         val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
                         aspectFrameRef?.setAspectRatio(ratio)
                         aiSurfaceRef?.updateVideoDimensions(videoSize.width, videoSize.height)
@@ -712,9 +741,14 @@ fun VideoPlayerScreen(
             subtitleViewRef?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleScale)
         }
 
-        // Sync subtitle bottom clearance when fullscreen state toggles without recomposing the video surface
-        LaunchedEffect(isFullscreen, subtitleViewRef) {
-            subtitleViewRef?.setBottomPaddingFraction(if (isFullscreen) 0.27f else 0.25f)
+        // Sync subtitle bottom clearance when fullscreen, OS PiP, or Mini Pop-Up state toggles without recomposing video
+        LaunchedEffect(isFullscreen, isOsPipMode, isMiniPopupMode, subtitleViewRef) {
+            val pad = when {
+                isOsPipMode || isMiniPopupMode -> 0.08f
+                isFullscreen -> 0.27f
+                else -> 0.25f
+            }
+            subtitleViewRef?.setBottomPaddingFraction(pad)
         }
 
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -752,14 +786,20 @@ fun VideoPlayerScreen(
                             )
                         )
                         setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleScale)
-                        setBottomPaddingFraction(if (isFullscreen) 0.27f else 0.25f)
+                        setBottomPaddingFraction(
+                            when {
+                                isOsPipMode || isMiniPopupMode -> 0.08f
+                                isFullscreen -> 0.27f
+                                else -> 0.25f
+                            }
+                        )
                         subtitleViewRef = this
                     }
                 }
             )
 
-            // Floating Before | After badge when GPU Split-Screen Compare is enabled
-            if (splitCompareEnabled) {
+            // Floating Before | After badge when GPU Split-Screen Compare is enabled (hidden in OS PiP / Mini Pop-Up)
+            if (splitCompareEnabled && !isOsPipMode && !isMiniPopupMode) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -789,7 +829,23 @@ fun VideoPlayerScreen(
                 }
             }
 
-            ShreePlaybackOverlay(
+            if (isMiniPopupMode && !isOsPipMode) {
+                MiniPopupPlayerOverlay(
+                    player = exoPlayer,
+                    title = activeSession.title,
+                    isPlaying = videoIsPlaying,
+                    hasError = playbackErrorMessage != null,
+                    supportsSystemPip = supportsSystemPip,
+                    palette = palette,
+                    onExpand = onExpandFromMiniPopup,
+                    onEnterOsPip = onEnterOsPip,
+                    onClose = {
+                        exoPlayer.stop()
+                        onExitPlayback()
+                    }
+                )
+            } else if (!isOsPipMode) {
+                ShreePlaybackOverlay(
                 player = exoPlayer,
                 title = activeSession.title,
                 palette = palette,
@@ -864,6 +920,9 @@ fun VideoPlayerScreen(
                 playerFlavor = activeSession.playerFlavor,
                 isYourTube = activeSession.isYourTube,
                 isLiveTv = activeSession.isLiveTv,
+                supportsSystemPip = supportsSystemPip,
+                onEnterOsPip = onEnterOsPip,
+                onDockMiniPopup = if (settings.videoMiniPopupEnabled) onDockMiniPopup else null,
                 showVpnSheet = showVpnSheet,
                 onOpenVpn = if (isNetworkStream) {
                     {
@@ -877,12 +936,13 @@ fun VideoPlayerScreen(
                     null
                 }
             )
+            }
 
             // Source-aware playback recovery dialog:
             // - Offline/local files show only Retry & Back (never VPN or Browser Re-Capture)
             // - Direct streams show ShreeVPN & Retry (never Browser Re-Capture unless captured from an HTTP page)
             // - Browser/Telegram web streams additionally surface Auto Re-Capture
-            playbackErrorMessage?.let { errText ->
+            if (!isOsPipMode && !isMiniPopupMode) playbackErrorMessage?.let { errText ->
                 val diag = playerFailureDiagnostic
                 val offerVpnBypass = isNetworkStream && !isDeadLocalProxy && (diag?.shouldOfferVpnBypass == true || !settings.browserVpnEnabled)
                 val canBrowserRecapture = isNetworkStream &&
@@ -3277,4 +3337,183 @@ private fun IsolatedVideoPlaybackSurface(
         }
     )
 }
+
+/**
+ * Compact floating corner Mini Pop-Up Player overlay shown when the user docks a video
+ * while browsing ShreeSurf or Live TV (opt-in via Player Settings -> In-App Mini Pop-Up Player).
+ */
+@Composable
+private fun MiniPopupPlayerOverlay(
+    player: ExoPlayer,
+    title: String,
+    isPlaying: Boolean,
+    hasError: Boolean,
+    supportsSystemPip: Boolean,
+    palette: NexusPalette,
+    onExpand: () -> Unit,
+    onEnterOsPip: () -> Unit,
+    onClose: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    var controlsVisible by remember { mutableStateOf(true) }
+    var isMuted by remember(player) {
+        mutableStateOf(runCatching { player.volume <= 0.01f }.getOrDefault(false))
+    }
+
+    // Auto-hide controls after brief inactivity while video plays cleanly in the corner
+    LaunchedEffect(controlsVisible, isPlaying, hasError) {
+        if (controlsVisible && isPlaying && !hasError) {
+            delay(3200L)
+            controlsVisible = false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { controlsVisible = !controlsVisible },
+                    onDoubleTap = { onExpand() }
+                )
+            }
+    ) {
+        AnimatedVisibility(
+            visible = controlsVisible || hasError || !isPlaying,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xB8000000), Color(0x30000000), Color(0xCC000000))
+                        )
+                    )
+                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
+            ) {
+                // Top bar: Video title + optional System PiP & Close buttons
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                ) {
+                    Text(
+                        text = if (hasError) "Playback Issue • Tap Expand" else title,
+                        color = if (hasError) palette.danger else Color.White,
+                        fontSize = metrics.captionSp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (supportsSystemPip) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(28.dp)
+                                .testTag("mini_popup_os_pip_btn")
+                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                    onEnterOsPip()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon("PIP", palette.accent, Modifier.size(16.dp))
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(28.dp)
+                            .testTag("mini_popup_close_btn")
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                onClose()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VectorIcon("CLOSE", Color.White, Modifier.size(16.dp))
+                    }
+                }
+
+                // Bottom action strip: Expand back to Video Player, Play/Pause, Mute
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("mini_popup_expand_btn")
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) {
+                                onExpand()
+                            }
+                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                    ) {
+                        VectorIcon("FULLSCREEN", palette.accent, Modifier.size(15.dp))
+                        Text(
+                            text = "Expand",
+                            color = palette.accent,
+                            fontSize = metrics.microSp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp)
+                                .testTag("mini_popup_play_pause_btn")
+                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                    runCatching {
+                                        if (player.isPlaying) player.pause() else player.play()
+                                    }
+                                    controlsVisible = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon(
+                                type = if (isPlaying) "PAUSE" else "PLAY",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp)
+                                .testTag("mini_popup_mute_btn")
+                                .tvGlassFocusable(palette = palette, isSelected = isMuted, cornerRadius = metrics.radiusSm) {
+                                    val nextMuted = !isMuted
+                                    isMuted = nextMuted
+                                    runCatching { player.volume = if (nextMuted) 0f else 1f }
+                                    controlsVisible = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon(
+                                type = if (isMuted) "MUTE" else "VOLUME",
+                                tint = if (isMuted) palette.danger else Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

@@ -81,7 +81,10 @@ private val ICON_PALETTES: Map<String, List<Color>> = mapOf(
     "LIST" to listOf(Color(0xFF38BDF8), Color(0xFF00F5D4), Color(0xFFA78BFA)),
     "CURSOR" to listOf(Color(0xFFFFD166), Color(0xFF00F5D4), Color(0xFF38BDF8)),
     "EDIT" to listOf(Color(0xFFFFD166), Color(0xFF00F5D4), Color(0xFF60A5FA)),
-    "INFO" to listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFA78BFA))
+    "INFO" to listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFA78BFA)),
+    "PIP" to listOf(Color(0xFF00F5D4), Color(0xFF38BDF8), Color(0xFFC084FC)),
+    "REMOTE" to listOf(Color(0xFFA78BFA), Color(0xFF38BDF8), Color(0xFF00F5D4)),
+    "SORT" to listOf(Color(0xFF34D399), Color(0xFF38BDF8), Color(0xFF818CF8))
 )
 
 // Lookup pre-allocated palette for an icon type in O(1)
@@ -676,6 +679,28 @@ fun VectorIcon(
                 drawCircle(primaryBrush, radius = w * 0.41f, style = stroke)
                 drawCircle(accentDot, radius = w * 0.065f, center = Offset(w * 0.50f, h * 0.31f))
                 drawLine(primaryBrush, Offset(w * 0.50f, h * 0.45f), Offset(w * 0.50f, h * 0.72f), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+            "PIP" -> {
+                // Picture-in-Picture outer screen with crisp docked corner mini window
+                drawRoundRect(softFillBrush, Offset(w * 0.10f, h * 0.18f), Size(w * 0.80f, h * 0.64f), CornerRadius(w * 0.12f))
+                drawRoundRect(primaryBrush, Offset(w * 0.10f, h * 0.18f), Size(w * 0.80f, h * 0.64f), CornerRadius(w * 0.12f), style = stroke)
+                drawRoundRect(accentDot, Offset(w * 0.48f, h * 0.46f), Size(w * 0.34f, h * 0.26f), CornerRadius(w * 0.08f))
+            }
+            "REMOTE" -> {
+                // TV D-Pad remote silhouette with directional ring and center OK dot
+                drawRoundRect(softFillBrush, Offset(w * 0.26f, h * 0.10f), Size(w * 0.48f, h * 0.80f), CornerRadius(w * 0.16f))
+                drawRoundRect(primaryBrush, Offset(w * 0.26f, h * 0.10f), Size(w * 0.48f, h * 0.80f), CornerRadius(w * 0.16f), style = stroke)
+                drawCircle(primaryBrush, radius = w * 0.13f, center = Offset(w * 0.50f, h * 0.36f), style = thinStroke)
+                drawCircle(accentDot, radius = w * 0.055f, center = Offset(w * 0.50f, h * 0.36f))
+                drawCircle(primaryBrush, radius = w * 0.042f, center = Offset(w * 0.40f, h * 0.64f))
+                drawCircle(primaryBrush, radius = w * 0.042f, center = Offset(w * 0.60f, h * 0.64f))
+                drawLine(primaryBrush, Offset(w * 0.40f, h * 0.77f), Offset(w * 0.60f, h * 0.77f), strokeWidth = thinSw, cap = StrokeCap.Round)
+            }
+            "SORT" -> {
+                // Stepped horizontal sort bars + directional arrow
+                drawLine(primaryBrush, Offset(w * 0.14f, h * 0.26f), Offset(w * 0.86f, h * 0.26f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(primaryBrush, Offset(w * 0.24f, h * 0.50f), Offset(w * 0.76f, h * 0.50f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(accentDot, Offset(w * 0.36f, h * 0.74f), Offset(w * 0.64f, h * 0.74f), strokeWidth = sw, cap = StrokeCap.Round)
             }
             else -> {
                 drawRoundRect(softFillBrush, Offset(w * 0.22f, h * 0.14f), Size(w * 0.56f, h * 0.72f), CornerRadius(w * 0.10f))

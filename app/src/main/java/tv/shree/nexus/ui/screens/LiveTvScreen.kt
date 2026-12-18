@@ -88,6 +88,7 @@ import tv.shree.nexus.model.IptvSourceType
 import tv.shree.nexus.model.LiveTvAspectPreset
 import tv.shree.nexus.model.LiveTvBufferProfile
 import tv.shree.nexus.model.LiveTvChannel
+import tv.shree.nexus.model.LiveTvRemoteAction
 import tv.shree.nexus.model.LiveTvStartupMode
 import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.LiveTvUserAgentPreset
@@ -153,12 +154,16 @@ import java.util.concurrent.atomic.AtomicReference
 fun LiveTvScreen(
     isScreenActive: Boolean,
     isFullscreen: Boolean,
+    isOsPipMode: Boolean = false,
+    supportsSystemPip: Boolean = false,
     settings: NexusSettingsState,
     palette: NexusPalette,
     store: NexusStore,
     onToggleAiEnhance: () -> Unit,
     onUpdateSettings: (NexusSettingsState) -> Unit,
-    onToggleFullscreen: (Boolean) -> Unit
+    onToggleFullscreen: (Boolean) -> Unit,
+    onEnterOsPip: () -> Unit = {},
+    onLivePipTelemetry: (ExoPlayer?, Int, Int, Boolean) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -726,11 +731,24 @@ fun LiveTvScreen(
     // Event-driven playback state (0ms polling in LiveTvScreen root so LiveVideoSurface never recomposes!)
     var isBuffering by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
+    var liveVideoWidthPx by remember { mutableIntStateOf(16) }
+    var liveVideoHeightPx by remember { mutableIntStateOf(9) }
     var liveAudioSessionId by remember { mutableIntStateOf(0) }
     var liveTracksRevision by remember { mutableIntStateOf(0) }
     var streamTechBadge by remember { mutableStateOf("") }
     var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
     var aiSurfaceRef by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
+
+    LaunchedEffect(livePlayer, liveVideoWidthPx, liveVideoHeightPx, isPlaying, isFullscreen) {
+        if (isFullscreen && livePlayer != null) {
+            onLivePipTelemetry(livePlayer, liveVideoWidthPx, liveVideoHeightPx, isPlaying)
+        } else {
+            onLivePipTelemetry(null, 16, 9, false)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { onLivePipTelemetry(null, 16, 9, false) }
+    }
 
     LaunchedEffect(activeChannel?.id, activeChannel?.name, activeChannel?.groupTitle) {
         val ch = activeChannel
@@ -814,6 +832,8 @@ fun LiveTvScreen(
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
+                    liveVideoWidthPx = videoSize.width
+                    liveVideoHeightPx = videoSize.height
                     val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
                     aspectFrameRef?.setAspectRatio(ratio)
                     aiSurfaceRef?.updateVideoDimensions(videoSize.width, videoSize.height)
@@ -1067,52 +1087,75 @@ fun LiveTvScreen(
                         numberZapBuffer = (numberZapBuffer + digitChar).takeLast(4)
                         return@onPreviewKeyEvent true
                     }
-                    when (event.key) {
-                        Key.ChannelUp -> {
-                            zapChannel(-1)
-                            return@onPreviewKeyEvent true
-                        }
-                        Key.ChannelDown -> {
-                            zapChannel(+1)
-                            return@onPreviewKeyEvent true
-                        }
-                        Key.MediaPlayPause -> {
-                            livePlayer?.let { if (it.isPlaying) it.pause() else it.play() }
-                            lastOsdTouchMs = System.currentTimeMillis()
-                            return@onPreviewKeyEvent true
-                        }
-                        Key.MediaRewind -> {
-                            seekLiveRelative(-10_000L)
-                            lastOsdTouchMs = System.currentTimeMillis()
-                            return@onPreviewKeyEvent true
-                        }
-                        Key.MediaFastForward -> {
-                            seekLiveRelative(+10_000L)
-                            lastOsdTouchMs = System.currentTimeMillis()
-                            return@onPreviewKeyEvent true
-                        }
-                        else -> Unit
-                    }
-                    if (!hasAnySubmenu && !fullscreenOsdVisible) {
-                        when (event.key) {
-                            Key.DirectionUp -> {
-                                zapChannel(-1)
+                    // Execute any user-configured Live TV remote action cleanly without affecting modal sheets
+                    fun dispatchLiveRemoteAction(action: LiveTvRemoteAction): Boolean {
+                        return when (action) {
+                            LiveTvRemoteAction.CHANNEL_UP -> { zapChannel(-1); true }
+                            LiveTvRemoteAction.CHANNEL_DOWN -> { zapChannel(+1); true }
+                            LiveTvRemoteAction.PLAY_PAUSE -> {
+                                livePlayer?.let { if (it.isPlaying) it.pause() else it.play() }
+                                lastOsdTouchMs = System.currentTimeMillis()
                                 true
                             }
-                            Key.DirectionDown -> {
-                                zapChannel(+1)
+                            LiveTvRemoteAction.TIMESHIFT_BACK -> {
+                                seekLiveRelative(-10_000L)
+                                lastOsdTouchMs = System.currentTimeMillis()
                                 true
                             }
-                            Key.DirectionLeft -> {
+                            LiveTvRemoteAction.TIMESHIFT_FORWARD -> {
+                                seekLiveRelative(+10_000L)
+                                lastOsdTouchMs = System.currentTimeMillis()
+                                true
+                            }
+                            LiveTvRemoteAction.OPEN_GUIDE -> {
                                 showFullscreenDrawer = true
                                 lastOsdTouchMs = System.currentTimeMillis()
                                 true
                             }
-                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.DirectionRight, Key.Menu, Key.Info -> {
+                            LiveTvRemoteAction.OPEN_EPG -> {
                                 fullscreenOsdVisible = true
                                 lastOsdTouchMs = System.currentTimeMillis()
                                 true
                             }
+                            LiveTvRemoteAction.SHOW_OSD -> {
+                                fullscreenOsdVisible = true
+                                lastOsdTouchMs = System.currentTimeMillis()
+                                true
+                            }
+                            LiveTvRemoteAction.TOGGLE_FAVORITE -> {
+                                toggleFavorite(ch)
+                                true
+                            }
+                            LiveTvRemoteAction.RELOAD_STREAM -> {
+                                channelFailCount = 0
+                                reconnectTick++
+                                zapBannerText = "Reloading ${ch.name}..."
+                                true
+                            }
+                            LiveTvRemoteAction.SYSTEM_PIP -> {
+                                if (supportsSystemPip) onEnterOsPip()
+                                true
+                            }
+                            LiveTvRemoteAction.NONE -> true
+                        }
+                    }
+
+                    when (event.key) {
+                        Key.ChannelUp -> return@onPreviewKeyEvent dispatchLiveRemoteAction(settings.liveKeyChannelUp)
+                        Key.ChannelDown -> return@onPreviewKeyEvent dispatchLiveRemoteAction(settings.liveKeyChannelDown)
+                        Key.MediaPlayPause -> return@onPreviewKeyEvent dispatchLiveRemoteAction(settings.liveKeyPlayPause)
+                        Key.MediaRewind -> return@onPreviewKeyEvent dispatchLiveRemoteAction(settings.liveKeyRewind)
+                        Key.MediaFastForward -> return@onPreviewKeyEvent dispatchLiveRemoteAction(settings.liveKeyFastForward)
+                        else -> Unit
+                    }
+                    if (!hasAnySubmenu && !fullscreenOsdVisible) {
+                        when (event.key) {
+                            Key.DirectionUp -> dispatchLiveRemoteAction(settings.liveKeyUp)
+                            Key.DirectionDown -> dispatchLiveRemoteAction(settings.liveKeyDown)
+                            Key.DirectionLeft -> dispatchLiveRemoteAction(settings.liveKeyLeft)
+                            Key.DirectionRight -> dispatchLiveRemoteAction(settings.liveKeyRight)
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> dispatchLiveRemoteAction(settings.liveKeyOk)
+                            Key.Menu, Key.Info -> dispatchLiveRemoteAction(settings.liveKeyMenu)
                             else -> false
                         }
                     } else {
@@ -1229,9 +1272,9 @@ fun LiveTvScreen(
                 }
             }
 
-            // Isolated Fullscreen Live TV Controls Overlay (own polling scope, zero offscreen alpha layer, anchored roll-up triggers)
+            // Isolated Fullscreen Live TV Controls Overlay (hidden cleanly in OS Android PiP mode)
             LiveTvFullscreenControlsOverlay(
-                visible = fullscreenOsdVisible,
+                visible = fullscreenOsdVisible && !isOsPipMode,
                 player = livePlayer,
                 channel = ch,
                 nowProg = nowProg,
@@ -4457,11 +4500,12 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     settings.dialogueBoostEnabled,
                     settings.liveTvAutoReconnect,
                     settings.liveTvMiniPreviewEnabled,
+                    settings.liveTvPipOnHome,
                     settings.liveTvShowChannelNumbers
                 ).count { it }
                 NexusCollapsibleSection(
                     title = "Playback & HUD Toggles",
-                    summary = "$activeTogglesCount/5 ON",
+                    summary = "$activeTogglesCount/6 ON",
                     expanded = expandedSection == "behavior",
                     palette = palette,
                     onToggle = { expandedSection = if (expandedSection == "behavior") null else "behavior" }
@@ -4493,6 +4537,13 @@ private fun BoxScope.LiveTvSettingsDrawer(
                         checked = settings.liveTvMiniPreviewEnabled,
                         palette = palette
                     ) { onUpdateSettings(settings.copy(liveTvMiniPreviewEnabled = !settings.liveTvMiniPreviewEnabled)) }
+
+                    LiveSettingToggleRow(
+                        title = "Android PiP on Home (Fullscreen)",
+                        subtitle = "Optional: shrink fullscreen Live TV to OS Picture-in-Picture on Home",
+                        checked = settings.liveTvPipOnHome,
+                        palette = palette
+                    ) { onUpdateSettings(settings.copy(liveTvPipOnHome = !settings.liveTvPipOnHome)) }
 
                     LiveSettingToggleRow(
                         title = "Show Channel Numbers (001, 002...)",

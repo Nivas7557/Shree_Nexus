@@ -2,6 +2,12 @@ package tv.shree.nexus.ui.components
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +55,7 @@ import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.VpnExitInfo
 import tv.shree.nexus.model.VpnServerNode
+import tv.shree.nexus.model.VpnSortOption
 
 // Right-pane sections inside the ShreeVPN Pro command modal.
 private enum class VpnWorkspaceTab(val label: String, val icon: String) {
@@ -56,6 +63,13 @@ private enum class VpnWorkspaceTab(val label: String, val icon: String) {
     CUSTOM_PROXY("Custom Proxy", "SLIDERS"),
     SYSTEM_VPN("OpenVPN", "LOCK"),
     SITE_RULES("Site Rules", "BOOKMARK")
+}
+
+// OpenVPN relay list sorting options inside the OpenVPN tab roll-down menu.
+private enum class OpenVpnSortOption(val label: String) {
+    PING_ASC("Ping (Lowest)"),
+    SPEED_DESC("Speed (Mbps)"),
+    COUNTRY_ASC("Country (A → Z)")
 }
 
 /**
@@ -82,10 +96,14 @@ fun SharedShreeVpnDialog(
     val tunnelStatusText by BrowserVpnManager.statusTextFlow.collectAsStateWithLifecycle()
     val isSystemVpnActive by BrowserVpnManager.isSystemVpnFlow.collectAsStateWithLifecycle()
 
-    // Refresh system VPN state and auto-probe relays on first open if relay pool is empty
+    // Restore cached nodes immediately and auto-ping live relays when stale/empty
     androidx.compose.runtime.LaunchedEffect(Unit) {
         BrowserVpnManager.refreshSystemVpnState(context)
-        if (vpnNodes.isEmpty() && !isPingingNodes) {
+        BrowserVpnManager.restoreCachedNodes(context)
+        val shouldAutoPing = (BrowserVpnManager.nodesFlow.value.isEmpty() ||
+            (settings.browserVpnAutoPingOnOpen && BrowserVpnManager.isNodeCacheStale())) &&
+            !BrowserVpnManager.isPingingFlow.value
+        if (shouldAutoPing) {
             BrowserVpnManager.refreshNodesAndConnect(
                 context = context,
                 settings = settings,
@@ -827,21 +845,141 @@ private fun VpnRightWorkspacePane(
                         }
                     }
 
-                    // Dynamic 2-Column Country Relay Matrix across ALL discovered global countries
-                    val displayCountries = remember(vpnNodes, settings.browserVpnCountryCode) {
-                        BrowserVpnManager.countrySpecsFromNodes(
+                    // Dynamic 2-Column Country Relay Matrix sorted via smooth inline roll-down Sort By picker
+                    var showLocationsSortMenu by remember { mutableStateOf(false) }
+                    val activeSort = settings.browserVpnSort
+                    val displayCountries = remember(vpnNodes, bestByCountry, settings.browserVpnCountryCode, activeSort) {
+                        val base = BrowserVpnManager.countrySpecsFromNodes(
                             nodes = vpnNodes,
                             selectedCountryCode = settings.browserVpnCountryCode
                         )
+                        when (activeSort) {
+                            VpnSortOption.PING_ASC -> base.sortedWith(
+                                compareBy<BrowserVpnManager.CountrySpec> { bestByCountry[it.code]?.pingMs ?: Int.MAX_VALUE }
+                                    .thenBy { it.name }
+                            )
+                            VpnSortOption.ONLINE_FIRST -> base.sortedWith(
+                                compareBy<BrowserVpnManager.CountrySpec> { if (bestByCountry[it.code] != null) 0 else 1 }
+                                    .thenBy { bestByCountry[it.code]?.pingMs ?: Int.MAX_VALUE }
+                                    .thenBy { it.name }
+                            )
+                            VpnSortOption.COUNTRY_ASC -> base.sortedBy { it.name }
+                            VpnSortOption.COUNTRY_DESC -> base.sortedByDescending { it.name }
+                        }
                     }
                     val countryRows = remember(displayCountries) { displayCountries.chunked(2) }
-                    if (bestByCountry.isNotEmpty()) {
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "${bestByCountry.size} live countries verified • ${vpnNodes.size} active relays",
+                            text = when {
+                                isPingingNodes -> "Auto-pinging global relays..."
+                                bestByCountry.isNotEmpty() -> "${bestByCountry.size} live countries • ${vpnNodes.size} relays"
+                                else -> "Global relays (${displayCountries.size} standby)"
+                            },
                             color = palette.textSecondary,
                             fontSize = metrics.microSp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
                         )
+                        Row(
+                            modifier = Modifier
+                                .testTag("vpn_locations_sort_btn")
+                                .tvGlassFocusable(palette = palette, isSelected = showLocationsSortMenu, cornerRadius = tokens.radiusSm) {
+                                    showLocationsSortMenu = !showLocationsSortMenu
+                                }
+                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                        ) {
+                            VectorIcon("SORT", palette.accent, Modifier.size(metrics.iconXs))
+                            Text(
+                                text = "Sort: ${activeSort.label} ${if (showLocationsSortMenu) "▾" else "›"}",
+                                color = palette.accent,
+                                fontSize = metrics.microSp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // Smooth inline roll-down Sort & Auto-Ping selector (zero click-to-change cycling)
+                    AnimatedVisibility(
+                        visible = showLocationsSortMenu,
+                        enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+                        exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(tokens.radiusMd))
+                                .background(Color(0x55000000))
+                                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(tokens.radiusMd))
+                                .padding(tokens.spaceSm),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                        ) {
+                            VpnSortOption.entries.forEach { option ->
+                                val isChosen = activeSort == option
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("vpn_sort_opt_${option.id}")
+                                        .tvGlassFocusable(palette = palette, isSelected = isChosen, cornerRadius = tokens.radiusSm) {
+                                            onUpdateSettings(settings.copy(browserVpnSortId = option.id))
+                                            showLocationsSortMenu = false
+                                        }
+                                        .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = option.label,
+                                            color = if (isChosen) palette.accent else palette.textPrimary,
+                                            fontSize = metrics.captionSp,
+                                            fontWeight = if (isChosen) FontWeight.Bold else FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = option.subtitle,
+                                            color = palette.textMuted,
+                                            fontSize = metrics.microSp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isChosen) {
+                                        VectorIcon("CHECK", palette.accent, Modifier.size(metrics.iconXs))
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("vpn_auto_ping_open_toggle")
+                                    .tvGlassFocusable(palette = palette, isSelected = settings.browserVpnAutoPingOnOpen, cornerRadius = tokens.radiusSm) {
+                                        onUpdateSettings(settings.copy(browserVpnAutoPingOnOpen = !settings.browserVpnAutoPingOnOpen))
+                                    }
+                                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Auto-Ping Relays on Open",
+                                    color = palette.textPrimary,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = if (settings.browserVpnAutoPingOnOpen) "ON" else "OFF",
+                                    color = if (settings.browserVpnAutoPingOnOpen) palette.accent else palette.textMuted,
+                                    fontSize = metrics.microSp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -1067,7 +1205,23 @@ private fun VpnRightWorkspacePane(
                         }
                     }
 
-                    // Open-Source VPNGate OpenVPN Relay Directory (.ovpn 1-click import)
+                    // Open-Source VPNGate OpenVPN Relay Directory (.ovpn 1-click import) + Sort roll-down
+                    var openVpnSort by remember { mutableStateOf(OpenVpnSortOption.PING_ASC) }
+                    var showOpenVpnSortMenu by remember { mutableStateOf(false) }
+                    val sortedOpenVpnNodes = remember(openVpnNodes, openVpnSort) {
+                        when (openVpnSort) {
+                            OpenVpnSortOption.PING_ASC -> openVpnNodes.sortedWith(
+                                compareBy<BrowserVpnManager.OpenVpnRelayNode> { it.pingMs }.thenByDescending { it.speedMbps }
+                            )
+                            OpenVpnSortOption.SPEED_DESC -> openVpnNodes.sortedWith(
+                                compareByDescending<BrowserVpnManager.OpenVpnRelayNode> { it.speedMbps }.thenBy { it.pingMs }
+                            )
+                            OpenVpnSortOption.COUNTRY_ASC -> openVpnNodes.sortedWith(
+                                compareBy<BrowserVpnManager.OpenVpnRelayNode> { it.countryName }.thenBy { it.pingMs }
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1091,31 +1245,94 @@ private fun VpnRightWorkspacePane(
                             )
                         }
                         Row(
-                            modifier = Modifier
-                                .testTag("vpn_refresh_openvpn_btn")
-                                .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
-                                    BrowserVpnManager.refreshOpenVpnRelays()
-                                }
-                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconXs))
-                            Text(
-                                text = if (isLoadingOpenVpn) "Loading..." else "Refresh",
-                                color = palette.accent,
-                                fontSize = metrics.microSp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .testTag("vpn_openvpn_sort_btn")
+                                    .tvGlassFocusable(palette = palette, isSelected = showOpenVpnSortMenu, cornerRadius = tokens.radiusSm) {
+                                        showOpenVpnSortMenu = !showOpenVpnSortMenu
+                                    }
+                                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                            ) {
+                                VectorIcon("SORT", palette.accent, Modifier.size(metrics.iconXs))
+                                Text(
+                                    text = "${openVpnSort.label} ${if (showOpenVpnSortMenu) "▾" else "›"}",
+                                    color = palette.accent,
+                                    fontSize = metrics.microSp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .testTag("vpn_refresh_openvpn_btn")
+                                    .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                        BrowserVpnManager.refreshOpenVpnRelays()
+                                    }
+                                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                            ) {
+                                VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconXs))
+                                Text(
+                                    text = if (isLoadingOpenVpn) "Loading..." else "Refresh",
+                                    color = palette.accent,
+                                    fontSize = metrics.microSp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
 
-                    if (openVpnNodes.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = showOpenVpnSortMenu,
+                        enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+                        exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(tokens.radiusMd))
+                                .background(Color(0x55000000))
+                                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(tokens.radiusMd))
+                                .padding(tokens.spaceXs),
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                        ) {
+                            OpenVpnSortOption.entries.forEach { option ->
+                                val isChosen = openVpnSort == option
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .tvGlassFocusable(palette = palette, isSelected = isChosen, cornerRadius = tokens.radiusSm) {
+                                            openVpnSort = option
+                                            showOpenVpnSortMenu = false
+                                        }
+                                        .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        color = if (isChosen) palette.accent else palette.textPrimary,
+                                        fontSize = metrics.microSp,
+                                        fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (sortedOpenVpnNodes.isNotEmpty()) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                         ) {
-                            openVpnNodes.forEach { ovpn ->
+                            sortedOpenVpnNodes.forEach { ovpn ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

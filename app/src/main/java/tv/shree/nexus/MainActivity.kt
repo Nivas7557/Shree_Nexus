@@ -2,16 +2,25 @@ package tv.shree.nexus
 
 import android.Manifest
 import android.app.Activity
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.util.Rational
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -72,7 +81,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import androidx.media3.exoplayer.ExoPlayer
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.AppUpdateUiState
 import tv.shree.nexus.engine.AppUpdaterEngine
@@ -91,6 +102,7 @@ import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.NavDestination
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.PendingRecaptureRequest
+import tv.shree.nexus.model.PipCorner
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
@@ -124,13 +136,59 @@ import tv.shree.nexus.ui.screens.YourTubeScreen
 
 // Main entry Activity for ShreeNexus TV Suite
 class MainActivity : ComponentActivity() {
+    companion object {
+        private const val ACTION_PIP_CONTROL = "tv.shree.nexus.ACTION_PIP_CONTROL"
+        private const val EXTRA_PIP_CMD = "cmd"
+        private const val CMD_PLAY_PAUSE = "play_pause"
+        private const val CMD_REWIND = "rw"
+        private const val CMD_FORWARD = "ff"
+    }
+
+    private val osPipModeFlow = MutableStateFlow(false)
+    private var activePipPlayer: ExoPlayer? = null
+    private var pipWidth: Int = 16
+    private var pipHeight: Int = 9
+    private var pipIsPlaying: Boolean = false
+    private var pipAutoEnterEnabled: Boolean = false
+
+    private val pipControlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_PIP_CONTROL) return
+            val player = activePipPlayer ?: return
+            when (intent.getStringExtra(EXTRA_PIP_CMD)) {
+                CMD_PLAY_PAUSE -> runCatching {
+                    if (player.isPlaying) player.pause() else player.play()
+                    pipIsPlaying = !pipIsPlaying
+                }
+                CMD_REWIND -> runCatching {
+                    val target = (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                    player.seekTo(target)
+                }
+                CMD_FORWARD -> runCatching {
+                    val dur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                    val target = (player.currentPosition + 10_000L).coerceAtMost(dur)
+                    player.seekTo(target)
+                }
+            }
+            refreshOsPipParams()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Install offline uncaught exception logger before Compose starts so boot-time crashes are captured too
         CrashLogger.install(applicationContext)
 
-        // Preserve native OS/hardware display color calibration (never force wide-gamut or HDR display overrides)
+        // Register PiP remote media action receiver safely across Android 8–15
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                pipControlReceiver,
+                IntentFilter(ACTION_PIP_CONTROL),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
 
         // Enable edge-to-edge full-screen immersive mode by hiding system status & navigation bars
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -139,16 +197,124 @@ class MainActivity : ComponentActivity() {
         insetsController.hide(WindowInsetsCompat.Type.systemBars())
 
         setContent {
-            ShreeNexusApp()
+            val isInOsPipMode by osPipModeFlow.collectAsStateWithLifecycle()
+            val supportsPip = remember { supportsSystemPip() }
+            ShreeNexusApp(
+                isInOsPipMode = isInOsPipMode,
+                supportsSystemPip = supportsPip,
+                onEnterOsPip = { enterShreePipMode() },
+                onUpdatePipTelemetry = { player, w, h, playing, autoEnter ->
+                    activePipPlayer = player
+                    pipWidth = w.coerceAtLeast(16)
+                    pipHeight = h.coerceAtLeast(9)
+                    pipIsPlaying = playing
+                    pipAutoEnterEnabled = autoEnter && player != null
+                    refreshOsPipParams()
+                }
+            )
         }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipControlReceiver) }
+        super.onDestroy()
     }
 
     // Re-hide system bars whenever the window regains focus (e.g., after system dialogs)
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
+        if (hasFocus && !osPipModeFlow.value) {
             WindowInsetsControllerCompat(window, window.decorView)
                 .hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // Handle API 26–30 Home-key auto-PiP when user opted in (API 31+ uses setAutoEnterEnabled natively)
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
+            pipAutoEnterEnabled &&
+            activePipPlayer != null &&
+            !isInPictureInPictureMode
+        ) {
+            enterShreePipMode()
+        }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        osPipModeFlow.value = isInPictureInPictureMode
+        if (!isInPictureInPictureMode) {
+            WindowInsetsControllerCompat(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun supportsSystemPip(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun safePipRational(w: Int, h: Int): Rational {
+        if (w <= 0 || h <= 0) return Rational(16, 9)
+        val ratio = w.toFloat() / h.toFloat()
+        return when {
+            ratio > 2.35f -> Rational(235, 100)
+            ratio < 0.45f -> Rational(45, 100)
+            else -> Rational(w, h)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildPipParams(): PictureInPictureParams {
+        val flag = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        fun makeAction(reqCode: Int, cmd: String, iconRes: Int, title: String): RemoteAction {
+            val intent = Intent(ACTION_PIP_CONTROL)
+                .setPackage(packageName)
+                .putExtra(EXTRA_PIP_CMD, cmd)
+            val pi = PendingIntent.getBroadcast(this, reqCode, intent, flag)
+            return RemoteAction(Icon.createWithResource(this, iconRes), title, title, pi)
+        }
+        val playIcon = if (pipIsPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        val playLabel = if (pipIsPlaying) "Pause" else "Play"
+        val actions = if (activePipPlayer != null) {
+            listOf(
+                makeAction(101, CMD_REWIND, android.R.drawable.ic_media_rew, "Rewind"),
+                makeAction(102, CMD_PLAY_PAUSE, playIcon, playLabel),
+                makeAction(103, CMD_FORWARD, android.R.drawable.ic_media_ff, "Forward")
+            )
+        } else {
+            emptyList()
+        }
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(safePipRational(pipWidth, pipHeight))
+            .setActions(actions)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(pipAutoEnterEnabled && activePipPlayer != null)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun refreshOsPipParams() {
+        if (!supportsSystemPip()) return
+        runCatching { setPictureInPictureParams(buildPipParams()) }
+    }
+
+    private fun enterShreePipMode() {
+        if (!supportsSystemPip()) {
+            Toast.makeText(
+                this,
+                "System PiP unsupported on this device — use In-App Mini Pop-Up in Settings",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { enterPictureInPictureMode(buildPipParams()) }
+                .onFailure {
+                    Toast.makeText(this, "Unable to enter System PiP right now", Toast.LENGTH_SHORT).show()
+                }
         }
     }
 
@@ -169,7 +335,12 @@ class MainActivity : ComponentActivity() {
 // Root composable managing shared state, permissions, sidebar, and Keep-Alive zero-stutter workspace routing
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun ShreeNexusApp() {
+fun ShreeNexusApp(
+    isInOsPipMode: Boolean = false,
+    supportsSystemPip: Boolean = false,
+    onEnterOsPip: () -> Unit = {},
+    onUpdatePipTelemetry: (ExoPlayer?, Int, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> }
+) {
     val context = LocalContext.current
     val store = remember { NexusStore(context) }
     val downloadManager = remember { StreamDownloadManager(context, store) }
@@ -186,10 +357,20 @@ fun ShreeNexusApp() {
     val appScope = rememberCoroutineScope()
     var pendingRecapture by remember { mutableStateOf<PendingRecaptureRequest?>(null) }
     var activeSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
+    var isVideoMiniPopupDocked by remember { mutableStateOf(false) }
     var isLiveTvFullscreen by remember { mutableStateOf(false) }
     var isVideoFullscreen by remember { mutableStateOf(false) }
     var isBrowserFullWidth by remember { mutableStateOf(false) }
     var browserCacheClearNonce by remember { mutableIntStateOf(0) }
+    // Live PiP telemetry fed by whichever ExoPlayer is currently active (Media3 Video or Fullscreen Live TV)
+    var vodPipPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var vodPipWidth by remember { mutableIntStateOf(16) }
+    var vodPipHeight by remember { mutableIntStateOf(9) }
+    var vodPipPlaying by remember { mutableStateOf(false) }
+    var livePipPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var livePipWidth by remember { mutableIntStateOf(16) }
+    var livePipHeight by remember { mutableIntStateOf(9) }
+    var livePipPlaying by remember { mutableStateOf(false) }
     val latestSettings by rememberUpdatedState(settings)
     val lifecycleOwner = LocalLifecycleOwner.current
     val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
@@ -198,6 +379,39 @@ fun ShreeNexusApp() {
     val activeDownloadTasks by downloadManager.activeTasks.collectAsStateWithLifecycle()
     val isLiveTvStreaming by ExoPlayerPool.liveStreamActive.collectAsStateWithLifecycle()
     val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        activeSession,
+        isVideoMiniPopupDocked,
+        currentDestination,
+        isLiveTvFullscreen,
+        settings.pipAutoEnterOnHome,
+        settings.liveTvPipOnHome,
+        vodPipPlayer, vodPipWidth, vodPipHeight, vodPipPlaying,
+        livePipPlayer, livePipWidth, livePipHeight, livePipPlaying
+    ) {
+        when {
+            activeSession != null -> {
+                onUpdatePipTelemetry(
+                    vodPipPlayer,
+                    vodPipWidth,
+                    vodPipHeight,
+                    vodPipPlaying,
+                    settings.pipAutoEnterOnHome && !isVideoMiniPopupDocked
+                )
+            }
+            currentDestination == NavDestination.LIVE_TV && isLiveTvFullscreen -> {
+                onUpdatePipTelemetry(
+                    livePipPlayer,
+                    livePipWidth,
+                    livePipHeight,
+                    livePipPlaying,
+                    settings.liveTvPipOnHome
+                )
+            }
+            else -> onUpdatePipTelemetry(null, 16, 9, false, false)
+        }
+    }
 
     // Record active workspace screen breadcrumbs so crash logs identify where a failure occurred
     LaunchedEffect(currentDestination) {
@@ -386,6 +600,7 @@ fun ShreeNexusApp() {
     fun closeActiveVideoSession(returnToOrigin: Boolean = false) {
         val targetReturn = videoReturnDestination
         isVideoFullscreen = false
+        isVideoMiniPopupDocked = false
         activeSession = null
         videoReturnDestination = NavDestination.VIDEO
         TelegramStreamProxy.stopBackgroundBrowserDownloads(
@@ -397,12 +612,26 @@ fun ShreeNexusApp() {
         }
     }
 
-    // Helper to switch destination cleanly — always clears any stale active playback session so clicking Video Player opens the Library!
+    // Automatically close docked mini pop-up cleanly if the user disables optional Mini Pop-Up in Settings
+    LaunchedEffect(settings.videoMiniPopupEnabled, isVideoMiniPopupDocked) {
+        if (!settings.videoMiniPopupEnabled && isVideoMiniPopupDocked) {
+            closeActiveVideoSession(returnToOrigin = false)
+        }
+    }
+
+    // Switch destination cleanly — docks active video into Mini Pop-Up ONLY when optional Mini Pop-Up is enabled
     fun selectDestination(dest: NavDestination) {
         if (dest != NavDestination.LIVE_TV) isLiveTvFullscreen = false
         if (dest != NavDestination.BROWSER) isBrowserFullWidth = false
         if (activeSession != null) {
-            closeActiveVideoSession(returnToOrigin = false)
+            if (dest == NavDestination.VIDEO) {
+                isVideoMiniPopupDocked = false
+            } else if (settings.videoMiniPopupEnabled) {
+                isVideoFullscreen = false
+                isVideoMiniPopupDocked = true
+            } else {
+                closeActiveVideoSession(returnToOrigin = false)
+            }
         }
         if (dest == NavDestination.BROWSER) hasMountedBrowser = true
         currentDestination = dest
@@ -428,7 +657,7 @@ fun ShreeNexusApp() {
     }
 
     // TV remote Back key for Video Player: exit fullscreen first, then exit active video playback session cleanly
-    BackHandler(enabled = currentDestination == NavDestination.VIDEO && activeSession != null) {
+    BackHandler(enabled = currentDestination == NavDestination.VIDEO && activeSession != null && !isVideoMiniPopupDocked && !isInOsPipMode) {
         if (isVideoFullscreen) {
             isVideoFullscreen = false
         } else {
@@ -554,6 +783,7 @@ fun ShreeNexusApp() {
         }
         videoReturnDestination = returnDestination
         activeSession = resolvedSession.copy(resumePositionMs = resumeMs)
+        isVideoMiniPopupDocked = false
         isLiveTvFullscreen = false
         isVideoFullscreen = false
         isBrowserFullWidth = false
@@ -567,10 +797,10 @@ fun ShreeNexusApp() {
         )
     }
 
-    // Hide left navigation rail in fullscreen cinema/Live TV playback OR when user toggles full-width browsing
-    val showSidebar = !(
+    // Hide left navigation rail in fullscreen cinema/Live TV playback, OS PiP mode, OR full-width browsing
+    val showSidebar = !isInOsPipMode && !(
         (currentDestination == NavDestination.LIVE_TV && isLiveTvFullscreen && settings.autoHideSidebarInFullscreen) ||
-            (currentDestination == NavDestination.VIDEO && activeSession != null && isVideoFullscreen && settings.autoHideSidebarInFullscreen) ||
+            (currentDestination == NavDestination.VIDEO && activeSession != null && !isVideoMiniPopupDocked && isVideoFullscreen && settings.autoHideSidebarInFullscreen) ||
             (currentDestination == NavDestination.BROWSER && isBrowserFullWidth)
         )
     val shouldCollapseRail = isLeanbackMode && settings.leanbackAutoCollapseRail && !isSidebarFocused
@@ -583,7 +813,7 @@ fun ShreeNexusApp() {
     // Show ambient airbrushed calligraphy "S" softly on main workspace screens (hidden during fullscreen playback or active webpages)
     val showAmbientMonogram = showSidebar &&
         currentDestination != NavDestination.BROWSER &&
-        !(currentDestination == NavDestination.VIDEO && activeSession != null)
+        !(currentDestination == NavDestination.VIDEO && activeSession != null && !isVideoMiniPopupDocked)
 
     val dpadDirector = remember { TvDpadDirector() }
 
@@ -659,7 +889,7 @@ fun ShreeNexusApp() {
                         .padding(start = workspaceStartPad)
                         .tvWorkspaceFocusLock(enabled = showSidebar, focusGate = workspaceFocusGate)
                 ) {
-                    if (currentDestination != NavDestination.BROWSER) {
+                    if (currentDestination != NavDestination.BROWSER && currentDestination != NavDestination.VIDEO) {
                         // Smooth 60fps GPU crossfade + subtle slide transition between top-level TV workspaces
                         AnimatedContent(
                             targetState = currentDestination,
@@ -681,6 +911,8 @@ fun ShreeNexusApp() {
                             LiveTvScreen(
                                 isScreenActive = isActiveScreen,
                                 isFullscreen = isLiveTvFullscreen,
+                                isOsPipMode = isInOsPipMode && activeSession == null,
+                                supportsSystemPip = supportsSystemPip,
                                 settings = settings,
                                 palette = palette,
                                 store = store,
@@ -690,94 +922,18 @@ fun ShreeNexusApp() {
                                 onUpdateSettings = { updated -> updateSettings(updated) },
                                 onToggleFullscreen = { full ->
                                     isLiveTvFullscreen = full
+                                },
+                                onEnterOsPip = onEnterOsPip,
+                                onLivePipTelemetry = { player, w, h, playing ->
+                                    livePipPlayer = player
+                                    livePipWidth = w
+                                    livePipHeight = h
+                                    livePipPlaying = playing
                                 }
                             )
                         }
 
-                        NavDestination.VIDEO -> {
-                            VideoPlayerScreen(
-                                isScreenActive = isActiveScreen,
-                                activeSession = activeSession,
-                                activeSubSection = activeVideoSubSection,
-                                onSelectSubSection = { section ->
-                                    activeVideoSubSection = section
-                                    store.saveLastVideoSubSection(section)
-                                },
-                                isFullscreen = isVideoFullscreen,
-                                isLeanbackMode = isLeanbackMode,
-                                hasStoragePermission = hasStoragePermission,
-                                onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
-                                savedStreams = savedStreams,
-                                watchHistory = watchHistory,
-                                settings = settings,
-                                palette = palette,
-                                downloadManager = downloadManager,
-                                onToggleAiEnhance = {
-                                    updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
-                                },
-                                onUpdateSettings = { updated -> updateSettings(updated) },
-                                onPlaySession = { session -> launchInUnifiedPlayer(session) },
-                                onExitPlayback = {
-                                    closeActiveVideoSession(returnToOrigin = true)
-                                },
-                                onToggleFullscreen = {
-                                    isVideoFullscreen = !isVideoFullscreen
-                                },
-                                onDeleteSavedStream = { streamId ->
-                                    savedStreams.find { it.id == streamId }?.let {
-                                        StreamThumbnailExtractor.deleteThumbnail(it.thumbnailPath)
-                                    }
-                                    val updated = savedStreams.filterNot { it.id == streamId }
-                                    savedStreams = updated
-                                    store.saveSavedStreams(updated)
-                                },
-                                onDeleteWatchHistoryItem = { uri ->
-                                    val updated = watchHistory.filterNot { it.uri == uri }
-                                    watchHistory = updated
-                                    store.saveWatchHistory(updated)
-                                },
-                                onClearWatchHistory = {
-                                    watchHistory = emptyList()
-                                    store.saveWatchHistory(emptyList())
-                                    Toast.makeText(context, "Cleared Continue Watching", Toast.LENGTH_SHORT).show()
-                                },
-                                onRequestRecapture = { req ->
-                                    isVideoFullscreen = false
-                                    activeSession = null
-                                    pendingRecapture = req
-                                    selectDestination(NavDestination.BROWSER)
-                                },
-                                onProgressUpdate = { uri, title, format, headers, posMs, durMs, originPageUrl, telegramSourceUrl ->
-                                    val isYourTube = videoReturnDestination == NavDestination.YOUTUBE ||
-                                        store.isYourTubeMedia(uri, format, originPageUrl)
-                                    if (isYourTube) {
-                                        val ytId = tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(originPageUrl)
-                                            ?: tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(uri)
-                                        if (!ytId.isNullOrBlank()) {
-                                            store.updateYourTubeWatchProgress(ytId, posMs, durMs)
-                                        }
-                                    } else {
-                                        val isLocalUri = uri.startsWith("file://", ignoreCase = true) ||
-                                            uri.startsWith("content://", ignoreCase = true)
-                                        val existing = watchHistory.find { it.uri == uri }
-                                        val entry = WatchHistoryItem(
-                                            uri = uri,
-                                            title = title,
-                                            format = format,
-                                            headers = headers,
-                                            positionMs = posMs,
-                                            durationMs = durMs,
-                                            updatedAt = System.currentTimeMillis(),
-                                            originPageUrl = if (isLocalUri) "" else originPageUrl.ifBlank { existing?.originPageUrl.orEmpty() },
-                                            telegramSourceUrl = if (isLocalUri) "" else telegramSourceUrl.ifBlank { existing?.telegramSourceUrl.orEmpty() }
-                                        )
-                                        val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
-                                        watchHistory = updated
-                                        store.saveWatchHistory(updated)
-                                    }
-                                }
-                            )
-                        }
+                        NavDestination.VIDEO -> Unit
 
                         NavDestination.YOUTUBE -> {
                             YourTubeScreen(
@@ -1008,17 +1164,172 @@ fun ShreeNexusApp() {
                         onEnterWorkspace = { dest -> enterWorkspaceFromSidebar(dest) }
                     )
                 }
+
+                // Single persistent Media3 VideoPlayer host supporting Full Workspace, OS Android PiP, and optional Mini Pop-Up Corner Player
+                val shouldMountVideoHost = currentDestination == NavDestination.VIDEO ||
+                    (activeSession != null && isVideoMiniPopupDocked) ||
+                    (isInOsPipMode && activeSession != null)
+                if (shouldMountVideoHost) {
+                    val isVideoOsPip = isInOsPipMode && activeSession != null
+                    val isMiniPopupActive = activeSession != null && isVideoMiniPopupDocked && !isVideoOsPip
+                    val cornerAlign = when (settings.pipCorner) {
+                        PipCorner.TOP_START -> Alignment.TopStart
+                        PipCorner.TOP_END -> Alignment.TopEnd
+                        PipCorner.BOTTOM_START -> Alignment.BottomStart
+                        PipCorner.BOTTOM_END -> Alignment.BottomEnd
+                    }
+                    val miniWidth = tv.shree.nexus.ui.components.LocalNexusMetrics.current
+                        .pctW(0.28f, 210.dp, 336.dp)
+                    val startInset = when {
+                        isVideoOsPip -> 0.dp
+                        isMiniPopupActive -> {
+                            if (showSidebar && (settings.pipCorner == PipCorner.TOP_START || settings.pipCorner == PipCorner.BOTTOM_START)) {
+                                workspaceStartPad + 12.dp
+                            } else {
+                                16.dp
+                            }
+                        }
+                        else -> workspaceStartPad
+                    }
+                    val hostMod = when {
+                        isVideoOsPip -> Modifier.fillMaxSize().zIndex(65f)
+                        isMiniPopupActive -> Modifier
+                            .align(cornerAlign)
+                            .padding(start = startInset, end = 16.dp, top = 16.dp, bottom = 16.dp)
+                            .width(miniWidth)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.5.dp, palette.accent.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
+                            .zIndex(48f)
+                        else -> Modifier
+                            .fillMaxSize()
+                            .padding(start = startInset)
+                            .tvWorkspaceFocusLock(enabled = showSidebar, focusGate = workspaceFocusGate)
+                    }
+
+                    Box(modifier = hostMod) {
+                        VideoPlayerScreen(
+                            isScreenActive = currentDestination == NavDestination.VIDEO && !isMiniPopupActive && !isVideoOsPip,
+                            activeSession = activeSession,
+                            activeSubSection = activeVideoSubSection,
+                            onSelectSubSection = { section ->
+                                activeVideoSubSection = section
+                                store.saveLastVideoSubSection(section)
+                            },
+                            isFullscreen = isVideoFullscreen || isVideoOsPip,
+                            isOsPipMode = isVideoOsPip,
+                            isMiniPopupMode = isMiniPopupActive,
+                            supportsSystemPip = supportsSystemPip,
+                            isLeanbackMode = isLeanbackMode,
+                            hasStoragePermission = hasStoragePermission,
+                            onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
+                            savedStreams = savedStreams,
+                            watchHistory = watchHistory,
+                            settings = settings,
+                            palette = palette,
+                            downloadManager = downloadManager,
+                            onToggleAiEnhance = {
+                                updateSettings(settings.copy(aiEnhanceEnabled = !settings.aiEnhanceEnabled))
+                            },
+                            onUpdateSettings = { updated -> updateSettings(updated) },
+                            onPlaySession = { session -> launchInUnifiedPlayer(session) },
+                            onExitPlayback = {
+                                closeActiveVideoSession(returnToOrigin = true)
+                            },
+                            onToggleFullscreen = {
+                                isVideoFullscreen = !isVideoFullscreen
+                            },
+                            onEnterOsPip = onEnterOsPip,
+                            onDockMiniPopup = if (settings.videoMiniPopupEnabled && activeSession != null) {
+                                {
+                                    isVideoFullscreen = false
+                                    isVideoMiniPopupDocked = true
+                                    if (currentDestination == NavDestination.VIDEO) {
+                                        currentDestination = NavDestination.BROWSER
+                                        hasMountedBrowser = true
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            onExpandFromMiniPopup = {
+                                isVideoMiniPopupDocked = false
+                                currentDestination = NavDestination.VIDEO
+                            },
+                            onPlaybackTelemetry = { player, w, h, playing ->
+                                vodPipPlayer = player
+                                vodPipWidth = w
+                                vodPipHeight = h
+                                vodPipPlaying = playing
+                            },
+                            onDeleteSavedStream = { streamId ->
+                                savedStreams.find { it.id == streamId }?.let {
+                                    StreamThumbnailExtractor.deleteThumbnail(it.thumbnailPath)
+                                }
+                                val updated = savedStreams.filterNot { it.id == streamId }
+                                savedStreams = updated
+                                store.saveSavedStreams(updated)
+                            },
+                            onDeleteWatchHistoryItem = { uri ->
+                                val updated = watchHistory.filterNot { it.uri == uri }
+                                watchHistory = updated
+                                store.saveWatchHistory(updated)
+                            },
+                            onClearWatchHistory = {
+                                watchHistory = emptyList()
+                                store.saveWatchHistory(emptyList())
+                                Toast.makeText(context, "Cleared Continue Watching", Toast.LENGTH_SHORT).show()
+                            },
+                            onRequestRecapture = { req ->
+                                isVideoFullscreen = false
+                                isVideoMiniPopupDocked = false
+                                activeSession = null
+                                pendingRecapture = req
+                                selectDestination(NavDestination.BROWSER)
+                            },
+                            onProgressUpdate = { uri, title, format, headers, posMs, durMs, originPageUrl, telegramSourceUrl ->
+                                val isYourTube = videoReturnDestination == NavDestination.YOUTUBE ||
+                                    store.isYourTubeMedia(uri, format, originPageUrl)
+                                if (isYourTube) {
+                                    val ytId = tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(originPageUrl)
+                                        ?: tv.shree.nexus.engine.SmartTubeBridge.extractYouTubeVideoId(uri)
+                                    if (!ytId.isNullOrBlank()) {
+                                        store.updateYourTubeWatchProgress(ytId, posMs, durMs)
+                                    }
+                                } else {
+                                    val isLocalUri = uri.startsWith("file://", ignoreCase = true) ||
+                                        uri.startsWith("content://", ignoreCase = true)
+                                    val existing = watchHistory.find { it.uri == uri }
+                                    val entry = WatchHistoryItem(
+                                        uri = uri,
+                                        title = title,
+                                        format = format,
+                                        headers = headers,
+                                        positionMs = posMs,
+                                        durationMs = durMs,
+                                        updatedAt = System.currentTimeMillis(),
+                                        originPageUrl = if (isLocalUri) "" else originPageUrl.ifBlank { existing?.originPageUrl.orEmpty() },
+                                        telegramSourceUrl = if (isLocalUri) "" else telegramSourceUrl.ifBlank { existing?.telegramSourceUrl.orEmpty() }
+                                    )
+                                    val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
+                                    watchHistory = updated
+                                    store.saveWatchHistory(updated)
+                                }
+                            }
+                        )
+                    }
+                }
             }
 
             // Main-screen Live Connection & Stream Status Indicator Badge + Leanback D-Pad remote legend row
             // Automatically hides during fullscreen playback or full-width browser mode so content stays unobstructed
-            val showRemoteHints = isLeanbackMode &&
+            val showRemoteHints = !isInOsPipMode && isLeanbackMode &&
                 settings.leanbackShowRemoteHints &&
                 showSidebar &&
                 currentDestination != NavDestination.BROWSER &&
-                !(currentDestination == NavDestination.VIDEO && activeSession != null)
+                !(currentDestination == NavDestination.VIDEO && activeSession != null && !isVideoMiniPopupDocked)
             // Show Live Connection & Stream Status Badge exclusively on Live TV (non-fullscreen) so other screens stay uncluttered
-            val showLiveStatusBadge = showSidebar &&
+            val showLiveStatusBadge = !isInOsPipMode && showSidebar &&
                 currentDestination == NavDestination.LIVE_TV &&
                 !isLiveTvFullscreen
             if (showLiveStatusBadge || showRemoteHints) {

@@ -21,11 +21,14 @@ import tv.shree.nexus.model.IptvSourceType
 import tv.shree.nexus.model.LiveTvAspectPreset
 import tv.shree.nexus.model.LiveTvBufferProfile
 import tv.shree.nexus.model.LiveTvChannel
+import tv.shree.nexus.model.LiveTvRemoteAction
 import tv.shree.nexus.model.LiveTvStartupMode
 import tv.shree.nexus.model.LiveTvUiMode
 import tv.shree.nexus.model.LiveTvUserAgentPreset
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
+import tv.shree.nexus.model.PipCorner
+import tv.shree.nexus.model.PlayerRemoteAction
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.StreamQualityCap
@@ -33,6 +36,7 @@ import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.TvUiMode
 import tv.shree.nexus.model.UiIconStyle
 import tv.shree.nexus.model.VideoSubSection
+import tv.shree.nexus.model.VpnSortOption
 import tv.shree.nexus.model.WatchHistoryItem
 import java.io.File
 import java.util.concurrent.Executors
@@ -205,7 +209,55 @@ class NexusStore(context: Context) {
                     ?.trim()
                     ?.ifBlank { "Nivas7557/Shree_Media_Plugins" }
                     ?: "Nivas7557/Shree_Media_Plugins"
-            )
+            ),
+            pipAutoEnterOnHome = prefs.getBoolean("pip_auto_enter_on_home", true),
+            videoMiniPopupEnabled = prefs.getBoolean("video_mini_popup_enabled", false),
+            pipCornerId = prefs.getString("pip_corner_id", PipCorner.BOTTOM_END.id)
+                ?: PipCorner.BOTTOM_END.id,
+            liveTvPipOnHome = prefs.getBoolean("livetv_pip_on_home", false),
+            browserVpnSortId = prefs.getString("browser_vpn_sort_id", VpnSortOption.PING_ASC.id)
+                ?: VpnSortOption.PING_ASC.id,
+            browserVpnAutoPingOnOpen = prefs.getBoolean("browser_vpn_auto_ping_on_open", true),
+            liveKeyUpId = prefs.getString("live_key_up", LiveTvRemoteAction.CHANNEL_UP.id)
+                ?: LiveTvRemoteAction.CHANNEL_UP.id,
+            liveKeyDownId = prefs.getString("live_key_down", LiveTvRemoteAction.CHANNEL_DOWN.id)
+                ?: LiveTvRemoteAction.CHANNEL_DOWN.id,
+            liveKeyLeftId = prefs.getString("live_key_left", LiveTvRemoteAction.OPEN_GUIDE.id)
+                ?: LiveTvRemoteAction.OPEN_GUIDE.id,
+            liveKeyRightId = prefs.getString("live_key_right", LiveTvRemoteAction.SHOW_OSD.id)
+                ?: LiveTvRemoteAction.SHOW_OSD.id,
+            liveKeyOkId = prefs.getString("live_key_ok", LiveTvRemoteAction.SHOW_OSD.id)
+                ?: LiveTvRemoteAction.SHOW_OSD.id,
+            liveKeyMenuId = prefs.getString("live_key_menu", LiveTvRemoteAction.OPEN_EPG.id)
+                ?: LiveTvRemoteAction.OPEN_EPG.id,
+            liveKeyChannelUpId = prefs.getString("live_key_ch_up", LiveTvRemoteAction.CHANNEL_UP.id)
+                ?: LiveTvRemoteAction.CHANNEL_UP.id,
+            liveKeyChannelDownId = prefs.getString("live_key_ch_down", LiveTvRemoteAction.CHANNEL_DOWN.id)
+                ?: LiveTvRemoteAction.CHANNEL_DOWN.id,
+            liveKeyPlayPauseId = prefs.getString("live_key_play_pause", LiveTvRemoteAction.PLAY_PAUSE.id)
+                ?: LiveTvRemoteAction.PLAY_PAUSE.id,
+            liveKeyRewindId = prefs.getString("live_key_rewind", LiveTvRemoteAction.TIMESHIFT_BACK.id)
+                ?: LiveTvRemoteAction.TIMESHIFT_BACK.id,
+            liveKeyFastForwardId = prefs.getString("live_key_ff", LiveTvRemoteAction.TIMESHIFT_FORWARD.id)
+                ?: LiveTvRemoteAction.TIMESHIFT_FORWARD.id,
+            playerKeyLeftId = prefs.getString("player_key_left", PlayerRemoteAction.SEEK_BACK.id)
+                ?: PlayerRemoteAction.SEEK_BACK.id,
+            playerKeyRightId = prefs.getString("player_key_right", PlayerRemoteAction.SEEK_FORWARD.id)
+                ?: PlayerRemoteAction.SEEK_FORWARD.id,
+            playerKeyUpId = prefs.getString("player_key_up", PlayerRemoteAction.SHOW_CONTROLS.id)
+                ?: PlayerRemoteAction.SHOW_CONTROLS.id,
+            playerKeyDownId = prefs.getString("player_key_down", PlayerRemoteAction.PLAYBACK_TOOLS.id)
+                ?: PlayerRemoteAction.PLAYBACK_TOOLS.id,
+            playerKeyOkId = prefs.getString("player_key_ok", PlayerRemoteAction.PLAY_PAUSE.id)
+                ?: PlayerRemoteAction.PLAY_PAUSE.id,
+            playerKeyMenuId = prefs.getString("player_key_menu", PlayerRemoteAction.PLAYBACK_TOOLS.id)
+                ?: PlayerRemoteAction.PLAYBACK_TOOLS.id,
+            playerKeyPlayPauseId = prefs.getString("player_key_play_pause", PlayerRemoteAction.PLAY_PAUSE.id)
+                ?: PlayerRemoteAction.PLAY_PAUSE.id,
+            playerKeyRewindId = prefs.getString("player_key_rewind", PlayerRemoteAction.SEEK_BACK.id)
+                ?: PlayerRemoteAction.SEEK_BACK.id,
+            playerKeyFastForwardId = prefs.getString("player_key_ff", PlayerRemoteAction.SEEK_FORWARD.id)
+                ?: PlayerRemoteAction.SEEK_FORWARD.id
         )
     }
 
@@ -309,6 +361,32 @@ class NexusStore(context: Context) {
                     "saved_media_plugin_repos",
                     state.savedPluginRepos.map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString("\n")
                 )
+                .putBoolean("pip_auto_enter_on_home", state.pipAutoEnterOnHome)
+                .putBoolean("video_mini_popup_enabled", state.videoMiniPopupEnabled)
+                .putString("pip_corner_id", state.pipCornerId)
+                .putBoolean("livetv_pip_on_home", state.liveTvPipOnHome)
+                .putString("browser_vpn_sort_id", state.browserVpnSortId)
+                .putBoolean("browser_vpn_auto_ping_on_open", state.browserVpnAutoPingOnOpen)
+                .putString("live_key_up", state.liveKeyUpId)
+                .putString("live_key_down", state.liveKeyDownId)
+                .putString("live_key_left", state.liveKeyLeftId)
+                .putString("live_key_right", state.liveKeyRightId)
+                .putString("live_key_ok", state.liveKeyOkId)
+                .putString("live_key_menu", state.liveKeyMenuId)
+                .putString("live_key_ch_up", state.liveKeyChannelUpId)
+                .putString("live_key_ch_down", state.liveKeyChannelDownId)
+                .putString("live_key_play_pause", state.liveKeyPlayPauseId)
+                .putString("live_key_rewind", state.liveKeyRewindId)
+                .putString("live_key_ff", state.liveKeyFastForwardId)
+                .putString("player_key_left", state.playerKeyLeftId)
+                .putString("player_key_right", state.playerKeyRightId)
+                .putString("player_key_up", state.playerKeyUpId)
+                .putString("player_key_down", state.playerKeyDownId)
+                .putString("player_key_ok", state.playerKeyOkId)
+                .putString("player_key_menu", state.playerKeyMenuId)
+                .putString("player_key_play_pause", state.playerKeyPlayPauseId)
+                .putString("player_key_rewind", state.playerKeyRewindId)
+                .putString("player_key_ff", state.playerKeyFastForwardId)
                 .apply()
         }
     }

@@ -72,6 +72,8 @@ import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.DownloadedStreamRecord
 import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.PipCorner
+import tv.shree.nexus.model.PlayerRemoteAction
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.VideoQualityVariant
 import kotlin.math.roundToInt
@@ -159,6 +161,9 @@ fun ShreePlaybackOverlay(
     isYourTube: Boolean = false,
     isLiveTv: Boolean = false,
     channelName: String = "",
+    supportsSystemPip: Boolean = false,
+    onEnterOsPip: (() -> Unit)? = null,
+    onDockMiniPopup: (() -> Unit)? = null,
     showVpnSheet: Boolean = false,
     onOpenVpn: (() -> Unit)? = null
 ) {
@@ -542,6 +547,97 @@ fun ShreePlaybackOverlay(
         touchOsd()
     }
 
+    // Dispatches customizable Media3 player remote key actions cleanly without UI deadlocks
+    fun dispatchPlayerRemoteAction(action: PlayerRemoteAction): Boolean {
+        return when (action) {
+            PlayerRemoteAction.PLAY_PAUSE -> {
+                runCatching {
+                    if (player.isPlaying) player.pause() else player.play()
+                    hudToast = if (player.isPlaying) "Playing" else "Paused"
+                }
+                touchOsd()
+                true
+            }
+            PlayerRemoteAction.SEEK_BACK -> {
+                runCatching {
+                    val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
+                    player.seekTo(target)
+                    hudToast = "-${latestSettings.seekStepSec}s  •  ${formatTime(target)}"
+                }
+                true
+            }
+            PlayerRemoteAction.SEEK_FORWARD -> {
+                runCatching {
+                    val durMs = runCatching { player.duration.coerceAtLeast(1L) }.getOrDefault(duration)
+                    val target = (player.currentPosition + seekStepMs).coerceAtMost(durMs)
+                    player.seekTo(target)
+                    hudToast = "+${latestSettings.seekStepSec}s  •  ${formatTime(target)}"
+                }
+                true
+            }
+            PlayerRemoteAction.SHOW_CONTROLS -> {
+                touchOsd()
+                true
+            }
+            PlayerRemoteAction.PLAYBACK_TOOLS -> {
+                activeAnchorKey = "tools"
+                lastTriggerRequester = toolsPillRequester
+                activeToolsSubPanel = ToolsSubPanel.NONE
+                panelMode = OverlayPanelMode.MORE_TOOLS
+                touchOsd()
+                true
+            }
+            PlayerRemoteAction.AUDIO_TRACKS -> {
+                activeAnchorKey = "audio"
+                lastTriggerRequester = audioPillRequester
+                panelMode = OverlayPanelMode.AUDIO
+                touchOsd()
+                true
+            }
+            PlayerRemoteAction.SUBTITLES -> {
+                activeAnchorKey = "subtitle"
+                lastTriggerRequester = subtitlePillRequester
+                panelMode = OverlayPanelMode.SUBTITLE
+                touchOsd()
+                true
+            }
+            PlayerRemoteAction.BRIGHTNESS_CONTROL -> {
+                activeAnchorKey = "tools"
+                lastTriggerRequester = toolsPillRequester
+                panelMode = OverlayPanelMode.MORE_TOOLS
+                activeToolsSubPanel = ToolsSubPanel.BRIGHTNESS
+                touchOsd()
+                true
+            }
+            PlayerRemoteAction.AI_ENHANCE_TOGGLE -> {
+                onToggleAiEnhance()
+                touchOsd()
+                true
+            }
+            PlayerRemoteAction.SYSTEM_PIP -> {
+                if (supportsSystemPip && onEnterOsPip != null) {
+                    activeToolsSubPanel = ToolsSubPanel.NONE
+                    panelMode = OverlayPanelMode.NONE
+                    onEnterOsPip()
+                } else {
+                    hudToast = "System PiP unsupported on this device"
+                }
+                true
+            }
+            PlayerRemoteAction.MINI_POPUP -> {
+                if (latestSettings.videoMiniPopupEnabled && onDockMiniPopup != null) {
+                    activeToolsSubPanel = ToolsSubPanel.NONE
+                    panelMode = OverlayPanelMode.NONE
+                    onDockMiniPopup()
+                } else {
+                    hudToast = "Enable Mini Pop-Up in Player Settings"
+                }
+                true
+            }
+            PlayerRemoteAction.NONE -> true
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -642,13 +738,9 @@ fun ShreePlaybackOverlay(
                     touchOsd()
                     return@onPreviewKeyEvent false
                 }
-                // Universal Android TV hardware remote media keys (work whether OSD is shown or hidden)
+                // Universal Android TV hardware remote media keys mapped dynamically from Settings -> Remote & PiP
                 when (event.key) {
-                    Key.MediaPlayPause -> {
-                        runCatching { if (player.isPlaying) player.pause() else player.play() }
-                        touchOsd()
-                        return@onPreviewKeyEvent true
-                    }
+                    Key.MediaPlayPause -> return@onPreviewKeyEvent dispatchPlayerRemoteAction(latestSettings.playerKeyPlayPause)
                     Key.MediaPlay -> {
                         runCatching { player.play() }
                         touchOsd()
@@ -659,63 +751,28 @@ fun ShreePlaybackOverlay(
                         touchOsd()
                         return@onPreviewKeyEvent true
                     }
-                    Key.MediaRewind -> {
-                        runCatching {
-                            val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
-                            player.seekTo(target)
-                            hudToast = "-${settings.seekStepSec}s  •  ${formatTime(target)}"
+                    Key.MediaRewind -> return@onPreviewKeyEvent dispatchPlayerRemoteAction(latestSettings.playerKeyRewind)
+                    Key.MediaFastForward -> return@onPreviewKeyEvent dispatchPlayerRemoteAction(latestSettings.playerKeyFastForward)
+                    Key.Menu, Key.Info -> {
+                        if (isFullscreen && panelMode == OverlayPanelMode.NONE) {
+                            return@onPreviewKeyEvent dispatchPlayerRemoteAction(latestSettings.playerKeyMenu)
                         }
-                        return@onPreviewKeyEvent true
-                    }
-                    Key.MediaFastForward -> {
-                        runCatching {
-                            val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
-                            player.seekTo(target)
-                            hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
-                        }
-                        return@onPreviewKeyEvent true
                     }
                     else -> Unit
                 }
                 if (isFullscreen && !osdVisible && panelMode == OverlayPanelMode.NONE) {
                     when (event.key) {
-                        Key.DirectionLeft -> {
-                            runCatching {
-                                val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
-                                player.seekTo(target)
-                                hudToast = "-${settings.seekStepSec}s  •  ${formatTime(target)}"
-                            }
-                            true
-                        }
-                        Key.DirectionRight -> {
-                            runCatching {
-                                val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
-                                player.seekTo(target)
-                                hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
-                            }
-                            true
-                        }
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                            runCatching { if (player.isPlaying) player.pause() else player.play() }
-                            touchOsd()
-                            true
-                        }
-                        Key.DirectionDown -> {
-                            // Down slides up the control menu smoothly without selecting play/pause!
-                            osdVisible = true
-                            lastInteractionMs = System.currentTimeMillis()
-                            true
-                        }
-                        Key.DirectionUp -> {
-                            // Up when hidden keeps video clean
-                            true
-                        }
+                        Key.DirectionLeft -> dispatchPlayerRemoteAction(latestSettings.playerKeyLeft)
+                        Key.DirectionRight -> dispatchPlayerRemoteAction(latestSettings.playerKeyRight)
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> dispatchPlayerRemoteAction(latestSettings.playerKeyOk)
+                        Key.DirectionDown -> dispatchPlayerRemoteAction(latestSettings.playerKeyDown)
+                        Key.DirectionUp -> dispatchPlayerRemoteAction(latestSettings.playerKeyUp)
                         else -> false
                     }
                 } else if (isFullscreen && osdVisible && panelMode == OverlayPanelMode.NONE) {
                     when (event.key) {
                         Key.DirectionUp -> {
-                            // Up slides the control menu down without selecting play/pause or back buttons!
+                            // Up slides the control menu down cleanly without trapping focus
                             osdVisible = false
                             true
                         }
@@ -1014,6 +1071,23 @@ fun ShreePlaybackOverlay(
                                     touchOsd()
                                     onOpenVpn()
                                 }
+                            }
+                            // Optional In-App Mini Pop-Up & Android System PiP triggers
+                            if (settings.videoMiniPopupEnabled && onDockMiniPopup != null) {
+                                NormalControlPill(
+                                    icon = "PIP",
+                                    label = "Pop-Up",
+                                    accentColor = palette.accent,
+                                    modifier = Modifier.testTag("player_mini_popup_btn")
+                                ) { onDockMiniPopup() }
+                            }
+                            if (supportsSystemPip && onEnterOsPip != null) {
+                                NormalControlPill(
+                                    icon = "PIP",
+                                    label = "PiP",
+                                    accentColor = palette.accent,
+                                    modifier = Modifier.testTag("player_mini_os_pip_btn")
+                                ) { onEnterOsPip() }
                             }
                             // Player Settings rolls up directly above Settings pill in Mini-View
                             NormalControlPill(
@@ -1430,7 +1504,7 @@ fun ShreePlaybackOverlay(
                                         )
                                         if (isLeanbackMode && settings.leanbackShowRemoteHints) {
                                             Text(
-                                                text = "▲ Slide Down  •  ▼ Slide Up  •  ◄► Seek ${settings.seekStepSec}s  •  OK Play/Pause",
+                                                text = "▲ ${settings.playerKeyUp.label}  •  ▼ ${settings.playerKeyDown.label}  •  ◄► Seek ${settings.seekStepSec}s  •  OK ${settings.playerKeyOk.label}",
                                                 color = palette.accent.copy(alpha = 0.88f),
                                                 fontSize = metrics.captionSp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -2055,7 +2129,37 @@ fun ShreePlaybackOverlay(
                     }
                 }
 
-                // 4. Player Settings (rolls up anchored cleanly above Tools pill)
+                // 4. Optional In-App Mini Pop-Up & System PiP Triggers (gated cleanly by Player Settings)
+                if (settings.videoMiniPopupEnabled && onDockMiniPopup != null) {
+                    QuickToolRow(
+                        icon = "PIP",
+                        title = "Mini Pop-Up Player",
+                        value = "Float Corner ›",
+                        accentColor = palette.accent,
+                        palette = palette,
+                        modifier = Modifier.testTag("player_tools_mini_popup_btn")
+                    ) {
+                        activeToolsSubPanel = ToolsSubPanel.NONE
+                        panelMode = OverlayPanelMode.NONE
+                        onDockMiniPopup()
+                    }
+                }
+                if (supportsSystemPip && onEnterOsPip != null) {
+                    QuickToolRow(
+                        icon = "PIP",
+                        title = "System PiP Window",
+                        value = "OS PiP ›",
+                        accentColor = palette.accent,
+                        palette = palette,
+                        modifier = Modifier.testTag("player_tools_os_pip_btn")
+                    ) {
+                        activeToolsSubPanel = ToolsSubPanel.NONE
+                        panelMode = OverlayPanelMode.NONE
+                        onEnterOsPip()
+                    }
+                }
+
+                // 5. Player Settings (rolls up anchored cleanly above Tools pill)
                 QuickToolRow(
                     icon = "GEAR",
                     title = "Player Settings",
@@ -2066,7 +2170,7 @@ fun ShreePlaybackOverlay(
                     toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "tools", toolsPillRequester)
                 }
 
-                // 5. Stop Playback (unique action not on main cinema bar)
+                // 6. Stop Playback (unique action not on main cinema bar)
                 QuickToolRow(
                     icon = "STOP",
                     title = "Stop Playback",
@@ -2470,6 +2574,7 @@ fun ShreePlaybackOverlay(
             anchorRegistry = anchorRegistry,
             anchorKey = if (isFullscreen) activeAnchorKey else "mini_settings",
             settings = settings,
+            supportsSystemPip = supportsSystemPip,
             palette = palette,
             onUpdateSettings = { updated ->
                 touchOsd()
@@ -2700,6 +2805,7 @@ private fun BoxScope.PlayerSettingsDrawer(
     anchorRegistry: PopoverAnchorRegistry,
     anchorKey: String,
     settings: NexusSettingsState,
+    supportsSystemPip: Boolean = false,
     palette: NexusPalette,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onClose: () -> Unit
@@ -2716,6 +2822,7 @@ private fun BoxScope.PlayerSettingsDrawer(
     ) {
         PlayerSettingsContent(
             settings = settings,
+            supportsSystemPip = supportsSystemPip,
             palette = palette,
             onUpdateSettings = onUpdateSettings,
             onBack = null,
@@ -2728,6 +2835,7 @@ private fun BoxScope.PlayerSettingsDrawer(
 @Composable
 private fun ColumnScope.PlayerSettingsContent(
     settings: NexusSettingsState,
+    supportsSystemPip: Boolean = false,
     palette: NexusPalette,
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onBack: (() -> Unit)? = null,
@@ -2875,6 +2983,89 @@ private fun ColumnScope.PlayerSettingsContent(
                 fontSize = metrics.labelSp,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        // 10. Optional In-App Mini Pop-Up Player & Android System PiP Settings
+        SettingSectionLabel("Picture-in-Picture & Mini Pop-Up", palette)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("player_setting_mini_popup_toggle")
+                .tvGlassFocusable(palette = palette, isSelected = settings.videoMiniPopupEnabled, cornerRadius = metrics.radiusMd) {
+                    onUpdateSettings(settings.copy(videoMiniPopupEnabled = !settings.videoMiniPopupEnabled))
+                }
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = metrics.gapSm)) {
+                Text("In-App Mini Pop-Up Player", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "Optional corner window to browse ShreeSurf or IPTV while watching",
+                    color = palette.textMuted,
+                    fontSize = metrics.microSp
+                )
+            }
+            Text(
+                text = if (settings.videoMiniPopupEnabled) "ON" else "OFF",
+                color = if (settings.videoMiniPopupEnabled) palette.accent else palette.textMuted,
+                fontSize = metrics.labelSp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        AnimatedVisibility(
+            visible = settings.videoMiniPopupEnabled,
+            enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+            ) {
+                Text("Mini Pop-Up Corner", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.SemiBold)
+                PipCorner.entries.chunked(2).forEach { pair ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                        pair.forEach { corner ->
+                            OptionChip(
+                                label = corner.label,
+                                isSelected = settings.pipCorner == corner,
+                                palette = palette,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                onUpdateSettings(settings.copy(pipCornerId = corner.id))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (supportsSystemPip) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("player_setting_auto_pip_home_toggle")
+                    .tvGlassFocusable(palette = palette, isSelected = settings.pipAutoEnterOnHome, cornerRadius = metrics.radiusMd) {
+                        onUpdateSettings(settings.copy(pipAutoEnterOnHome = !settings.pipAutoEnterOnHome))
+                    }
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = metrics.gapSm)) {
+                    Text("Auto-Enter Android PiP on Home", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "Shrinks playback into an OS floating window on Home press",
+                        color = palette.textMuted,
+                        fontSize = metrics.microSp
+                    )
+                }
+                Text(
+                    text = if (settings.pipAutoEnterOnHome) "ON" else "OFF",
+                    color = if (settings.pipAutoEnterOnHome) palette.accent else palette.textMuted,
+                    fontSize = metrics.labelSp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

@@ -721,6 +721,72 @@ data class VpnExitInfo(
     val viaTunnel: Boolean = false
 )
 
+// Corner anchor options for the optional floating in-app Mini Pop-Up Player
+enum class PipCorner(val id: String, val label: String) {
+    TOP_START("top_start", "Top Left"),
+    TOP_END("top_end", "Top Right"),
+    BOTTOM_START("bottom_start", "Bottom Left"),
+    BOTTOM_END("bottom_end", "Bottom Right");
+
+    companion object {
+        fun fromId(id: String?): PipCorner = entries.firstOrNull { it.id == id } ?: BOTTOM_END
+    }
+}
+
+// Relay sorting options inside ShreeVPN (auto ping-based by default)
+enum class VpnSortOption(val id: String, val label: String, val subtitle: String) {
+    PING_ASC("ping_asc", "Ping (Lowest First)", "Sort live verified nodes by fastest round-trip latency"),
+    ONLINE_FIRST("online_first", "Online Relays First", "Keep active relays on top sorted by ping, then offline"),
+    COUNTRY_ASC("country_asc", "Country (A → Z)", "Alphabetical by country name"),
+    COUNTRY_DESC("country_desc", "Country (Z → A)", "Reverse alphabetical by country name");
+
+    companion object {
+        fun fromId(id: String?): VpnSortOption = entries.firstOrNull { it.id == id } ?: PING_ASC
+    }
+}
+
+// Customizable D-Pad & hardware media remote actions during Live TV Fullscreen playback
+enum class LiveTvRemoteAction(val id: String, val label: String, val subtitle: String) {
+    CHANNEL_UP("channel_up", "Next Channel", "Zap forward to the next channel"),
+    CHANNEL_DOWN("channel_down", "Previous Channel", "Zap back to the previous channel"),
+    PLAY_PAUSE("play_pause", "Play / Pause", "Toggle Live stream pause/resume"),
+    TIMESHIFT_BACK("timeshift_back", "Rewind Timeshift", "Jump back inside the live DVR buffer"),
+    TIMESHIFT_FORWARD("timeshift_forward", "Forward Timeshift", "Catch up toward the live broadcast edge"),
+    OPEN_GUIDE("open_guide", "Channel List / Guide", "Open the fullscreen quick channel switcher"),
+    OPEN_EPG("open_epg", "TV Guide (EPG)", "Open the electronic program guide drawer"),
+    SHOW_OSD("show_osd", "Show Controls (OSD)", "Reveal channel banner & quick actions"),
+    TOGGLE_FAVORITE("toggle_favorite", "Toggle Favorite", "Add or remove current channel from favorites"),
+    RELOAD_STREAM("reload_stream", "Reload Channel", "Reconnect & clear temporary buffer stalls"),
+    SYSTEM_PIP("system_pip", "System PiP Mode", "Shrink Live TV into Android Picture-in-Picture"),
+    NONE("none", "Disabled", "Do nothing when this button is pressed");
+
+    companion object {
+        fun fromId(id: String?, fallback: LiveTvRemoteAction): LiveTvRemoteAction =
+            entries.firstOrNull { it.id == id } ?: fallback
+    }
+}
+
+// Customizable D-Pad & hardware media remote actions during Media3 Video Player Fullscreen playback
+enum class PlayerRemoteAction(val id: String, val label: String, val subtitle: String) {
+    PLAY_PAUSE("play_pause", "Play / Pause", "Pause or resume current video playback"),
+    SEEK_BACK("seek_back", "Seek Backward", "Rewind by your configured seek step"),
+    SEEK_FORWARD("seek_forward", "Seek Forward", "Fast-forward by your configured seek step"),
+    SHOW_CONTROLS("show_controls", "Show Controls", "Reveal the cinema playback bar & timeline"),
+    PLAYBACK_TOOLS("playback_tools", "Playback Tools", "Open speed, aspect, zoom, and tools drawer"),
+    AUDIO_TRACKS("audio_tracks", "Audio Tracks", "Switch spoken audio languages"),
+    SUBTITLES("subtitles", "Subtitles", "Pick or adjust subtitle tracks"),
+    BRIGHTNESS_CONTROL("brightness_control", "Brightness Panel", "Adjust fullscreen screen brightness"),
+    AI_ENHANCE_TOGGLE("ai_enhance_toggle", "Cycle AI Enhance", "Toggle AI Video Enhancement on or off"),
+    SYSTEM_PIP("system_pip", "System PiP Mode", "Enter Android OS Picture-in-Picture window"),
+    MINI_POPUP("mini_popup", "Mini Pop-Up Player", "Dock video into an in-app corner mini player"),
+    NONE("none", "Disabled", "Do nothing when this button is pressed");
+
+    companion object {
+        fun fromId(id: String?, fallback: PlayerRemoteAction): PlayerRemoteAction =
+            entries.firstOrNull { it.id == id } ?: fallback
+    }
+}
+
 // Persisted user configuration across layout, theme, surface style, shield, cursor, AI+ enhance, VPN, Experiments, and ExoPlayer tuning
 data class NexusSettingsState(
     val sidebarRatio: Float = 0.21f,
@@ -812,7 +878,37 @@ data class NexusSettingsState(
     val youtubeModeId: String = YourTubeMode.SMARTTUBE_HYBRID.id,
     val smartTubeChannelId: String = SmartTubeChannel.STABLE.id,
     val mediaPluginRepo: String = "Nivas7557/Shree_Media_Plugins",
-    val savedPluginRepos: List<String> = listOf("Nivas7557/Shree_Media_Plugins")
+    val savedPluginRepos: List<String> = listOf("Nivas7557/Shree_Media_Plugins"),
+    // Android OS Picture-in-Picture & Optional In-App Mini Pop-Up Player preferences
+    val pipAutoEnterOnHome: Boolean = true,
+    val videoMiniPopupEnabled: Boolean = false,
+    val pipCornerId: String = PipCorner.BOTTOM_END.id,
+    val liveTvPipOnHome: Boolean = false,
+    // ShreeVPN ping sorting & auto-ping preferences
+    val browserVpnSortId: String = VpnSortOption.PING_ASC.id,
+    val browserVpnAutoPingOnOpen: Boolean = true,
+    // Customizable Live TV Fullscreen remote key bindings
+    val liveKeyUpId: String = LiveTvRemoteAction.CHANNEL_UP.id,
+    val liveKeyDownId: String = LiveTvRemoteAction.CHANNEL_DOWN.id,
+    val liveKeyLeftId: String = LiveTvRemoteAction.OPEN_GUIDE.id,
+    val liveKeyRightId: String = LiveTvRemoteAction.SHOW_OSD.id,
+    val liveKeyOkId: String = LiveTvRemoteAction.SHOW_OSD.id,
+    val liveKeyMenuId: String = LiveTvRemoteAction.OPEN_EPG.id,
+    val liveKeyChannelUpId: String = LiveTvRemoteAction.CHANNEL_UP.id,
+    val liveKeyChannelDownId: String = LiveTvRemoteAction.CHANNEL_DOWN.id,
+    val liveKeyPlayPauseId: String = LiveTvRemoteAction.PLAY_PAUSE.id,
+    val liveKeyRewindId: String = LiveTvRemoteAction.TIMESHIFT_BACK.id,
+    val liveKeyFastForwardId: String = LiveTvRemoteAction.TIMESHIFT_FORWARD.id,
+    // Customizable Media3 Video Player Fullscreen remote key bindings
+    val playerKeyLeftId: String = PlayerRemoteAction.SEEK_BACK.id,
+    val playerKeyRightId: String = PlayerRemoteAction.SEEK_FORWARD.id,
+    val playerKeyUpId: String = PlayerRemoteAction.SHOW_CONTROLS.id,
+    val playerKeyDownId: String = PlayerRemoteAction.PLAYBACK_TOOLS.id,
+    val playerKeyOkId: String = PlayerRemoteAction.PLAY_PAUSE.id,
+    val playerKeyMenuId: String = PlayerRemoteAction.PLAYBACK_TOOLS.id,
+    val playerKeyPlayPauseId: String = PlayerRemoteAction.PLAY_PAUSE.id,
+    val playerKeyRewindId: String = PlayerRemoteAction.SEEK_BACK.id,
+    val playerKeyFastForwardId: String = PlayerRemoteAction.SEEK_FORWARD.id
 ) {
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
@@ -843,6 +939,56 @@ data class NexusSettingsState(
     val yourTubeMode: YourTubeMode get() = YourTubeMode.fromId(youtubeModeId)
     val youtubeMode: YourTubeMode get() = yourTubeMode
     val smartTubeChannel: SmartTubeChannel get() = SmartTubeChannel.fromId(smartTubeChannelId)
+    val pipCorner: PipCorner get() = PipCorner.fromId(pipCornerId)
+    val browserVpnSort: VpnSortOption get() = VpnSortOption.fromId(browserVpnSortId)
+
+    val liveKeyUp: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyUpId, LiveTvRemoteAction.CHANNEL_UP)
+    val liveKeyDown: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyDownId, LiveTvRemoteAction.CHANNEL_DOWN)
+    val liveKeyLeft: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyLeftId, LiveTvRemoteAction.OPEN_GUIDE)
+    val liveKeyRight: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyRightId, LiveTvRemoteAction.SHOW_OSD)
+    val liveKeyOk: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyOkId, LiveTvRemoteAction.SHOW_OSD)
+    val liveKeyMenu: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyMenuId, LiveTvRemoteAction.OPEN_EPG)
+    val liveKeyChannelUp: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyChannelUpId, LiveTvRemoteAction.CHANNEL_UP)
+    val liveKeyChannelDown: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyChannelDownId, LiveTvRemoteAction.CHANNEL_DOWN)
+    val liveKeyPlayPause: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyPlayPauseId, LiveTvRemoteAction.PLAY_PAUSE)
+    val liveKeyRewind: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyRewindId, LiveTvRemoteAction.TIMESHIFT_BACK)
+    val liveKeyFastForward: LiveTvRemoteAction get() = LiveTvRemoteAction.fromId(liveKeyFastForwardId, LiveTvRemoteAction.TIMESHIFT_FORWARD)
+
+    val playerKeyLeft: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyLeftId, PlayerRemoteAction.SEEK_BACK)
+    val playerKeyRight: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyRightId, PlayerRemoteAction.SEEK_FORWARD)
+    val playerKeyUp: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyUpId, PlayerRemoteAction.SHOW_CONTROLS)
+    val playerKeyDown: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyDownId, PlayerRemoteAction.PLAYBACK_TOOLS)
+    val playerKeyOk: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyOkId, PlayerRemoteAction.PLAY_PAUSE)
+    val playerKeyMenu: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyMenuId, PlayerRemoteAction.PLAYBACK_TOOLS)
+    val playerKeyPlayPause: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyPlayPauseId, PlayerRemoteAction.PLAY_PAUSE)
+    val playerKeyRewind: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyRewindId, PlayerRemoteAction.SEEK_BACK)
+    val playerKeyFastForward: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyFastForwardId, PlayerRemoteAction.SEEK_FORWARD)
+
+    fun withResetLiveTvKeys(): NexusSettingsState = copy(
+        liveKeyUpId = LiveTvRemoteAction.CHANNEL_UP.id,
+        liveKeyDownId = LiveTvRemoteAction.CHANNEL_DOWN.id,
+        liveKeyLeftId = LiveTvRemoteAction.OPEN_GUIDE.id,
+        liveKeyRightId = LiveTvRemoteAction.SHOW_OSD.id,
+        liveKeyOkId = LiveTvRemoteAction.SHOW_OSD.id,
+        liveKeyMenuId = LiveTvRemoteAction.OPEN_EPG.id,
+        liveKeyChannelUpId = LiveTvRemoteAction.CHANNEL_UP.id,
+        liveKeyChannelDownId = LiveTvRemoteAction.CHANNEL_DOWN.id,
+        liveKeyPlayPauseId = LiveTvRemoteAction.PLAY_PAUSE.id,
+        liveKeyRewindId = LiveTvRemoteAction.TIMESHIFT_BACK.id,
+        liveKeyFastForwardId = LiveTvRemoteAction.TIMESHIFT_FORWARD.id
+    )
+
+    fun withResetPlayerKeys(): NexusSettingsState = copy(
+        playerKeyLeftId = PlayerRemoteAction.SEEK_BACK.id,
+        playerKeyRightId = PlayerRemoteAction.SEEK_FORWARD.id,
+        playerKeyUpId = PlayerRemoteAction.SHOW_CONTROLS.id,
+        playerKeyDownId = PlayerRemoteAction.PLAYBACK_TOOLS.id,
+        playerKeyOkId = PlayerRemoteAction.PLAY_PAUSE.id,
+        playerKeyMenuId = PlayerRemoteAction.PLAYBACK_TOOLS.id,
+        playerKeyPlayPauseId = PlayerRemoteAction.PLAY_PAUSE.id,
+        playerKeyRewindId = PlayerRemoteAction.SEEK_BACK.id,
+        playerKeyFastForwardId = PlayerRemoteAction.SEEK_FORWARD.id
+    )
 }
 
 // YourTube Hub execution architecture selectable live in Settings -> YourTube Mode

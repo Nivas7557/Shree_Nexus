@@ -120,6 +120,11 @@ private enum class SettingsCategory(
         description = "Android TV Leanback UI, D-Pad navigation & sidebar width",
         iconKey = "LIVE_TV"
     ),
+    REMOTE_PIP(
+        title = "Remote & PiP",
+        description = "Customize Live TV / Media3 D-Pad keys, Android PiP & Mini Pop-Up",
+        iconKey = "REMOTE"
+    ),
     VIDEO_AI(
         title = "Video & AI+",
         description = "Cinema player, GPU GLSL AI+ enhance & default stream quality",
@@ -315,6 +320,7 @@ fun SettingsScreen(
                     val badgeText = when (category) {
                         SettingsCategory.APPEARANCE -> settings.theme.label.substringBefore(" ")
                         SettingsCategory.TV_CONTROLS -> settings.tvUiMode.label.substringBefore(" ")
+                        SettingsCategory.REMOTE_PIP -> if (settings.videoMiniPopupEnabled) "PiP + Mini" else if (settings.pipAutoEnterOnHome) "PiP Auto" else "Keys"
                         SettingsCategory.VIDEO_AI -> settings.effectiveAiEnhanceMode.shortLabel
                         SettingsCategory.YOURTUBE -> if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
                         SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
@@ -2089,6 +2095,14 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+
+                            SettingsCategory.REMOTE_PIP -> {
+                                RemoteAndPipSettingsPane(
+                                    settings = settings,
+                                    palette = palette,
+                                    onUpdateSettings = onUpdateSettings
+                                )
+                            }
                     }
                 }
             }
@@ -2114,7 +2128,7 @@ fun SettingsScreen(
 // - Pre-cached obsidian glass brushes (zero per-frame allocations)
 // - Pure GPU scale + lift + horizontal slide springs (zero animated GPU shadow blur thrashing)
 // - Luminous dual-tone focus rim for unmistakable 10-foot TV visibility
-private fun Modifier.settingsInteractiveSurface(
+internal fun Modifier.settingsInteractiveSurface(
     palette: NexusPalette,
     isSelected: Boolean = false,
     cornerRadius: Dp = Dp.Unspecified,
@@ -2263,7 +2277,7 @@ private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
 }
 
 @Composable
-private fun SettingsSubLabel(label: String, palette: NexusPalette) {
+internal fun SettingsSubLabel(label: String, palette: NexusPalette) {
     val metrics = LocalNexusMetrics.current
     Text(
         text = label,
@@ -2277,7 +2291,7 @@ private fun SettingsSubLabel(label: String, palette: NexusPalette) {
 
 // Reusable fluid borderless interactive pill for Settings choices
 @Composable
-private fun GlassOptionPill(
+internal fun GlassOptionPill(
     label: String,
     isSelected: Boolean,
     palette: NexusPalette,
@@ -2320,7 +2334,7 @@ private fun GlassOptionPill(
 
 // Reusable D-Pad focusable fluid toggle row (zero idle border box, crisp tactile Switch)
 @Composable
-private fun GlassToggleRow(
+internal fun GlassToggleRow(
     label: String,
     subtitle: String,
     checked: Boolean,
