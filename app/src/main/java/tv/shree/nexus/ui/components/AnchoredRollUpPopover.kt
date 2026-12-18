@@ -138,25 +138,30 @@ fun BoxScope.AnchoredRollUpPopover(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     defaultHorizontalBias: Float = 0.5f,
-    defaultBottomOffsetDp: Dp = 96.dp,
-    cornerRadius: Dp = 16.dp,
+    defaultBottomOffsetDp: Dp? = null,
+    cornerRadius: Dp? = null,
     containerColor: Color = palette.cardSurfaceBase.copy(alpha = 0.96f),
     zIndexOrder: Float = 26f,
     secondaryVisible: Boolean = false,
-    secondaryWidth: Dp = 280.dp,
+    secondaryWidth: Dp? = null,
     secondaryContent: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    val resolvedCornerRadius = cornerRadius ?: tokens.radiusXl
+    val resolvedDefaultBottomOffsetDp = defaultBottomOffsetDp ?: metrics.pctH(0.165f, 72.dp, 118.dp)
+    val resolvedSecondaryWidth = secondaryWidth ?: metrics.drawerWidthNarrow
     val density = LocalDensity.current
-    val edgeMarginPx = with(density) { 14.dp.toPx() }
+    val edgeMarginPx = with(density) { metrics.padH.toPx() }
     val primaryWidthPx = with(density) { width.toPx() }
-    val secondaryGapDp = 10.dp
+    val secondaryGapDp = metrics.gapMd
     val secondaryGapPx = with(density) { secondaryGapDp.toPx() }
-    val secondaryWidthPx = with(density) { secondaryWidth.toPx() }
-    val anchorGapPx = with(density) { 8.dp.toPx() }
-    val caretHeightDp = 9.dp
-    val caretWidthDp = 18.dp
-    val topSafeMarginPx = with(density) { 52.dp.toPx() }
+    val secondaryWidthPx = with(density) { resolvedSecondaryWidth.toPx() }
+    val anchorGapPx = with(density) { metrics.gapSm.toPx() }
+    val caretHeightDp = metrics.scaledDp(9f, 7f, 12f)
+    val caretWidthDp = metrics.scaledDp(18f, 14f, 22f)
+    val topSafeMarginPx = with(density) { metrics.pctH(0.09f, 40.dp, 64.dp).toPx() }
 
     val hostW = registry.hostWidthPx
     val hostH = registry.hostHeightPx
@@ -177,7 +182,7 @@ fun BoxScope.AnchoredRollUpPopover(
         if (hostW > 0f) {
             secondaryWidthPx.coerceAtMost((hostW - resolvedPrimaryWidthPx - secondaryGapPx - edgeMarginPx * 2f).coerceAtLeast(210f)).toDp()
         } else {
-            secondaryWidth
+            resolvedSecondaryWidth
         }
     }
     val totalOccupiedWidthPx = if (canShowSideBySide) {
@@ -194,9 +199,9 @@ fun BoxScope.AnchoredRollUpPopover(
         edgeMarginPx
     }
 
-    val defaultBottomPx = with(density) { defaultBottomOffsetDp.toPx() }
+    val defaultBottomPx = with(density) { resolvedDefaultBottomOffsetDp.toPx() }
     val rawBottomPx = if (relative != null && hostH > 0f) {
-        (hostH - relative.second + anchorGapPx).coerceAtLeast(with(density) { 52.dp.toPx() })
+        (hostH - relative.second + anchorGapPx).coerceAtLeast(topSafeMarginPx)
     } else {
         defaultBottomPx
     }
@@ -206,11 +211,11 @@ fun BoxScope.AnchoredRollUpPopover(
     val maxCardHeightDp = if (hostH > 0f) {
         with(density) { (hostH - bottomOffsetPx - topSafeMarginPx - caretHeightDp.toPx()).coerceAtLeast(170f).toDp() }
     } else {
-        380.dp
+        metrics.dialogMaxHeight * 0.7f
     }
 
     // Position the downward pointer triangle directly above the clicked button's horizontal center
-    val caretInsetPx = with(density) { 22.dp.toPx() }
+    val caretInsetPx = with(density) { metrics.scaledDp(22f, 16f, 28f).toPx() }
     val caretCenterInCardPx = (targetCenterX - clampedLeftPx)
         .coerceIn(caretInsetPx, (resolvedPrimaryWidthPx - caretInsetPx).coerceAtLeast(caretInsetPx))
 
@@ -259,9 +264,9 @@ fun BoxScope.AnchoredRollUpPopover(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = maxCardHeightDp)
-                        .clip(RoundedCornerShape(cornerRadius))
+                        .clip(RoundedCornerShape(resolvedCornerRadius))
                         .background(containerColor)
-                        .border(0.95.dp, palette.accent.copy(alpha = 0.48f), RoundedCornerShape(cornerRadius))
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.48f), RoundedCornerShape(resolvedCornerRadius))
                         .then(
                             if (secondaryContent != null && canShowSideBySide) {
                                 Modifier.tvDpadPaneLayer(
@@ -316,7 +321,7 @@ fun BoxScope.AnchoredRollUpPopover(
                     drawPath(
                         path = edgePath,
                         color = borderStrokeColor,
-                        style = Stroke(width = 1.dp.toPx())
+                        style = Stroke(width = metrics.hairlineWidth.toPx())
                     )
                 }
             }
@@ -328,9 +333,9 @@ fun BoxScope.AnchoredRollUpPopover(
                         .padding(bottom = caretHeightDp)
                         .width(resolvedSecondaryWidthDp)
                         .heightIn(max = maxCardHeightDp)
-                        .clip(RoundedCornerShape(cornerRadius))
+                        .clip(RoundedCornerShape(resolvedCornerRadius))
                         .background(containerColor)
-                        .border(1.0.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(cornerRadius))
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(resolvedCornerRadius))
                         .tvDpadPaneLayer(
                             layer = popoverSecondaryLayer,
                             isActive = true,

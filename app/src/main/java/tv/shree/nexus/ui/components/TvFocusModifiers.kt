@@ -26,8 +26,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -239,7 +239,7 @@ fun Modifier.tvInteractive(
 fun Modifier.tvGlassFocusable(
     palette: NexusPalette,
     isSelected: Boolean = false,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp? = null,
     scaleOnFocus: Float? = null,
     borderlessWhenIdle: Boolean = false,
     onLongClick: (() -> Unit)? = null,
@@ -247,6 +247,7 @@ fun Modifier.tvGlassFocusable(
     onClick: () -> Unit
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
+    val resolvedCornerRadius = cornerRadius ?: tokens.radiusLg
     var isFocused by remember { mutableStateOf(false) }
     // tvInteractive uses detectTapGestures without requesting focus on touch, so isFocused exclusively reflects D-Pad/keyboard/programmatic focus even on hybrid TV boxes.
     val isDpadFocused = isFocused
@@ -254,7 +255,7 @@ fun Modifier.tvGlassFocusable(
     val isHovered by hoverInteractionSource.collectIsHoveredAsState()
     val isHighlighted = isDpadFocused || isHovered
 
-    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val shape = remember(resolvedCornerRadius) { RoundedCornerShape(resolvedCornerRadius) }
     val targetFocusedScale = (scaleOnFocus ?: tokens.focusScaleCard).coerceIn(1.0f, 1.06f)
     val targetHoverScale = if (targetFocusedScale > 1.0f) {
         (1.0f + (targetFocusedScale - 1.0f) * 0.65f).coerceAtLeast(1.018f)
@@ -283,8 +284,8 @@ fun Modifier.tvGlassFocusable(
     )
     val glowAlpha by animateFloatAsState(
         targetValue = when {
-            isDpadFocused -> 0.44f
-            isHovered -> 0.24f
+            isDpadFocused -> 1.0f
+            isHovered -> 0.6f
             else -> 0f
         },
         animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
@@ -292,12 +293,11 @@ fun Modifier.tvGlassFocusable(
     )
 
     val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
-    // Selected (unfocused) uses calm muted hairline so D-Pad focused rim stands out unmistakably
+    // Only focused/hovered gets a delicate specular highlight; selected-unfocused stays border-calm (idleBorderWidth neutral hairline)
     val borderWidth = when {
-        isDpadFocused -> tokens.focusBorderWidth.coerceAtLeast(2.2.dp)
-        isHovered -> (tokens.focusBorderWidth * 0.9f).coerceAtLeast(1.6.dp)
-        isSelected -> 0.9.dp
-        !borderlessWhenIdle -> tokens.idleBorderWidth
+        isDpadFocused -> tokens.focusBorderWidth
+        isHovered -> tokens.focusBorderWidth * 0.85f
+        !borderlessWhenIdle || isSelected -> tokens.idleBorderWidth
         else -> 0.dp
     }
 
@@ -312,14 +312,28 @@ fun Modifier.tvGlassFocusable(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                val spreadPx = 3.5.dp.toPx()
-                val crPx = cornerRadius.toPx() + spreadPx * 0.5f
+                // Soft Gaussian-like feathered bloom using concentric low-alpha fills (zero hard strokes/lines)
+                val baseCr = resolvedCornerRadius.toPx()
+                val spreadOuter = (tokens.focusHaloWidth * 3.6f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = glowAlpha),
-                    topLeft = Offset(-spreadPx, -spreadPx),
-                    size = Size(size.width + spreadPx * 2f, size.height + spreadPx * 2f),
-                    cornerRadius = CornerRadius(crPx, crPx),
-                    style = Stroke(width = 4.5.dp.toPx())
+                    color = palette.accent.copy(alpha = 0.055f * glowAlpha),
+                    topLeft = Offset(-spreadOuter, -spreadOuter),
+                    size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
+                    cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
+                )
+                val spreadMid = (tokens.focusHaloWidth * 2.0f).toPx()
+                drawRoundRect(
+                    color = palette.accent.copy(alpha = 0.11f * glowAlpha),
+                    topLeft = Offset(-spreadMid, -spreadMid),
+                    size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
+                    cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
+                )
+                val spreadInner = (tokens.focusHaloWidth * 0.9f).toPx()
+                drawRoundRect(
+                    color = palette.accent.copy(alpha = 0.16f * glowAlpha),
+                    topLeft = Offset(-spreadInner, -spreadInner),
+                    size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
+                    cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
                 )
             }
         }
@@ -394,8 +408,8 @@ fun Modifier.cinemaCircleFocusable(
     )
     val glowAlpha by animateFloatAsState(
         targetValue = when {
-            isDpadFocused -> 0.48f
-            isHovered -> 0.28f
+            isDpadFocused -> 1.0f
+            isHovered -> 0.6f
             else -> 0f
         },
         animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
@@ -403,20 +417,20 @@ fun Modifier.cinemaCircleFocusable(
     )
 
     val bgColor = when {
-        isDpadFocused -> accentColor.copy(alpha = 0.46f)
-        isHovered -> accentColor.copy(alpha = 0.34f)
-        isActive -> accentColor.copy(alpha = 0.18f)
+        isDpadFocused -> accentColor.copy(alpha = 0.44f)
+        isHovered -> accentColor.copy(alpha = 0.30f)
+        isActive -> accentColor.copy(alpha = 0.16f)
         else -> Color(0x780A1114)
     }
 
     val borderColor = when {
-        isDpadFocused -> Color.White
-        isHovered -> Color.White.copy(alpha = 0.90f)
-        isActive -> accentColor.copy(alpha = 0.38f)
-        else -> Color(0x36FFFFFF)
+        isDpadFocused -> Color.White.copy(alpha = 0.72f)
+        isHovered -> Color.White.copy(alpha = 0.52f)
+        isActive -> Color.White.copy(alpha = 0.14f)
+        else -> Color(0x28FFFFFF)
     }
 
-    val borderWidth = if (isHighlighted) tokens.focusBorderWidth.coerceAtLeast(2.3.dp) else if (isActive) 1.0.dp else 0.85.dp
+    val borderWidth = if (isHighlighted) tokens.focusBorderWidth else tokens.idleBorderWidth
 
     this
         .zIndex(if (isDpadFocused) 8f else if (isHovered) 6f else if (isActive) 2f else 0f)
@@ -429,11 +443,17 @@ fun Modifier.cinemaCircleFocusable(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                val auraWidth = 4.5.dp.toPx()
+                val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 3.6f).toPx()
                 drawCircle(
-                    color = accentColor.copy(alpha = glowAlpha),
-                    radius = (size.minDimension * 0.5f) + auraWidth * 0.65f,
-                    style = Stroke(width = auraWidth)
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.32f * glowAlpha),
+                            accentColor.copy(alpha = 0.11f * glowAlpha),
+                            Color.Transparent
+                        ),
+                        radius = outerRadius
+                    ),
+                    radius = outerRadius
                 )
             }
         }

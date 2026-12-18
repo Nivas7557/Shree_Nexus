@@ -130,6 +130,7 @@ fun LiveTvCinemaStageLayout(
     activeChannel: LiveTvChannel?,
     favorites: Set<String>,
     deadChannelUrls: Set<String>,
+    channelLatencyMs: Map<String, Int> = emptyMap(),
     isBuffering: Boolean,
     isMuted: Boolean,
     streamTechBadge: String,
@@ -753,6 +754,7 @@ fun LiveTvCinemaStageLayout(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                 ) {
+                                    val latencyMs = channelLatencyMs[item.streamUrl]
                                     if (isDead) {
                                         Text(
                                             text = "OFF",
@@ -761,6 +763,16 @@ fun LiveTvCinemaStageLayout(
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier
                                                 .background(Color(0x28FF5252), RoundedCornerShape(metrics.radiusSm))
+                                                .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1f))
+                                        )
+                                    } else if (latencyMs != null) {
+                                        Text(
+                                            text = "${latencyMs}ms",
+                                            color = Color(0xFF81E6D9),
+                                            fontSize = metrics.microSp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .background(Color(0x2200D4AA), RoundedCornerShape(metrics.radiusSm))
                                                 .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1f))
                                         )
                                     }
@@ -831,6 +843,7 @@ fun LiveTvAmbientCurtainLayout(
     activeChannel: LiveTvChannel?,
     favorites: Set<String>,
     deadChannelUrls: Set<String>,
+    channelLatencyMs: Map<String, Int> = emptyMap(),
     isBuffering: Boolean,
     isMuted: Boolean,
     streamTechBadge: String,
@@ -1284,8 +1297,11 @@ fun LiveTvAmbientCurtainLayout(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
+                                    val latencyMs = channelLatencyMs[item.streamUrl]
                                     if (isDead) {
                                         Text("OFF", color = Color(0xFFFF8A80), fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                                    } else if (latencyMs != null) {
+                                        Text("${latencyMs}ms", color = Color(0xFF81E6D9), fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 Text(
@@ -1430,6 +1446,7 @@ fun LiveTvZenTwoPaneLayout(
     activeChannel: LiveTvChannel?,
     favorites: Set<String>,
     deadChannelUrls: Set<String>,
+    channelLatencyMs: Map<String, Int> = emptyMap(),
     isBuffering: Boolean,
     isMuted: Boolean,
     streamTechBadge: String,
@@ -1803,8 +1820,11 @@ fun LiveTvZenTwoPaneLayout(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
+                                    val latencyMs = channelLatencyMs[item.streamUrl]
                                     if (isDead) {
                                         Text("OFF", color = Color(0xFFFF8A80), fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                                    } else if (latencyMs != null) {
+                                        Text("${latencyMs}ms", color = Color(0xFF81E6D9), fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 Text(

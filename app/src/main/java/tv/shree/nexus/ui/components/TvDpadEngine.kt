@@ -859,7 +859,8 @@ class TvDpadLayer(
 fun rememberTvDpadLayer(layerId: String): TvDpadLayer {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val tolerancePx = with(density) { 14.dp.toPx() }
+    val metrics = LocalNexusMetrics.current
+    val tolerancePx = with(density) { metrics.gapMd.toPx() }
     return remember(layerId, scope, tolerancePx) {
         TvDpadLayer(layerId = layerId, scope = scope, rowTolerancePx = tolerancePx)
     }
@@ -1017,7 +1018,8 @@ fun Modifier.tvDpadAutoNode(
 
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val bouncePx = with(density) { 6.5.dp.toPx() }
+    val metrics = LocalNexusMetrics.current
+    val bouncePx = with(density) { metrics.gapSm.toPx() }
     val bumpOffsetX = remember { Animatable(0f) }
     val bumpOffsetY = remember { Animatable(0f) }
     var bumpJob by remember { mutableStateOf<Job?>(null) }

@@ -155,6 +155,12 @@ android {
             kotlin.srcDir(layout.buildDirectory.dir("generated/source/shreeDefaults/kotlin"))
         }
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 val shreeDefaultsConfigFile = rootProject.file("DEFAULT_SETTINGS.txt")
@@ -554,4 +560,13 @@ dependencies {
 
     // Core library desugaring for dynamic NewPipeExtractor .dex plugins
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
+
+    // JVM Unit & Robolectric UI testing (emulator-free verification)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation(platform("androidx.compose:compose-bom:2025.02.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

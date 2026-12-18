@@ -274,7 +274,7 @@ fun BrowserHistoryDialog(
                         .fillMaxWidth()
                         .weight(1f)
                         .tvDpadScrollContainer(historyListState, isVertical = true),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                 ) {
                     itemsIndexed(filtered, key = { idx, item -> "hist_${item.id.ifBlank { item.url }}_${item.timestamp}_$idx" }) { _, item ->
                         HistoryRowItem(

@@ -1,6 +1,7 @@
 package tv.shree.nexus.ui.screens
 
 import android.net.Uri
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -188,6 +189,8 @@ fun LiveTvScreen(
     val recentLiveEntities by repo.recentLiveChannels.collectAsStateWithLifecycle(initialValue = emptyList())
     var recentChannelUrls by remember { mutableStateOf(store.loadRecentLiveChannels()) }
     var deadChannelUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var channelLatencyMs by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var tuneStartElapsedMs by remember { mutableLongStateOf(0L) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepTimerEndMs by remember { mutableLongStateOf(0L) }
     var sleepRemainingMin by remember { mutableIntStateOf(0) }
@@ -322,6 +325,7 @@ fun LiveTvScreen(
         channelFailCount = 0
         liveFailureDiagnostic = null
         failedChannelForDiagnostic = null
+        tuneStartElapsedMs = SystemClock.elapsedRealtime()
         if (target.sourceId.isNotBlank() && target.sourceId != activeSourceId && sources.any { it.id == target.sourceId }) {
             activeSourceId = target.sourceId
         }
@@ -573,15 +577,35 @@ fun LiveTvScreen(
         zapBannerText = if (added) "Pinned ★ ${channel.name}" else "Removed ★ ${channel.name}"
     }
 
-    // Zap to previous or next channel inside the filtered channel list
+    // Zap to previous or next channel inside the filtered channel list (auto-skipping offline channels when enabled)
     fun zapChannel(delta: Int) {
         val list = if (filteredChannels.isNotEmpty()) filteredChannels else allChannels
         if (list.isEmpty()) return
         val curIdx = list.indexOfFirst { it.id == activeChannel?.id }.coerceAtLeast(0)
-        val nextIdx = (curIdx + delta + list.size) % list.size
+        val stepDir = if (delta >= 0) 1 else -1
+        var nextIdx = ((curIdx + stepDir) % list.size + list.size) % list.size
+        var skippedOffline = 0
+        if (settings.liveTvAutoSkipDead && deadChannelUrls.isNotEmpty() && list.size > 1) {
+            var foundIdx = -1
+            for (step in 1..list.size) {
+                val candIdx = ((curIdx + stepDir * step) % list.size + list.size) % list.size
+                if (list[candIdx].streamUrl !in deadChannelUrls) {
+                    foundIdx = candIdx
+                    skippedOffline = (step - 1).coerceAtLeast(0)
+                    break
+                }
+            }
+            if (foundIdx >= 0) {
+                nextIdx = foundIdx
+            }
+        }
         val target = list[nextIdx]
         tuneChannel(target)
-        zapBannerText = "CH ${target.channelNumber.toString().padStart(3, '0')}  •  ${target.name}"
+        zapBannerText = if (skippedOffline > 0) {
+            "Skipped $skippedOffline offline • CH ${target.channelNumber.toString().padStart(3, '0')} • ${target.name}"
+        } else {
+            "CH ${target.channelNumber.toString().padStart(3, '0')}  •  ${target.name}"
+        }
     }
 
     // 1-Click Last Channel recall (instant toggle between current & previous channel)
@@ -780,7 +804,8 @@ fun LiveTvScreen(
     AudioEnhancerEffect(
         audioSessionId = liveAudioSessionId,
         mode = settings.audioEnhanceMode,
-        boostDb = settings.audioBoostDb
+        boostDb = settings.audioBoostDb,
+        normalizeLoudness = settings.audioLoudnessNormEnabled
     )
 
     // Sync initial state cleanly when player changes or playback is paused
@@ -939,8 +964,20 @@ fun LiveTvScreen(
                     liveAudioSessionId = runCatching { player.audioSessionId }.getOrDefault(liveAudioSessionId)
                     refreshLiveTechBadge(player)
                     val liveUrl = activeChannel?.streamUrl
-                    if (liveUrl != null && liveUrl in deadChannelUrls) {
-                        deadChannelUrls = deadChannelUrls - liveUrl
+                    if (liveUrl != null) {
+                        if (tuneStartElapsedMs > 0L) {
+                            val latency = (SystemClock.elapsedRealtime() - tuneStartElapsedMs).toInt().coerceIn(20, 60_000)
+                            val updatedLat = channelLatencyMs + (liveUrl to latency)
+                            channelLatencyMs = if (updatedLat.size > 150) {
+                                updatedLat.entries.drop(updatedLat.size - 150).associate { it.key to it.value }
+                            } else {
+                                updatedLat
+                            }
+                            tuneStartElapsedMs = 0L
+                        }
+                        if (liveUrl in deadChannelUrls) {
+                            deadChannelUrls = deadChannelUrls - liveUrl
+                        }
                     }
                 }
             }
@@ -1693,6 +1730,7 @@ fun LiveTvScreen(
                         activeChannel = activeChannel,
                         favorites = favorites,
                         deadChannelUrls = deadChannelUrls,
+                        channelLatencyMs = channelLatencyMs,
                         isBuffering = isBuffering,
                         isMuted = isMuted,
                         streamTechBadge = streamTechBadge,
@@ -1734,6 +1772,7 @@ fun LiveTvScreen(
                         activeChannel = activeChannel,
                         favorites = favorites,
                         deadChannelUrls = deadChannelUrls,
+                        channelLatencyMs = channelLatencyMs,
                         isBuffering = isBuffering,
                         isMuted = isMuted,
                         streamTechBadge = streamTechBadge,
@@ -1772,6 +1811,7 @@ fun LiveTvScreen(
                         activeChannel = activeChannel,
                         favorites = favorites,
                         deadChannelUrls = deadChannelUrls,
+                        channelLatencyMs = channelLatencyMs,
                         isBuffering = isBuffering,
                         isMuted = isMuted,
                         streamTechBadge = streamTechBadge,
@@ -1845,6 +1885,7 @@ fun LiveTvScreen(
                 activeChannel = activeChannel,
                 favorites = favorites,
                 deadChannelUrls = deadChannelUrls,
+                channelLatencyMs = channelLatencyMs,
                 isLoadingPlaylist = isLoadingPlaylist,
                 statusMessage = statusMessage,
                 isBuffering = isBuffering,
@@ -2171,6 +2212,7 @@ private fun LiveTvClassicSplitWorkspace(
     activeChannel: LiveTvChannel?,
     favorites: Set<String>,
     deadChannelUrls: Set<String>,
+    channelLatencyMs: Map<String, Int> = emptyMap(),
     isLoadingPlaylist: Boolean,
     statusMessage: String?,
     isBuffering: Boolean,
@@ -2748,6 +2790,7 @@ private fun LiveTvClassicSplitWorkspace(
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f, fill = false)
                                                 )
+                                                val latencyMs = channelLatencyMs[channel.streamUrl]
                                                 if (isDead) {
                                                     Text(
                                                         text = "OFFLINE",
@@ -2756,6 +2799,16 @@ private fun LiveTvClassicSplitWorkspace(
                                                         fontWeight = FontWeight.Bold,
                                                         modifier = Modifier
                                                             .background(Color(0x28FF5252), RoundedCornerShape(metrics.scaledDp(4f)))
+                                                            .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1f))
+                                                    )
+                                                } else if (latencyMs != null) {
+                                                    Text(
+                                                        text = "${latencyMs}ms",
+                                                        color = Color(0xFF81E6D9),
+                                                        fontSize = metrics.microSp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .background(Color(0x2200D4AA), RoundedCornerShape(metrics.scaledDp(4f)))
                                                             .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1f))
                                                     )
                                                 }
@@ -4672,6 +4725,30 @@ private fun BoxScope.LiveTvSettingsDrawer(
                                 )
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(palette = palette, isSelected = settings.liveTvAutoSkipDead, cornerRadius = metrics.radiusSm) {
+                                onUpdateSettings(settings.copy(liveTvAutoSkipDead = !settings.liveTvAutoSkipDead))
+                            }
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Auto-Skip Offline Channels on Zap",
+                            color = palette.textPrimary,
+                            fontSize = metrics.captionSp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (settings.liveTvAutoSkipDead) "ON" else "OFF",
+                            color = if (settings.liveTvAutoSkipDead) palette.accent else palette.textMuted,
+                            fontSize = metrics.captionSp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 

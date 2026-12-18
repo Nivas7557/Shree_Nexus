@@ -40,7 +40,8 @@ data class ActiveDownloadProgress(
     val speedBytesPerSec: Long = 0L,
     val fraction: Float = 0f,
     val statusNote: String = "Connecting...",
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isPaused: Boolean = false
 )
 
 /**
@@ -54,8 +55,26 @@ class StreamDownloadManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
-    // Track active HTTP connections so cancelDownload() immediately aborts blocking input.read() calls
+    // Track active HTTP connections so cancelDownload() / pauseDownload() immediately aborts blocking input.read() calls
     private val activeConnections = ConcurrentHashMap<String, HttpURLConnection>()
+    private val pausedUrls = ConcurrentHashMap.newKeySet<String>()
+    private val resumableSpecs = ConcurrentHashMap<String, ResumableDownloadSpec>()
+
+    private data class ResumableDownloadSpec(
+        val sourceUrl: String,
+        val title: String,
+        val format: String,
+        val headers: Map<String, String>,
+        val validity: DownloadValidity,
+        val tempFile: File,
+        val baseName: String,
+        val ext: String,
+        val isHls: Boolean,
+        @Volatile var totalBytes: Long = -1L,
+        @Volatile var downloadedBytes: Long = 0L,
+        @Volatile var completedSegments: Int = 0,
+        @Volatile var isFmp4: Boolean = false
+    )
 
     private val _downloads = MutableStateFlow<List<DownloadedStreamRecord>>(emptyList())
     val downloads: StateFlow<List<DownloadedStreamRecord>> = _downloads.asStateFlow()
@@ -117,11 +136,14 @@ class StreamDownloadManager(
             store.saveDownloadedStreams(latestList)
         }
 
-        // Sweep orphaned .part temporary files left behind by crashes or power loss when idle
+        // Sweep orphaned .part temporary files left behind by crashes or power loss when idle (preserving paused downloads)
         if (activeJobs.isEmpty()) {
             val trackedPaths = _downloads.value.map { it.localFilePath }.toSet()
+            val pausedPartPaths = resumableSpecs.values.map { it.tempFile.absolutePath }.toSet()
             getDownloadsDir().listFiles()?.forEach { file ->
-                if (file.isFile && (file.name.endsWith(".part", ignoreCase = true) ||
+                if (file.isFile &&
+                    file.absolutePath !in pausedPartPaths &&
+                    (file.name.endsWith(".part", ignoreCase = true) ||
                         (file.length() == 0L && file.absolutePath !in trackedPaths))
                 ) {
                     runCatching { file.delete() }
@@ -149,6 +171,10 @@ class StreamDownloadManager(
     ) {
         if (sourceUrl.isBlank() || !sourceUrl.startsWith("http", ignoreCase = true)) return
         if (activeJobs[sourceUrl]?.isActive == true) return
+        if (sourceUrl in pausedUrls && resumableSpecs.containsKey(sourceUrl)) {
+            resumeDownload(sourceUrl)
+            return
+        }
 
         // If already downloaded locally, just update its validity policy instead of re-downloading
         val existing = findOfflineRecord(sourceUrl)
@@ -157,56 +183,118 @@ class StreamDownloadManager(
             return
         }
 
-        val job = scope.launch {
-            var tempFile: File? = null
-            try {
-                updateProgress(
-                    ActiveDownloadProgress(
-                        sourceUrl = sourceUrl,
-                        title = title,
-                        validity = validity,
-                        statusNote = "Connecting..."
-                    )
-                )
+        val isHls = sourceUrl.lowercase().contains(".m3u8") || format.equals("HLS", ignoreCase = true)
+        val ext = when {
+            isHls -> "ts"
+            sourceUrl.lowercase().contains(".mkv") || format.equals("MKV", ignoreCase = true) -> "mkv"
+            sourceUrl.lowercase().contains(".webm") || format.equals("WEBM", ignoreCase = true) -> "webm"
+            sourceUrl.lowercase().contains(".mov") -> "mov"
+            else -> "mp4"
+        }
+        val safeTitle = title
+            .replace(Regex("[^a-zA-Z0-9._\\- ]"), "_")
+            .trim()
+            .take(48)
+            .ifBlank { "ShreeNexus_Video" }
+        val baseName = "${safeTitle}_${System.currentTimeMillis() % 100000}"
+        val tempFile = File(getDownloadsDir(), "$baseName.part")
 
-                val isHls = sourceUrl.lowercase().contains(".m3u8") || format.equals("HLS", ignoreCase = true)
-                var ext = when {
-                    isHls -> "ts"
-                    sourceUrl.lowercase().contains(".mkv") || format.equals("MKV", ignoreCase = true) -> "mkv"
-                    sourceUrl.lowercase().contains(".webm") || format.equals("WEBM", ignoreCase = true) -> "webm"
-                    sourceUrl.lowercase().contains(".mov") -> "mov"
-                    else -> "mp4"
+        val spec = ResumableDownloadSpec(
+            sourceUrl = sourceUrl,
+            title = title,
+            format = format,
+            headers = headers,
+            validity = validity,
+            tempFile = tempFile,
+            baseName = baseName,
+            ext = ext,
+            isHls = isHls
+        )
+        resumableSpecs[sourceUrl] = spec
+        pausedUrls.remove(sourceUrl)
+        launchDownloadJob(spec)
+    }
+
+    // Pause an active download while preserving partial file & segment checkpoint for later resume
+    fun pauseDownload(sourceUrl: String) {
+        val current = _activeTasks.value[sourceUrl] ?: return
+        if (current.isPaused) return
+        pausedUrls.add(sourceUrl)
+        activeConnections.remove(sourceUrl)?.let { runCatching { it.disconnect() } }
+        activeJobs.remove(sourceUrl)?.cancel()
+        updateProgress(
+            current.copy(
+                speedBytesPerSec = 0L,
+                statusNote = "Paused",
+                isPaused = true,
+                errorMessage = null
+            )
+        )
+    }
+
+    // Resume a previously paused stream download from saved byte offset or HLS segment index
+    fun resumeDownload(sourceUrl: String) {
+        if (activeJobs[sourceUrl]?.isActive == true) return
+        val spec = resumableSpecs[sourceUrl] ?: return
+        pausedUrls.remove(sourceUrl)
+        val existingBytes = if (spec.tempFile.exists()) spec.tempFile.length() else 0L
+        val currentProg = _activeTasks.value[sourceUrl]
+        updateProgress(
+            (currentProg ?: ActiveDownloadProgress(
+                sourceUrl = spec.sourceUrl,
+                title = spec.title,
+                validity = spec.validity
+            )).copy(
+                downloadedBytes = existingBytes.coerceAtLeast(spec.downloadedBytes),
+                isPaused = false,
+                statusNote = "Resuming...",
+                errorMessage = null
+            )
+        )
+        launchDownloadJob(spec)
+    }
+
+    private fun launchDownloadJob(spec: ResumableDownloadSpec) {
+        val sourceUrl = spec.sourceUrl
+        val job = scope.launch {
+            val tempFile = spec.tempFile
+            var ext = spec.ext
+            try {
+                if (!_activeTasks.value.containsKey(sourceUrl)) {
+                    updateProgress(
+                        ActiveDownloadProgress(
+                            sourceUrl = sourceUrl,
+                            title = spec.title,
+                            validity = spec.validity,
+                            statusNote = "Connecting..."
+                        )
+                    )
                 }
 
-                val safeTitle = title
-                    .replace(Regex("[^a-zA-Z0-9._\\- ]"), "_")
-                    .trim()
-                    .take(48)
-                    .ifBlank { "ShreeNexus_Video" }
-                val baseName = "${safeTitle}_${System.currentTimeMillis() % 100000}"
-                tempFile = File(getDownloadsDir(), "$baseName.part")
-
-                val bytesWritten = if (isHls) {
+                val bytesWritten = if (spec.isHls) {
                     val hlsResult = downloadHlsPlaylist(
                         playlistUrl = sourceUrl,
-                        headers = headers,
+                        headers = spec.headers,
                         destFile = tempFile,
-                        title = title,
-                        validity = validity,
-                        qualityCap = store.loadSettings().streamQualityCap
+                        title = spec.title,
+                        validity = spec.validity,
+                        qualityCap = store.loadSettings().streamQualityCap,
+                        spec = spec
                     )
                     if (hlsResult.isFmp4) ext = "mp4"
                     hlsResult.bytesWritten
                 } else {
-                    downloadDirectStream(sourceUrl, headers, tempFile, title, validity)
+                    downloadDirectStream(sourceUrl, spec.headers, tempFile, spec.title, spec.validity, spec)
                 }
 
-                if (!isActive) throw CancellationException("Cancelled")
+                if (!isActive || pausedUrls.contains(sourceUrl)) {
+                    throw CancellationException("Paused or Cancelled")
+                }
                 if (bytesWritten <= 0L || !tempFile.exists()) {
                     throw IllegalStateException("Empty media stream received")
                 }
 
-                val finalFile = File(getDownloadsDir(), "$baseName.$ext")
+                val finalFile = File(getDownloadsDir(), "${spec.baseName}.$ext")
                 if (finalFile.exists()) finalFile.delete()
                 if (!tempFile.renameTo(finalFile)) {
                     tempFile.copyTo(finalFile, overwrite = true)
@@ -218,12 +306,12 @@ class StreamDownloadManager(
                     id = UUID.randomUUID().toString(),
                     sourceUrl = sourceUrl,
                     localFilePath = finalFile.absolutePath,
-                    title = title,
+                    title = spec.title,
                     format = ext.uppercase(),
-                    validityId = validity.id,
+                    validityId = spec.validity.id,
                     downloadedAt = now,
-                    expiresAt = validity.durationMs?.let { now + it },
-                    maxWatches = validity.maxWatches,
+                    expiresAt = spec.validity.durationMs?.let { now + it },
+                    maxWatches = spec.validity.maxWatches,
                     completedWatches = 0,
                     fileSizeBytes = finalFile.length()
                 )
@@ -233,24 +321,64 @@ class StreamDownloadManager(
                     (listOf(record) + current.filterNot { it.sourceUrl == sourceUrl }).also { updatedList = it }
                 }
                 store.saveDownloadedStreams(updatedList)
+                resumableSpecs.remove(sourceUrl)
+                pausedUrls.remove(sourceUrl)
                 removeActiveTask(sourceUrl)
             } catch (_: CancellationException) {
-                runCatching { tempFile?.delete() }
-                removeActiveTask(sourceUrl)
-            } catch (e: Exception) {
-                runCatching { tempFile?.delete() }
-                if (!isActive) {
-                    removeActiveTask(sourceUrl)
-                } else {
+                if (pausedUrls.contains(sourceUrl)) {
+                    val prev = _activeTasks.value[sourceUrl]
+                    val bytes = if (tempFile.exists()) tempFile.length() else spec.downloadedBytes
                     updateProgress(
-                        ActiveDownloadProgress(
+                        (prev ?: ActiveDownloadProgress(
                             sourceUrl = sourceUrl,
-                            title = title,
-                            validity = validity,
-                            statusNote = "Download Failed",
-                            errorMessage = e.message?.take(80) ?: "Unable to download stream"
+                            title = spec.title,
+                            validity = spec.validity
+                        )).copy(
+                            downloadedBytes = bytes,
+                            speedBytesPerSec = 0L,
+                            statusNote = "Paused",
+                            isPaused = true,
+                            errorMessage = null
                         )
                     )
+                } else {
+                    resumableSpecs.remove(sourceUrl)
+                    runCatching { tempFile.delete() }
+                    removeActiveTask(sourceUrl)
+                }
+            } catch (e: Exception) {
+                if (pausedUrls.contains(sourceUrl)) {
+                    val prev = _activeTasks.value[sourceUrl]
+                    val bytes = if (tempFile.exists()) tempFile.length() else spec.downloadedBytes
+                    updateProgress(
+                        (prev ?: ActiveDownloadProgress(
+                            sourceUrl = sourceUrl,
+                            title = spec.title,
+                            validity = spec.validity
+                        )).copy(
+                            downloadedBytes = bytes,
+                            speedBytesPerSec = 0L,
+                            statusNote = "Paused",
+                            isPaused = true,
+                            errorMessage = null
+                        )
+                    )
+                } else {
+                    resumableSpecs.remove(sourceUrl)
+                    runCatching { tempFile.delete() }
+                    if (!isActive) {
+                        removeActiveTask(sourceUrl)
+                    } else {
+                        updateProgress(
+                            ActiveDownloadProgress(
+                                sourceUrl = sourceUrl,
+                                title = spec.title,
+                                validity = spec.validity,
+                                statusNote = "Download Failed",
+                                errorMessage = e.message?.take(80) ?: "Unable to download stream"
+                            )
+                        )
+                    }
                 }
             } finally {
                 activeConnections.remove(sourceUrl)?.let { runCatching { it.disconnect() } }
@@ -260,10 +388,13 @@ class StreamDownloadManager(
         activeJobs[sourceUrl] = job
     }
 
-    // Cancel an in-progress stream download immediately by disconnecting the active socket and cancelling the job
+    // Cancel an in-progress or paused stream download immediately and remove partial temp file
     fun cancelDownload(sourceUrl: String) {
+        pausedUrls.remove(sourceUrl)
+        val spec = resumableSpecs.remove(sourceUrl)
         activeConnections.remove(sourceUrl)?.let { runCatching { it.disconnect() } }
         activeJobs.remove(sourceUrl)?.cancel()
+        spec?.tempFile?.let { runCatching { it.delete() } }
         removeActiveTask(sourceUrl)
     }
 
@@ -328,28 +459,42 @@ class StreamDownloadManager(
         val isFmp4: Boolean
     )
 
-    // Stream a direct HTTP/HTTPS video file to disk with redirect handling, cooperative cancellation, and live MB/s telemetry
+    // Stream a direct HTTP/HTTPS video file to disk with HTTP Range resume support, redirects, and live MB/s telemetry
     private suspend fun downloadDirectStream(
         sourceUrl: String,
         headers: Map<String, String>,
         destFile: File,
         title: String,
-        validity: DownloadValidity
+        validity: DownloadValidity,
+        spec: ResumableDownloadSpec? = null
     ): Long {
-        val conn = openRedirectedConnection(sourceUrl, headers, trackingKey = sourceUrl)
+        val existingBytes = if (destFile.exists()) destFile.length() else 0L
+        val requestHeaders = if (existingBytes > 0L) {
+            headers + ("Range" to "bytes=$existingBytes-")
+        } else {
+            headers
+        }
+        val conn = openRedirectedConnection(sourceUrl, requestHeaders, trackingKey = sourceUrl)
         try {
             coroutineContext.ensureActive()
             val code = conn.responseCode
             if (code !in 200..299) {
                 throw IllegalStateException("Server returned HTTP $code")
             }
-            val totalBytes = conn.contentLengthLong
-            var downloaded = 0L
+            val isPartialResume = (code == HttpURLConnection.HTTP_PARTIAL && existingBytes > 0L)
+            val contentLength = conn.contentLengthLong
+            val totalBytes = if (isPartialResume) {
+                if (contentLength > 0L) existingBytes + contentLength else (spec?.totalBytes ?: -1L)
+            } else {
+                contentLength
+            }
+            spec?.totalBytes = totalBytes
+            var downloaded = if (isPartialResume) existingBytes else 0L
             var lastUiUpdateMs = System.currentTimeMillis()
-            var bytesAtLastTick = 0L
+            var bytesAtLastTick = downloaded
 
             BufferedInputStream(conn.inputStream, 64 * 1024).use { input ->
-                FileOutputStream(destFile).use { output ->
+                FileOutputStream(destFile, isPartialResume).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         coroutineContext.ensureActive()
@@ -357,6 +502,7 @@ class StreamDownloadManager(
                         if (read == -1) break
                         output.write(buffer, 0, read)
                         downloaded += read
+                        spec?.downloadedBytes = downloaded
 
                         val now = System.currentTimeMillis()
                         val elapsed = now - lastUiUpdateMs
@@ -389,14 +535,15 @@ class StreamDownloadManager(
         }
     }
 
-    // Download an unencrypted HLS (.m3u8) stream respecting quality cap, fMP4 init segments, retries, and cancellation
+    // Download an unencrypted HLS (.m3u8) stream respecting quality cap, segment resume checkpoints, retries, and cancellation
     private suspend fun downloadHlsPlaylist(
         playlistUrl: String,
         headers: Map<String, String>,
         destFile: File,
         title: String,
         validity: DownloadValidity,
-        qualityCap: StreamQualityCap
+        qualityCap: StreamQualityCap,
+        spec: ResumableDownloadSpec? = null
     ): HlsDownloadResult {
         coroutineContext.ensureActive()
         val initialText = fetchText(playlistUrl, headers, trackingKey = playlistUrl)
@@ -469,14 +616,16 @@ class StreamDownloadManager(
             throw IllegalStateException("No downloadable segments found in playlist")
         }
 
-        var totalWritten = 0L
+        val startSegIdx = (spec?.completedSegments ?: 0).takeIf { it > 0 && destFile.exists() } ?: 0
+        var totalWritten = if (startSegIdx > 0) destFile.length() else 0L
         var failedSegments = 0
         var lastTick = System.currentTimeMillis()
-        var bytesAtTick = 0L
+        var bytesAtTick = totalWritten
 
-        FileOutputStream(destFile).use { output ->
+        FileOutputStream(destFile, startSegIdx > 0).use { output ->
             val buf = ByteArray(32 * 1024)
             segments.forEachIndexed { idx, segUrl ->
+                if (idx < startSegIdx) return@forEachIndexed
                 coroutineContext.ensureActive()
                 var segmentOk = false
                 var lastHttpCode = 0
@@ -510,6 +659,9 @@ class StreamDownloadManager(
                     if ((isFmp4 && idx == 0) || failedSegments > (segments.size / 10).coerceAtLeast(3)) {
                         throw IllegalStateException("HLS segment ${idx + 1} failed (HTTP $lastHttpCode)")
                     }
+                } else {
+                    spec?.completedSegments = idx + 1
+                    spec?.downloadedBytes = totalWritten
                 }
 
                 val now = System.currentTimeMillis()

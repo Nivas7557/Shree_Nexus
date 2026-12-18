@@ -13,6 +13,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -91,9 +93,11 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.engine.ExoPlayerPool
+import tv.shree.nexus.engine.OnlineSubtitleEngine
 import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.engine.StreamThumbnailExtractor
 import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.engine.TimedSubtitleCue
 import tv.shree.nexus.engine.VideoPlayerEngine
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.AiEnhanceMode
@@ -575,6 +579,33 @@ fun VideoPlayerScreen(
         var aspectFrameRef by remember { mutableStateOf<AspectRatioFrameLayout?>(null) }
         var aiSurfaceRef by remember { mutableStateOf<AiEnhanceVideoView?>(null) }
         var subtitleViewRef by remember { mutableStateOf<SubtitleView?>(null) }
+        var subtitleOffsetMs by remember(playerConfigKey) { mutableLongStateOf(0L) }
+        var externalSubtitleCues by remember(playerConfigKey) { mutableStateOf<List<TimedSubtitleCue>>(emptyList()) }
+        var externalSubtitleLabel by remember(playerConfigKey) { mutableStateOf<String?>(null) }
+        val delayedEmbeddedCues = remember(playerConfigKey) {
+            ArrayDeque<Pair<Long, List<androidx.media3.common.text.Cue>>>()
+        }
+        val subtitleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { pickedUri ->
+            if (pickedUri != null) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(pickedUri)?.use { it.readBytes() } ?: ByteArray(0)
+                    val cues = OnlineSubtitleEngine.extractSubtitleFromBytes(bytes, pickedUri.lastPathSegment.orEmpty())
+                    if (cues.isNotEmpty()) {
+                        externalSubtitleCues = cues
+                        externalSubtitleLabel = pickedUri.lastPathSegment?.substringAfterLast('/')?.take(32) ?: "Local Subtitle"
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            .build()
+                        Toast.makeText(context, "Loaded ${cues.size} subtitle lines", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "No readable .srt or .vtt cues in file", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure {
+                    Toast.makeText(context, "Unable to read subtitle file", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         var splitCompareEnabled by remember { mutableStateOf(false) }
         var videoIsPlaying by remember { mutableStateOf(true) }
         var videoWidthPx by remember { mutableIntStateOf(16) }
@@ -603,7 +634,8 @@ fun VideoPlayerScreen(
         AudioEnhancerEffect(
             audioSessionId = videoAudioSessionId,
             mode = settings.audioEnhanceMode,
-            boostDb = settings.audioBoostDb
+            boostDb = settings.audioBoostDb,
+            normalizeLoudness = settings.audioLoudnessNormEnabled
         )
 
         var liveAutoRetries by remember(playerConfigKey) { mutableIntStateOf(0) }
@@ -632,7 +664,14 @@ fun VideoPlayerScreen(
                 }
 
                 override fun onCues(cueGroup: CueGroup) {
-                    subtitleViewRef?.setCues(cueGroup.cues)
+                    if (externalSubtitleCues.isNotEmpty()) return
+                    if (subtitleOffsetMs > 0L) {
+                        val emitAtMs = runCatching { exoPlayer.currentPosition }.getOrDefault(0L) + subtitleOffsetMs
+                        delayedEmbeddedCues.addLast(emitAtMs to cueGroup.cues)
+                        while (delayedEmbeddedCues.size > 30) delayedEmbeddedCues.removeFirst()
+                    } else {
+                        subtitleViewRef?.setCues(cueGroup.cues)
+                    }
                 }
 
                 override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -739,6 +778,30 @@ fun VideoPlayerScreen(
         // Apply live subtitle font scale from Player Settings
         LaunchedEffect(settings.subtitleScale, subtitleViewRef) {
             subtitleViewRef?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleScale)
+        }
+
+        // Drive external SRT/VTT subtitles or positive-delay embedded subtitles at ~100ms precision
+        LaunchedEffect(exoPlayer, subtitleViewRef, externalSubtitleCues, subtitleOffsetMs) {
+            if (externalSubtitleCues.isEmpty() && subtitleOffsetMs <= 0L) {
+                delayedEmbeddedCues.clear()
+                return@LaunchedEffect
+            }
+            while (true) {
+                val pos = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
+                if (externalSubtitleCues.isNotEmpty()) {
+                    val active = OnlineSubtitleEngine.cuesAtPosition(externalSubtitleCues, pos, subtitleOffsetMs)
+                    subtitleViewRef?.setCues(OnlineSubtitleEngine.toMedia3Cues(active))
+                } else if (subtitleOffsetMs > 0L) {
+                    var latestDue: List<androidx.media3.common.text.Cue>? = null
+                    while (delayedEmbeddedCues.isNotEmpty() && delayedEmbeddedCues.first().first <= pos) {
+                        latestDue = delayedEmbeddedCues.removeFirst().second
+                    }
+                    if (latestDue != null) {
+                        subtitleViewRef?.setCues(latestDue)
+                    }
+                }
+                delay(95L)
+            }
         }
 
         // Sync subtitle bottom clearance when fullscreen, OS PiP, or Mini Pop-Up state toggles without recomposing video
@@ -881,11 +944,37 @@ fun VideoPlayerScreen(
                 onCancelDownload = {
                     canonicalStreamUrl?.let { downloadManager.cancelDownload(it) }
                 },
+                onPauseDownload = {
+                    canonicalStreamUrl?.let { downloadManager.pauseDownload(it) }
+                },
+                onResumeDownload = {
+                    canonicalStreamUrl?.let { downloadManager.resumeDownload(it) }
+                },
                 onUpdateDownloadValidity = { recId, validity ->
                     downloadManager.updateValidity(recId, validity)
                 },
                 onDeleteDownload = { recId ->
                     downloadManager.deleteDownload(recId)
+                },
+                subtitleOffsetMs = subtitleOffsetMs,
+                externalSubtitleLabel = externalSubtitleLabel,
+                onChangeSubtitleOffset = { subtitleOffsetMs = it.coerceIn(-5_000L, 5_000L) },
+                onApplyExternalSubtitles = { label, cues ->
+                    externalSubtitleCues = cues
+                    externalSubtitleLabel = label.takeIf { it.isNotBlank() && cues.isNotEmpty() }
+                    if (cues.isNotEmpty()) {
+                        runCatching {
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                .build()
+                        }
+                    } else {
+                        subtitleViewRef?.setCues(emptyList())
+                    }
+                },
+                onPickLocalSubtitleFile = {
+                    runCatching { subtitleFilePicker.launch(arrayOf("*/*")) }
                 },
                 onSelectAspect = { label ->
                     resizeMode = when (label.lowercase()) {
@@ -1626,11 +1715,15 @@ fun VideoPlayerScreen(
                                         )
                                         Text(
                                             text = when {
+                                                dlTask != null && dlTask.errorMessage == null -> {
+                                                    val pct = (dlTask.fraction * 100f).toInt()
+                                                    if (dlTask.isPaused) "Paused • $pct%" else "Downloading • $pct%"
+                                                }
                                                 offlineRec != null -> "Saved locally (${StreamDownloadManager.formatBytes(offlineRec.fileSizeBytes)})"
                                                 isExpiredLocal -> "Tap Refresh to auto re-capture"
                                                 else -> stream.originPageUrl.takeIf { it.isNotBlank() } ?: stream.url
                                             },
-                                            color = palette.textMuted,
+                                            color = if (dlTask?.isPaused == true) Color(0xFFFFB74D) else palette.textMuted,
                                             fontSize = metrics.microSp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -2100,6 +2193,8 @@ fun VideoPlayerScreen(
                         )
                     },
                     onCancelDownload = { downloadManager.cancelDownload(stream.url) },
+                    onPauseDownload = { downloadManager.pauseDownload(stream.url) },
+                    onResumeDownload = { downloadManager.resumeDownload(stream.url) },
                     onUpdateValidity = { recId, next -> downloadManager.updateValidity(recId, next) },
                     onDeleteDownload = { recId -> downloadManager.deleteDownload(recId) },
                     onClose = { downloadDialogStream = null }
@@ -3414,27 +3509,27 @@ private fun MiniPopupPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(28.dp)
+                                .size(metrics.controlPillHeight)
                                 .testTag("mini_popup_os_pip_btn")
                                 .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                     onEnterOsPip()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            VectorIcon("PIP", palette.accent, Modifier.size(16.dp))
+                            VectorIcon("PIP", palette.accent, Modifier.size(metrics.iconSm))
                         }
                     }
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(28.dp)
+                            .size(metrics.controlPillHeight)
                             .testTag("mini_popup_close_btn")
                             .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                 onClose()
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        VectorIcon("CLOSE", Color.White, Modifier.size(16.dp))
+                        VectorIcon("CLOSE", Color.White, Modifier.size(metrics.iconSm))
                     }
                 }
 
@@ -3457,7 +3552,7 @@ private fun MiniPopupPlayerOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        VectorIcon("FULLSCREEN", palette.accent, Modifier.size(15.dp))
+                        VectorIcon("FULLSCREEN", palette.accent, Modifier.size(metrics.iconSm))
                         Text(
                             text = "Expand",
                             color = palette.accent,
@@ -3473,7 +3568,7 @@ private fun MiniPopupPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(30.dp)
+                                .size(metrics.controlPillHeight)
                                 .testTag("mini_popup_play_pause_btn")
                                 .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                     runCatching {
@@ -3486,13 +3581,13 @@ private fun MiniPopupPlayerOverlay(
                             VectorIcon(
                                 type = if (isPlaying) "PAUSE" else "PLAY",
                                 tint = Color.White,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(metrics.iconSm)
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(30.dp)
+                                .size(metrics.controlPillHeight)
                                 .testTag("mini_popup_mute_btn")
                                 .tvGlassFocusable(palette = palette, isSelected = isMuted, cornerRadius = metrics.radiusSm) {
                                     val nextMuted = !isMuted
@@ -3505,7 +3600,7 @@ private fun MiniPopupPlayerOverlay(
                             VectorIcon(
                                 type = if (isMuted) "MUTE" else "VOLUME",
                                 tint = if (isMuted) palette.danger else Color.White,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(metrics.iconSm)
                             )
                         }
                     }

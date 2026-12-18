@@ -454,12 +454,12 @@ fun Media3SeekBar(
             }
         }
 
-        // Interactive Sleek Cinema Seek Track (28dp touch hit-target, zero bulky focus box)
+        // Interactive Sleek Cinema Seek Track (dynamic hit-target, zero bulky focus box)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp)
-                .padding(horizontal = 6.dp)
+                .height(metrics.controlPillHeight)
+                .padding(horizontal = metrics.gapSm)
                 .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
                 .then(
                     if (seekBarFocusRequester != null) Modifier.focusRequester(seekBarFocusRequester)
@@ -592,7 +592,7 @@ fun Media3SeekBar(
                 val activeW = (size.width * progress).coerceIn(0f, size.width)
                 if (activeW > 0f) {
                     if (isFocused || isDragging) {
-                        val auraH = trackH + 5.dp.toPx()
+                        val auraH = trackH + metrics.scaledDp(5f, 3.5f, 7f).toPx()
                         drawRoundRect(
                             color = palette.accent.copy(alpha = 0.26f),
                             topLeft = Offset(0f, centerY - auraH / 2f),
@@ -608,13 +608,13 @@ fun Media3SeekBar(
                     )
                 }
 
-                // Sleek cinema playhead orb (minimal 4.2dp dot idle, crisp 6.5dp haloed orb when scrubbing/focused)
-                val dotR = if (isFocused || isDragging) 6.2.dp.toPx() else 4.2.dp.toPx()
+                // Sleek cinema playhead orb (minimal idle dot, crisp haloed orb when scrubbing/focused)
+                val dotR = if (isFocused || isDragging) metrics.scaledDp(6.2f, 4.8f, 8f).toPx() else metrics.scaledDp(4.2f, 3.2f, 5.5f).toPx()
                 val thumbX = activeW.coerceIn(dotR, (size.width - dotR).coerceAtLeast(dotR))
                 if (isFocused || isDragging) {
                     drawCircle(
                         color = palette.accent.copy(alpha = 0.38f),
-                        radius = dotR + 4.dp.toPx(),
+                        radius = dotR + metrics.scaledDp(4f, 3f, 6f).toPx(),
                         center = Offset(thumbX, centerY)
                     )
                 }

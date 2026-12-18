@@ -91,23 +91,24 @@ data class NexusPalette(
         }
     }
 
-    // Lazy-cached specular border brushes (crisp luminous white-accent focus rim vs whisper-quiet selected hairline)
+    // Lazy-cached specular border brushes:
+    // - Focused: delicate luminous glass edge (no heavy wireframe ring)
+    // - Selected (unfocused): neutral whisper hairline so active options never look like the D-Pad cursor
     private val focusedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.linearGradient(
             colors = listOf(
-                Color.White,
-                lerp(Color.White, accent, 0.45f),
-                secondary.copy(alpha = 0.95f),
-                Color.White.copy(alpha = 0.96f)
+                Color.White.copy(alpha = 0.62f),
+                lerp(Color.White, accent, 0.55f).copy(alpha = 0.42f),
+                secondary.copy(alpha = 0.36f)
             )
         )
     }
 
     private val selectedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
-        Brush.linearGradient(
+        Brush.verticalGradient(
             colors = listOf(
-                accent.copy(alpha = 0.28f),
-                secondary.copy(alpha = 0.14f)
+                Color.White.copy(alpha = 0.11f),
+                Color.White.copy(alpha = 0.04f)
             )
         )
     }
@@ -115,8 +116,8 @@ data class NexusPalette(
     private val idleBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.13f),
-                Color.White.copy(alpha = 0.05f)
+                Color.White.copy(alpha = 0.10f),
+                Color.White.copy(alpha = 0.04f)
             )
         )
     }

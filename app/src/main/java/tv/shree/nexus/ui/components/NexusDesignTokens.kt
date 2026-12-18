@@ -41,9 +41,9 @@ data class NexusDesignTokens(
     val focusScaleCard: Float = 1.04f,
     val idleScaleCircle: Float = 1.0f,
     val focusScaleCircle: Float = 1.06f,
-    val focusBorderWidth: Dp = 1.8.dp,
-    val focusHaloWidth: Dp = 2.6.dp,
-    val selectedBorderWidth: Dp = 1.15.dp,
+    val focusBorderWidth: Dp = 1.15.dp,
+    val focusHaloWidth: Dp = 2.0.dp,
+    val selectedBorderWidth: Dp = 0.75.dp,
     val idleBorderWidth: Dp = 0.75.dp,
 
     // Crisp, uniform motion timings (ms)
@@ -83,8 +83,10 @@ fun ProvideNexusDesignTokens(
             focusScaleCard = if (isLeanbackMode) 1.045f else 1.038f,
             idleScaleCircle = 1.0f,
             focusScaleCircle = if (isLeanbackMode) 1.10f else 1.08f,
-            focusBorderWidth = if (isLeanbackMode) 2.4.dp else 2.0.dp,
-            focusHaloWidth = if (isLeanbackMode) 3.4.dp else 2.8.dp,
+            focusBorderWidth = metrics.scaledDp(if (isLeanbackMode) 1.25f else 1.05f, min = 0.9f, max = 1.6f),
+            focusHaloWidth = metrics.scaledDp(if (isLeanbackMode) 2.2f else 1.8f, min = 1.5f, max = 2.8f),
+            selectedBorderWidth = metrics.hairlineWidth,
+            idleBorderWidth = metrics.hairlineWidth,
             qrDisplaySize = metrics.qrBoxSize,
             qrQuietZonePadding = metrics.canonicalPctH(0.028f, 14.dp, 20.dp)
         )

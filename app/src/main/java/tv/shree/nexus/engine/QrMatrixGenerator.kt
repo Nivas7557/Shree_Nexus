@@ -437,15 +437,18 @@ object QrMatrixGenerator {
 @Composable
 fun TvQrCodeCard(
     data: String,
-    size: Dp = 240.dp,
-    quietZonePadding: Dp = 18.dp,
+    size: Dp? = null,
+    quietZonePadding: Dp? = null,
     modifier: Modifier = Modifier
 ) {
+    val tokens = tv.shree.nexus.ui.components.LocalNexusTokens.current
+    val resolvedSize = size ?: tokens.qrDisplaySize
+    val resolvedQuietZone = quietZonePadding ?: tokens.qrQuietZonePadding
     val matrix = remember(data) { QrMatrixGenerator.encode(data) }
     Box(
         modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(10.dp)),
+            .size(resolvedSize)
+            .clip(RoundedCornerShape(tokens.radiusMd)),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -453,7 +456,7 @@ fun TvQrCodeCard(
             drawRect(color = Color.White, topLeft = Offset.Zero, size = this.size)
             val n = matrix.size
             if (n <= 0) return@Canvas
-            val minPadPx = quietZonePadding.toPx()
+            val minPadPx = resolvedQuietZone.toPx()
             val canvasPx = minOf(this.size.width, this.size.height)
             val cellFromPadding = floor((canvasPx - minPadPx * 2f).coerceAtLeast(n * 2f) / n)
             val cellFromQuietModules = floor(canvasPx / (n + 9f))

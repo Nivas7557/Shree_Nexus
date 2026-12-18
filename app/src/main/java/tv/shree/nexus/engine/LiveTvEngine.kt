@@ -78,7 +78,7 @@ object LiveTvEngine {
         }
 
     // Stream-parse an M3U/M3U8 playlist line by line (handles large 10k+ channel lists without OOM)
-    private fun parseM3uStream(input: InputStream, sourceId: String): ParsedPlaylistResult {
+    internal fun parseM3uStream(input: InputStream, sourceId: String): ParsedPlaylistResult {
         val channels = mutableListOf<LiveTvChannel>()
         val seenIds = HashMap<String, Int>(256)
         var discoveredEpgUrl = ""

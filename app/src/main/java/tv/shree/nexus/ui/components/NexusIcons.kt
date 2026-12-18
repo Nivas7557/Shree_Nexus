@@ -108,13 +108,14 @@ private fun vibrancyFromTint(tint: Color): Float {
 fun VectorIcon(
     type: String,
     tint: Color,
-    modifier: Modifier = Modifier.size(20.dp),
+    modifier: Modifier? = null,
     colorful: Boolean = true,
     overrideStyle: UiIconStyle? = null
 ) {
     val activeStyle = overrideStyle ?: LocalUiIconStyle.current
+    val resolvedModifier = modifier ?: Modifier.size(LocalNexusMetrics.current.iconMd)
     Spacer(
-        modifier = modifier.drawWithCache {
+        modifier = resolvedModifier.drawWithCache {
             val w = size.width
             val h = size.height
             val sw = (w * 0.09f).coerceAtLeast(1.75f)

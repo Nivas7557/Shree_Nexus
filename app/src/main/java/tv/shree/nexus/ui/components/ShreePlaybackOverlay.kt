@@ -17,6 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -32,8 +33,10 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -61,9 +65,13 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import tv.shree.nexus.engine.ActiveDownloadProgress
 import tv.shree.nexus.engine.NexusFormatters
+import tv.shree.nexus.engine.OnlineSubtitleCandidate
+import tv.shree.nexus.engine.OnlineSubtitleEngine
 import tv.shree.nexus.engine.StreamDownloadManager
+import tv.shree.nexus.engine.TimedSubtitleCue
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.BufferProfile
@@ -146,8 +154,15 @@ fun ShreePlaybackOverlay(
     onUpdateSettings: (NexusSettingsState) -> Unit,
     onStartDownload: (DownloadValidity) -> Unit,
     onCancelDownload: () -> Unit,
+    onPauseDownload: () -> Unit = {},
+    onResumeDownload: () -> Unit = {},
     onUpdateDownloadValidity: (String, DownloadValidity) -> Unit,
     onDeleteDownload: (String) -> Unit,
+    subtitleOffsetMs: Long = 0L,
+    externalSubtitleLabel: String? = null,
+    onChangeSubtitleOffset: (Long) -> Unit = {},
+    onApplyExternalSubtitles: (String, List<TimedSubtitleCue>) -> Unit = { _, _ -> },
+    onPickLocalSubtitleFile: (() -> Unit)? = null,
     onSelectAspect: ((String) -> Unit)? = null,
     onSelectSpeed: ((Float) -> Unit)? = null,
     onToggleFullscreen: () -> Unit,
@@ -169,6 +184,7 @@ fun ShreePlaybackOverlay(
 ) {
     val context = LocalContext.current
     val metrics = LocalNexusMetrics.current
+    val overlayScope = rememberCoroutineScope()
     val hostActivity = remember(context) { context.findHostActivity() }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -520,6 +536,9 @@ fun ShreePlaybackOverlay(
 
     // Apply user-chosen audio or subtitle track override safely to ExoPlayer
     fun selectTrack(trackType: Int, groupIndex: Int, trackIndex: Int) {
+        if (trackType == C.TRACK_TYPE_TEXT && externalSubtitleLabel != null) {
+            onApplyExternalSubtitles("", emptyList())
+        }
         runCatching {
             val targetGroup = player.currentTracks.groups.getOrNull(groupIndex) ?: return
             val params = player.trackSelectionParameters
@@ -534,8 +553,11 @@ fun ShreePlaybackOverlay(
         touchOsd()
     }
 
-    // Turn off all subtitle rendering safely in ExoPlayer
+    // Turn off all subtitle rendering safely in ExoPlayer & clear any loaded external cues
     fun disableSubtitles() {
+        if (externalSubtitleLabel != null) {
+            onApplyExternalSubtitles("", emptyList())
+        }
         runCatching {
             val params = player.trackSelectionParameters
                 .buildUpon()
@@ -682,6 +704,40 @@ fun ShreePlaybackOverlay(
                         // Use latestSettings/latestOnUpdateSettings so swiping brightness never clobbers speed/AI+/quality changes
                         if (isLeftSide && manualBrightness >= 0f) {
                             latestOnUpdateSettings(latestSettings.copy(fullscreenBrightness = manualBrightness))
+                        }
+                    }
+                )
+            }
+            // Mobile-style horizontal drag anywhere on video stage -> smooth precision seek preview + commit
+            .pointerInput(isFullscreen, isLocked, panelMode) {
+                if (!isFullscreen || isLocked || panelMode != OverlayPanelMode.NONE) return@pointerInput
+                var startPosMs = 0L
+                var previewTargetMs = 0L
+                var totalDeltaX = 0f
+                var isValidSeek = false
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        val dur = runCatching { player.duration }.getOrDefault(C.TIME_UNSET)
+                        isValidSeek = dur != C.TIME_UNSET && dur > 5_000L
+                        startPosMs = runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+                        previewTargetMs = startPosMs
+                        totalDeltaX = 0f
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        if (!isValidSeek) return@detectHorizontalDragGestures
+                        change.consume()
+                        totalDeltaX += dragAmount
+                        val dur = runCatching { player.duration.coerceAtLeast(1L) }.getOrDefault(1L)
+                        val spanMs = (dur.coerceAtMost(180_000L)).toFloat()
+                        val deltaMs = ((totalDeltaX / size.width.toFloat().coerceAtLeast(1f)) * spanMs).toLong()
+                        previewTargetMs = (startPosMs + deltaMs).coerceIn(0L, dur)
+                        val secDelta = ((previewTargetMs - startPosMs) / 1000L).toInt()
+                        val sign = if (secDelta >= 0) "+" else ""
+                        hudToast = "${if (secDelta >= 0) "⏩" else "⏪"} $sign${secDelta}s  •  ${formatTime(previewTargetMs)}"
+                    },
+                    onDragEnd = {
+                        if (isValidSeek && kotlin.math.abs(previewTargetMs - startPosMs) >= 1_000L) {
+                            runCatching { player.seekTo(previewTargetMs) }
                         }
                     }
                 )
@@ -1733,6 +1789,7 @@ fun ShreePlaybackOverlay(
                                             val dl = activeDownload
                                             val isDownloading = dl != null && dl.errorMessage == null
                                             val dlLabel = when {
+                                                dl != null && dl.errorMessage == null && dl.isPaused -> "Paused ${(dl.fraction * 100).roundToInt()}%"
                                                 dl != null && dl.errorMessage == null -> "${(dl.fraction * 100).roundToInt()}%"
                                                 downloadedRecord != null -> "Saved"
                                                 else -> "Download"
@@ -2429,16 +2486,16 @@ fun ShreePlaybackOverlay(
             onClose = { panelMode = OverlayPanelMode.NONE }
         )
 
-        // ANCHORED ROLL-UP AUDIO / SUBTITLE TRACK SELECTOR (Rolls up directly above Audio or Subtitles pill)
+        // ANCHORED ROLL-UP AUDIO / SUBTITLE TRACK SELECTOR (Includes timing sync offset & real online subtitle search)
         val isTrackPanelOpen = isFullscreen && !isLocked && (panelMode == OverlayPanelMode.AUDIO || panelMode == OverlayPanelMode.SUBTITLE)
         val isAudioPanel = panelMode == OverlayPanelMode.AUDIO
         AnchoredRollUpPopover(
             visible = isTrackPanelOpen,
             registry = anchorRegistry,
             anchorKey = if (isAudioPanel) "audio" else "subtitle",
-            width = metrics.drawerWidthNarrow,
+            width = if (isAudioPanel) metrics.drawerWidthNarrow else metrics.drawerWidthMedium,
             palette = palette,
-            defaultHorizontalBias = if (isAudioPanel) 0.72f else 0.84f,
+            defaultHorizontalBias = if (isAudioPanel) 0.72f else 0.80f,
             onDismiss = {
                 panelMode = OverlayPanelMode.NONE
                 touchOsd()
@@ -2449,8 +2506,37 @@ fun ShreePlaybackOverlay(
             }
             val trackFocusRequester = remember { FocusRequester() }
             TvModalFocusAnchor(focusRequester = trackFocusRequester, enabled = true, keys = arrayOf(panelMode))
+
+            var subSearchQuery by remember(title) { mutableStateOf(OnlineSubtitleEngine.cleanSearchQuery(title)) }
+            var subSearchLoading by remember { mutableStateOf(false) }
+            var subDownloadingId by remember { mutableStateOf<String?>(null) }
+            var subSearchStatus by remember { mutableStateOf<String?>(null) }
+            var subCandidates by remember { mutableStateOf<List<OnlineSubtitleCandidate>>(emptyList()) }
+            val subPanelScroll = rememberScrollState()
+
+            fun triggerOnlineSubtitleSearch() {
+                if (subSearchLoading) return
+                subSearchLoading = true
+                subSearchStatus = null
+                overlayScope.launch {
+                    OnlineSubtitleEngine.searchOnline(subSearchQuery)
+                        .onSuccess { list ->
+                            subCandidates = list
+                            subSearchStatus = if (list.isEmpty()) "No subtitles found — try simpler keywords" else "${list.size} subtitles found"
+                        }
+                        .onFailure { err ->
+                            subCandidates = emptyList()
+                            subSearchStatus = err.message ?: "Unable to reach subtitle provider"
+                        }
+                    subSearchLoading = false
+                }
+            }
+
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = metrics.dialogMaxHeight * 0.74f)
+                    .verticalScroll(subPanelScroll),
                 verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
                 SheetHeader(
@@ -2461,9 +2547,121 @@ fun ShreePlaybackOverlay(
                 )
 
                 if (!isAudioPanel) {
+                    // Subtitle Timing Sync Controls (-5.0s .. +5.0s in 0.25s steps)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(metrics.radiusMd))
+                            .background(Color(0x14FFFFFF))
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("SUBTITLE TIMING SYNC", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = OnlineSubtitleEngine.formatOffsetLabel(subtitleOffsetMs),
+                                color = if (subtitleOffsetMs != 0L) palette.accent else palette.textPrimary,
+                                fontSize = metrics.captionSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("sub_sync_minus")
+                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                        touchOsd()
+                                        val next = (subtitleOffsetMs - 250L).coerceIn(-5_000L, 5_000L)
+                                        onChangeSubtitleOffset(next)
+                                        hudToast = "Subtitle Sync: ${OnlineSubtitleEngine.formatOffsetLabel(next)}"
+                                    }
+                                    .padding(vertical = metrics.gapXs),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("-0.25s", color = Color.White, fontSize = metrics.captionSp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("sub_sync_reset")
+                                    .tvGlassFocusable(palette = palette, isSelected = subtitleOffsetMs == 0L, cornerRadius = metrics.radiusSm) {
+                                        touchOsd()
+                                        onChangeSubtitleOffset(0L)
+                                        hudToast = "Subtitle Sync: 0.0s"
+                                    }
+                                    .padding(vertical = metrics.gapXs),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Reset", color = if (subtitleOffsetMs == 0L) palette.accent else palette.textSecondary, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("sub_sync_plus")
+                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                        touchOsd()
+                                        val next = (subtitleOffsetMs + 250L).coerceIn(-5_000L, 5_000L)
+                                        onChangeSubtitleOffset(next)
+                                        hudToast = "Subtitle Sync: ${OnlineSubtitleEngine.formatOffsetLabel(next)}"
+                                    }
+                                    .padding(vertical = metrics.gapXs),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("+0.25s", color = Color.White, fontSize = metrics.captionSp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    if (!externalSubtitleLabel.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(metrics.radiusSm))
+                                .background(palette.accent.copy(alpha = 0.14f))
+                                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(metrics.radiusSm))
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                        ) {
+                            Text(
+                                text = "Loaded: $externalSubtitleLabel",
+                                color = palette.accent,
+                                fontSize = metrics.captionSp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                        onApplyExternalSubtitles("", emptyList())
+                                        hudToast = "External subtitles cleared"
+                                    }
+                                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Clear", color = palette.danger, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
                             .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
                                 disableSubtitles()
                             }
@@ -2471,7 +2669,144 @@ fun ShreePlaybackOverlay(
                     ) {
                         Text("Disable Subtitles", color = palette.textSecondary, fontSize = metrics.bodySp)
                     }
+
+                    // Search Online & Load Local .srt/.vtt Subtitles
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(metrics.radiusMd))
+                            .background(Color(0x14FFFFFF))
+                            .padding(metrics.gapSm),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                    ) {
+                        Text("ONLINE & LOCAL SUBTITLES", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                        TvGlassTextField(
+                            value = subSearchQuery,
+                            onValueChange = { subSearchQuery = it },
+                            placeholder = "Movie or episode title...",
+                            palette = palette,
+                            fontSize = metrics.captionSp,
+                            imeAction = ImeAction.Search,
+                            onSubmit = { triggerOnlineSubtitleSearch() },
+                            qrFieldLabel = "Search Subtitles",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("sub_search_online_btn")
+                                    .tvGlassFocusable(palette = palette, isSelected = subCandidates.isNotEmpty(), cornerRadius = metrics.radiusSm) {
+                                        touchOsd()
+                                        triggerOnlineSubtitleSearch()
+                                    }
+                                    .padding(vertical = metrics.gapXs),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (subSearchLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(metrics.iconSm), color = palette.accent, strokeWidth = metrics.scaledDp(2f))
+                                } else {
+                                    Text("Search Online", color = palette.accent, fontSize = metrics.captionSp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (onPickLocalSubtitleFile != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("sub_pick_local_btn")
+                                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                            touchOsd()
+                                            panelMode = OverlayPanelMode.NONE
+                                            onPickLocalSubtitleFile()
+                                        }
+                                        .padding(vertical = metrics.gapXs),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Load .SRT / .VTT", color = Color.White, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        if (!subSearchStatus.isNullOrBlank()) {
+                            Text(
+                                text = subSearchStatus!!,
+                                color = palette.textSecondary,
+                                fontSize = metrics.microSp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (subCandidates.isNotEmpty()) {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = metrics.scaledDp(135f)),
+                                verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                            ) {
+                                items(subCandidates, key = { it.id }) { cand ->
+                                    val downloadingThis = subDownloadingId == cand.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                                                if (subDownloadingId != null) return@tvGlassFocusable
+                                                subDownloadingId = cand.id
+                                                overlayScope.launch {
+                                                    OnlineSubtitleEngine.downloadSubtitleCues(cand)
+                                                        .onSuccess { cues ->
+                                                            onApplyExternalSubtitles("${cand.language} • ${cand.title}", cues)
+                                                            hudToast = "Loaded ${cand.language} (${cues.size} lines)"
+                                                            panelMode = OverlayPanelMode.NONE
+                                                        }
+                                                        .onFailure { err ->
+                                                            subSearchStatus = err.message ?: "Failed to load subtitle"
+                                                        }
+                                                    subDownloadingId = null
+                                                }
+                                            }
+                                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = cand.title,
+                                                color = Color.White,
+                                                fontSize = metrics.captionSp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${cand.language} • ${cand.format} • ${cand.sourceLabel}",
+                                                color = palette.textMuted,
+                                                fontSize = metrics.microSp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        if (downloadingThis) {
+                                            CircularProgressIndicator(modifier = Modifier.size(metrics.iconXs), color = palette.accent, strokeWidth = metrics.scaledDp(1.8f))
+                                        } else {
+                                            Text("Use", color = palette.accent, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+
+                Text(
+                    text = if (isAudioPanel) "AVAILABLE AUDIO STREAMS" else "EMBEDDED TRACKS",
+                    color = palette.textMuted,
+                    fontSize = metrics.microSp,
+                    fontWeight = FontWeight.Bold
+                )
 
                 if (tracks.isEmpty()) {
                     Text(
@@ -2482,7 +2817,7 @@ fun ShreePlaybackOverlay(
                     )
                 } else {
                     LazyColumn(
-                        modifier = Modifier.heightIn(max = metrics.scaledDp(210f)),
+                        modifier = Modifier.heightIn(max = metrics.scaledDp(150f)),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         items(
@@ -2492,9 +2827,10 @@ fun ShreePlaybackOverlay(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
                                     .tvGlassFocusable(
                                         palette = palette,
-                                        isSelected = tr.isSelected,
+                                        isSelected = tr.isSelected && externalSubtitleLabel.isNullOrBlank(),
                                         cornerRadius = metrics.radiusSm
                                     ) {
                                         selectTrack(
@@ -2508,9 +2844,9 @@ fun ShreePlaybackOverlay(
                             ) {
                                 Text(
                                     text = tr.label,
-                                    color = if (tr.isSelected) palette.accent else Color.White,
+                                    color = if (tr.isSelected && externalSubtitleLabel.isNullOrBlank()) palette.accent else Color.White,
                                     fontSize = metrics.bodySp,
-                                    fontWeight = if (tr.isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    fontWeight = if (tr.isSelected && externalSubtitleLabel.isNullOrBlank()) FontWeight.Bold else FontWeight.Normal,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -2600,6 +2936,14 @@ fun ShreePlaybackOverlay(
                 onCancelDownload = {
                     onCancelDownload()
                     hudToast = "Download Cancelled"
+                },
+                onPauseDownload = {
+                    onPauseDownload()
+                    hudToast = "Download Paused"
+                },
+                onResumeDownload = {
+                    onResumeDownload()
+                    hudToast = "Resuming Download..."
                 },
                 onUpdateValidity = { recId, next ->
                     onUpdateDownloadValidity(recId, next)
@@ -3081,6 +3425,8 @@ fun BoxScope.StreamDownloadValiditySheet(
     onSelectValidity: (DownloadValidity) -> Unit,
     onStartDownload: () -> Unit,
     onCancelDownload: () -> Unit,
+    onPauseDownload: () -> Unit = {},
+    onResumeDownload: () -> Unit = {},
     onUpdateValidity: (String, DownloadValidity) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onClose: () -> Unit,
@@ -3107,6 +3453,8 @@ fun BoxScope.StreamDownloadValiditySheet(
                 onSelectValidity = onSelectValidity,
                 onStartDownload = onStartDownload,
                 onCancelDownload = onCancelDownload,
+                onPauseDownload = onPauseDownload,
+                onResumeDownload = onResumeDownload,
                 onUpdateValidity = onUpdateValidity,
                 onDeleteDownload = onDeleteDownload,
                 onBack = null,
@@ -3136,6 +3484,8 @@ fun BoxScope.StreamDownloadValiditySheet(
                 onSelectValidity = onSelectValidity,
                 onStartDownload = onStartDownload,
                 onCancelDownload = onCancelDownload,
+                onPauseDownload = onPauseDownload,
+                onResumeDownload = onResumeDownload,
                 onUpdateValidity = onUpdateValidity,
                 onDeleteDownload = onDeleteDownload,
                 onBack = null,
@@ -3156,6 +3506,8 @@ private fun ColumnScope.StreamDownloadValidityContent(
     onSelectValidity: (DownloadValidity) -> Unit,
     onStartDownload: () -> Unit,
     onCancelDownload: () -> Unit,
+    onPauseDownload: () -> Unit = {},
+    onResumeDownload: () -> Unit = {},
     onUpdateValidity: (String, DownloadValidity) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onBack: (() -> Unit)? = null,
@@ -3185,22 +3537,31 @@ private fun ColumnScope.StreamDownloadValidityContent(
 
     when {
         activeDownload != null && activeDownload.errorMessage == null -> {
-            // Live Download Progress View
+            // Live / Paused Download Progress View
             Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(activeDownload.statusNote, color = palette.accent, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "${(activeDownload.fraction * 100f).roundToInt()}%  •  ${StreamDownloadManager.formatBytes(activeDownload.speedBytesPerSec)}/s",
+                        text = activeDownload.statusNote,
+                        color = if (activeDownload.isPaused) Color(0xFFFFB74D) else palette.accent,
+                        fontSize = metrics.bodySp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (activeDownload.isPaused) {
+                            "${(activeDownload.fraction * 100f).roundToInt()}%  •  Paused"
+                        } else {
+                            "${(activeDownload.fraction * 100f).roundToInt()}%  •  ${StreamDownloadManager.formatBytes(activeDownload.speedBytesPerSec)}/s"
+                        },
                         color = Color.White,
                         fontSize = metrics.labelSp
                     )
                 }
                 LinearProgressIndicator(
                     progress = { activeDownload.fraction.coerceIn(0f, 1f) },
-                    color = palette.accent,
+                    color = if (activeDownload.isPaused) Color(0xFFFFB74D) else palette.accent,
                     trackColor = Color(0x28FFFFFF),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3214,16 +3575,41 @@ private fun ColumnScope.StreamDownloadValidityContent(
                     color = palette.textSecondary,
                     fontSize = metrics.labelSp
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
-                            onCancelDownload()
-                        }
-                        .padding(vertical = metrics.gapSm),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
-                    Text("Cancel Download", color = palette.danger, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("download_pause_resume_btn")
+                            .tvGlassFocusable(palette = palette, isSelected = activeDownload.isPaused, cornerRadius = metrics.radiusMd) {
+                                if (activeDownload.isPaused) onResumeDownload() else onPauseDownload()
+                            }
+                            .padding(vertical = metrics.gapSm),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (activeDownload.isPaused) "Resume" else "Pause",
+                            color = palette.accent,
+                            fontSize = metrics.bodySp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("download_cancel_btn")
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
+                                onCancelDownload()
+                            }
+                            .padding(vertical = metrics.gapSm),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Cancel", color = palette.danger, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

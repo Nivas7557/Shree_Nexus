@@ -34,7 +34,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -363,17 +362,16 @@ private fun PluginRepositoryListCard(
     )
     val glowAlpha by animateFloatAsState(
         targetValue = when {
-            isFocused -> 0.44f
-            isHovered -> 0.24f
+            isFocused -> 1.0f
+            isHovered -> 0.6f
             else -> 0f
         },
         animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
         label = "pluginRepoGlow"
     )
     val borderWidth = when {
-        isFocused -> tokens.focusBorderWidth.coerceAtLeast(2.2.dp)
-        isHovered -> (tokens.focusBorderWidth * 0.88f).coerceAtLeast(1.6.dp)
-        isActive -> 0.9.dp
+        isFocused -> tokens.focusBorderWidth
+        isHovered -> tokens.focusBorderWidth * 0.85f
         else -> metrics.hairlineWidth
     }
     val accentBarHeight by animateDpAsState(
@@ -421,14 +419,27 @@ private fun PluginRepositoryListCard(
                 }
                 .drawBehind {
                     if (glowAlpha > 0.01f) {
-                        val spreadPx = 3.5.dp.toPx()
-                        val crPx = tokens.radiusLg.toPx() + spreadPx * 0.5f
+                        val baseCr = tokens.radiusLg.toPx()
+                        val spreadOuter = (tokens.focusHaloWidth * 3.6f).toPx()
                         drawRoundRect(
-                            color = palette.accent.copy(alpha = glowAlpha),
-                            topLeft = Offset(-spreadPx, -spreadPx),
-                            size = Size(size.width + spreadPx * 2f, size.height + spreadPx * 2f),
-                            cornerRadius = CornerRadius(crPx, crPx),
-                            style = Stroke(width = 4.2.dp.toPx())
+                            color = palette.accent.copy(alpha = 0.055f * glowAlpha),
+                            topLeft = Offset(-spreadOuter, -spreadOuter),
+                            size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
+                            cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
+                        )
+                        val spreadMid = (tokens.focusHaloWidth * 2.0f).toPx()
+                        drawRoundRect(
+                            color = palette.accent.copy(alpha = 0.11f * glowAlpha),
+                            topLeft = Offset(-spreadMid, -spreadMid),
+                            size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
+                            cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
+                        )
+                        val spreadInner = (tokens.focusHaloWidth * 0.9f).toPx()
+                        drawRoundRect(
+                            color = palette.accent.copy(alpha = 0.16f * glowAlpha),
+                            topLeft = Offset(-spreadInner, -spreadInner),
+                            size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
+                            cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
                         )
                     }
                 }
@@ -454,7 +465,7 @@ private fun PluginRepositoryListCard(
                 modifier = Modifier
                     .width(metrics.scaledDp(3.5f, 2.5f, 4.5f))
                     .height(accentBarHeight)
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(tokens.radiusPill))
                     .background(
                         if (isHighlighted || isActive) {
                             Brush.verticalGradient(listOf(Color.White, palette.accent, palette.secondary))

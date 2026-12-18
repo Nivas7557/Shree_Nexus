@@ -78,6 +78,9 @@ object AudioAiEngine {
     private var activeUserBoostDb: Int = 0
 
     @Volatile
+    private var broadcastLoudnessNormEnabled: Boolean = true
+
+    @Volatile
     private var activeUserCount: Int = 0
 
     @Volatile
@@ -95,6 +98,14 @@ object AudioAiEngine {
     /** Enable or disable lightweight strided PCM AI classification when AI Auto mode is selected. */
     fun setAutoAnalysisEnabled(enabled: Boolean) {
         autoAnalysisActive = enabled
+    }
+
+    /** Enable or disable smooth -16 dBFS broadcast RMS volume normalization across quiet/loud channels. */
+    fun setLoudnessNormEnabled(enabled: Boolean) {
+        if (broadcastLoudnessNormEnabled != enabled) {
+            broadcastLoudnessNormEnabled = enabled
+            dspConfigEpoch++
+        }
     }
 
     /** Push updated Audio Enhancer preset & safe dB boost atomically to all active ExoPlayer DSP processors. */
@@ -191,8 +202,9 @@ object AudioAiEngine {
         private var limiterKneeStart: Float = 0.72f
         private var nightCompressStrength: Float = 0f
 
-        // Slow-envelope loudness follower for Night Dynamic leveling
+        // Slow-envelope loudness follower for Night Dynamic leveling + Broadcast AGC normalizer
         private var envLevel: Float = 0.1f
+        private var normGainSmoothed: Float = 1.0f
 
         // 3 Biquad filter stages per channel (Low Shelf @135Hz, Vocal Peak @1.8kHz, High Shelf @6.5kHz)
         private val lowCoefs = BiquadCoefs()
@@ -284,12 +296,14 @@ object AudioAiEngine {
 
             val userMode = activeUserMode
             val userBoostDb = activeUserBoostDb
-            val bypassDsp = (userMode == AudioEnhanceMode.OFF && userBoostDb <= 0 && abs(smoothedLinearGain - 1.0f) < 0.0005f)
+            val normActive = broadcastLoudnessNormEnabled
+            val bypassDsp = !normActive && (userMode == AudioEnhanceMode.OFF && userBoostDb <= 0 && abs(smoothedLinearGain - 1.0f) < 0.0005f)
 
             val out = replaceOutputBuffer(remaining)
             out.order(ByteOrder.LITTLE_ENDIAN)
 
             if (bypassDsp) {
+                normGainSmoothed = 1.0f
                 out.put(inputBuffer)
                 out.flip()
                 return
@@ -386,12 +400,16 @@ object AudioAiEngine {
             val nightComp = nightCompressStrength
             var env = envLevel
 
+            val applyBroadcastNorm = broadcastLoudnessNormEnabled
+            val normTargetRms = 0.16f // -16 dBFS broadcast target
+            var frameSumSq = 0.0
+
             for (f in 0 until totalFrames) {
                 // Smooth per-frame gain transition (zero zipper noise, zero pops)
                 curGain += (targetGain - curGain) * rampCoeff
 
                 // Optional night dynamic gentle leveling factor computed once per frame
-                var dynGain = curGain
+                var dynGain = curGain * if (applyBroadcastNorm) normGainSmoothed else 1.0f
                 if (nightComp > 0f) {
                     val sample0 = ro.getShort(ro.position()) / 32_768f
                     val a = abs(sample0)
@@ -405,6 +423,9 @@ object AudioAiEngine {
 
                 for (c in 0 until chCount) {
                     var x = ro.short.toFloat() / 32_768f
+                    if (applyBroadcastNorm && c == 0) {
+                        frameSumSq += (x * x).toDouble()
+                    }
                     if (applyEq) {
                         val st = filterStates[c]
                         x = lowCoefs.process(x, st, stage = 0)
@@ -415,6 +436,14 @@ object AudioAiEngine {
                     x = softKneeLimit(x, knee, ceiling, span)
                     val pcm = (x * 32_767f).toInt().coerceIn(-32_768, 32_767).toShort()
                     output.putShort(pcm)
+                }
+            }
+            if (applyBroadcastNorm && totalFrames > 0) {
+                val blockRms = sqrt(frameSumSq / totalFrames.toDouble()).toFloat()
+                if (blockRms > 0.006f) { // Ignore digital silence so noise floor isn't boosted
+                    val desiredNorm = (normTargetRms / blockRms).coerceIn(0.55f, 1.65f)
+                    val alpha = if (desiredNorm < normGainSmoothed) 0.08f else 0.015f
+                    normGainSmoothed += (desiredNorm - normGainSmoothed) * alpha
                 }
             }
             smoothedLinearGain = curGain
@@ -437,10 +466,14 @@ object AudioAiEngine {
             val nightComp = nightCompressStrength
             var env = envLevel
 
+            val applyBroadcastNorm = broadcastLoudnessNormEnabled
+            val normTargetRms = 0.16f
+            var frameSumSq = 0.0
+
             for (f in 0 until totalFrames) {
                 curGain += (targetGain - curGain) * rampCoeff
 
-                var dynGain = curGain
+                var dynGain = curGain * if (applyBroadcastNorm) normGainSmoothed else 1.0f
                 if (nightComp > 0f) {
                     val sample0 = ro.getFloat(ro.position())
                     val a = abs(sample0)
@@ -454,6 +487,9 @@ object AudioAiEngine {
 
                 for (c in 0 until chCount) {
                     var x = ro.float.coerceIn(-1.5f, 1.5f)
+                    if (applyBroadcastNorm && c == 0) {
+                        frameSumSq += (x * x).toDouble()
+                    }
                     if (applyEq) {
                         val st = filterStates[c]
                         x = lowCoefs.process(x, st, stage = 0)
@@ -463,6 +499,14 @@ object AudioAiEngine {
                     x *= dynGain
                     x = softKneeLimit(x, knee, ceiling, span)
                     output.putFloat(x)
+                }
+            }
+            if (applyBroadcastNorm && totalFrames > 0) {
+                val blockRms = sqrt(frameSumSq / totalFrames.toDouble()).toFloat()
+                if (blockRms > 0.006f) {
+                    val desiredNorm = (normTargetRms / blockRms).coerceIn(0.55f, 1.65f)
+                    val alpha = if (desiredNorm < normGainSmoothed) 0.08f else 0.015f
+                    normGainSmoothed += (desiredNorm - normGainSmoothed) * alpha
                 }
             }
             smoothedLinearGain = curGain
@@ -789,14 +833,19 @@ object AudioAiEngine {
 fun AudioEnhancerEffect(
     audioSessionId: Int,
     mode: AudioEnhanceMode,
-    boostDb: Int
+    boostDb: Int,
+    normalizeLoudness: Boolean = false
 ) {
     val safeBoostDb = boostDb.coerceIn(0, AudioAiEngine.MAX_SAFE_BOOST_DB)
-    val shouldEngageDsp = audioSessionId > 0 && (mode != AudioEnhanceMode.OFF || safeBoostDb > 0)
+    val shouldEngageDsp = audioSessionId > 0 && (mode != AudioEnhanceMode.OFF || safeBoostDb > 0 || normalizeLoudness)
     val aiTelemetry by AudioAiEngine.telemetry.collectAsStateWithLifecycle()
 
     LaunchedEffect(mode, shouldEngageDsp) {
         AudioAiEngine.setAutoAnalysisEnabled(shouldEngageDsp && mode == AudioEnhanceMode.AUTO)
+    }
+
+    LaunchedEffect(audioSessionId, normalizeLoudness) {
+        AudioAiEngine.setLoudnessNormEnabled(audioSessionId > 0 && normalizeLoudness)
     }
 
     LaunchedEffect(audioSessionId, mode, safeBoostDb, aiTelemetry.resolvedMode, aiTelemetry.headroomTrimDb) {

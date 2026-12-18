@@ -828,6 +828,8 @@ data class NexusSettingsState(
     val liveTvTimeshiftMinutes: Int = 10,
     val liveTvDirectFullscreenOnSelect: Boolean = false,
     val liveTvAutoReconnect: Boolean = true,
+    val liveTvAutoSkipDead: Boolean = true,
+    val audioLoudnessNormEnabled: Boolean = true,
     val liveTvLoadTimeoutSec: Int = CompiledSettingDefaults.liveTvLoadTimeoutSec,
     val liveTvMaxAutoRetries: Int = CompiledSettingDefaults.liveTvMaxAutoRetries,
     val liveTvAutoRetryDelaySec: Int = CompiledSettingDefaults.liveTvAutoRetryDelaySec,

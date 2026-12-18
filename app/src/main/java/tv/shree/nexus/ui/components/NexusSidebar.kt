@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -27,6 +28,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -206,7 +208,7 @@ fun NexusSidebar(
             // Whisper-thin vertical edge separator between rail and workspace canvas
             Box(
                 modifier = Modifier
-                    .width(0.85.dp)
+                    .width(metrics.hairlineWidth)
                     .fillMaxHeight()
                     .background(
                         Brush.verticalGradient(
@@ -251,8 +253,8 @@ private fun SidebarNavItem(
     val slideX by animateDpAsState(
         targetValue = when {
             compactRail -> 0.dp
-            isFocused -> 6.dp
-            isSelected -> 2.dp
+            isFocused -> metrics.gapSm
+            isSelected -> metrics.gapXs * 0.5f
             else -> 0.dp
         },
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
@@ -260,7 +262,7 @@ private fun SidebarNavItem(
     )
     val indicatorHeight by animateDpAsState(
         targetValue = when {
-            isFocused -> iconSize + 5.dp
+            isFocused -> iconSize + metrics.gapXs
             isSelected -> iconSize
             else -> 0.dp
         },
@@ -303,9 +305,9 @@ private fun SidebarNavItem(
         if (!compactRail && (isSelected || isFocused)) {
             Box(
                 modifier = Modifier
-                    .width(if (isFocused) 3.5.dp else 3.dp)
+                    .width(if (isFocused) metrics.scaledDp(3.5f, 2.5f, 4.5f) else metrics.scaledDp(3f, 2f, 4f))
                     .height(indicatorHeight)
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(RoundedCornerShape(tokens.radiusPill))
                     .background(
                         Brush.verticalGradient(
                             if (isFocused) {
@@ -370,3 +372,115 @@ private fun SidebarNavItem(
         }
     }
 }
+
+/**
+ * Compact-Phone Material 3 Glass Bottom Navigation Bar with WindowInsets.navigationBars safe padding,
+ * 48.dp+ touch targets, dynamic LocalNexusMetrics spacing, and zero horizontal width overhead.
+ */
+@Composable
+fun NexusPhoneBottomNav(
+    currentDestination: NavDestination,
+    palette: NexusPalette,
+    savedStreamsCount: Int,
+    onSelect: (NavDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        palette.solidBg.copy(alpha = 0.88f),
+                        palette.solidBg.copy(alpha = 0.97f)
+                    )
+                )
+            )
+            .navigationBarsPadding()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(metrics.hairlineWidth)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            palette.accent.copy(alpha = 0.32f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            NavDestination.entries.forEach { dest ->
+                val isSelected = currentDestination == dest
+                val shortLabel = when (dest) {
+                    NavDestination.LIVE_TV -> "Live"
+                    NavDestination.VIDEO -> "Video"
+                    NavDestination.YOUTUBE -> "Tube"
+                    NavDestination.FILES -> "Files"
+                    NavDestination.BROWSER -> "Surf"
+                    NavDestination.SETTINGS -> "Setup"
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("phone_nav_${dest.name.lowercase()}")
+                        .clip(RoundedCornerShape(tokens.radiusMd))
+                        .background(
+                            brush = if (isSelected) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        palette.accent.copy(alpha = 0.24f),
+                                        palette.secondary.copy(alpha = 0.12f)
+                                    )
+                                )
+                            } else {
+                                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                            }
+                        )
+                        .tvInteractive(onClick = { onSelect(dest) })
+                        .padding(vertical = metrics.gapXs),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(2f, 1.5f, 3f))
+                ) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        VectorIcon(
+                            type = dest.iconType,
+                            tint = if (isSelected) palette.accent else palette.textSecondary,
+                            modifier = Modifier.size(metrics.iconSm)
+                        )
+                        if (dest == NavDestination.VIDEO && savedStreamsCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(metrics.statusDotSize)
+                                    .clip(CircleShape)
+                                    .background(palette.accent)
+                            )
+                        }
+                    }
+                    Text(
+                        text = shortLabel,
+                        color = if (isSelected) palette.accent else palette.textSecondary,
+                        fontSize = metrics.microSp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+

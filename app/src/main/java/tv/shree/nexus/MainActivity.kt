@@ -112,12 +112,14 @@ import tv.shree.nexus.ui.components.AppUpdateDialog
 import tv.shree.nexus.ui.components.CalligraphicSAmbientShimmer
 import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
 import tv.shree.nexus.ui.components.LiveConnectionStatusBadge
+import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.LocalReturnToSidebar
 import tv.shree.nexus.ui.components.LocalTvDpadDirector
 import tv.shree.nexus.ui.components.LocalTvWorkspaceFocusGate
 import tv.shree.nexus.ui.components.LocalUiIconStyle
 import tv.shree.nexus.ui.components.LocalWorkspaceEntryNonce
+import tv.shree.nexus.ui.components.NexusPhoneBottomNav
 import tv.shree.nexus.ui.components.NexusSidebar
 import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
 import tv.shree.nexus.ui.components.TvDpadDirector
@@ -834,6 +836,10 @@ fun ShreeNexusApp(
         }
     ) {
     val tokens = LocalNexusTokens.current
+    val metrics = LocalNexusMetrics.current
+    val usePhoneBottomNav = showSidebar && metrics.isCompact && !isLeanbackMode
+    val showLeftRail = showSidebar && !usePhoneBottomNav
+    val phoneBottomNavReserve = if (usePhoneBottomNav) metrics.pctH(0.115f, 48.dp, 62.dp) else 0.dp
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -842,7 +848,7 @@ fun ShreeNexusApp(
             // and unhandled Menu/Guide presses jump cleanly to the left navigation rail
             .onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu || event.key == Key.Guide)) {
-                    if (showSidebar) {
+                    if (showLeftRail) {
                         returnFocusToSidebar()
                         true
                     } else {
@@ -860,7 +866,7 @@ fun ShreeNexusApp(
             modifier = Modifier.fillMaxSize()
         )
 
-        val overscanMod = if (settings.leanbackOverscanSafeArea && showSidebar) {
+        val overscanMod = if (settings.leanbackOverscanSafeArea && showLeftRail) {
             Modifier.padding(horizontal = tokens.overscanHorizontal, vertical = tokens.overscanVertical)
         } else {
             Modifier
@@ -880,7 +886,7 @@ fun ShreeNexusApp(
                 label = "sidebarWidth"
             )
             val workspaceStartPad = when {
-                !showSidebar -> 0.dp
+                !showLeftRail -> 0.dp
                 useOverlayExpandRail -> collapsedRailWidth
                 else -> expandedSidebarWidth
             }
@@ -889,8 +895,8 @@ fun ShreeNexusApp(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = workspaceStartPad)
-                        .tvWorkspaceFocusLock(enabled = showSidebar, focusGate = workspaceFocusGate)
+                        .padding(start = workspaceStartPad, bottom = phoneBottomNavReserve)
+                        .tvWorkspaceFocusLock(enabled = showLeftRail, focusGate = workspaceFocusGate)
                 ) {
                     if (currentDestination != NavDestination.BROWSER && currentDestination != NavDestination.VIDEO) {
                         // Smooth 60fps GPU crossfade + subtle slide transition between top-level TV workspaces
@@ -1137,8 +1143,8 @@ fun ShreeNexusApp(
                     }
                 }
 
-                // Left Navigation Rail: stays expanded by default, or overlays smoothly on workspace gutter when Auto-Collapse is enabled
-                if (showSidebar) {
+                // Left Navigation Rail on TV/Tablets/Wide screens, or sleek Phone Bottom Bar on Compact Phones
+                if (showLeftRail) {
                     val railBgMod = if (useOverlayExpandRail && !shouldCollapseRail) {
                         Modifier.background(
                             Brush.horizontalGradient(
@@ -1168,6 +1174,16 @@ fun ShreeNexusApp(
                         onSelect = { dest -> selectDestination(dest) },
                         onEnterWorkspace = { dest -> enterWorkspaceFromSidebar(dest) }
                     )
+                } else if (usePhoneBottomNav) {
+                    NexusPhoneBottomNav(
+                        currentDestination = currentDestination,
+                        palette = palette,
+                        savedStreamsCount = savedStreams.size,
+                        onSelect = { dest -> selectDestination(dest) },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(32f)
+                    )
                 }
 
                 // Single persistent Media3 VideoPlayer host supporting Full Workspace, OS Android PiP, and optional Mini Pop-Up Corner Player
@@ -1183,33 +1199,37 @@ fun ShreeNexusApp(
                         PipCorner.BOTTOM_START -> Alignment.BottomStart
                         PipCorner.BOTTOM_END -> Alignment.BottomEnd
                     }
-                    val miniWidth = tv.shree.nexus.ui.components.LocalNexusMetrics.current
-                        .pctW(0.28f, 210.dp, 336.dp)
+                    val miniWidth = metrics.pctW(0.28f, 210.dp, 336.dp)
                     val startInset = when {
                         isVideoOsPip -> 0.dp
                         isMiniPopupActive -> {
-                            if (showSidebar && (settings.pipCorner == PipCorner.TOP_START || settings.pipCorner == PipCorner.BOTTOM_START)) {
-                                workspaceStartPad + 12.dp
+                            if (showLeftRail && (settings.pipCorner == PipCorner.TOP_START || settings.pipCorner == PipCorner.BOTTOM_START)) {
+                                workspaceStartPad + metrics.gapMd
                             } else {
-                                16.dp
+                                metrics.padH
                             }
                         }
                         else -> workspaceStartPad
+                    }
+                    val bottomMiniPad = if (isMiniPopupActive) {
+                        phoneBottomNavReserve + metrics.padV
+                    } else {
+                        phoneBottomNavReserve
                     }
                     val hostMod = when {
                         isVideoOsPip -> Modifier.fillMaxSize().zIndex(65f)
                         isMiniPopupActive -> Modifier
                             .align(cornerAlign)
-                            .padding(start = startInset, end = 16.dp, top = 16.dp, bottom = 16.dp)
+                            .padding(start = startInset, end = metrics.padH, top = metrics.padV, bottom = bottomMiniPad)
                             .width(miniWidth)
                             .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(1.5.dp, palette.accent.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(tokens.radiusLg))
+                            .border(tokens.focusBorderWidth, palette.accent.copy(alpha = 0.85f), RoundedCornerShape(tokens.radiusLg))
                             .zIndex(48f)
                         else -> Modifier
                             .fillMaxSize()
-                            .padding(start = startInset)
-                            .tvWorkspaceFocusLock(enabled = showSidebar, focusGate = workspaceFocusGate)
+                            .padding(start = startInset, bottom = bottomMiniPad)
+                            .tvWorkspaceFocusLock(enabled = showLeftRail, focusGate = workspaceFocusGate)
                     }
 
                     Box(modifier = hostMod) {
@@ -1349,9 +1369,9 @@ fun ShreeNexusApp(
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 10.dp)
+                        .padding(end = metrics.padH, bottom = metrics.padV + phoneBottomNavReserve)
                         .zIndex(40f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (showLiveStatusBadge) {
@@ -1390,29 +1410,29 @@ fun ShreeNexusApp(
                 exit = fadeOut(tween(240)),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 12.dp)
+                    .padding(top = metrics.padV)
                     .zIndex(55f)
             ) {
                 val notice = memoryWarningBanner.orEmpty()
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(tokens.radiusPill))
                         .background(palette.solidBg.copy(alpha = 0.92f))
-                        .border(1.dp, palette.accent.copy(alpha = 0.48f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.48f), RoundedCornerShape(tokens.radiusPill))
+                        .padding(horizontal = metrics.padH, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(tv.shree.nexus.ui.components.LocalNexusMetrics.current.statusDotSize)
-                            .clip(RoundedCornerShape(999.dp))
+                            .size(metrics.statusDotSize)
+                            .clip(RoundedCornerShape(tokens.radiusPill))
                             .background(palette.accent)
                     )
                     Text(
                         text = notice,
                         color = palette.textPrimary,
-                        fontSize = tv.shree.nexus.ui.components.LocalNexusMetrics.current.captionSp,
+                        fontSize = metrics.captionSp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )

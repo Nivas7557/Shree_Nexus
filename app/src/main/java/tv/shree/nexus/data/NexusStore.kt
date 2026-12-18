@@ -68,6 +68,10 @@ class NexusStore(context: Context) {
         }
     }
 
+    internal fun flushPendingWritesForTest() {
+        ioWriter.submit {}.get()
+    }
+
     @Volatile
     private var cachedBlockedSelectorsByHost: Map<String, Set<String>>? = null
 
@@ -151,6 +155,8 @@ class NexusStore(context: Context) {
             liveTvTimeshiftMinutes = prefs.getInt("livetv_timeshift_minutes", 10).coerceIn(0, 20),
             liveTvDirectFullscreenOnSelect = prefs.getBoolean("livetv_direct_fullscreen", false),
             liveTvAutoReconnect = prefs.getBoolean("livetv_auto_reconnect", true),
+            liveTvAutoSkipDead = prefs.getBoolean("livetv_auto_skip_dead", true),
+            audioLoudnessNormEnabled = prefs.getBoolean("audio_loudness_norm", true),
             liveTvLoadTimeoutSec = prefs.getInt("livetv_load_timeout_sec", CompiledSettingDefaults.liveTvLoadTimeoutSec).coerceIn(5, 30),
             liveTvMaxAutoRetries = prefs.getInt("livetv_max_auto_retries", CompiledSettingDefaults.liveTvMaxAutoRetries).coerceIn(0, 5),
             liveTvAutoRetryDelaySec = prefs.getInt("livetv_auto_retry_delay_sec", CompiledSettingDefaults.liveTvAutoRetryDelaySec).coerceIn(1, 8),
@@ -330,6 +336,8 @@ class NexusStore(context: Context) {
                 .putInt("livetv_timeshift_minutes", state.liveTvTimeshiftMinutes)
                 .putBoolean("livetv_direct_fullscreen", state.liveTvDirectFullscreenOnSelect)
                 .putBoolean("livetv_auto_reconnect", state.liveTvAutoReconnect)
+                .putBoolean("livetv_auto_skip_dead", state.liveTvAutoSkipDead)
+                .putBoolean("audio_loudness_norm", state.audioLoudnessNormEnabled)
                 .putInt("livetv_load_timeout_sec", state.liveTvLoadTimeoutSec.coerceIn(5, 30))
                 .putInt("livetv_max_auto_retries", state.liveTvMaxAutoRetries.coerceIn(0, 5))
                 .putInt("livetv_auto_retry_delay_sec", state.liveTvAutoRetryDelaySec.coerceIn(1, 8))
