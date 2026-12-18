@@ -33,40 +33,40 @@ data class NexusPalette(
     // Deep cinema surface base blended from obsidian black + theme solidBg so cards separate cleanly from backdrop
     val cardSurfaceBase: Color = lerp(Color(0xFF0A0F12), solidBg, 0.38f)
 
-    // Lazy-cached luminous focused card fill (high contrast obsidian core + crisp accent sheen)
+    // Lazy-cached luminous focused card fill (vibrant high-contrast gradient wash so D-Pad focus pops immediately while keeping inner white & accent text crisp)
     private val focusedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.24f).copy(alpha = 0.94f),
-                    lerp(cardSurfaceBase, secondary, 0.14f).copy(alpha = 0.92f),
-                    cardSurfaceBase.copy(alpha = 0.96f)
+                    lerp(cardSurfaceBase, accent, 0.42f).copy(alpha = 0.96f),
+                    lerp(cardSurfaceBase, secondary, 0.30f).copy(alpha = 0.94f),
+                    lerp(cardSurfaceBase, accent, 0.22f).copy(alpha = 0.97f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.20f).copy(alpha = 0.95f),
-                    cardSurfaceBase.copy(alpha = 0.97f)
+                    lerp(cardSurfaceBase, accent, 0.38f).copy(alpha = 0.96f),
+                    lerp(cardSurfaceBase, accent, 0.22f).copy(alpha = 0.97f)
                 )
             )
         }
     }
 
-    // Lazy-cached selected card fill (subtle accent wash without turning the whole UI neon)
+    // Lazy-cached selected card fill (calm subtle tint WITHOUT loud focus brightness so active tabs never look like the D-Pad cursor)
     private val selectedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.15f).copy(alpha = 0.88f),
-                    cardSurfaceBase.copy(alpha = 0.90f)
+                    lerp(cardSurfaceBase, accent, 0.13f).copy(alpha = 0.86f),
+                    cardSurfaceBase.copy(alpha = 0.88f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.13f).copy(alpha = 0.90f),
-                    cardSurfaceBase.copy(alpha = 0.94f)
+                    lerp(cardSurfaceBase, accent, 0.11f).copy(alpha = 0.88f),
+                    cardSurfaceBase.copy(alpha = 0.92f)
                 )
             )
         }
@@ -91,13 +91,14 @@ data class NexusPalette(
         }
     }
 
-    // Lazy-cached specular border brushes (crisp white-to-accent rim on focus for effortless 10-foot visibility)
+    // Lazy-cached specular border brushes (crisp luminous white-accent focus rim vs whisper-quiet selected hairline)
     private val focusedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.96f),
-                accent,
-                secondary.copy(alpha = 0.92f)
+                Color.White,
+                lerp(Color.White, accent, 0.45f),
+                secondary.copy(alpha = 0.95f),
+                Color.White.copy(alpha = 0.96f)
             )
         )
     }
@@ -105,8 +106,8 @@ data class NexusPalette(
     private val selectedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.linearGradient(
             colors = listOf(
-                accent.copy(alpha = 0.72f),
-                secondary.copy(alpha = 0.36f)
+                accent.copy(alpha = 0.28f),
+                secondary.copy(alpha = 0.14f)
             )
         )
     }

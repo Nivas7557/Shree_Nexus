@@ -352,7 +352,8 @@ fun BrowserScreen(
                         pendingRecapture = pendingRecapture,
                         onDismissRecapture = onDismissRecapture,
                         onToggleShield = onToggleShield,
-                        onToggleElementBlock = onToggleElementBlock
+                        onToggleElementBlock = onToggleElementBlock,
+                        onOpenVpn = { session.showVpnPanel = true }
                     )
                 }
             }
@@ -2012,7 +2013,8 @@ private fun BoxScope.BrowserViewportBanners(
     pendingRecapture: PendingRecaptureRequest?,
     onDismissRecapture: () -> Unit,
     onToggleShield: () -> Unit,
-    onToggleElementBlock: () -> Unit
+    onToggleElementBlock: () -> Unit,
+    onOpenVpn: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
@@ -2045,18 +2047,48 @@ private fun BoxScope.BrowserViewportBanners(
                 VectorIcon("BROWSER", palette.accent, Modifier.size(metrics.iconLg))
                 Text("Page couldn't load", color = palette.textPrimary, fontSize = metrics.titleSp, fontWeight = FontWeight.Bold)
                 Text(session.loadErrorMessage.orEmpty(), color = palette.textSecondary, fontSize = metrics.labelSp)
-                Row(horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)) {
-                    Box(
+                // Row 1: Retry & Back
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
                         modifier = Modifier
                             .focusRequester(retryFocus)
                             .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusSm) {
                                 session.loadErrorMessage = null
                                 session.activeWebView?.reload()
                             }
-                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm)
+                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                     ) {
+                        VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm))
                         Text("Retry", color = palette.textPrimary, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
                     }
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                session.loadErrorMessage = null
+                                if (session.activeWebView?.canGoBack() == true) {
+                                    session.activeWebView?.goBack()
+                                } else {
+                                    session.navigateTo(BrowserTab.START_PAGE_URL)
+                                }
+                            }
+                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                    ) {
+                        VectorIcon("BACK", palette.textSecondary, Modifier.size(metrics.iconSm))
+                        Text("Back", color = palette.textSecondary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                // Row 2: ShreeVPN recovery & Shield options
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     if (settings.browserVpnEnabled) {
                         Box(
                             modifier = Modifier
@@ -2067,6 +2099,31 @@ private fun BoxScope.BrowserViewportBanners(
                         ) {
                             Text("VPN Off", color = palette.accent, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
                         }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                    onOpenVpn()
+                                }
+                                .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                        ) {
+                            VectorIcon("VPN", palette.accent, Modifier.size(metrics.iconSm))
+                            Text("Bypass w/ ShreeVPN", color = palette.accent, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                                onOpenVpn()
+                            }
+                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                    ) {
+                        VectorIcon("SLIDERS", palette.textPrimary, Modifier.size(metrics.iconSm))
+                        Text("Pick Country", color = palette.textPrimary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
                     }
                     if (settings.shieldEnabled && !session.isCurrentSitePaused) {
                         Box(

@@ -388,10 +388,15 @@ object YourTubePluginLoader {
                     connectTimeoutMs = 10_000,
                     readTimeoutMs = 12_000
                 )
+                val shownRepo = if (repoSlug.equals(DEFAULT_MEDIA_PLUGIN_REPO, ignoreCase = true)) {
+                    "default plugin source"
+                } else {
+                    repoSlug
+                }
                 try {
                     val code = releaseConn.responseCode
                     if (code == 404) continue
-                    if (code !in 200..299) error("GitHub returned HTTP $code for $repoSlug")
+                    if (code !in 200..299) error("GitHub returned HTTP $code for $shownRepo")
                     val json = JSONObject(releaseConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
                     val assets = json.optJSONArray("assets") ?: continue
                     var foundManifest = ""
@@ -425,7 +430,12 @@ object YourTubePluginLoader {
                 }
             }
             if (!foundTagApi) {
-                error("Extension release not found in $repoSlug — publish via companion repo or update repo in Settings -> YourTube")
+                val shownRepo = if (repoSlug.equals(DEFAULT_MEDIA_PLUGIN_REPO, ignoreCase = true)) {
+                    "default plugin source"
+                } else {
+                    repoSlug
+                }
+                error("Extension release not found in $shownRepo — verify source in Settings -> YourTube -> Custom")
             }
 
             if (manifestUrl.isNotBlank()) {

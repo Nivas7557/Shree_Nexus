@@ -188,6 +188,27 @@ iv) Hide Left Banner in Fullscreen Cinema Mode:
    b) OFF
 4. Video & AI+ -> iv) Hide Left Banner in Fullscreen = a
 
+v) Live TV Stream Load Check Timeout (seconds):
+   a) 6s (Fast Zap)
+   b) 10s (Balanced)
+   c) 15s (Slow Net)
+   d) 25s (Patient)
+4. Video & AI+ -> v) Live TV Load Timeout = b
+
+vi) Live TV Max Auto-Retries:
+   a) 0 (Manual Only)
+   b) 1 Retry
+   c) 2 Retries
+   d) 3 Retries
+   e) 5 Retries
+4. Video & AI+ -> vi) Live TV Max Auto-Retries = c
+
+vii) Live TV Auto-Retry Delay (seconds):
+   a) 1s (Instant)
+   b) 2s (Balanced)
+   c) 4s (Calm)
+4. Video & AI+ -> vii) Live TV Auto-Retry Delay = b
+
 ---------------- 5. YourTube ----------------
 i) YourTube Playback Engine:
    a) SmartTube Hub (0 MB RAM)
@@ -199,8 +220,8 @@ ii) SmartTube Release Channel:
    b) Beta
 5. YourTube -> ii) SmartTube Release Channel = a
 
-iii) Media Extension Plugin Repository (owner/repo):
-5. YourTube -> iii) Media Plugin Repo = Nivas7557/Shree_Media_Plugins
+iii) Media Extension Plugin Repository (`default` or custom owner/repo):
+5. YourTube -> iii) Media Plugin Repo = default
 
 ---------------- 6. Browser & Shield ----------------
 i) Search Engine:

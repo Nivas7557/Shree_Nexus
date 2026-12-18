@@ -4,6 +4,7 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -796,6 +797,52 @@ fun LiveTvScreen(
         }
     }
 
+    // Customizable stream load / buffering stall watchdog using user's Load Check Timeout & Auto-Retry limits
+    LaunchedEffect(
+        livePlayer,
+        activeChannel?.id,
+        shouldPlayLive,
+        isBuffering,
+        isPlaying,
+        isFailureRecoveryOpen,
+        reconnectTick,
+        settings.liveTvLoadTimeoutSec,
+        settings.liveTvMaxAutoRetries,
+        settings.liveTvAutoRetryDelaySec,
+        settings.liveTvAutoReconnect
+    ) {
+        val player = livePlayer ?: return@LaunchedEffect
+        val loadingCh = activeChannel ?: return@LaunchedEffect
+        if (!shouldPlayLive || !isBuffering || isPlaying || isFailureRecoveryOpen) return@LaunchedEffect
+        val timeoutSec = settings.liveTvLoadTimeoutSec.coerceIn(5, 30)
+        delay(timeoutSec * 1000L)
+        if (activeChannel?.id != loadingCh.id || !shouldPlayLive || isPlaying || !isBuffering || isFailureRecoveryOpen) {
+            return@LaunchedEffect
+        }
+        val maxRetries = if (settings.liveTvAutoReconnect) settings.liveTvMaxAutoRetries.coerceIn(0, 5) else 0
+        val retryDelayMs = settings.liveTvAutoRetryDelaySec.coerceIn(1, 8) * 1000L
+        if (channelFailCount < maxRetries) {
+            channelFailCount++
+            zapBannerText = "Loading timed out (${timeoutSec}s) — retrying ($channelFailCount/$maxRetries)..."
+            delay(retryDelayMs)
+            if (activeChannel?.id == loadingCh.id && shouldPlayLive && !isPlaying) {
+                reconnectTick++
+            }
+        } else {
+            runCatching { player.stop() }
+            isBuffering = false
+            liveFailureDiagnostic = BrowserVpnManager.StreamFailureDiagnostic(
+                kind = BrowserVpnManager.StreamFailureKind.NETWORK_TIMEOUT_OR_DROP,
+                httpStatusCode = null,
+                headline = "Stream Timed Out (${timeoutSec}s)",
+                detail = "Channel did not load within ${timeoutSec}s. Retry directly, go Back, or switch ShreeVPN relay.",
+                shouldOfferVpnBypass = true
+            )
+            failedChannelForDiagnostic = loadingCh
+            zapBannerText = "${loadingCh.name}: Stream timed out"
+        }
+    }
+
     // Helper for smooth Timeshift relative seeking & GO LIVE catch-up (guarded against release transitions)
     fun seekLiveRelative(deltaMs: Long) {
         val player = livePlayer ?: return
@@ -843,7 +890,14 @@ fun LiveTvScreen(
         }
     }
 
-    DisposableEffect(livePlayer, aspectFrameRef, aiSurfaceRef, settings.liveTvAutoReconnect) {
+    DisposableEffect(
+        livePlayer,
+        aspectFrameRef,
+        aiSurfaceRef,
+        settings.liveTvAutoReconnect,
+        settings.liveTvMaxAutoRetries,
+        settings.liveTvAutoRetryDelaySec
+    ) {
         val player = livePlayer ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -895,6 +949,8 @@ fun LiveTvScreen(
             override fun onPlayerError(error: PlaybackException) {
                 val failing = activeChannel
                 if (shouldPlayLive && failing != null) {
+                    val maxRetries = settings.liveTvMaxAutoRetries.coerceIn(0, 5)
+                    val retryDelayMs = settings.liveTvAutoRetryDelaySec.coerceIn(1, 8) * 1000L
                     val diag = BrowserVpnManager.classifyPlaybackFailure(
                         error = error,
                         vpnEnabled = settings.browserVpnEnabled,
@@ -905,7 +961,7 @@ fun LiveTvScreen(
                     if (diag.kind == BrowserVpnManager.StreamFailureKind.PROXY_OR_TUNNEL_ERROR &&
                         settings.browserVpnEnabled &&
                         settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY &&
-                        channelFailCount < 2
+                        channelFailCount < maxRetries.coerceAtLeast(1)
                     ) {
                         channelFailCount++
                         val switched = BrowserVpnManager.failoverAndReconnect(context, settings, showToast = false)
@@ -923,13 +979,13 @@ fun LiveTvScreen(
                         return
                     }
 
-                    // 3. Transient network drops -> bounded auto-reconnect, then mark & surface recovery options
-                    if (settings.liveTvAutoReconnect && channelFailCount < 2) {
+                    // 3. Transient network drops -> bounded auto-reconnect using user's retry count & delay, then surface recovery
+                    if (settings.liveTvAutoReconnect && channelFailCount < maxRetries) {
                         channelFailCount++
                         val failingId = failing.id
-                        zapBannerText = "Stream interrupted — reconnecting ($channelFailCount/2)..."
+                        zapBannerText = "Stream interrupted — reconnecting ($channelFailCount/$maxRetries)..."
                         scope.launch {
-                            delay(2200)
+                            delay(retryDelayMs)
                             if (activeChannel?.id == failingId && shouldPlayLive) {
                                 reconnectTick++
                             }
@@ -1526,6 +1582,28 @@ fun LiveTvScreen(
                         onUpdateSettings(settings.copy(liveTvAutoReconnect = next))
                         zapBannerText = if (next) "Auto-Retry ON" else "Auto-Retry OFF"
                     },
+                    onQuickVpnBypass = {
+                        liveFailureDiagnostic = null
+                        channelFailCount = 0
+                        if (settings.browserVpnEnabled && settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+                            val switched = BrowserVpnManager.failoverAndReconnect(context, settings, showToast = false)
+                            val msg = switched?.let { "Retrying via ${it.flag} ${it.countryName}..." } ?: "Switching ShreeVPN relay..."
+                            zapBannerText = msg
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        } else {
+                            val updated = settings.copy(
+                                browserVpnEnabled = true,
+                                browserVpnModeId = BrowserVpnMode.AUTO_COUNTRY.id
+                            )
+                            onUpdateSettings(updated)
+                            BrowserVpnManager.refreshNodesAndConnect(
+                                context = context,
+                                settings = updated,
+                                autoConnectIfEnabled = true
+                            )
+                            zapBannerText = "Connecting ShreeVPN bypass..."
+                        }
+                    },
                     onOpenVpn = { showVpnSheet = true },
                     onRetry = {
                         liveFailureDiagnostic = null
@@ -1850,6 +1928,28 @@ fun LiveTvScreen(
                     val next = !settings.liveTvAutoReconnect
                     onUpdateSettings(settings.copy(liveTvAutoReconnect = next))
                     zapBannerText = if (next) "Auto-Retry ON" else "Auto-Retry OFF"
+                },
+                onQuickVpnBypass = {
+                    liveFailureDiagnostic = null
+                    channelFailCount = 0
+                    if (settings.browserVpnEnabled && settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+                        val switched = BrowserVpnManager.failoverAndReconnect(context, settings, showToast = false)
+                        val msg = switched?.let { "Retrying via ${it.flag} ${it.countryName}..." } ?: "Switching ShreeVPN relay..."
+                        zapBannerText = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    } else {
+                        val updated = settings.copy(
+                            browserVpnEnabled = true,
+                            browserVpnModeId = BrowserVpnMode.AUTO_COUNTRY.id
+                        )
+                        onUpdateSettings(updated)
+                        BrowserVpnManager.refreshNodesAndConnect(
+                            context = context,
+                            settings = updated,
+                            autoConnectIfEnabled = true
+                        )
+                        zapBannerText = "Connecting ShreeVPN bypass..."
+                    }
                 },
                 onOpenVpn = { showVpnSheet = true },
                 onRetry = {
@@ -2885,6 +2985,7 @@ private fun LiveTvGeoBypassRecoveryCard(
     palette: NexusPalette,
     hasNextChannel: Boolean,
     onToggleAutoRetry: () -> Unit,
+    onQuickVpnBypass: () -> Unit,
     onOpenVpn: () -> Unit,
     onRetry: () -> Unit,
     onNextChannel: () -> Unit,
@@ -2892,11 +2993,8 @@ private fun LiveTvGeoBypassRecoveryCard(
 ) {
     val primaryRefreshFocus = remember { FocusRequester() }
     val activeVpnNode = BrowserVpnManager.activeRelayNode
-    val vpnChipLabel = when {
-        settings.browserVpnEnabled && activeVpnNode != null -> "ShreeVPN (${activeVpnNode.countryCode})"
-        settings.browserVpnEnabled -> "ShreeVPN (ON)"
-        else -> "ShreeVPN"
-    }
+    val vpnBypassLabel = if (settings.browserVpnEnabled) "Switch Relay" else "Bypass w/ ShreeVPN"
+    val vpnCountryLabel = activeVpnNode?.let { "${it.countryCode} • Country" } ?: "Pick Country"
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2976,13 +3074,14 @@ private fun LiveTvGeoBypassRecoveryCard(
                         }
                     }
 
+                    // Row 1: Primary Retry & Back controls (+ Next CH)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
                     ) {
                         Row(
                             modifier = Modifier
-                                .weight(1.15f)
+                                .weight(1.1f)
                                 .focusRequester(primaryRefreshFocus)
                                 .testTag("livetv_geo_retry_btn")
                                 .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusMd) {
@@ -2995,8 +3094,8 @@ private fun LiveTvGeoBypassRecoveryCard(
                             VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconXs))
                             Spacer(Modifier.width(tokens.spaceXs))
                             Text(
-                                text = "Refresh",
-                                color = palette.accent,
+                                text = "Retry",
+                                color = palette.textPrimary,
                                 fontSize = metrics.labelSp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
@@ -3005,7 +3104,110 @@ private fun LiveTvGeoBypassRecoveryCard(
 
                         Row(
                             modifier = Modifier
+                                .weight(1f)
+                                .testTag("livetv_geo_back_btn")
+                                .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) {
+                                    onDismiss()
+                                }
+                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            VectorIcon("BACK", palette.textSecondary, Modifier.size(metrics.iconXs))
+                            Spacer(Modifier.width(tokens.spaceXs))
+                            Text(
+                                text = "Back",
+                                color = palette.textSecondary,
+                                fontSize = metrics.labelSp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+
+                        if (hasNextChannel) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .testTag("livetv_geo_next_btn")
+                                    .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) {
+                                        onNextChannel()
+                                    }
+                                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Next CH",
+                                    color = palette.textPrimary,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    // Row 2: ShreeVPN recovery actions & Auto-Retry toggle directly underneath Retry & Back
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
+                    ) {
+                        Row(
+                            modifier = Modifier
                                 .weight(1.25f)
+                                .testTag("livetv_geo_vpn_bypass_btn")
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = settings.browserVpnEnabled,
+                                    cornerRadius = tokens.radiusMd
+                                ) {
+                                    onQuickVpnBypass()
+                                }
+                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            VectorIcon("VPN", palette.accent, Modifier.size(metrics.iconXs))
+                            Spacer(Modifier.width(tokens.spaceXs))
+                            Text(
+                                text = vpnBypassLabel,
+                                color = palette.accent,
+                                fontSize = metrics.captionSp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("livetv_geo_open_vpn_btn")
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    cornerRadius = tokens.radiusMd
+                                ) {
+                                    onOpenVpn()
+                                }
+                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            VectorIcon("SLIDERS", palette.textPrimary, Modifier.size(metrics.iconXs))
+                            Spacer(Modifier.width(tokens.spaceXs))
+                            Text(
+                                text = vpnCountryLabel,
+                                color = palette.textPrimary,
+                                fontSize = metrics.captionSp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1.05f)
                                 .testTag("livetv_geo_autoretry_btn")
                                 .tvGlassFocusable(
                                     palette = palette,
@@ -3025,55 +3227,6 @@ private fun LiveTvGeoBypassRecoveryCard(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .testTag("livetv_geo_open_vpn_btn")
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    isSelected = settings.browserVpnEnabled,
-                                    cornerRadius = tokens.radiusMd
-                                ) {
-                                    onOpenVpn()
-                                }
-                                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            VectorIcon("VPN", if (settings.browserVpnEnabled) palette.accent else palette.textPrimary, Modifier.size(metrics.iconXs))
-                            Spacer(Modifier.width(tokens.spaceXs))
-                            Text(
-                                text = vpnChipLabel,
-                                color = if (settings.browserVpnEnabled) palette.accent else palette.textPrimary,
-                                fontSize = metrics.captionSp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (hasNextChannel) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(0.85f)
-                                    .testTag("livetv_geo_next_btn")
-                                    .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) {
-                                        onNextChannel()
-                                    }
-                                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Next CH",
-                                    color = palette.textSecondary,
-                                    fontSize = metrics.captionSp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
                         }
                     }
                 }
@@ -4446,7 +4599,83 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     }
                 }
 
-                // 6. Startup & Timeshift Buffer
+                // 6. Stream Check Timeout & Auto-Retry Tuning
+                NexusCollapsibleSection(
+                    title = "Stream Check & Auto-Retry",
+                    summary = "${settings.liveTvLoadTimeoutSec}s • ${settings.liveTvMaxAutoRetries} retries",
+                    expanded = expandedSection == "watchdog",
+                    palette = palette,
+                    onToggle = { expandedSection = if (expandedSection == "watchdog") null else "watchdog" }
+                ) {
+                    Text("LOAD CHECK TIMEOUT", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                        listOf(6, 10, 15, 25).forEach { sec ->
+                            val active = settings.liveTvLoadTimeoutSec == sec
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
+                                        onUpdateSettings(settings.copy(liveTvLoadTimeoutSec = sec))
+                                    }
+                                    .padding(vertical = metrics.gapSm),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${sec}s",
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                    Text("MAX AUTO-RETRIES ON STALL / DROP", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                        listOf(0, 1, 2, 3, 5).forEach { count ->
+                            val active = settings.liveTvMaxAutoRetries == count
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
+                                        onUpdateSettings(settings.copy(liveTvMaxAutoRetries = count))
+                                    }
+                                    .padding(vertical = metrics.gapSm),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (count == 0) "Off" else "${count}x",
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                    Text("WAIT BETWEEN RETRIES", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                        listOf(1, 2, 4).forEach { delaySec ->
+                            val active = settings.liveTvAutoRetryDelaySec == delaySec
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvGlassFocusable(palette = palette, isSelected = active, cornerRadius = metrics.radiusSm) {
+                                        onUpdateSettings(settings.copy(liveTvAutoRetryDelaySec = delaySec))
+                                    }
+                                    .padding(vertical = metrics.gapSm),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${delaySec}s",
+                                    color = if (active) palette.accent else palette.textPrimary,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 7. Startup & Timeshift Buffer
                 NexusCollapsibleSection(
                     title = "Startup & Timeshift Buffer",
                     summary = "${settings.liveTvStartupMode.label.substringBefore(" ")} • ${if (settings.liveTvTimeshiftMinutes == 0) "Off" else "${settings.liveTvTimeshiftMinutes}m"}",

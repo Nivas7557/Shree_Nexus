@@ -1,6 +1,5 @@
 package tv.shree.nexus.ui.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -22,15 +21,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -40,13 +44,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import tv.shree.nexus.engine.YourTubePluginStatus
 
+// Kept strictly internal so default maintainer repository details are never exposed in the UI
 private const val OFFICIAL_MEDIA_PLUGIN_REPO = "Nivas7557/Shree_Media_Plugins"
 
 /**
- * Enhanced Android TV D-Pad & Pointer-Hover Plugin Repository List UI.
- * Displays saved extension repositories as rich focus-animated glass cards with smooth spring
- * scale, vertical lift, dynamic glowing elevation, animated focus indicator bar, 1-click Sync,
- * and an inline form to add custom GitHub `owner/repo` plugin sources.
+ * Dual-mode Plugin Repository selector (`Default` vs `Custom`) with 60fps TV D-Pad & hover motion.
+ * Hides the built-in official extension repository under the `Default` tab and allows adding
+ * custom GitHub `owner/repo` plugin sources only when the user selects the `Custom` tab.
  */
 @Composable
 fun PluginRepositoryListSection(
@@ -64,12 +68,21 @@ fun PluginRepositoryListSection(
     val tokens = LocalNexusTokens.current
     var draftRepoSlug by remember { mutableStateOf("") }
 
-    // Always ensure the official companion repo and currently active repo appear in the ordered list
-    val displayRepos = remember(savedRepos, activeRepo) {
-        (listOf(OFFICIAL_MEDIA_PLUGIN_REPO, activeRepo) + savedRepos)
+    val isOfficialActive = remember(activeRepo) {
+        activeRepo.isBlank() || activeRepo.trim().equals(OFFICIAL_MEDIA_PLUGIN_REPO, ignoreCase = true)
+    }
+
+    // Separate explicitly added custom repos from the hidden built-in default repo
+    val customRepos = remember(savedRepos, activeRepo) {
+        (listOf(activeRepo) + savedRepos)
             .map { it.trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && !it.equals(OFFICIAL_MEDIA_PLUGIN_REPO, ignoreCase = true) }
             .distinct()
+    }
+
+    // 0 = Default (Managed Built-in Source), 1 = Custom (User-added repositories)
+    var selectedTab by remember(isOfficialActive) {
+        mutableIntStateOf(if (isOfficialActive) 0 else 1)
     }
 
     Column(
@@ -98,13 +111,13 @@ fun PluginRepositoryListSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "PLUGIN REPOSITORIES (.dex)",
+                        text = "EXTENSION SOURCE (.dex)",
                         color = palette.accent,
                         fontSize = metrics.captionSp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${displayRepos.size} SOURCE${if (displayRepos.size == 1) "" else "S"}",
+                        text = if (isOfficialActive) "DEFAULT" else "CUSTOM",
                         color = Color.Black,
                         fontSize = metrics.microSp,
                         fontWeight = FontWeight.ExtraBold,
@@ -149,84 +162,144 @@ fun PluginRepositoryListSection(
             }
         }
 
-        // Animated TV D-Pad focusable repository list cards
-        Column(
+        // Default vs Custom Source Tab Row
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
+            horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
-            displayRepos.forEach { repoSlug ->
-                val isActive = repoSlug.equals(activeRepo.trim(), ignoreCase = true)
-                val isOfficial = repoSlug.equals(OFFICIAL_MEDIA_PLUGIN_REPO, ignoreCase = true)
-                PluginRepositoryListCard(
-                    repoSlug = repoSlug,
-                    isOfficial = isOfficial,
-                    isActive = isActive,
-                    pluginStatus = pluginStatus,
-                    palette = palette,
-                    onSelect = { onSelectRepo(repoSlug) },
-                    onRemove = if (!isOfficial) {
-                        { onRemoveRepo(repoSlug) }
-                    } else {
-                        null
-                    }
-                )
-            }
-        }
-
-        // Inline Add Custom GitHub Plugin Repository bar (owner/repo)
-        Column(verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)) {
-            Text(
-                text = "Add Custom Extension Repository (GitHub owner/repo)",
-                color = palette.textSecondary,
-                fontSize = metrics.captionSp,
-                fontWeight = FontWeight.Medium
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TvGlassTextField(
-                    value = draftRepoSlug,
-                    onValueChange = { draftRepoSlug = it },
-                    placeholder = "owner/Shree_Media_Plugins",
-                    palette = palette,
-                    fontSize = metrics.labelSp,
-                    cornerRadius = tokens.radiusMd,
-                    backgroundColor = Color(0x55000000),
-                    imeAction = ImeAction.Done,
-                    onSubmitText = { raw ->
-                        val cleaned = sanitizePluginRepoSlug(raw)
-                        if (cleaned != null) {
-                            onAddRepo(cleaned)
-                            draftRepoSlug = ""
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
+            listOf(
+                0 to "Default",
+                1 to if (customRepos.isEmpty()) "Custom" else "Custom (${customRepos.size})"
+            ).forEach { (tabIdx, tabLabel) ->
+                val isTabSelected = selectedTab == tabIdx
                 Box(
                     modifier = Modifier
-                        .testTag("plugin_repo_add_button")
+                        .weight(1f)
+                        .testTag(if (tabIdx == 0) "plugin_source_tab_default" else "plugin_source_tab_custom")
                         .tvGlassFocusable(
                             palette = palette,
-                            isSelected = draftRepoSlug.contains("/"),
+                            isSelected = isTabSelected,
                             cornerRadius = tokens.radiusMd
                         ) {
-                            val cleaned = sanitizePluginRepoSlug(draftRepoSlug)
-                            if (cleaned != null) {
-                                onAddRepo(cleaned)
-                                draftRepoSlug = ""
+                            selectedTab = tabIdx
+                            if (tabIdx == 0 && !isOfficialActive) {
+                                onSelectRepo(OFFICIAL_MEDIA_PLUGIN_REPO)
                             }
                         }
                         .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Add Repo",
-                        color = palette.textPrimary,
+                        text = tabLabel,
+                        color = if (isTabSelected) palette.accent else palette.textPrimary,
                         fontSize = metrics.labelSp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
                     )
+                }
+            }
+        }
+
+        if (selectedTab == 0) {
+            // Built-in managed Default source (hides underlying owner/repo slug completely)
+            PluginRepositoryListCard(
+                title = "Built-in Official Source (Default)",
+                subtitle = "Managed YourTube extractor extension • Auto-synced & verified",
+                isActive = isOfficialActive,
+                pluginStatus = pluginStatus,
+                palette = palette,
+                badgeIdle = "DEFAULT",
+                testTag = "plugin_repo_card_default",
+                onSelect = { onSelectRepo(OFFICIAL_MEDIA_PLUGIN_REPO) },
+                onRemove = null
+            )
+        } else {
+            // User-configured Custom GitHub repositories
+            if (customRepos.isEmpty()) {
+                Text(
+                    text = "No custom extension repositories added yet. Enter any GitHub owner/repo below to override the default source.",
+                    color = palette.textMuted,
+                    fontSize = metrics.captionSp
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
+                ) {
+                    customRepos.forEach { repoSlug ->
+                        val isActive = repoSlug.equals(activeRepo.trim(), ignoreCase = true)
+                        val ownerName = repoSlug.substringBefore('/', "")
+                        val repoName = repoSlug.substringAfter('/', repoSlug)
+                        PluginRepositoryListCard(
+                            title = repoName,
+                            subtitle = "$ownerName/$repoName • Custom GitHub Repo",
+                            isActive = isActive,
+                            pluginStatus = pluginStatus,
+                            palette = palette,
+                            badgeIdle = "CUSTOM",
+                            testTag = "plugin_repo_card_${repoSlug.replace('/', '_')}",
+                            onSelect = { onSelectRepo(repoSlug) },
+                            onRemove = { onRemoveRepo(repoSlug) }
+                        )
+                    }
+                }
+            }
+
+            // Inline Add Custom GitHub Plugin Repository bar (neutral placeholder)
+            Column(verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)) {
+                Text(
+                    text = "Add Custom Extension Repository (GitHub owner/repo)",
+                    color = palette.textSecondary,
+                    fontSize = metrics.captionSp,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TvGlassTextField(
+                        value = draftRepoSlug,
+                        onValueChange = { draftRepoSlug = it },
+                        placeholder = "owner/repository",
+                        palette = palette,
+                        fontSize = metrics.labelSp,
+                        cornerRadius = tokens.radiusMd,
+                        backgroundColor = Color(0x55000000),
+                        imeAction = ImeAction.Done,
+                        onSubmitText = { raw ->
+                            val cleaned = sanitizePluginRepoSlug(raw)
+                            if (cleaned != null) {
+                                onAddRepo(cleaned)
+                                draftRepoSlug = ""
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .testTag("plugin_repo_add_button")
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = draftRepoSlug.contains("/"),
+                                cornerRadius = tokens.radiusMd
+                            ) {
+                                val cleaned = sanitizePluginRepoSlug(draftRepoSlug)
+                                if (cleaned != null) {
+                                    onAddRepo(cleaned)
+                                    draftRepoSlug = ""
+                                }
+                            }
+                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Add Repo",
+                            color = palette.textPrimary,
+                            fontSize = metrics.labelSp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -247,20 +320,18 @@ private fun sanitizePluginRepoSlug(raw: String): String? {
 }
 
 /**
- * Single focus-animated Plugin Repository card tuned specifically for Android TV D-Pad remote
- * navigation and mouse/air-mouse hover:
- * - Spring scale (1.045f focused / 1.022f hovered / 1.0f idle)
- * - Dynamic glowing shadow elevation (18.dp focused / 11.dp hovered / 4.dp active)
- * - Vertical float lift (-4.dp focused) + expanding leading focus accent bar
- * - Sibling Delete pill outside the main card node so there are zero nested-focusable traps.
+ * Single 60fps focus-animated Plugin Repository card with luminous D-Pad focus rim, outer glow aura,
+ * calm selected styling (clearly distinct from the active D-Pad cursor), and sibling Delete action.
  */
 @Composable
 private fun PluginRepositoryListCard(
-    repoSlug: String,
-    isOfficial: Boolean,
+    title: String,
+    subtitle: String,
     isActive: Boolean,
     pluginStatus: YourTubePluginStatus,
     palette: NexusPalette,
+    badgeIdle: String,
+    testTag: String,
     onSelect: () -> Unit,
     onRemove: (() -> Unit)?
 ) {
@@ -272,29 +343,37 @@ private fun PluginRepositoryListCard(
     val isHighlighted = isFocused || isHovered
     val cardShape = remember(tokens.radiusLg) { RoundedCornerShape(tokens.radiusLg) }
 
-    // Tight critically-damped 60fps spring animations for Android TV D-Pad focus & hover (zero GPU shadow blur thrashing)
     val cardScale by animateFloatAsState(
         targetValue = when {
-            isFocused -> 1.032f
-            isHovered -> 1.018f
+            isFocused -> tokens.focusScaleCard
+            isHovered -> 1.022f
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
         label = "pluginRepoScale"
     )
     val cardLiftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -2.8f
-            isHovered -> -1.5f
+            isFocused -> -3.0f
+            isHovered -> -1.6f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
         label = "pluginRepoLift"
     )
+    val glowAlpha by animateFloatAsState(
+        targetValue = when {
+            isFocused -> 0.44f
+            isHovered -> 0.24f
+            else -> 0f
+        },
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
+        label = "pluginRepoGlow"
+    )
     val borderWidth = when {
-        isFocused -> tokens.focusBorderWidth
-        isHovered -> tokens.focusBorderWidth * 0.8f
-        isActive -> tokens.selectedBorderWidth
+        isFocused -> tokens.focusBorderWidth.coerceAtLeast(2.2.dp)
+        isHovered -> (tokens.focusBorderWidth * 0.88f).coerceAtLeast(1.6.dp)
+        isActive -> 0.9.dp
         else -> metrics.hairlineWidth
     }
     val accentBarHeight by animateDpAsState(
@@ -304,24 +383,20 @@ private fun PluginRepositoryListCard(
             isActive -> metrics.scaledDp(20f, 15f, 24f)
             else -> metrics.scaledDp(10f, 8f, 14f)
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
         label = "pluginRepoBarHeight"
     )
-
-    val ownerName = repoSlug.substringBefore('/', "")
-    val repoName = repoSlug.substringAfter('/', repoSlug)
 
     val statusPillText = when {
         isActive && pluginStatus.isSyncing -> "SYNCING"
         isActive && pluginStatus.isInstalled -> "ACTIVE • ${pluginStatus.installedVersion.ifBlank { "READY" }}"
         isActive -> "ACTIVE"
-        isOfficial -> "OFFICIAL"
-        else -> "CUSTOM"
+        else -> badgeIdle
     }
     val statusPillBg = when {
         isActive && pluginStatus.isSyncing -> Color(0xFFF59E0B)
         isActive -> palette.accent
-        isHighlighted -> Color.White.copy(alpha = 0.90f)
+        isHighlighted -> Color.White.copy(alpha = 0.92f)
         else -> Color(0x33FFFFFF)
     }
     val statusPillFg = if (isActive || isHighlighted) Color.Black else palette.textSecondary
@@ -333,17 +408,29 @@ private fun PluginRepositoryListCard(
         horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Primary 60fps TV D-Pad & Hover animated repository card
         Row(
             modifier = Modifier
                 .weight(1f)
-                .testTag("plugin_repo_card_${repoSlug.replace('/', '_')}")
+                .testTag(testTag)
                 .graphicsLayer {
                     scaleX = cardScale
                     scaleY = cardScale
                     translationY = cardLiftY
                     shape = cardShape
-                    clip = true
+                    clip = false
+                }
+                .drawBehind {
+                    if (glowAlpha > 0.01f) {
+                        val spreadPx = 3.5.dp.toPx()
+                        val crPx = tokens.radiusLg.toPx() + spreadPx * 0.5f
+                        drawRoundRect(
+                            color = palette.accent.copy(alpha = glowAlpha),
+                            topLeft = Offset(-spreadPx, -spreadPx),
+                            size = Size(size.width + spreadPx * 2f, size.height + spreadPx * 2f),
+                            cornerRadius = CornerRadius(crPx, crPx),
+                            style = Stroke(width = 4.2.dp.toPx())
+                        )
+                    }
                 }
                 .background(
                     brush = palette.glossyCardBrush(focused = isHighlighted, selected = isActive),
@@ -363,7 +450,6 @@ private fun PluginRepositoryListCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
-            // Animated leading glow accent bar that expands on TV D-Pad focus
             Box(
                 modifier = Modifier
                     .width(metrics.scaledDp(3.5f, 2.5f, 4.5f))
@@ -378,51 +464,50 @@ private fun PluginRepositoryListCard(
                     )
             )
 
-            // Repository icon medallion
             Box(
                 modifier = Modifier
                     .size(metrics.badgeSquareSize)
                     .clip(RoundedCornerShape(tokens.radiusMd))
                     .background(
-                        if (isHighlighted || isActive) palette.accent.copy(alpha = 0.22f) else Color(0x1EFFFFFF)
+                        if (isHighlighted) palette.accent.copy(alpha = 0.28f)
+                        else if (isActive) palette.accent.copy(alpha = 0.16f)
+                        else Color(0x1EFFFFFF)
                     )
                     .border(
                         width = metrics.hairlineWidth,
-                        color = if (isHighlighted || isActive) palette.accent.copy(alpha = 0.6f) else Color(0x26FFFFFF),
+                        color = if (isHighlighted || isActive) palette.accent.copy(alpha = 0.5f) else Color(0x26FFFFFF),
                         shape = RoundedCornerShape(tokens.radiusMd)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 VectorIcon(
                     type = if (isActive) "CHECK" else "DOWNLOAD",
-                    tint = if (isHighlighted || isActive) palette.accent else palette.textSecondary,
+                    tint = if (isHighlighted) Color.White else if (isActive) palette.accent else palette.textSecondary,
                     modifier = Modifier.size(metrics.iconSm)
                 )
             }
 
-            // Repo name + owner/slug metadata
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.5f)
             ) {
                 Text(
-                    text = repoName,
-                    color = if (isHighlighted || isActive) Color.White else palette.textPrimary,
+                    text = title,
+                    color = if (isHighlighted) Color.White else if (isActive) palette.accent else palette.textPrimary,
                     fontSize = metrics.labelSp,
                     fontWeight = if (isHighlighted || isActive) FontWeight.Bold else FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (isOfficial) "$ownerName/$repoName • Verified Companion Repo" else "$ownerName/$repoName • Custom GitHub Repo",
-                    color = if (isHighlighted) palette.textPrimary.copy(alpha = 0.85f) else palette.textMuted,
+                    text = subtitle,
+                    color = if (isHighlighted) Color.White.copy(alpha = 0.90f) else palette.textMuted,
                     fontSize = metrics.microSp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Status / Active pill badge
             Text(
                 text = statusPillText,
                 color = statusPillFg,
@@ -436,11 +521,10 @@ private fun PluginRepositoryListCard(
             )
         }
 
-        // Separate sibling Remove button for custom repos (zero nested focusables!)
         if (onRemove != null) {
             Box(
                 modifier = Modifier
-                    .testTag("plugin_repo_remove_${repoSlug.replace('/', '_')}")
+                    .testTag("${testTag}_remove")
                     .tvGlassFocusable(
                         palette = palette,
                         cornerRadius = tokens.radiusMd

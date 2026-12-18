@@ -251,20 +251,20 @@ private fun SidebarNavItem(
     val slideX by animateDpAsState(
         targetValue = when {
             compactRail -> 0.dp
-            isFocused -> 5.dp
+            isFocused -> 6.dp
             isSelected -> 2.dp
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
         label = "sidebarItemSlide"
     )
     val indicatorHeight by animateDpAsState(
         targetValue = when {
-            isFocused -> iconSize + 4.dp
+            isFocused -> iconSize + 5.dp
             isSelected -> iconSize
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
         label = "sidebarBarHeight"
     )
 
@@ -291,8 +291,8 @@ private fun SidebarNavItem(
                 palette = palette,
                 isSelected = isSelected,
                 cornerRadius = tokens.radiusLg,
-                scaleOnFocus = if (compactRail) 1.05f else 1.04f,
-                borderlessWhenIdle = !isSelected,
+                scaleOnFocus = if (compactRail) 1.055f else 1.045f,
+                borderlessWhenIdle = true,
                 onFocusStateChanged = { isFocused = it },
                 onClick = { onEnterWorkspace() }
             )
@@ -303,18 +303,28 @@ private fun SidebarNavItem(
         if (!compactRail && (isSelected || isFocused)) {
             Box(
                 modifier = Modifier
-                    .width(3.dp)
+                    .width(if (isFocused) 3.5.dp else 3.dp)
                     .height(indicatorHeight)
                     .clip(RoundedCornerShape(99.dp))
                     .background(
-                        Brush.verticalGradient(listOf(Color.White, palette.accent, palette.secondary))
+                        Brush.verticalGradient(
+                            if (isFocused) {
+                                listOf(Color.White, palette.accent, Color.White)
+                            } else {
+                                listOf(palette.accent.copy(alpha = 0.85f), palette.secondary.copy(alpha = 0.65f))
+                            }
+                        )
                     )
             )
         }
         Box(contentAlignment = Alignment.Center) {
             VectorIcon(
                 type = destination.iconType,
-                tint = if (isSelected || isFocused) palette.accent else palette.textSecondary,
+                tint = when {
+                    isFocused -> Color.White
+                    isSelected -> palette.accent
+                    else -> palette.textSecondary
+                },
                 modifier = Modifier.size(iconSize)
             )
             if (compactRail && badge != null) {
@@ -331,9 +341,17 @@ private fun SidebarNavItem(
         if (!compactRail) {
             Text(
                 text = destination.title,
-                color = if (isSelected || isFocused) palette.textPrimary else palette.textSecondary,
+                color = when {
+                    isFocused -> Color.White
+                    isSelected -> palette.accent
+                    else -> palette.textPrimary.copy(alpha = 0.86f)
+                },
                 fontSize = labelSp,
-                fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = when {
+                    isFocused -> FontWeight.Bold
+                    isSelected -> FontWeight.SemiBold
+                    else -> FontWeight.Medium
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)

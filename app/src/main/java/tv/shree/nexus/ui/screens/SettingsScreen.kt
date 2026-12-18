@@ -31,14 +31,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -112,6 +118,8 @@ import tv.shree.nexus.ui.components.tvInteractive
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
 import tv.shree.nexus.ui.components.tvSkipFocus
+
+private const val OFFICIAL_PLUGIN_REPO_INTERNAL = "Nivas7557/Shree_Media_Plugins"
 
 private enum class SettingsCategory(
     val title: String,
@@ -387,6 +395,7 @@ fun SettingsScreen(
                         SettingsCategory.DIAGNOSTICS -> if (crashLogCount > 0) "$crashLogCount" else "Clean"
                     }
 
+                    var isItemFocused by remember { mutableStateOf(false) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -398,6 +407,7 @@ fun SettingsScreen(
                                 idleFill = Color(0x0DFFFFFF),
                                 slideOnFocusDp = metrics.gapXs * 0.7f,
                                 onFocusStateChanged = { focused ->
+                                    isItemFocused = focused
                                     if (focused) focusedCategory = category
                                 }
                             ) {
@@ -411,20 +421,24 @@ fun SettingsScreen(
                         Box(
                             modifier = Modifier
                                 .width(metrics.scaledDp(3f, min = 2.5f, max = 4f))
-                                .height(if (isSelected) metrics.iconMd else metrics.iconXs)
+                                .height(if (isItemFocused) metrics.iconMd * 1.15f else if (isSelected) metrics.iconMd else metrics.iconXs)
                                 .clip(CircleShape)
-                                .background(if (isSelected) palette.accent else Color(0x28FFFFFF))
+                                .background(if (isItemFocused) Color.White else if (isSelected) palette.accent else Color(0x28FFFFFF))
                         )
                         Box(
                             modifier = Modifier
                                 .size(metrics.scaledDp(30f, min = 26f, max = 36f))
                                 .clip(RoundedCornerShape(metrics.radiusSm))
-                                .background(if (isSelected) palette.accent.copy(alpha = 0.18f) else Color(0x14FFFFFF)),
+                                .background(
+                                    if (isItemFocused) palette.accent.copy(alpha = 0.28f)
+                                    else if (isSelected) palette.accent.copy(alpha = 0.16f)
+                                    else Color(0x14FFFFFF)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             VectorIcon(
                                 type = category.iconKey,
-                                tint = if (isSelected) palette.accent else palette.textSecondary,
+                                tint = if (isItemFocused) Color.White else if (isSelected) palette.accent else palette.textSecondary,
                                 modifier = Modifier.size(metrics.iconSm)
                             )
                         }
@@ -434,15 +448,15 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = category.title,
-                                color = if (isSelected) palette.accent else palette.textPrimary,
+                                color = if (isItemFocused) Color.White else if (isSelected) palette.accent else palette.textPrimary,
                                 fontSize = metrics.bodySp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                fontWeight = if (isItemFocused || isSelected) FontWeight.Bold else FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = badgeText,
-                                color = if (isSelected) palette.accent.copy(alpha = 0.88f) else palette.textMuted,
+                                color = if (isItemFocused) Color.White.copy(alpha = 0.90f) else if (isSelected) palette.accent.copy(alpha = 0.88f) else palette.textMuted,
                                 fontSize = metrics.captionSp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
@@ -1330,6 +1344,81 @@ fun SettingsScreen(
                                     palette = palette
                                 ) { onUpdateSettings(settings.copy(autoHideSidebarInFullscreen = it)) }
                             }
+
+                            SettingsGlassCard(palette = palette) {
+                                SettingsSubLabel("LIVE TV STREAM CHECK & AUTO-RETRY", palette)
+                                Text(
+                                    text = "Customize how long Live TV waits on loading/stalled channels before retrying or showing recovery options.",
+                                    color = palette.textMuted,
+                                    fontSize = metrics.captionSp
+                                )
+
+                                Text(
+                                    text = "STREAM LOAD CHECK TIMEOUT",
+                                    color = palette.textSecondary,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    listOf(
+                                        6 to "6s (Fast Zap)",
+                                        10 to "10s (Balanced)",
+                                        15 to "15s (Slow Net)",
+                                        25 to "25s (Patient)"
+                                    ).forEach { (sec, label) ->
+                                        GlassOptionPill(label, settings.liveTvLoadTimeoutSec == sec, palette) {
+                                            onUpdateSettings(settings.copy(liveTvLoadTimeoutSec = sec))
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = "MAX AUTO-RETRIES ON DROP OR TIMEOUT",
+                                    color = palette.textSecondary,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    listOf(
+                                        0 to "0 (Manual)",
+                                        1 to "1 Retry",
+                                        2 to "2 Retries",
+                                        3 to "3 Retries",
+                                        5 to "5 Retries"
+                                    ).forEach { (count, label) ->
+                                        GlassOptionPill(label, settings.liveTvMaxAutoRetries == count, palette) {
+                                            onUpdateSettings(settings.copy(liveTvMaxAutoRetries = count))
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = "WAIT DELAY BETWEEN AUTO-RETRIES",
+                                    color = palette.textSecondary,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    listOf(
+                                        1 to "1s (Instant)",
+                                        2 to "2s (Balanced)",
+                                        4 to "4s (Calm)"
+                                    ).forEach { (sec, label) ->
+                                        GlassOptionPill(label, settings.liveTvAutoRetryDelaySec == sec, palette) {
+                                            onUpdateSettings(settings.copy(liveTvAutoRetryDelaySec = sec))
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         SettingsCategory.YOURTUBE -> {
@@ -1428,7 +1517,12 @@ fun SettingsScreen(
                                                     savedPluginRepos = merged
                                                 )
                                             )
-                                            Toast.makeText(context, "Active plugin repo: $repoSlug", Toast.LENGTH_SHORT).show()
+                                            val shownLabel = if (repoSlug.equals(OFFICIAL_PLUGIN_REPO_INTERNAL, ignoreCase = true)) {
+                                                "Default Source"
+                                            } else {
+                                                repoSlug
+                                            }
+                                            Toast.makeText(context, "Active plugin source: $shownLabel", Toast.LENGTH_SHORT).show()
                                         },
                                         onAddRepo = { newRepoSlug ->
                                             val merged = (settings.savedPluginRepos + newRepoSlug).distinct()
@@ -1438,12 +1532,17 @@ fun SettingsScreen(
                                                     savedPluginRepos = merged
                                                 )
                                             )
-                                            Toast.makeText(context, "Added & selected $newRepoSlug", Toast.LENGTH_SHORT).show()
+                                            val shownLabel = if (newRepoSlug.equals(OFFICIAL_PLUGIN_REPO_INTERNAL, ignoreCase = true)) {
+                                                "Default Source"
+                                            } else {
+                                                newRepoSlug
+                                            }
+                                            Toast.makeText(context, "Added & selected $shownLabel", Toast.LENGTH_SHORT).show()
                                         },
                                         onRemoveRepo = { removeSlug ->
                                             val remaining = settings.savedPluginRepos
                                                 .filterNot { it.equals(removeSlug, ignoreCase = true) }
-                                                .ifEmpty { listOf("Nivas7557/Shree_Media_Plugins") }
+                                                .ifEmpty { listOf(OFFICIAL_PLUGIN_REPO_INTERNAL) }
                                             val nextActive = if (settings.mediaPluginRepo.equals(removeSlug, ignoreCase = true)) {
                                                 remaining.first()
                                             } else {
@@ -1455,7 +1554,7 @@ fun SettingsScreen(
                                                     savedPluginRepos = remaining
                                                 )
                                             )
-                                            Toast.makeText(context, "Removed $removeSlug", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Removed custom repo", Toast.LENGTH_SHORT).show()
                                         },
                                         onSyncActiveRepo = {
                                             if (!ytPluginStatus.isSyncing) {
@@ -1964,25 +2063,71 @@ fun SettingsScreen(
                                         onUpdateSettings(settings.copy(autoCheckAppUpdates = enabled))
                                     }
 
-                                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
-                                        Text(
-                                            text = "GitHub Releases Repository (owner/repo)",
-                                            color = palette.textSecondary,
-                                            fontSize = metrics.labelSp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                        TvGlassTextField(
-                                            value = settings.githubReleaseRepo,
-                                            onValueChange = { raw ->
-                                                onUpdateSettings(settings.copy(githubReleaseRepo = raw.trim()))
-                                            },
-                                            placeholder = "Nivas7557/Shree_Nexus_New",
-                                            palette = palette,
-                                            fontSize = metrics.bodySp,
-                                            cornerRadius = metrics.radiusMd,
-                                            backgroundColor = Color(0x55000000),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
+                                    val isUsingDefaultReleaseRepo = settings.githubReleaseRepo.isBlank() ||
+                                        settings.githubReleaseRepo.equals(BuildConfig.DEFAULT_GITHUB_REPO, ignoreCase = true)
+                                    var showCustomReleaseSource by remember(isUsingDefaultReleaseRepo) {
+                                        mutableStateOf(!isUsingDefaultReleaseRepo)
+                                    }
+                                    var customReleaseDraft by remember(isUsingDefaultReleaseRepo, settings.githubReleaseRepo) {
+                                        mutableStateOf(if (isUsingDefaultReleaseRepo) "" else settings.githubReleaseRepo)
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                        SettingsSubLabel("RELEASE SOURCE", palette)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                        ) {
+                                            GlassOptionPill(
+                                                label = "Default",
+                                                isSelected = !showCustomReleaseSource && isUsingDefaultReleaseRepo,
+                                                palette = palette,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                showCustomReleaseSource = false
+                                                onUpdateSettings(settings.copy(githubReleaseRepo = BuildConfig.DEFAULT_GITHUB_REPO))
+                                            }
+                                            GlassOptionPill(
+                                                label = "Custom",
+                                                isSelected = showCustomReleaseSource || !isUsingDefaultReleaseRepo,
+                                                palette = palette,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                showCustomReleaseSource = true
+                                            }
+                                        }
+                                        if (!showCustomReleaseSource && isUsingDefaultReleaseRepo) {
+                                            Text(
+                                                text = "Official Release Channel (Default) • Built-in updates managed automatically",
+                                                color = palette.textMuted,
+                                                fontSize = metrics.captionSp
+                                            )
+                                        } else {
+                                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                                                Text(
+                                                    text = "Custom GitHub Releases Repository (owner/repo)",
+                                                    color = palette.textSecondary,
+                                                    fontSize = metrics.labelSp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                                TvGlassTextField(
+                                                    value = customReleaseDraft,
+                                                    onValueChange = { raw ->
+                                                        customReleaseDraft = raw
+                                                        val trimmed = raw.trim()
+                                                        if (trimmed.contains('/')) {
+                                                            onUpdateSettings(settings.copy(githubReleaseRepo = trimmed))
+                                                        }
+                                                    },
+                                                    placeholder = "owner/repository",
+                                                    palette = palette,
+                                                    fontSize = metrics.bodySp,
+                                                    cornerRadius = metrics.radiusMd,
+                                                    backgroundColor = Color(0x55000000),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
@@ -2292,29 +2437,29 @@ internal fun Modifier.settingsInteractiveSurface(
     val isHovered by hoverSource.collectIsHoveredAsState()
     val shape = remember(resolvedCorner) { RoundedCornerShape(resolvedCorner) }
 
-    // Pre-cache gradient brushes so state transitions never allocate Brush objects on every frame
+    // Pre-cache gradient brushes so state transitions never allocate Brush objects on every frame.
+    // D-Pad focus pops with rich luminous gradient fill while Selected (unfocused) stays calm & understated.
     val focusedBrush = remember(palette) {
-        Brush.horizontalGradient(
+        Brush.linearGradient(
             listOf(
-                palette.accent.copy(alpha = 0.28f),
-                palette.cardSurfaceBase.copy(alpha = 0.94f),
-                palette.secondary.copy(alpha = 0.16f)
+                lerp(palette.cardSurfaceBase, palette.accent, 0.42f).copy(alpha = 0.96f),
+                lerp(palette.cardSurfaceBase, palette.secondary, 0.30f).copy(alpha = 0.94f),
+                lerp(palette.cardSurfaceBase, palette.accent, 0.22f).copy(alpha = 0.97f)
             )
         )
     }
     val hoveredBrush = remember(palette) {
-        Brush.horizontalGradient(
+        Brush.linearGradient(
             listOf(
-                palette.accent.copy(alpha = 0.22f),
-                palette.cardSurfaceBase.copy(alpha = 0.92f),
-                palette.secondary.copy(alpha = 0.12f)
+                lerp(palette.cardSurfaceBase, palette.accent, 0.28f).copy(alpha = 0.94f),
+                lerp(palette.cardSurfaceBase, palette.secondary, 0.20f).copy(alpha = 0.94f)
             )
         )
     }
     val selectedBrush = remember(palette) {
         Brush.horizontalGradient(
             listOf(
-                palette.accent.copy(alpha = 0.17f),
+                lerp(palette.cardSurfaceBase, palette.accent, 0.13f).copy(alpha = 0.86f),
                 palette.cardSurfaceBase.copy(alpha = 0.88f)
             )
         )
@@ -2328,25 +2473,33 @@ internal fun Modifier.settingsInteractiveSurface(
         )
     }
 
-    // Tight critically-damped 60fps spring scale on Android TV D-Pad focus and pointer hover (unified 1.04x outside Sidebar)
+    // Smooth 60fps spring scale, lift & outer glow aura on TV D-Pad focus and pointer hover
     val scale by animateFloatAsState(
         targetValue = when {
-            isFocused -> 1.04f
-            isHovered -> 1.02f
+            isFocused -> 1.045f
+            isHovered -> 1.022f
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
         label = "settingsTileScale"
     )
-    // Gentle upward float lift on focus/hover
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -2.2f
-            isHovered -> -1.2f
+            isFocused -> -3.0f
+            isHovered -> -1.6f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
         label = "settingsTileLift"
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = when {
+            isFocused -> 0.44f
+            isHovered -> 0.24f
+            else -> 0f
+        },
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
+        label = "settingsTileGlow"
     )
     val zeroDp = remember { Dp(0f) }
     val slideX by animateDpAsState(
@@ -2354,10 +2507,10 @@ internal fun Modifier.settingsInteractiveSurface(
             slideOnFocusDp <= zeroDp -> zeroDp
             isFocused -> slideOnFocusDp
             isHovered -> slideOnFocusDp * 0.65f
-            isSelected -> slideOnFocusDp * 0.45f
+            isSelected -> slideOnFocusDp * 0.30f
             else -> zeroDp
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
         label = "settingsTileSlideX"
     )
     val bgBrush = when {
@@ -2375,23 +2528,36 @@ internal fun Modifier.settingsInteractiveSurface(
             translationX = slideX.toPx()
             translationY = liftY
             this.shape = shape
-            clip = true
+            clip = false
+        }
+        .drawBehind {
+            if (glowAlpha > 0.01f) {
+                val spreadPx = 3.5.dp.toPx()
+                val crPx = resolvedCorner.toPx() + spreadPx * 0.5f
+                drawRoundRect(
+                    color = palette.accent.copy(alpha = glowAlpha),
+                    topLeft = Offset(-spreadPx, -spreadPx),
+                    size = Size(size.width + spreadPx * 2f, size.height + spreadPx * 2f),
+                    cornerRadius = CornerRadius(crPx, crPx),
+                    style = Stroke(width = 4.2.dp.toPx())
+                )
+            }
         }
         .background(bgBrush, shape)
 
     val styled = when {
         isFocused -> base.border(
-            width = metrics.scaledDp(1.85f),
+            width = metrics.scaledDp(2.2f),
             brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
             shape = shape
         )
         isHovered -> base.border(
-            width = metrics.scaledDp(1.4f),
+            width = metrics.scaledDp(1.6f),
             brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
             shape = shape
         )
         isSelected -> base.border(
-            width = metrics.scaledDp(1.05f),
+            width = 0.85.dp,
             brush = palette.glossyBorderBrush(focused = false, selected = true),
             shape = shape
         )
@@ -2507,6 +2673,7 @@ internal fun GlassOptionPill(
     onClick: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
+    var isFocused by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -2516,6 +2683,7 @@ internal fun GlassOptionPill(
                 isSelected = isSelected,
                 cornerRadius = metrics.scaledDp(99f),
                 idleFill = Color(0x16FFFFFF),
+                onFocusStateChanged = { isFocused = it },
                 onClick = onClick
             )
             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
@@ -2527,14 +2695,14 @@ internal fun GlassOptionPill(
                 modifier = Modifier
                     .size(metrics.statusDotSize)
                     .clip(CircleShape)
-                    .background(palette.accent)
+                    .background(if (isFocused) Color.White else palette.accent)
             )
         }
         Text(
             text = label,
-            color = if (isSelected) palette.accent else palette.textPrimary,
+            color = if (isFocused) Color.White else if (isSelected) palette.accent else palette.textPrimary,
             fontSize = metrics.labelSp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

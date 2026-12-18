@@ -361,6 +361,15 @@ object AppUpdaterEngine {
         _state.value = AppUpdateUiState.Idle
     }
 
+    private fun displayRepoName(repoSlug: String): String {
+        val def = BuildConfig.DEFAULT_GITHUB_REPO.trim()
+        return if (def.isNotBlank() && repoSlug.trim().equals(def, ignoreCase = true)) {
+            "default release channel"
+        } else {
+            repoSlug
+        }
+    }
+
     // Fetch latest release metadata from GitHub Releases REST API (zero auth required for public repos)
     // - includeBeta == false: queries releases list and picks newest non-draft Stable release with valid APK
     // - includeBeta == true: queries releases list and picks newest non-draft Stable or Beta release with valid APK
@@ -382,8 +391,9 @@ object AppUpdaterEngine {
             )
             try {
                 val code = conn.responseCode
+                val shownRepo = displayRepoName(repoSlug)
                 if (code == 404) {
-                    error("No GitHub Releases published yet for $repoSlug")
+                    error("No GitHub Releases published yet for $shownRepo")
                 }
                 if (code == 403 || code == 429) {
                     error("GitHub API rate limit reached. Try again later")
@@ -401,7 +411,7 @@ object AppUpdaterEngine {
                     val parsed = parseReleaseJson(entry)
                     if (parsed != null) return@runCatching parsed
                 }
-                error(if (includeBeta) "No Stable or Beta APK releases found for $repoSlug" else "No Stable APK releases found for $repoSlug")
+                error(if (includeBeta) "No Stable or Beta APK releases found for $shownRepo" else "No Stable APK releases found for $shownRepo")
             } finally {
                 conn.disconnect()
             }

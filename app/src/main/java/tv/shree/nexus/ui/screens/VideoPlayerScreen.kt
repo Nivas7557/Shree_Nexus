@@ -957,10 +957,9 @@ fun VideoPlayerScreen(
                     ""
                 }
                 val errorPrimaryFocus = remember { FocusRequester() }
-                val focusVpnBypass = offerVpnBypass && recaptureOrigin.isBlank()
-                val focusRecapture = !focusVpnBypass && recaptureOrigin.isNotBlank()
-                val focusRetry = !focusVpnBypass && !focusRecapture && !isDeadLocalProxy
-                val focusBack = !focusVpnBypass && !focusRecapture && isDeadLocalProxy
+                val focusRecapture = recaptureOrigin.isNotBlank()
+                val focusRetry = !focusRecapture && !isDeadLocalProxy
+                val focusBack = !focusRecapture && isDeadLocalProxy
 
                 BackHandler(enabled = isScreenActive && !showVpnSheet) {
                     exoPlayer.stop()
@@ -1032,7 +1031,76 @@ fun VideoPlayerScreen(
                             maxLines = 3
                         )
                         Spacer(Modifier.height(metrics.scaledDp(2f)))
-                        // Primary recovery strip: 1-click ShreeVPN Geo-Bypass / Relay Switch + Country Picker when blocked
+                        // Row 1: Primary Retry / Auto Re-Capture + Back controls
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (recaptureOrigin.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .then(if (focusRecapture) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
+                                        .tvGlassFocusable(palette = palette, isSelected = focusRecapture, cornerRadius = metrics.radiusMd) {
+                                            exoPlayer.stop()
+                                            onRequestRecapture(
+                                                PendingRecaptureRequest(
+                                                    oldUri = canonicalStreamUrl ?: activeSession.uri,
+                                                    title = activeSession.title,
+                                                    format = activeSession.format,
+                                                    originPageUrl = recaptureOrigin,
+                                                    telegramSourceUrl = activeSession.telegramSourceUrl,
+                                                    resumePositionMs = livePositionRef.longValue.coerceAtLeast(activeSession.resumePositionMs)
+                                                )
+                                            )
+                                        }
+                                        .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm))
+                                    Text(
+                                        text = "Auto Re-Capture",
+                                        color = palette.textPrimary,
+                                        fontSize = metrics.bodySp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (!isDeadLocalProxy) {
+                                Row(
+                                    modifier = Modifier
+                                        .then(if (focusRetry) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
+                                        .tvGlassFocusable(palette = palette, isSelected = focusRetry, cornerRadius = metrics.radiusMd) {
+                                            playbackErrorMessage = null
+                                            playerFailureDiagnostic = null
+                                            liveAutoRetries = 0
+                                            exoPlayer.prepare()
+                                            exoPlayer.playWhenReady = true
+                                        }
+                                        .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
+                                    Text("Retry", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .then(if (focusBack) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
+                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
+                                        exoPlayer.stop()
+                                        onExitPlayback()
+                                    }
+                                    .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                            ) {
+                                VectorIcon("BACK", palette.textSecondary, Modifier.size(metrics.iconSm))
+                                Text("Back", color = palette.textSecondary, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        // Row 2: ShreeVPN recovery & country picker directly underneath Retry & Back
                         if (offerVpnBypass) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
@@ -1040,9 +1108,8 @@ fun VideoPlayerScreen(
                             ) {
                                 Row(
                                     modifier = Modifier
-                                        .then(if (focusVpnBypass) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
                                         .testTag("player_error_vpn_bypass_btn")
-                                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusMd) {
+                                        .tvGlassFocusable(palette = palette, isSelected = settings.browserVpnEnabled, cornerRadius = metrics.radiusMd) {
                                             playbackErrorMessage = null
                                             playerFailureDiagnostic = null
                                             liveAutoRetries = 0
@@ -1098,74 +1165,6 @@ fun VideoPlayerScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                            }
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (recaptureOrigin.isNotBlank()) {
-                                Row(
-                                    modifier = Modifier
-                                        .then(if (focusRecapture) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
-                                        .tvGlassFocusable(palette = palette, isSelected = !focusVpnBypass, cornerRadius = metrics.radiusMd) {
-                                            exoPlayer.stop()
-                                            onRequestRecapture(
-                                                PendingRecaptureRequest(
-                                                    oldUri = canonicalStreamUrl ?: activeSession.uri,
-                                                    title = activeSession.title,
-                                                    format = activeSession.format,
-                                                    originPageUrl = recaptureOrigin,
-                                                    telegramSourceUrl = activeSession.telegramSourceUrl,
-                                                    resumePositionMs = livePositionRef.longValue.coerceAtLeast(activeSession.resumePositionMs)
-                                                )
-                                            )
-                                        }
-                                        .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
-                                    VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm))
-                                    Text(
-                                        text = "Auto Re-Capture",
-                                        color = palette.textPrimary,
-                                        fontSize = metrics.bodySp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            if (!isDeadLocalProxy) {
-                                Row(
-                                    modifier = Modifier
-                                        .then(if (focusRetry) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
-                                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
-                                            playbackErrorMessage = null
-                                            playerFailureDiagnostic = null
-                                            liveAutoRetries = 0
-                                            exoPlayer.prepare()
-                                            exoPlayer.playWhenReady = true
-                                        }
-                                        .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
-                                    VectorIcon("PLAY", palette.secondary, Modifier.size(metrics.iconSm))
-                                    Text("Retry", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .then(if (focusBack) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
-                                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
-                                        exoPlayer.stop()
-                                        onExitPlayback()
-                                    }
-                                    .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                            ) {
-                                VectorIcon("BACK", palette.textSecondary, Modifier.size(metrics.iconSm))
-                                Text("Back", color = palette.textSecondary, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

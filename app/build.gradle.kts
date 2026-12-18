@@ -354,6 +354,27 @@ val generateShreeDefaults by tasks.registering {
             else -> "auto"
         }
         val autoHideSidebarInFullscreen = mapOnOff("4. video & ai+ -> iv)", true)
+        val liveTvLoadTimeoutSec = when (pick("4. video & ai+ -> v)", "b").lowercase()) {
+            "a", "6", "6s" -> 6
+            "b", "10", "10s" -> 10
+            "c", "15", "15s" -> 15
+            "d", "25", "25s" -> 25
+            else -> pick("4. video & ai+ -> v)", "10").removeSuffix("s").toIntOrNull()?.coerceIn(5, 30) ?: 10
+        }
+        val liveTvMaxAutoRetries = when (pick("4. video & ai+ -> vi)", "c").lowercase()) {
+            "a", "0" -> 0
+            "b", "1" -> 1
+            "c", "2" -> 2
+            "d", "3" -> 3
+            "e", "5" -> 5
+            else -> pick("4. video & ai+ -> vi)", "2").toIntOrNull()?.coerceIn(0, 5) ?: 2
+        }
+        val liveTvAutoRetryDelaySec = when (pick("4. video & ai+ -> vii)", "b").lowercase()) {
+            "a", "1", "1s" -> 1
+            "b", "2", "2s" -> 2
+            "c", "4", "4s" -> 4
+            else -> pick("4. video & ai+ -> vii)", "2").removeSuffix("s").toIntOrNull()?.coerceIn(1, 8) ?: 2
+        }
 
         val youtubeModeId = when (pick("5. yourtube -> i)", "a").lowercase()) {
             "b", "in_app_dex" -> "in_app_dex"
@@ -363,9 +384,14 @@ val generateShreeDefaults by tasks.registering {
             "b", "beta" -> "beta"
             else -> "stable"
         }
-        val mediaPluginRepo = pick("5. yourtube -> iii)", "Nivas7557/Shree_Media_Plugins")
+        val rawPluginRepo = pick("5. yourtube -> iii)", "default")
             .replace("\"", "")
-            .ifBlank { "Nivas7557/Shree_Media_Plugins" }
+            .trim()
+        val mediaPluginRepo = if (rawPluginRepo.isBlank() || rawPluginRepo.equals("default", ignoreCase = true)) {
+            "Nivas7557/Shree_Media_Plugins"
+        } else {
+            rawPluginRepo
+        }
 
         val searchEngineId = when (pick("6. browser & shield -> i)", "a").lowercase()) {
             "b", "google" -> "google"
@@ -463,6 +489,9 @@ val generateShreeDefaults by tasks.registering {
                 const val dialogueBoostEnabled: Boolean = $dialogueBoostEnabled
                 const val streamQualityCapId: String = "$streamQualityCapId"
                 const val autoHideSidebarInFullscreen: Boolean = $autoHideSidebarInFullscreen
+                const val liveTvLoadTimeoutSec: Int = $liveTvLoadTimeoutSec
+                const val liveTvMaxAutoRetries: Int = $liveTvMaxAutoRetries
+                const val liveTvAutoRetryDelaySec: Int = $liveTvAutoRetryDelaySec
 
                 const val youtubeModeId: String = "$youtubeModeId"
                 const val smartTubeChannelId: String = "$smartTubeChannelId"

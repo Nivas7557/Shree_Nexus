@@ -1,11 +1,12 @@
 package tv.shree.nexus.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -1119,7 +1120,9 @@ fun Modifier.tvDpadScrollContainer(
             isVertical = isVertical,
             canScrollForward = { state.canScrollForward },
             canScrollBackward = { state.canScrollBackward },
-            scrollByPx = { delta -> state.scrollBy(delta) }
+            scrollByPx = { delta ->
+                state.animateScrollBy(delta, tween(durationMillis = 105, easing = FastOutSlowInEasing))
+            }
         )
     }
 
@@ -1155,7 +1158,9 @@ fun Modifier.tvDpadScrollContainer(
             isVertical = isVertical,
             canScrollForward = { state.canScrollForward },
             canScrollBackward = { state.canScrollBackward },
-            scrollByPx = { delta -> state.scrollBy(delta) }
+            scrollByPx = { delta ->
+                state.animateScrollBy(delta, tween(durationMillis = 105, easing = FastOutSlowInEasing))
+            }
         )
     }
 
@@ -1191,7 +1196,9 @@ fun Modifier.tvDpadScrollContainer(
             isVertical = isVertical,
             canScrollForward = { state.canScrollForward },
             canScrollBackward = { state.canScrollBackward },
-            scrollByPx = { delta -> state.scrollBy(delta) }
+            scrollByPx = { delta ->
+                state.animateScrollBy(delta, tween(durationMillis = 105, easing = FastOutSlowInEasing))
+            }
         )
     }
 

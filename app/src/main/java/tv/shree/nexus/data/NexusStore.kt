@@ -151,6 +151,9 @@ class NexusStore(context: Context) {
             liveTvTimeshiftMinutes = prefs.getInt("livetv_timeshift_minutes", 10).coerceIn(0, 20),
             liveTvDirectFullscreenOnSelect = prefs.getBoolean("livetv_direct_fullscreen", false),
             liveTvAutoReconnect = prefs.getBoolean("livetv_auto_reconnect", true),
+            liveTvLoadTimeoutSec = prefs.getInt("livetv_load_timeout_sec", CompiledSettingDefaults.liveTvLoadTimeoutSec).coerceIn(5, 30),
+            liveTvMaxAutoRetries = prefs.getInt("livetv_max_auto_retries", CompiledSettingDefaults.liveTvMaxAutoRetries).coerceIn(0, 5),
+            liveTvAutoRetryDelaySec = prefs.getInt("livetv_auto_retry_delay_sec", CompiledSettingDefaults.liveTvAutoRetryDelaySec).coerceIn(1, 8),
             liveTvAutoPlayLast = prefs.getBoolean("livetv_auto_play_last", false),
             liveTvMiniPreviewEnabled = prefs.getBoolean("livetv_mini_preview", true),
             liveTvOsdTimeoutSec = prefs.getInt("livetv_osd_timeout_sec", 5).coerceIn(3, 15),
@@ -327,6 +330,9 @@ class NexusStore(context: Context) {
                 .putInt("livetv_timeshift_minutes", state.liveTvTimeshiftMinutes)
                 .putBoolean("livetv_direct_fullscreen", state.liveTvDirectFullscreenOnSelect)
                 .putBoolean("livetv_auto_reconnect", state.liveTvAutoReconnect)
+                .putInt("livetv_load_timeout_sec", state.liveTvLoadTimeoutSec.coerceIn(5, 30))
+                .putInt("livetv_max_auto_retries", state.liveTvMaxAutoRetries.coerceIn(0, 5))
+                .putInt("livetv_auto_retry_delay_sec", state.liveTvAutoRetryDelaySec.coerceIn(1, 8))
                 .putBoolean("livetv_auto_play_last", state.liveTvAutoPlayLast)
                 .putBoolean("livetv_mini_preview", state.liveTvMiniPreviewEnabled)
                 .putInt("livetv_osd_timeout_sec", state.liveTvOsdTimeoutSec)
