@@ -41,7 +41,7 @@ iv) Live TV UI:
    b) Ambient Curtain
    c) Zen 2-Pane
    d) Classic 3-Col
-1. Appearance -> iv) Live TV UI = a
+1. Appearance -> iv) Live TV UI = c
 
 v) Display Scaling (Presets a/b/c or custom 0.70..1.30 in 0.05 steps):
    a) 0.8x (Compact)
@@ -64,7 +64,7 @@ ii) Auto-Collapse Leanback Navigation Rail:
 iii) TV Overscan Safe Margin:
    a) ON
    b) OFF
-2. TV & Navigation -> iii) TV Overscan Safe Margin = b
+2. TV & Navigation -> iii) TV Overscan Safe Margin = a
 
 iv) Show D-Pad Remote Shortcut Hints:
    a) ON
@@ -74,7 +74,7 @@ iv) Show D-Pad Remote Shortcut Hints:
 v) Animated Sidebar Signature Shimmer:
    a) ON
    b) OFF
-2. TV & Navigation -> v) Animated Sidebar Signature Shimmer = b
+2. TV & Navigation -> v) Animated Sidebar Signature Shimmer = a
 
 vi) Sidebar Width Ratio:
    a) 18 : 82 (Wide)
@@ -87,7 +87,7 @@ vi) Sidebar Width Ratio:
 i) Auto-Enter Android PiP on Home:
    a) ON
    b) OFF
-3. Remote & PiP -> i) Auto-Enter Android PiP on Home = a
+3. Remote & PiP -> i) Auto-Enter Android PiP on Home = b
 
 ii) Media3 In-App Mini Pop-Up Player (Optional):
    a) ON
@@ -219,7 +219,7 @@ iii) Browser Tab Cap:
    a) 1 Tab (Ultra Light)
    b) 2 Tabs
    c) 3 Tabs (Max)
-6. Browser & Shield -> iii) Browser Tab Cap = c
+6. Browser & Shield -> iii) Browser Tab Cap = a
 
 iv) Virtual Mouse Cursor Speed:
    a) Gentle (14)
