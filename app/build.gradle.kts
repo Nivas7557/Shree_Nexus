@@ -430,6 +430,10 @@ val generateShreeDefaults by tasks.registering {
         val shieldEnabled = mapOnOff("6. browser & shield -> vii)", true)
         val popupBlockEnabled = mapOnOff("6. browser & shield -> viii)", true)
         val virtualCursorEnabled = mapOnOff("6. browser & shield -> ix)", true)
+        val browserNavModeId = when (pick("6. browser & shield -> x)", "a").lowercase()) {
+            "b", "dpad_only", "dpad" -> "dpad_only"
+            else -> "auto_cursor"
+        }
 
         val transcoderEnabled = mapOnOff("7. beta labs -> i)", false)
 
@@ -518,6 +522,7 @@ val generateShreeDefaults by tasks.registering {
                 const val shieldEnabled: Boolean = $shieldEnabled
                 const val popupBlockEnabled: Boolean = $popupBlockEnabled
                 const val virtualCursorEnabled: Boolean = $virtualCursorEnabled
+                const val browserNavModeId: String = "$browserNavModeId"
 
                 const val transcoderEnabled: Boolean = $transcoderEnabled
 

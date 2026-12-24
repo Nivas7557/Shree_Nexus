@@ -130,6 +130,13 @@ object BrowserVpnManager {
     private var activeOpenVpnJob: Job? = null
 
     @Volatile
+    private var activeHealthCheckJob: Job? = null
+
+    // Stores the most recent settings requested while a relay discovery ping is already running
+    @Volatile
+    private var pendingPingSettings: NexusSettingsState? = null
+
+    @Volatile
     private var lastRoutingSignature: String = "off"
 
     @Volatile
@@ -399,24 +406,28 @@ object BrowserVpnManager {
         )
     }
 
-    // Queries public relay pools across global countries using a 2-stage TCP pre-filter + real HTTPS TLS ping probe
-    suspend fun discoverAndPingCountryNodes(): List<VpnServerNode> = withContext(Dispatchers.IO) {
+    // Queries public relay pools globally (plus target country boost) using 2-stage TCP pre-filter + real HTTPS TLS ping probe
+    suspend fun discoverAndPingCountryNodes(preferredCountryCode: String = "AUTO"): List<VpnServerNode> = withContext(Dispatchers.IO) {
         failedNodeIds.clear()
-        val rawCandidates = fetchLiveProxyCandidates()
+        val normalizedTarget = preferredCountryCode.trim().uppercase(Locale.ROOT)
+        val rawCandidates = fetchLiveProxyCandidates(normalizedTarget)
         if (rawCandidates.isEmpty()) return@withContext emptyList()
 
-        // Stage 1: Pick up to 4 diverse candidates per country (up to 140 total) and filter fast via 1.3s raw TCP handshake
+        // Stage 1: Prioritize user-selected country candidates, then sample diverse global relays up to 160 total
         val byCountry = rawCandidates.groupBy { it.countryCode }
         val candidateQueue = buildList {
+            if (normalizedTarget.length == 2 && normalizedTarget != "AUTO") {
+                byCountry[normalizedTarget]?.take(18)?.let { addAll(it) }
+            }
             supportedCountries.forEach { spec ->
                 byCountry[spec.code]?.take(4)?.let { addAll(it) }
             }
             byCountry.forEach { (code, list) ->
-                if (supportedCountries.none { it.code == code }) {
+                if (supportedCountries.none { it.code == code } && code != normalizedTarget) {
                     addAll(list.take(3))
                 }
             }
-        }.distinctBy { "${it.host}:${it.port}" }.take(140)
+        }.distinctBy { "${it.host}:${it.port}" }.take(160)
 
         val tcpSemaphore = Semaphore(permits = 24)
         val tcpReachable = coroutineScope {
@@ -428,7 +439,11 @@ object BrowserVpnManager {
                     }
                 }
             }.awaitAll().filterNotNull()
-        }.sortedBy { it.second }.map { it.first }.take(64)
+        }.sortedWith(
+            compareBy<Pair<VpnServerNode, Int>> {
+                if (normalizedTarget.length == 2 && it.first.countryCode == normalizedTarget) 0 else 1
+            }.thenBy { it.second }
+        ).map { it.first }.take(68)
 
         if (tcpReachable.isEmpty()) return@withContext emptyList()
 
@@ -463,7 +478,11 @@ object BrowserVpnManager {
                     }
                 }
             }.awaitAll().filterNotNull()
-        }.sortedBy { it.pingMs }
+        }.sortedWith(
+            // Sort primarily by lowest round-trip ping, lightly preferring HTTP CONNECT on tight ties
+            compareBy<VpnServerNode> { it.pingMs }
+                .thenBy { if (it.protocol.equals("SOCKS5", ignoreCase = true)) 1 else 0 }
+        )
 
         val now = System.currentTimeMillis()
         cachedNodes = verified
@@ -483,14 +502,37 @@ object BrowserVpnManager {
         }.getOrDefault(-1)
     }
 
-    // Fetches public proxy candidates globally across SSL-capable HTTP and SOCKS5 relays
-    private suspend fun fetchLiveProxyCandidates(): List<VpnServerNode> = coroutineScope {
+    // Verifies a single candidate relay with fast TCP + live TLS trace so cached stale relays are caught immediately
+    private suspend fun verifySingleNodeHealth(node: VpnServerNode): VpnServerNode? = withContext(Dispatchers.IO) {
+        val tcpMs = probeTcpSocket(node.host, node.port, timeoutMs = 1200)
+        if (tcpMs <= 0) return@withContext null
+        val javaProxy = Proxy(
+            if (node.protocol.equals("SOCKS5", ignoreCase = true)) Proxy.Type.SOCKS else Proxy.Type.HTTP,
+            InetSocketAddress(node.host, node.port)
+        )
+        val trace = probeCloudflareTrace(javaProxy, timeoutMs = 2800) ?: return@withContext null
+        node.copy(pingMs = trace.latencyMs, reachable = true)
+    }
+
+    // Fetches public proxy candidates globally (and targeted country if selected) across GeoNode, ProxyScrape & Proxifly
+    private suspend fun fetchLiveProxyCandidates(preferredCountryCode: String = "AUTO"): List<VpnServerNode> = coroutineScope {
+        val hasTargetCountry = preferredCountryCode.length == 2 && preferredCountryCode != "AUTO"
         val proxyScrapeSslJob = async(Dispatchers.IO) { fetchProxyScrape("http", sslOnly = true) }
+        val targetScrapeJob = async(Dispatchers.IO) {
+            if (hasTargetCountry) fetchProxyScrape("http", sslOnly = false, country = preferredCountryCode) else emptyList()
+        }
         val geoNodeJob = async(Dispatchers.IO) { fetchGeoNodeProxies() }
+        val proxiflyJob = async(Dispatchers.IO) { fetchProxiflyProxies() }
         val proxyScrapeHttpJob = async(Dispatchers.IO) { fetchProxyScrape("http", sslOnly = false) }
         val proxyScrapeSocksJob = async(Dispatchers.IO) { fetchProxyScrape("socks5", sslOnly = false) }
-        (proxyScrapeSslJob.await() + geoNodeJob.await() + proxyScrapeHttpJob.await() + proxyScrapeSocksJob.await())
-            .distinctBy { "${it.host}:${it.port}" }
+        (
+            targetScrapeJob.await() +
+                proxyScrapeSslJob.await() +
+                geoNodeJob.await() +
+                proxiflyJob.await() +
+                proxyScrapeHttpJob.await() +
+                proxyScrapeSocksJob.await()
+            ).distinctBy { "${it.host}:${it.port}" }
     }
 
     private fun fetchGeoNodeProxies(): List<VpnServerNode> {
@@ -535,10 +577,55 @@ object BrowserVpnManager {
         }.getOrDefault(emptyList())
     }
 
-    private fun fetchProxyScrape(protocol: String, sslOnly: Boolean = false): List<VpnServerNode> {
+    // Fetches additional verified geo-tagged HTTP/SOCKS5 candidates from CDN-backed Proxifly open list
+    private fun fetchProxiflyProxies(): List<VpnServerNode> {
+        return runCatching {
+            val apiUrl = "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.json"
+            val conn = (URL(apiUrl).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+                connectTimeout = 4500
+                readTimeout = 6000
+                setRequestProperty("User-Agent", ShreeSurfCoreEngine.cachedHttpUserAgent())
+            }
+            try {
+                if (conn.responseCode != 200) return emptyList()
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONArray(text)
+                buildList {
+                    for (i in 0 until minOf(arr.length(), 220)) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val proto = obj.optString("protocol").trim().uppercase(Locale.ROOT)
+                        if (proto != "HTTP" && proto != "HTTPS" && proto != "SOCKS5") continue
+                        val ip = obj.optString("ip").trim()
+                        val port = obj.optInt("port", -1)
+                        val geo = obj.optJSONObject("geolocation")
+                        val country = geo?.optString("country")?.trim()?.uppercase(Locale.ROOT).orEmpty()
+                        if (ip.isNotBlank() && port in 1..65535 && country.length == 2) {
+                            val spec = countrySpecFor(country)
+                            add(
+                                VpnServerNode(
+                                    id = "pf-$country-$ip-$port",
+                                    countryCode = spec.code,
+                                    countryName = spec.name,
+                                    flag = spec.flag,
+                                    host = ip,
+                                    port = port,
+                                    protocol = if (proto == "SOCKS5") "SOCKS5" else proto
+                                )
+                            )
+                        }
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun fetchProxyScrape(protocol: String, sslOnly: Boolean = false, country: String = "all"): List<VpnServerNode> {
         return runCatching {
             val sslParam = if (sslOnly && protocol.equals("http", true)) "&ssl=yes" else ""
-            val apiUrl = "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=json&protocol=$protocol$sslParam&country=all&timeout=3500"
+            val countryParam = if (country.equals("all", true)) "all" else country.uppercase(Locale.ROOT)
+            val apiUrl = "https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=json&protocol=$protocol$sslParam&country=$countryParam&timeout=3500"
             val conn = (URL(apiUrl).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
                 connectTimeout = 5000
                 readTimeout = 6500
@@ -555,13 +642,13 @@ object BrowserVpnManager {
                         val ip = obj.optString("ip").trim()
                         val port = obj.optInt("port", -1)
                         val ipData = obj.optJSONObject("ip_data")
-                        val country = ipData?.optString("countryCode")?.trim()?.uppercase(Locale.ROOT).orEmpty()
+                        val resolvedCode = ipData?.optString("countryCode")?.trim()?.uppercase(Locale.ROOT).orEmpty()
                         val countryName = ipData?.optString("country")?.trim().orEmpty()
-                        if (ip.isNotBlank() && port in 1..65535 && country.length == 2) {
-                            val spec = countrySpecFor(country, fallbackName = countryName)
+                        if (ip.isNotBlank() && port in 1..65535 && resolvedCode.length == 2) {
+                            val spec = countrySpecFor(resolvedCode, fallbackName = countryName)
                             add(
                                 VpnServerNode(
-                                    id = "ps-$country-$ip-$port",
+                                    id = "ps-$resolvedCode-$ip-$port",
                                     countryCode = spec.code,
                                     countryName = spec.name,
                                     flag = spec.flag,
@@ -765,18 +852,25 @@ object BrowserVpnManager {
 
     /**
      * Single-source-of-truth app-wide synchronizer invoked by MainActivity whenever persisted VPN settings change.
-     * Ensures Live TV, Video Player, and ShreeSurf Browser work seamlessly even if the Browser tab was never opened.
+     * Ensures stale cached proxies trigger a fresh discovery or background health check instead of sticking on dead IPs.
      */
     fun syncTunnelFromSettings(context: Context, settings: NexusSettingsState) {
         refreshSystemVpnState(context)
         restoreCachedNodes(context)
         if (!settings.browserVpnEnabled) {
+            activeHealthCheckJob?.cancel()
             syncWebViewProxy(enabled = false, mode = settings.browserVpnMode)
             return
         }
-        if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY && _nodesFlow.value.isEmpty()) {
-            refreshNodesAndConnect(context = context, settings = settings, autoConnectIfEnabled = true)
-            return
+        if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+            val pool = _nodesFlow.value
+            val hasCountryMatch = settings.browserVpnCountryCode.equals("AUTO", ignoreCase = true) ||
+                pool.any { it.reachable && it.id !in failedNodeIds && it.countryCode.equals(settings.browserVpnCountryCode, ignoreCase = true) }
+            // Refresh relays automatically if cache is empty, expired, or lacks any node for the newly picked country
+            if (pool.isEmpty() || isNodeCacheStale() || !hasCountryMatch) {
+                refreshNodesAndConnect(context = context, settings = settings, autoConnectIfEnabled = true)
+                return
+            }
         }
         val chosen = if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
             selectBestNodeForCountry(settings.browserVpnCountryCode, _nodesFlow.value)
@@ -791,10 +885,64 @@ object BrowserVpnManager {
             proxyPort = settings.browserVpnProxyPort,
             explicitNode = chosen
         )
+        // Verify selected cached relay in the background so dead free proxies fail over automatically
+        if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY && chosen != null) {
+            verifyActiveNodeOrFailover(context = context, settings = settings, targetNode = chosen)
+        }
+    }
+
+    // Verifies the active relay node off the main thread and automatically rotates if the proxy died since last check
+    private fun verifyActiveNodeOrFailover(
+        context: Context,
+        settings: NexusSettingsState,
+        targetNode: VpnServerNode
+    ) {
+        activeHealthCheckJob?.cancel()
+        activeHealthCheckJob = managerScope.launch {
+            val checked = verifySingleNodeHealth(targetNode)
+            if (!settings.browserVpnEnabled || settings.browserVpnMode != BrowserVpnMode.AUTO_COUNTRY) return@launch
+            if (checked != null) {
+                // Refresh measured live ping in pool and keep status accurate
+                val updatedPool = _nodesFlow.value.map { if (it.id == checked.id) checked else it }
+                cachedNodes = updatedPool
+                _nodesFlow.value = updatedPool
+                if (activeRelayNode?.id == checked.id) {
+                    activeRelayNode = checked
+                    _activeNodeFlow.value = checked
+                    _statusTextFlow.value = "Tunnel: ${checked.flag} ${checked.countryName} (${checked.pingMs}ms)"
+                }
+            } else {
+                // Mark dead node failed and step through up to 3 alternates before refreshing the full relay pool
+                failedNodeIds.add(targetNode.id)
+                val updatedPool = _nodesFlow.value.filterNot { it.id == targetNode.id }
+                cachedNodes = updatedPool
+                _nodesFlow.value = updatedPool
+                var switched = false
+                for (attempt in 0 until 3) {
+                    val candidate = selectBestNodeForCountry(settings.browserVpnCountryCode, _nodesFlow.value) ?: break
+                    val liveCandidate = verifySingleNodeHealth(candidate)
+                    if (liveCandidate != null) {
+                        syncWebViewProxy(
+                            enabled = true,
+                            mode = BrowserVpnMode.AUTO_COUNTRY,
+                            countryCode = settings.browserVpnCountryCode,
+                            explicitNode = liveCandidate
+                        )
+                        switched = true
+                        break
+                    } else {
+                        failedNodeIds.add(candidate.id)
+                    }
+                }
+                if (!switched) {
+                    refreshNodesAndConnect(context = context, settings = settings, autoConnectIfEnabled = true)
+                }
+            }
+        }
     }
 
     /**
-     * Discovers and pings live country relays on a shared manager scope, then connects the fastest match if enabled.
+     * Discovers and pings live country relays on a shared manager scope, then connects the latest requested choice.
      */
     fun refreshNodesAndConnect(
         context: Context,
@@ -802,29 +950,32 @@ object BrowserVpnManager {
         autoConnectIfEnabled: Boolean = true,
         onCompleted: ((Boolean, VpnServerNode?) -> Unit)? = null
     ) {
+        pendingPingSettings = settings
         if (_isPingingFlow.value) return
         restoreCachedNodes(context)
         _isPingingFlow.value = true
-        _statusTextFlow.value = "Auto-pinging live relays..."
+        _statusTextFlow.value = "Probing live relays (${settings.browserVpnCountryCode})..."
         activePingJob?.cancel()
         activePingJob = managerScope.launch {
-            val measured = discoverAndPingCountryNodes()
+            val requestedCountry = (pendingPingSettings ?: settings).browserVpnCountryCode
+            val measured = discoverAndPingCountryNodes(preferredCountryCode = requestedCountry)
             if (measured.isNotEmpty()) {
                 saveCachedNodes(context, measured, System.currentTimeMillis())
             }
             _isPingingFlow.value = false
-            if (autoConnectIfEnabled && settings.browserVpnEnabled && settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
-                val best = selectBestNodeForCountry(settings.browserVpnCountryCode, measured.ifEmpty { cachedNodes })
+            val latest = pendingPingSettings ?: settings
+            if (autoConnectIfEnabled && latest.browserVpnEnabled && latest.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+                val best = selectBestNodeForCountry(latest.browserVpnCountryCode, measured.ifEmpty { cachedNodes })
                 val (ok, _) = syncWebViewProxy(
                     enabled = true,
-                    mode = settings.browserVpnMode,
-                    countryCode = settings.browserVpnCountryCode,
-                    proxyHost = settings.browserVpnProxyHost,
-                    proxyPort = settings.browserVpnProxyPort,
+                    mode = latest.browserVpnMode,
+                    countryCode = latest.browserVpnCountryCode,
+                    proxyHost = latest.browserVpnProxyHost,
+                    proxyPort = latest.browserVpnProxyPort,
                     explicitNode = best
                 )
                 onCompleted?.invoke(ok, if (ok) activeRelayNode else null)
-            } else if (!settings.browserVpnEnabled) {
+            } else if (!latest.browserVpnEnabled) {
                 val poolCount = measured.ifEmpty { cachedNodes }.size
                 _statusTextFlow.value = if (poolCount > 0) "$poolCount relays online (lowest ping ready)" else "ShreeVPN Off"
                 onCompleted?.invoke(false, null)
@@ -837,7 +988,7 @@ object BrowserVpnManager {
 
     /**
      * Rotates to the next healthy relay node in the selected region (or refreshes pool if exhausted).
-     * Shared across Browser, Live TV, and Video Player for one-click geo-block & stall failover.
+     * Verifies candidate liveliness asynchronously so broken nodes are skipped automatically.
      */
     fun failoverAndReconnect(
         context: Context,
@@ -852,6 +1003,7 @@ object BrowserVpnManager {
                 countryCode = settings.browserVpnCountryCode,
                 explicitNode = next
             )
+            verifyActiveNodeOrFailover(context = context, settings = settings, targetNode = next)
             if (ok && showToast) {
                 mainLooperHandler.post {
                     Toast.makeText(
@@ -1158,43 +1310,52 @@ object BrowserVpnManager {
         probeCloudflareTrace(javaProxy)
     }
 
+    // Probes Cloudflare trace endpoints in sequence to accurately extract exit IP, country code, and PoP latency
     private fun probeCloudflareTrace(javaProxy: Proxy, timeoutMs: Int = 4500): VpnExitInfo? {
-        val start = System.currentTimeMillis()
-        return runCatching {
-            val conn = (URL("https://cloudflare.com/cdn-cgi/trace").openConnection(javaProxy) as HttpURLConnection).apply {
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                useCaches = false
-                setRequestProperty("User-Agent", ShreeSurfCoreEngine.cachedHttpUserAgent())
-            }
-            try {
-                if (conn.responseCode != 200) return@runCatching null
-                val lines = conn.inputStream.bufferedReader().use { it.readLines() }
-                val map = lines.mapNotNull { line ->
-                    val idx = line.indexOf('=')
-                    if (idx > 0) line.substring(0, idx) to line.substring(idx + 1) else null
-                }.toMap()
-                val ip = map["ip"].orEmpty()
-                val loc = map["loc"].orEmpty().uppercase(Locale.ROOT)
-                val colo = map["colo"].orEmpty().uppercase(Locale.ROOT)
-                val ms = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
-                if (ip.isBlank()) null
-                else {
-                    val spec = countrySpecFor(loc)
-                    val label = "${spec.flag} ${spec.name}"
-                    val detailed = if (colo.isNotBlank()) "$label ($colo)" else label
-                    VpnExitInfo(
-                        ip = ip,
-                        countryCode = loc.ifBlank { "??" },
-                        locationLabel = detailed,
-                        latencyMs = ms,
-                        viaTunnel = javaProxy != Proxy.NO_PROXY
-                    )
+        val endpoints = listOf(
+            "https://cloudflare.com/cdn-cgi/trace",
+            "https://1.1.1.1/cdn-cgi/trace"
+        )
+        for (traceUrl in endpoints) {
+            val start = System.currentTimeMillis()
+            val result = runCatching {
+                val conn = (URL(traceUrl).openConnection(javaProxy) as HttpURLConnection).apply {
+                    connectTimeout = timeoutMs
+                    readTimeout = timeoutMs
+                    useCaches = false
+                    setRequestProperty("User-Agent", ShreeSurfCoreEngine.cachedHttpUserAgent())
                 }
-            } finally {
-                conn.disconnect()
-            }
-        }.getOrNull()
+                try {
+                    if (conn.responseCode != 200) return@runCatching null
+                    val lines = conn.inputStream.bufferedReader().use { it.readLines() }
+                    val map = lines.mapNotNull { line ->
+                        val idx = line.indexOf('=')
+                        if (idx > 0) line.substring(0, idx) to line.substring(idx + 1) else null
+                    }.toMap()
+                    val ip = map["ip"].orEmpty()
+                    val loc = map["loc"].orEmpty().uppercase(Locale.ROOT)
+                    val colo = map["colo"].orEmpty().uppercase(Locale.ROOT)
+                    val ms = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
+                    if (ip.isBlank()) null
+                    else {
+                        val spec = countrySpecFor(loc)
+                        val label = "${spec.flag} ${spec.name}"
+                        val detailed = if (colo.isNotBlank()) "$label ($colo)" else label
+                        VpnExitInfo(
+                            ip = ip,
+                            countryCode = loc.ifBlank { "??" },
+                            locationLabel = detailed,
+                            latencyMs = ms,
+                            viaTunnel = javaProxy != Proxy.NO_PROXY
+                        )
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+            if (result != null) return result
+        }
+        return null
     }
 
     fun openSystemVpnSettings(context: Context) {

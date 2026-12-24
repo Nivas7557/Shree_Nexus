@@ -85,16 +85,12 @@ fun ChannelMonogramBadge(
         )
         swatches[(channelName.hashCode() and 0x7FFFFFFF) % swatches.size]
     }
+    // Borderless jewel-tone monogram badge with active halo fill when tuned
     Box(
         modifier = Modifier
             .size(resolvedSize)
             .clip(RoundedCornerShape(resolvedSize * 0.28f))
-            .background(Brush.linearGradient(gradientColors))
-            .border(
-                width = if (isActive) metrics.scaledDp(1.4f) else metrics.hairlineWidth,
-                color = if (isActive) accent else Color(0x44FFFFFF),
-                shape = RoundedCornerShape(resolvedSize * 0.28f)
-            ),
+            .background(Brush.linearGradient(gradientColors)),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -219,13 +215,12 @@ fun LiveTvCinemaStageLayout(
                 }
             }
 
-            // Sleek Obsidian Search Bar
+            // Sleek Borderless Obsidian Search Capsule
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(metrics.radiusMd))
-                    .background(Color(0x66000000))
-                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
+                    .clip(RoundedCornerShape(metrics.radiusPill))
+                    .background(Color(0x5A000000))
                     .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -319,24 +314,13 @@ fun LiveTvCinemaStageLayout(
             }
         }
 
-        // TOP 58%: WIDE FRAMELESS LIVE CINEMA STAGE
+        // TOP 58%: WIDE FRAMELESS LIVE CINEMA STAGE (zero static wireframe box border)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(0.58f)
                 .clip(RoundedCornerShape(metrics.radiusXl))
                 .background(Color(0xFF04080C))
-                .border(
-                    width = metrics.hairlineWidth,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            palette.accent.copy(alpha = 0.48f),
-                            palette.glassHairline,
-                            palette.secondary.copy(alpha = 0.34f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(metrics.radiusXl)
-                )
         ) {
             // Live video viewport (touch tap -> Fullscreen; D-Pad focuses non-overlapping bottom stage bar or top-right pills)
             Box(
@@ -418,9 +402,8 @@ fun LiveTvCinemaStageLayout(
                             fontSize = metrics.microSp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(metrics.radiusSm))
-                                .background(Color(0x96000000))
-                                .border(metrics.hairlineWidth, Color(0x33FFFFFF), RoundedCornerShape(metrics.radiusSm))
+                                .clip(RoundedCornerShape(metrics.radiusPill))
+                                .background(Color(0x88000000))
                                 .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3.5f))
                         )
                     }
@@ -488,25 +471,24 @@ fun LiveTvCinemaStageLayout(
                     }
                 }
 
-                // Animated Roll-Down Sleep Timer Menu inside Stage Preview
+                // Animated Stage Sleep Timer Menu using slide+fade so D-Pad children mount full-size immediately
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showStageSleepMenu,
-                    enter = expandVertically(tween(180), expandFrom = Alignment.Top) + fadeIn(tween(140)),
-                    exit = shrinkVertically(tween(140), shrinkTowards = Alignment.Top) + fadeOut(tween(100)),
+                    enter = androidx.compose.animation.slideInVertically(tween(145)) { -it / 5 } + fadeIn(tween(115)),
+                    exit = androidx.compose.animation.slideOutVertically(tween(110)) { -it / 5 } + fadeOut(tween(90)),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = metrics.scaledDp(52f), end = metrics.gapMd)
                         .zIndex(20f)
                 ) {
                     val stageSleepFocus = remember { FocusRequester() }
-                    TvModalFocusAnchor(focusRequester = stageSleepFocus, enabled = true, keys = arrayOf("stageSleepRollDown"))
+                    TvModalFocusAnchor(focusRequester = stageSleepFocus, enabled = showStageSleepMenu, keys = arrayOf("stageSleepRollDown"))
                     val sleepChoices = remember { listOf(0 to "Off", 15 to "15m", 30 to "30m", 60 to "60m", 90 to "90m") }
                     Column(
                         modifier = Modifier
                             .width(metrics.scaledDp(156f))
-                            .clip(RoundedCornerShape(metrics.radiusMd))
+                            .clip(RoundedCornerShape(metrics.radiusLg))
                             .background(Color(0xF0071116))
-                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusMd))
                             .tvModalSurface(onDismiss = { showStageSleepMenu = false }, lockFocusExit = true)
                             .padding(metrics.gapXs),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
@@ -606,7 +588,7 @@ fun LiveTvCinemaStageLayout(
                 .weight(0.42f),
             verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
-            // Single sleek Category & Quick Filter Strip
+            // Borderless floating capsule category tabs with luminous bottom indicator bar
             LazyRow(
                 state = catRowState,
                 modifier = Modifier
@@ -617,28 +599,13 @@ fun LiveTvCinemaStageLayout(
             ) {
                 if (hasRecentCat) {
                     item(key = "cat_recent") {
-                        Row(
-                            modifier = Modifier
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    isSelected = showRecentFilter,
-                                    cornerRadius = metrics.radiusMd,
-                                    borderlessWhenIdle = !showRecentFilter
-                                ) {
-                                    showRecentFilter = !showRecentFilter
-                                }
-                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                        ) {
-                            VectorIcon("HISTORY", if (showRecentFilter) palette.accent else palette.textSecondary, Modifier.size(metrics.iconXs))
-                            Text(
-                                text = "Recent (${recentChannels.size})",
-                                color = if (showRecentFilter) palette.accent else palette.textPrimary,
-                                fontSize = metrics.labelSp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        CinemaFloatingTabPill(
+                            label = "Recent (${recentChannels.size})",
+                            isSelected = showRecentFilter,
+                            palette = palette,
+                            leadingIcon = "HISTORY",
+                            onClick = { showRecentFilter = !showRecentFilter }
+                        )
                     }
                 }
                 itemsIndexed(categories, key = { _, cat -> "stage_cat_$cat" }) { _, cat ->
@@ -647,41 +614,21 @@ fun LiveTvCinemaStageLayout(
                             (!favoritesOnlyTab && selectedCategory == cat)
                         )
                     val isFavCat = cat == "Favorites"
-                    Row(
-                        modifier = Modifier
-                            .tvGlassFocusable(
-                                palette = palette,
-                                isSelected = isSelected,
-                                cornerRadius = metrics.radiusMd,
-                                borderlessWhenIdle = !isSelected
-                            ) {
-                                showRecentFilter = false
-                                if (isFavCat) {
-                                    onSelectCategory("Favorites")
-                                } else {
-                                    if (favoritesOnlyTab) onToggleFavoritesOnly()
-                                    onSelectCategory(cat)
-                                }
+                    CinemaFloatingTabPill(
+                        label = cat,
+                        isSelected = isSelected,
+                        palette = palette,
+                        leadingIcon = if (isFavCat) "STAR_FILLED" else null,
+                        onClick = {
+                            showRecentFilter = false
+                            if (isFavCat) {
+                                onSelectCategory("Favorites")
+                            } else {
+                                if (favoritesOnlyTab) onToggleFavoritesOnly()
+                                onSelectCategory(cat)
                             }
-                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                    ) {
-                        if (isFavCat) {
-                            VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(metrics.iconXs))
                         }
-                        Text(
-                            text = cat,
-                            color = when {
-                                isSelected && isFavCat -> Color(0xFFF5D687)
-                                isSelected -> palette.accent
-                                else -> palette.textPrimary
-                            },
-                            fontSize = metrics.labelSp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    }
+                    )
                 }
             }
 
@@ -992,10 +939,9 @@ fun LiveTvAmbientCurtainLayout(
             Row(
                 modifier = Modifier
                     .focusRequester(summonPillRequester)
-                    .clip(RoundedCornerShape(metrics.radiusMd))
+                    .clip(RoundedCornerShape(metrics.radiusPill))
                     .background(Color(0xB8061015))
-                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(metrics.radiusMd))
-                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd, borderlessWhenIdle = true) {
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusPill, borderlessWhenIdle = true) {
                         lastInteractionMs = System.currentTimeMillis()
                         curtainVisible = true
                     }
@@ -1046,7 +992,6 @@ fun LiveTvAmbientCurtainLayout(
                             listOf(Color(0xE8050D12), Color(0xD4061117), Color(0xA6061117))
                         )
                     )
-                    .border(metrics.hairlineWidth, palette.glassHairline)
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown) {
                             lastInteractionMs = System.currentTimeMillis()
@@ -1124,13 +1069,12 @@ fun LiveTvAmbientCurtainLayout(
                     }
                 }
 
-                // Inline Search Box
+                // Inline Borderless Search Capsule
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(metrics.radiusMd))
+                        .clip(RoundedCornerShape(metrics.radiusPill))
                         .background(Color(0x52000000))
-                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
@@ -1165,7 +1109,7 @@ fun LiveTvAmbientCurtainLayout(
                     }
                 }
 
-                // Horizontal Category Chips docked right inside the Curtain
+                // Floating Category Pills docked inside Curtain
                 LazyRow(
                     state = curtainCatRowState,
                     modifier = Modifier
@@ -1176,32 +1120,20 @@ fun LiveTvAmbientCurtainLayout(
                     itemsIndexed(categories, key = { idx, cat -> "curtain_cat_${cat}_$idx" }) { _, cat ->
                         val isSel = (cat == "Favorites" && (favoritesOnlyTab || selectedCategory == "Favorites")) ||
                             (!favoritesOnlyTab && selectedCategory == cat)
-                        Box(
-                            modifier = Modifier
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    isSelected = isSel,
-                                    cornerRadius = metrics.radiusSm,
-                                    borderlessWhenIdle = !isSel
-                                ) {
-                                    lastInteractionMs = System.currentTimeMillis()
-                                    if (cat == "Favorites") {
-                                        onSelectCategory("Favorites")
-                                    } else {
-                                        if (favoritesOnlyTab) onToggleFavoritesOnly()
-                                        onSelectCategory(cat)
-                                    }
+                        CinemaFloatingTabPill(
+                            label = cat,
+                            isSelected = isSel,
+                            palette = palette,
+                            onClick = {
+                                lastInteractionMs = System.currentTimeMillis()
+                                if (cat == "Favorites") {
+                                    onSelectCategory("Favorites")
+                                } else {
+                                    if (favoritesOnlyTab) onToggleFavoritesOnly()
+                                    onSelectCategory(cat)
                                 }
-                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs)
-                        ) {
-                            Text(
-                                text = cat,
-                                color = if (isSel) palette.accent else palette.textPrimary,
-                                fontSize = metrics.captionSp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
-                            )
-                        }
+                            }
+                        )
                     }
                 }
 
@@ -1347,9 +1279,8 @@ fun LiveTvAmbientCurtainLayout(
                                 }
                             }
                         )
-                        .clip(RoundedCornerShape(metrics.radiusLg))
+                        .clip(RoundedCornerShape(metrics.radiusXl))
                         .background(Color(0xD0061015))
-                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusLg))
                         .padding(metrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
@@ -1541,9 +1472,8 @@ fun LiveTvZenTwoPaneLayout(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(metrics.radiusMd))
-                    .background(Color(0x66000000))
-                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
+                    .clip(RoundedCornerShape(metrics.radiusPill))
+                    .background(Color(0x5A000000))
                     .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -1645,7 +1575,7 @@ fun LiveTvZenTwoPaneLayout(
             counts
         }
 
-        // Top Horizontal Category Tabs (replaces cramped 3rd column!)
+        // Top Floating Category Pills with Luminous Underline Indicators
         LazyRow(
             state = catRowState,
             modifier = Modifier
@@ -1662,38 +1592,21 @@ fun LiveTvZenTwoPaneLayout(
                     "Favorites" -> zenCategoryCounts["favorites"] ?: 0
                     else -> zenCategoryCounts[cat.trim().lowercase(Locale.US)] ?: 0
                 }
-                Row(
-                    modifier = Modifier
-                        .tvGlassFocusable(
-                            palette = palette,
-                            isSelected = isSelected,
-                            cornerRadius = metrics.radiusMd,
-                            borderlessWhenIdle = !isSelected
-                        ) {
-                            if (cat == "Favorites") {
-                                onSelectCategory("Favorites")
-                            } else {
-                                if (favoritesOnlyTab) onToggleFavoritesOnly()
-                                onSelectCategory(cat)
-                            }
+                CinemaFloatingTabPill(
+                    label = cat,
+                    isSelected = isSelected,
+                    palette = palette,
+                    leadingIcon = if (cat == "Favorites") "STAR_FILLED" else null,
+                    countBadge = "$count",
+                    onClick = {
+                        if (cat == "Favorites") {
+                            onSelectCategory("Favorites")
+                        } else {
+                            if (favoritesOnlyTab) onToggleFavoritesOnly()
+                            onSelectCategory(cat)
                         }
-                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                ) {
-                    if (cat == "Favorites") VectorIcon("STAR_FILLED", Color(0xFFF5D687), Modifier.size(metrics.iconXs))
-                    Text(
-                        text = cat,
-                        color = if (isSelected) palette.accent else palette.textPrimary,
-                        fontSize = metrics.labelSp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                    )
-                    Text(
-                        text = "$count",
-                        color = palette.textMuted,
-                        fontSize = metrics.captionSp
-                    )
-                }
+                    }
+                )
             }
         }
 
@@ -1875,12 +1788,7 @@ fun LiveTvZenTwoPaneLayout(
                         }
                     )
                     .clip(RoundedCornerShape(metrics.radiusXl))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.94f))
-                    .border(
-                        width = metrics.hairlineWidth,
-                        brush = palette.glossyBorderBrush(focused = false, selected = true),
-                        shape = RoundedCornerShape(metrics.radiusXl)
-                    )
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.88f))
                     .padding(metrics.gapLg),
                 verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
             ) {
@@ -2040,9 +1948,8 @@ fun LiveTvUiModePreviewThumbnail(
         modifier = Modifier
             .fillMaxWidth()
             .height(metrics.playerControlSize)
-            .clip(RoundedCornerShape(metrics.radiusSm))
-            .background(Color(0x55040A0E))
-            .border(metrics.hairlineWidth, borderCol, RoundedCornerShape(metrics.radiusSm))
+            .clip(RoundedCornerShape(metrics.radiusMd))
+            .background(if (isSelected) palette.accent.copy(alpha = 0.14f) else Color(0x55040A0E))
             .padding(metrics.gapXs)
     ) {
         when (mode) {

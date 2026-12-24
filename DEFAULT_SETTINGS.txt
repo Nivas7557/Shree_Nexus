@@ -273,6 +273,11 @@ ix) TV Remote Virtual Mouse Cursor:
    b) OFF
 6. Browser & Shield -> ix) TV Remote Virtual Cursor = a
 
+x) Browser Remote Navigation Mode:
+   a) Auto (Cursor on Webpages / D-Pad on Chrome)
+   b) D-Pad Only (Pure Spatial Webpage Surfing)
+6. Browser & Shield -> x) Browser Control Mode = a
+
 ---------------- 7. Beta Labs ----------------
 i) Live Cloud Transcoder Relay:
    a) ON

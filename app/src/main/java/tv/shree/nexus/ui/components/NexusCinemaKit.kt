@@ -1,10 +1,13 @@
 package tv.shree.nexus.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,9 +18,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,16 +32,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /**
  * Unified Cinema Obsidian Command Bar surface shared across all ShreeNexus TV screens
  * (Live TV, Video Player, YourTube, File Manager, ShreeSurf, Settings).
+ * Uses borderless layered frosted gradients instead of boxy strokes.
  */
 @Composable
 fun CinemaCommandBar(
     palette: NexusPalette,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = LocalNexusTokens.current.radiusLg,
+    cornerRadius: Dp = LocalNexusTokens.current.radiusXl,
     horizontalPadding: Dp = LocalNexusMetrics.current.padH,
     verticalPadding: Dp = LocalNexusMetrics.current.gapSm,
     content: @Composable RowScope.() -> Unit
@@ -45,28 +53,144 @@ fun CinemaCommandBar(
     val bgBrush = remember(palette) {
         Brush.horizontalGradient(
             listOf(
-                palette.cardSurfaceBase.copy(alpha = 0.94f),
-                palette.bgMid.copy(alpha = 0.88f),
-                palette.cardSurfaceBase.copy(alpha = 0.94f)
+                palette.cardSurfaceBase.copy(alpha = 0.82f),
+                palette.bgMid.copy(alpha = 0.72f),
+                palette.cardSurfaceBase.copy(alpha = 0.82f)
             )
         )
     }
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(bgBrush)
-            .border(metrics.hairlineWidth, palette.glossyBorderBrush(focused = false, selected = false), shape)
-            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
-        content = content
-    )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+            content = content
+        )
+        // Subtle horizon highlight fade along bottom edge instead of enclosed box border
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(metrics.hairlineWidth)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            palette.accent.copy(alpha = 0.22f),
+                            palette.secondary.copy(alpha = 0.16f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+    }
 }
 
 /**
- * Compact obsidian telemetry pill for displaying live Storage, RAM, AdBlock, Stream, or Channel stats
- * inside Cinema headers without eating vertical screen estate.
+ * Borderless floating capsule tab pill with animated glow indicator bar underneath.
+ * Replaces legacy rectangular bordered tabs across ShreeSurf, Live TV, YourTube, and ShreeVPN.
+ */
+@Composable
+fun CinemaFloatingTabPill(
+    label: String,
+    isSelected: Boolean,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier,
+    leadingIcon: String? = null,
+    countBadge: String? = null,
+    onClick: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    var isFocused by remember { mutableStateOf(false) }
+
+    // Smoothly animate underline pill width when selected or D-Pad focused
+    val indicatorWidth by animateDpAsState(
+        targetValue = when {
+            isFocused -> metrics.scaledDp(28f, 20f, 36f)
+            isSelected -> metrics.scaledDp(20f, 14f, 26f)
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+        label = "floatingTabIndicator"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = when {
+            isFocused -> Color.White
+            isSelected -> palette.accent
+            else -> palette.textSecondary
+        },
+        animationSpec = tween(160),
+        label = "floatingTabText"
+    )
+
+    Column(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .tvGlassFocusable(
+                palette = palette,
+                isSelected = isSelected,
+                cornerRadius = tokens.radiusPill,
+                borderlessWhenIdle = !isSelected,
+                onFocusStateChanged = { isFocused = it },
+                onClick = onClick
+            )
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f, 2f, 4f))
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+        ) {
+            if (leadingIcon != null) {
+                VectorIcon(
+                    type = leadingIcon,
+                    tint = if (isFocused) Color.White else if (isSelected) palette.accent else palette.textMuted,
+                    modifier = Modifier.size(metrics.iconXs)
+                )
+            }
+            Text(
+                text = label,
+                color = labelColor,
+                fontSize = metrics.labelSp,
+                fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!countBadge.isNullOrBlank()) {
+                Text(
+                    text = countBadge,
+                    color = if (isFocused) Color.White.copy(alpha = 0.86f) else palette.textMuted,
+                    fontSize = metrics.microSp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        }
+        // Luminous floating accent pill indicator beneath active/focused tab
+        Box(
+            modifier = Modifier
+                .width(indicatorWidth)
+                .height(metrics.scaledDp(2.5f, 2f, 3.5f))
+                .clip(CircleShape)
+                .background(
+                    Brush.horizontalGradient(
+                        if (isFocused) listOf(Color.White, palette.accent) else listOf(palette.accent, palette.secondary)
+                    )
+                )
+        )
+    }
+}
+
+/**
+ * Compact borderless obsidian telemetry capsule for displaying live Storage, RAM, AdBlock, Stream, or Channel stats.
  */
 @Composable
 fun CinemaTelemetryPill(
@@ -80,12 +204,18 @@ fun CinemaTelemetryPill(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val shape = remember(tokens.radiusMd) { RoundedCornerShape(tokens.radiusMd) }
+    val shape = remember(tokens.radiusPill) { RoundedCornerShape(tokens.radiusLg) }
     Column(
         modifier = modifier
             .clip(shape)
-            .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
-            .border(metrics.hairlineWidth, palette.glassHairline, shape)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        accentColor.copy(alpha = 0.12f),
+                        palette.cardSurfaceBase.copy(alpha = 0.72f)
+                    )
+                )
+            )
             .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
         verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f, 2f, 4.5f))
     ) {
@@ -184,7 +314,7 @@ fun CinemaSectionHeader(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(tokens.radiusSm))
+                        .clip(RoundedCornerShape(tokens.radiusPill))
                         .background(palette.accent.copy(alpha = 0.14f))
                         .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f, 1.5f, 3f))
                 )
@@ -195,7 +325,7 @@ fun CinemaSectionHeader(
 }
 
 /**
- * Unified Cinema Empty State card with centered obsidian medallion icon, readable copy, and optional CTA.
+ * Unified Cinema Empty State card with centered obsidian medallion icon, borderless frosted backdrop, and optional CTA.
  */
 @Composable
 fun CinemaEmptyStateCard(
@@ -214,8 +344,7 @@ fun CinemaEmptyStateCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.cardSurfaceBase.copy(alpha = 0.86f))
-            .border(metrics.hairlineWidth, palette.glossyBorderBrush(focused = false, selected = false), shape)
+            .background(palette.cardSurfaceBase.copy(alpha = 0.68f))
             .padding(horizontal = metrics.scaledDp(24f, 18f, 32f), vertical = metrics.scaledDp(28f, 20f, 36f)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
@@ -223,9 +352,8 @@ fun CinemaEmptyStateCard(
         Box(
             modifier = Modifier
                 .size(metrics.scaledDp(48f, 38f, 58f))
-                .clip(RoundedCornerShape(tokens.radiusLg))
-                .background(palette.accent.copy(alpha = 0.15f))
-                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.42f), RoundedCornerShape(tokens.radiusLg)),
+                .clip(CircleShape)
+                .background(palette.accent.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
             VectorIcon(iconType, palette.accent, Modifier.size(metrics.iconMd))
@@ -249,7 +377,7 @@ fun CinemaEmptyStateCard(
             Spacer(Modifier.height(metrics.gapXs))
             Row(
                 modifier = Modifier
-                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusMd) {
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusPill) {
                         onAction()
                     }
                     .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm),
@@ -268,7 +396,7 @@ fun CinemaEmptyStateCard(
 }
 
 /**
- * Reusable pulsing obsidian shimmer grid for smooth 60fps loading feedback in File Manager & Media Hubs.
+ * Reusable pulsing borderless obsidian shimmer grid for smooth 60fps loading feedback in File Manager & Media Hubs.
  */
 @Composable
 fun CinemaShimmerGrid(
@@ -303,8 +431,7 @@ fun CinemaShimmerGrid(
                     .fillMaxWidth()
                     .height(cardHeight)
                     .clip(RoundedCornerShape(tokens.radiusLg))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.85f))
-                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusLg))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.68f))
                     .padding(metrics.gapMd),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -341,8 +468,8 @@ fun CinemaShimmerGrid(
 fun Modifier.cinemaDialogSurface(
     palette: NexusPalette,
     cornerRadius: Dp,
-    borderColor: Color = palette.accent.copy(alpha = 0.50f)
+    borderColor: Color = palette.accent.copy(alpha = 0.32f)
 ): Modifier = this
     .clip(RoundedCornerShape(cornerRadius))
     .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-    .border(1.1f.coerceAtLeast(0.8f).let { cornerRadius * 0f + androidx.compose.ui.unit.Dp(it) }, borderColor, RoundedCornerShape(cornerRadius))
+    .border(1.0f.let { Dp(it) }, borderColor, RoundedCornerShape(cornerRadius))

@@ -161,22 +161,26 @@ class TvDpadDirector {
     private val modalStack = ArrayList<TvDpadLayer>()
     private var activeWorkspaceLayer: TvDpadLayer? = null
 
+    // Tracks the active screen workspace layer for automatic focus restoration.
     fun setActiveWorkspace(layer: TvDpadLayer) {
         activeWorkspaceLayer = layer
     }
 
+    // Detaches the workspace layer when the screen unmounts or becomes inactive.
     fun clearActiveWorkspace(layer: TvDpadLayer) {
         if (activeWorkspaceLayer === layer) {
             activeWorkspaceLayer = null
         }
     }
 
+    // Pushes a new popup/modal layer onto the top of the D-Pad focus stack.
     fun pushModalLayer(layer: TvDpadLayer) {
         if (!modalStack.contains(layer)) {
             modalStack.add(layer)
         }
     }
 
+    // Pops a closed modal layer and restores focus to the top remaining modal or workspace item.
     fun popModalLayer(layer: TvDpadLayer, restoreUnderlyingFocus: Boolean = true) {
         val removed = modalStack.remove(layer)
         if (removed && restoreUnderlyingFocus) {
@@ -185,7 +189,14 @@ class TvDpadDirector {
         }
     }
 
+    // Returns true when any popup, drawer, or modal layer is open above workspaces.
     fun hasOpenModal(): Boolean = modalStack.isNotEmpty()
+
+    // Checks whether any node inside the topmost modal layer already owns D-Pad focus.
+    fun topModalHasFocusedNode(): Boolean = modalStack.lastOrNull()?.hasFocusedNode() == true
+
+    // Returns true when the given modal layer is currently the topmost active modal.
+    fun isTopModal(layer: TvDpadLayer): Boolean = modalStack.lastOrNull() === layer
 }
 
 /**
@@ -811,16 +822,22 @@ class TvDpadLayer(
 
     /**
      * Focuses dynamic (0, 0) — the top-leftmost visible control in this layer — with lightweight
-     * frame-aligned retries for crossfading screens or newly opened modals.
+     * frame-aligned retries for crossfading screens, slide-in popovers, or newly opened modals.
      */
     fun focusFirstItem(onFocused: (() -> Unit)? = null) {
         pendingFocusJob?.cancel()
         pendingFocusJob = scope.launch {
-            val retryDelays = longArrayOf(0L, 24L, 64L, 140L, 240L)
+            // Retry across animation settle frames so popups and overlays deterministically claim focus.
+            val retryDelays = longArrayOf(0L, 28L, 64L, 120L, 200L, 300L)
             for (waitMs in retryDelays) {
                 if (waitMs == 0L) withFrameNanos { } else delay(waitMs)
                 if (!isActive) return@launch
-                val first = computeDynamicRows().firstOrNull()?.firstOrNull()
+                if (hasFocusedNode()) {
+                    onFocused?.invoke()
+                    return@launch
+                }
+                val rows = computeDynamicRows()
+                val first = rows.firstOrNull()?.firstOrNull { it.bounds.height >= 4f && it.bounds.width >= 4f }
                 if (first != null && requestNodeFocus(first)) {
                     onFocused?.invoke()
                     return@launch
@@ -836,12 +853,14 @@ class TvDpadLayer(
     fun restoreLastOrFirstFocus() {
         pendingFocusJob?.cancel()
         pendingFocusJob = scope.launch {
-            val retryDelays = longArrayOf(0L, 24L, 64L, 120L)
+            // Wait a frame after overlay unmount before restoring focus to underlying items.
+            val retryDelays = longArrayOf(0L, 28L, 72L, 140L)
             for (waitMs in retryDelays) {
                 if (waitMs == 0L) withFrameNanos { } else delay(waitMs)
                 if (!isActive) return@launch
+                if (hasFocusedNode()) return@launch
                 val remembered = lastFocusedNodeId?.let { nodes[it] }
-                    ?.takeIf { it.isEnabled && it.isVisible }
+                    ?.takeIf { it.isEnabled && it.isVisible && it.bounds.height >= 4f }
                 val target = remembered ?: computeDynamicRows().firstOrNull()?.firstOrNull()
                 if (target != null && requestNodeFocus(target)) {
                     return@launch
@@ -902,7 +921,8 @@ fun Modifier.tvDpadWorkspaceLayer(
     val latestOnEnterOverride by rememberUpdatedState(onEnterOverride)
     var lastHandledNonce by remember(layerId) { mutableIntStateOf(0) }
 
-    layer.isActive = isScreenActive
+    // Automatically pause workspace routing whenever a modal or popover sits above it.
+    layer.isActive = isScreenActive && (director?.hasOpenModal() != true)
     layer.exitLeftToSidebar = exitLeftToSidebar
     layer.wrapRightToNextRow = wrapRightToNextRow
     layer.onExitLeft = { latestOnExitLeft() }
@@ -940,14 +960,17 @@ fun Modifier.tvDpadPaneLayer(
     isActive: Boolean = true,
     exitLeftToSidebar: Boolean = false,
     wrapRightToNextRow: Boolean = true,
+    ignoreModalPause: Boolean = false,
     onExitLeft: (() -> Unit)? = null,
     onEdgeOverflow: ((TvDpadDirection) -> Boolean)? = null
 ): Modifier = composed {
+    val director = LocalTvDpadDirector.current
     val returnToSidebar = LocalReturnToSidebar.current
     val latestOnExitLeft by rememberUpdatedState(onExitLeft ?: returnToSidebar)
     val latestOnEdgeOverflow by rememberUpdatedState(onEdgeOverflow)
 
-    layer.isActive = isActive
+    // Allow pane layers hosted inside a modal/popover to opt out of workspace modal pausing.
+    layer.isActive = isActive && (ignoreModalPause || director?.hasOpenModal() != true)
     layer.exitLeftToSidebar = exitLeftToSidebar
     layer.wrapRightToNextRow = wrapRightToNextRow
     layer.onExitLeft = { latestOnExitLeft() }
@@ -988,9 +1011,9 @@ fun Modifier.tvDpadModalLayer(
 
     LaunchedEffect(layer, autoFocusFirst) {
         if (!autoFocusFirst) return@LaunchedEffect
-        // Wait briefly so explicit modal anchors (e.g., an input box) can claim focus first if present
+        // Yield briefly so explicit TvModalFocusAnchor targets claim priority if mounted, then fall back to item (0,0).
         withFrameNanos { }
-        delay(28L)
+        delay(36L)
         if (!layer.hasFocusedNode()) {
             layer.focusFirstItem()
         }

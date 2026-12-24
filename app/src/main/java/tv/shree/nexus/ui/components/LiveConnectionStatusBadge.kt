@@ -223,11 +223,17 @@ fun LiveConnectionStatusBadge(
                 translationY = if (isHovered) -2f else 0f
             }
             .clip(pillShape)
-            .background(palette.cardSurfaceBase.copy(alpha = 0.92f), pillShape)
-            .border(
-                width = if (isHovered || isActivelyStreaming) metrics.scaledDp(1.15f, 0.9f, 1.5f) else metrics.hairlineWidth,
-                color = dotColor.copy(alpha = if (isHovered || isActivelyStreaming) 0.62f else 0.35f),
-                shape = pillShape
+            .background(palette.cardSurfaceBase.copy(alpha = 0.88f), pillShape)
+            .then(
+                if (isHovered || isActivelyStreaming) {
+                    Modifier.border(
+                        width = metrics.scaledDp(1.15f, 0.9f, 1.5f),
+                        color = dotColor.copy(alpha = 0.56f),
+                        shape = pillShape
+                    )
+                } else {
+                    Modifier
+                }
             )
             .hoverable(interactionSource = hoverSource)
             .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),

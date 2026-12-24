@@ -26,7 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -81,7 +83,9 @@ fun ShreeSurfPointerOverlay(
     var cursorX by remember { mutableFloatStateOf(420f) }
     var cursorY by remember { mutableFloatStateOf(240f) }
     var hasOverlayFocus by remember { mutableStateOf(false) }
+    var isDpadViewportFocused by remember { mutableStateOf(false) }
     var showCursorHintPill by remember { mutableStateOf(false) }
+    var showDpadHintPill by remember { mutableStateOf(false) }
     var activeInputFocusLock by remember { mutableStateOf(false) }
     var heldDirectionKey by remember { mutableStateOf<Key?>(null) }
     var isHoldingOk by remember { mutableStateOf(false) }
@@ -90,14 +94,21 @@ fun ShreeSurfPointerOverlay(
     var lastUpScrollMs by remember { mutableLongStateOf(0L) }
     var canScrollInnerUp by remember { mutableStateOf(false) }
 
-    // Show a brief high-contrast hint pill whenever the TV Virtual Cursor activates on a webpage
-    LaunchedEffect(enabled, hasOverlayFocus) {
+    // Show a brief high-contrast hint pill whenever the TV Virtual Cursor or D-Pad surfing activates on a webpage
+    LaunchedEffect(enabled, hasOverlayFocus, isDpadViewportFocused) {
         if (enabled && hasOverlayFocus) {
+            showDpadHintPill = false
             showCursorHintPill = true
             delay(2400L)
             showCursorHintPill = false
+        } else if (!enabled && isDpadViewportFocused) {
+            showCursorHintPill = false
+            showDpadHintPill = true
+            delay(2200L)
+            showDpadHintPill = false
         } else {
             showCursorHintPill = false
+            showDpadHintPill = false
         }
     }
 
@@ -135,6 +146,14 @@ fun ShreeSurfPointerOverlay(
     fun canPageScrollUp(): Boolean {
         val wv = webView ?: return false
         return wv.scrollY > 2 || wv.canScrollVertically(-1) || canScrollInnerUp
+    }
+
+    // Helper: scroll WebView horizontally when cursor hits left or right viewport boundaries
+    fun scrollWebHorizontally(deltaPx: Int): Boolean {
+        val wv = webView ?: return false
+        val beforeX = wv.scrollX
+        wv.scrollBy(deltaPx, 0)
+        return wv.scrollX != beforeX
     }
 
     // Helper: scroll WebView smoothly (supports both window scroll and inner scrollable containers like Telegram Web)
@@ -284,20 +303,26 @@ fun ShreeSurfPointerOverlay(
                     }
                 }
                 Key.DirectionLeft -> {
+                    // Never exit to the left sidebar from webpage cursor; scroll horizontally if needed and clamp at 0f
                     if (cursorX <= 6f) {
-                        heldDirectionKey = null
-                        onExitLeft()
-                        break
+                        val scrollPx = (step * 2.2f).toInt().coerceIn(14, 42)
+                        scrollWebHorizontally(-scrollPx)
+                        cursorX = 0f
+                    } else {
+                        cursorX = (cursorX - step).coerceAtLeast(0f)
                     }
-                    cursorX = (cursorX - step).coerceAtLeast(0f)
                 }
                 Key.DirectionRight -> {
                     if (cursorX >= w - 8f) {
-                        heldDirectionKey = null
-                        onExitRight()
-                        break
+                        val scrollPx = (step * 2.2f).toInt().coerceIn(14, 42)
+                        if (!scrollWebHorizontally(scrollPx)) {
+                            heldDirectionKey = null
+                            onExitRight()
+                            break
+                        }
+                    } else {
+                        cursorX = (cursorX + step).coerceAtMost(w - 1f)
                     }
-                    cursorX = (cursorX + step).coerceAtMost(w - 1f)
                 }
             }
             step = (step + 0.52f).coerceAtMost(maxCruise)
@@ -367,10 +392,16 @@ fun ShreeSurfPointerOverlay(
                 false
             }
             .focusRequester(focusRequester)
+            // Block Compose directional escape to left sidebar in both Cursor and pure D-Pad webpage modes
+            .focusProperties {
+                left = FocusRequester.Cancel
+            }
             .onFocusChanged { state ->
-                hasOverlayFocus = state.hasFocus
-                onFocusStateChanged(state.hasFocus)
-                if (!state.hasFocus) {
+                val focusedNow = state.hasFocus
+                hasOverlayFocus = enabled && focusedNow
+                isDpadViewportFocused = !enabled && allowWebViewFocus && focusedNow
+                onFocusStateChanged(focusedNow)
+                if (!focusedNow) {
                     heldDirectionKey = null
                     isHoldingOk = false
                     longPressTriggered = false
@@ -380,6 +411,23 @@ fun ShreeSurfPointerOverlay(
                 }
             }
             .focusable(enabled = enabled && allowWebViewFocus)
+            // Catch bubbled unhandled D-Pad keys in D-Pad Only mode so left-edge stays trapped and top-edge returns cleanly
+            .onKeyEvent { ev ->
+                if (enabled || !allowWebViewFocus || ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (ev.key) {
+                    Key.DirectionLeft -> true
+                    Key.DirectionUp -> {
+                        val atTop = webView == null || (webView.scrollY <= 4 && !webView.canScrollVertically(-1))
+                        if (atTop) {
+                            onExitTop()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
             .onPreviewKeyEvent { ev ->
                 if (!enabled || !allowWebViewFocus) return@onPreviewKeyEvent false
                 val w = boxSize.width.toFloat().coerceAtLeast(100f)
@@ -461,20 +509,24 @@ fun ShreeSurfPointerOverlay(
                                 }
                             }
                             Key.DirectionLeft -> {
+                                // Stay inside the webpage at left edge rather than jumping to the left sidebar
                                 if (cursorX <= 6f) {
-                                    heldDirectionKey = null
-                                    onExitLeft()
-                                    return@onPreviewKeyEvent true
+                                    scrollWebHorizontally(-(singleClickStep * 3.0f).toInt().coerceAtLeast(22))
+                                    cursorX = 0f
+                                } else {
+                                    cursorX = (cursorX - singleClickStep).coerceAtLeast(0f)
                                 }
-                                cursorX = (cursorX - singleClickStep).coerceAtLeast(0f)
                             }
                             Key.DirectionRight -> {
                                 if (cursorX >= w - 8f) {
-                                    heldDirectionKey = null
-                                    onExitRight()
-                                    return@onPreviewKeyEvent true
+                                    if (!scrollWebHorizontally((singleClickStep * 3.0f).toInt().coerceAtLeast(22))) {
+                                        heldDirectionKey = null
+                                        onExitRight()
+                                        return@onPreviewKeyEvent true
+                                    }
+                                } else {
+                                    cursorX = (cursorX + singleClickStep).coerceAtMost(w - 1f)
                                 }
-                                cursorX = (cursorX + singleClickStep).coerceAtMost(w - 1f)
                             }
                         }
                         return@onPreviewKeyEvent true
@@ -532,6 +584,38 @@ fun ShreeSurfPointerOverlay(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
+        }
+
+        // Brief non-intrusive HUD pill when pure D-Pad webpage navigation is active
+        AnimatedVisibility(
+            visible = !enabled && showDpadHintPill,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = metrics.gapMd)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(tokens.radiusPill))
+                    .background(Color(0xD80A1018))
+                    .border(metrics.hairlineWidth, accentColor.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusPill))
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(metrics.statusDotSize)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+                Text(
+                    text = "  D-Pad Surfing  •  OK Select Link  •  Back for Toolbar",
+                    color = Color.White,
+                    fontSize = metrics.bodySp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

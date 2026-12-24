@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,8 +67,10 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -100,6 +103,7 @@ import tv.shree.nexus.engine.YourTubeHubEngine
 import tv.shree.nexus.engine.YourTubePluginLoader
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.BrowserBookmark
+import tv.shree.nexus.model.BrowserNavMode
 import tv.shree.nexus.model.NavDestination
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.PendingRecaptureRequest
@@ -119,15 +123,22 @@ import tv.shree.nexus.ui.components.LocalTvDpadDirector
 import tv.shree.nexus.ui.components.LocalTvWorkspaceFocusGate
 import tv.shree.nexus.ui.components.LocalUiIconStyle
 import tv.shree.nexus.ui.components.LocalWorkspaceEntryNonce
+import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusPhoneBottomNav
+import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.NexusSidebar
 import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
 import tv.shree.nexus.ui.components.TvDpadDirector
+import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvWorkspaceFocusGate
+import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.WarmBrowserHost
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
 import tv.shree.nexus.ui.components.tvFocusMemory
+import tv.shree.nexus.ui.components.tvGlassFocusable
+import tv.shree.nexus.ui.components.tvModalSurface
+import tv.shree.nexus.ui.components.tvScrimDismiss
 import tv.shree.nexus.ui.components.tvWorkspaceFocusLock
 import tv.shree.nexus.ui.screens.BrowserScreen
 import tv.shree.nexus.ui.screens.FileManagerScreen
@@ -677,34 +688,8 @@ fun ShreeNexusApp(
         }
     }
 
-    // TV remote Leanback Back-to-Sidebar & Double-Back to Exit guard at root
-    var lastBackPressMs by remember { mutableLongStateOf(0L) }
-    val isAtRootLevel = !isLiveTvFullscreen &&
-        !(currentDestination == NavDestination.VIDEO && activeSession != null) &&
-        !isBrowserFullWidth
-    BackHandler(enabled = isAtRootLevel) {
-        // Standard Android TV Leanback behavior: Back from content jumps cleanly to the left navigation rail first
-        if (isLeanbackMode && !isSidebarFocused) {
-            returnFocusToSidebar()
-            return@BackHandler
-        }
-        // If currently on a secondary tab (Files, Settings, Browser, YouTube), Back navigates back to Home (Live TV)
-        if (currentDestination != NavDestination.LIVE_TV) {
-            selectDestination(NavDestination.LIVE_TV)
-            if (isLeanbackMode) {
-                returnFocusToSidebar()
-            }
-            return@BackHandler
-        }
-        // If already on primary Home tab, double-back within 2 seconds cleanly exits the application
-        val now = System.currentTimeMillis()
-        if (now - lastBackPressMs <= 2_000L) {
-            (context as? Activity)?.finish()
-        } else {
-            lastBackPressMs = now
-            Toast.makeText(context, "Press Back again to exit ShreeNexus", Toast.LENGTH_SHORT).show()
-        }
-    }
+    // Track explicit app exit confirmation dialog state so Back never closes ShreeNexus unexpectedly
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
 
     // Update settings in memory and persist immediately to SharedPreferences
     fun updateSettings(newSettings: NexusSettingsState) {
@@ -856,6 +841,19 @@ fun ShreeNexusApp(
     val usePhoneBottomNav = showSidebar && metrics.isCompact && !isLeanbackMode
     val showLeftRail = showSidebar && !usePhoneBottomNav
     val phoneBottomNavReserve = if (usePhoneBottomNav) metrics.pctH(0.115f, 48.dp, 62.dp) else 0.dp
+
+    // Root step-by-step Back chain: always return to Left Side Panel first across every tab, then prompt before closing
+    val isAtRootLevel = !showExitConfirmDialog &&
+        !isLiveTvFullscreen &&
+        !(currentDestination == NavDestination.VIDEO && activeSession != null && !isVideoMiniPopupDocked && !isInOsPipMode) &&
+        !isBrowserFullWidth
+    BackHandler(enabled = isAtRootLevel) {
+        if (showLeftRail && !isSidebarFocused) {
+            returnFocusToSidebar()
+        } else {
+            showExitConfirmDialog = true
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1053,7 +1051,20 @@ fun ShreeNexusApp(
                                 onToggleAggressive = { updateSettings(settings.copy(aggressiveAdBlock = !settings.aggressiveAdBlock)) },
                                 onTogglePopupBlock = { updateSettings(settings.copy(popupBlockEnabled = !settings.popupBlockEnabled)) },
                                 onToggleElementBlock = { updateSettings(settings.copy(elementBlockMode = !settings.elementBlockMode)) },
-                                onToggleCursor = { updateSettings(settings.copy(virtualCursorEnabled = !settings.virtualCursorEnabled)) },
+                                onToggleCursor = {
+                                    // Switch cleanly between Auto (Cursor on Webpages) and pure D-Pad Only mode
+                                    val nextMode = if (settings.browserNavMode == BrowserNavMode.AUTO_CURSOR) {
+                                        BrowserNavMode.DPAD_ONLY
+                                    } else {
+                                        BrowserNavMode.AUTO_CURSOR
+                                    }
+                                    updateSettings(
+                                        settings.copy(
+                                            browserNavModeId = nextMode.id,
+                                            virtualCursorEnabled = nextMode == BrowserNavMode.AUTO_CURSOR
+                                        )
+                                    )
+                                },
                                 pendingRecapture = pendingRecapture,
                                 onRecaptureCompleted = { req, freshMedia ->
                                     pendingRecapture = null
@@ -1490,10 +1501,153 @@ fun ShreeNexusApp(
                     }
                 )
             }
+
+            if (showExitConfirmDialog) {
+                ExitAppConfirmDialog(
+                    palette = palette,
+                    onConfirmExit = {
+                        showExitConfirmDialog = false
+                        (context as? Activity)?.finish()
+                    },
+                    onDismiss = { showExitConfirmDialog = false }
+                )
+            }
         }
     }
     }
     }
+    }
+}
+
+// Styled borderless frosted Exit Confirmation Dialog that keeps accidental Back presses from closing ShreeNexus
+@Composable
+private fun ExitAppConfirmDialog(
+    palette: NexusPalette,
+    onConfirmExit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val metrics = tv.shree.nexus.ui.components.LocalNexusMetrics.current
+    val tokens = tv.shree.nexus.ui.components.LocalNexusTokens.current
+    val cancelFocus = remember { FocusRequester() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = tv.shree.nexus.ui.components.NexusDialogProperties
+    ) {
+        NexusResponsiveDialogHost {
+            BackHandler(enabled = true) { onDismiss() }
+            TvModalFocusAnchor(
+                focusRequester = cancelFocus,
+                enabled = true,
+                keys = arrayOf("exitAppDialog")
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xD403060A))
+                    .tvScrimDismiss { onDismiss() }
+                    .padding(metrics.padH),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = metrics.scaledDp(320f), max = metrics.dialogWidthCompact)
+                        .clip(RoundedCornerShape(tokens.radiusXl))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    palette.cardSurfaceBase.copy(alpha = 0.96f),
+                                    palette.bgBottom.copy(alpha = 0.98f)
+                                )
+                            )
+                        )
+                        .tvModalSurface(onDismiss = onDismiss)
+                        .padding(metrics.dialogInnerPad),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(metrics.badgeSquareSize)
+                                .clip(RoundedCornerShape(tokens.radiusMd))
+                                .background(palette.accent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon(
+                                type = "POWER",
+                                tint = palette.accent,
+                                modifier = Modifier.size(metrics.iconMd)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.4f)) {
+                            Text(
+                                text = "Exit ShreeNexus?",
+                                color = palette.textPrimary,
+                                fontSize = metrics.titleSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Are you sure you want to close the app?",
+                                color = palette.textSecondary,
+                                fontSize = metrics.bodySp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(metrics.controlPillHeight)
+                                .focusRequester(cancelFocus)
+                                .testTag("exit_confirm_cancel")
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = true,
+                                    cornerRadius = tokens.radiusPill,
+                                    borderlessWhenIdle = true,
+                                    onClick = onDismiss
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Stay in App",
+                                color = palette.textPrimary,
+                                fontSize = metrics.labelSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(metrics.controlPillHeight)
+                                .testTag("exit_confirm_quit")
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = false,
+                                    cornerRadius = tokens.radiusPill,
+                                    borderlessWhenIdle = true,
+                                    onClick = onConfirmExit
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Exit App",
+                                color = palette.danger,
+                                fontSize = metrics.labelSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1561,54 +1715,55 @@ private fun FeelGoodAuroraVectorBackground(
                         close()
                     }
 
+                    // Rich silk aurora fills giving each theme visible atmospheric depth behind borderless cards
                     val upperFillBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.065f else 0.02f),
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.045f else 0.01f),
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.16f else 0.04f),
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.10f else 0.02f),
                             Color.Transparent
                         ),
                         start = Offset(0f, 0f),
-                        end = Offset(w, h * 0.42f)
+                        end = Offset(w, h * 0.46f)
                     )
                     val midFillBrush = Brush.verticalGradient(
                         colors = listOf(
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.065f else 0.02f),
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.03f else 0.01f),
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.035f),
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.07f else 0.015f),
                             Color.Transparent
                         ),
-                        startY = h * 0.48f,
+                        startY = h * 0.45f,
                         endY = h
                     )
                     val lowerFillBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.055f else 0.018f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.025f else 0.008f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.12f else 0.028f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.06f else 0.014f),
                             Color.Transparent
                         ),
-                        start = Offset(w * 0.1f, h * 0.72f),
+                        start = Offset(w * 0.1f, h * 0.70f),
                         end = Offset(w * 0.9f, h)
                     )
                     val prismBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.035f else 0.01f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.08f else 0.02f),
                             Color.Transparent
                         ),
-                        start = Offset(w * 0.70f, 0f),
-                        end = Offset(w * 0.38f, h * 0.85f)
+                        start = Offset(w * 0.72f, 0f),
+                        end = Offset(w * 0.36f, h * 0.85f)
                     )
                     val contourBrushA = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.05f),
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.04f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.24f else 0.07f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.05f),
                             Color.Transparent
                         )
                     )
                     val contourBrushB = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.12f else 0.04f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.15f else 0.05f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.20f else 0.06f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.25f else 0.07f),
                             Color.Transparent
                         )
                     )

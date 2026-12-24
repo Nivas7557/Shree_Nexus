@@ -1612,11 +1612,6 @@ fun VideoPlayerScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(metrics.radiusLg))
                                             .background(palette.glossyCardBrush(focused = false, selected = offlineRec != null))
-                                            .border(
-                                                metrics.hairlineWidth,
-                                                palette.glossyBorderBrush(focused = false, selected = offlineRec != null),
-                                                RoundedCornerShape(metrics.radiusLg)
-                                            )
                                             .padding(metrics.gapSm),
                                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                     ) {
@@ -1906,11 +1901,6 @@ fun VideoPlayerScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(metrics.radiusLg))
                                             .background(palette.glossyCardBrush(focused = false, selected = false))
-                                            .border(
-                                                metrics.hairlineWidth,
-                                                palette.glossyBorderBrush(focused = false, selected = false),
-                                                RoundedCornerShape(metrics.radiusLg)
-                                            )
                                             .padding(metrics.gapSm),
                                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                                     ) {
@@ -2100,9 +2090,8 @@ fun VideoPlayerScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(metrics.radiusLg))
+                                .clip(RoundedCornerShape(metrics.radiusXl))
                                 .background(palette.glossyCardBrush(false, false))
-                                .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusLg))
                                 .padding(metrics.padH),
                             verticalArrangement = Arrangement.spacedBy(metrics.gapLg)
                         ) {
@@ -2842,8 +2831,7 @@ private fun GlassEmptyState(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(metrics.radiusXl))
-            .background(palette.cardSurfaceBase.copy(alpha = 0.86f))
-            .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusXl))
+            .background(palette.cardSurfaceBase.copy(alpha = 0.68f))
             .padding(metrics.scaledDp(24f)),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
@@ -2979,7 +2967,6 @@ private fun LeanbackVideoLibraryHub(
                     .heightIn(min = metrics.pctH(0.20f, min = metrics.scaledDp(104f), max = metrics.scaledDp(136f)))
                     .clip(RoundedCornerShape(metrics.radiusXl))
                     .background(heroBgBrush)
-                    .border(metrics.hairlineWidth, palette.glossyBorderBrush(focused = false, selected = true), RoundedCornerShape(metrics.radiusXl))
                     .padding(horizontal = metrics.padH, vertical = metrics.padV)
             ) {
                 Crossfade(

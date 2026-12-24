@@ -698,25 +698,25 @@ fun LiveTvFullscreenControlsOverlay(
             }
         }
 
-        // Smooth Top-Right Roll-Down Sleep Timer Menu below the top Sleep pill
+        // Smooth top-right Sleep Timer menu below Sleep pill (uses slideInVertically for immediate full-size D-Pad focus).
         AnimatedVisibility(
             visible = showSleepMenu,
-            enter = expandVertically(tween(180), expandFrom = Alignment.Top) + fadeIn(tween(140)),
-            exit = shrinkVertically(tween(140), shrinkTowards = Alignment.Top) + fadeOut(tween(100)),
+            enter = androidx.compose.animation.slideInVertically(tween(150)) { -it / 5 } + fadeIn(tween(120)),
+            exit = androidx.compose.animation.slideOutVertically(tween(115)) { -it / 5 } + fadeOut(tween(90)),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = pillH + metrics.padV * 1.4f, end = metrics.padH)
                 .zIndex(28f)
         ) {
             val sleepMenuFocus = remember { FocusRequester() }
-            TvModalFocusAnchor(focusRequester = sleepMenuFocus, enabled = true, keys = arrayOf("liveSleepRollDown"))
+            TvModalFocusAnchor(focusRequester = sleepMenuFocus, enabled = showSleepMenu, keys = arrayOf("liveSleepRollDown"))
             val sleepOptions = remember { listOf(0 to "Off (Disabled)", 15 to "15 minutes", 30 to "30 minutes", 60 to "60 minutes", 90 to "90 minutes") }
             Column(
                 modifier = Modifier
-                    .width(metrics.scaledDp(225f))
+                    .width(metrics.scaledDp(228f))
                     .clip(RoundedCornerShape(tokens.radiusLg))
-                    .background(Color(0xF0071116))
-                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(tokens.radiusLg))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusLg))
                     .tvModalSurface(onDismiss = onDismissSleepMenu, lockFocusExit = true)
                     .padding(tokens.spaceSm),
                 verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
@@ -734,7 +734,12 @@ fun LiveTvFullscreenControlsOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(if (idx == 0) Modifier.focusRequester(sleepMenuFocus) else Modifier)
-                            .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = tokens.radiusSm) {
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = selected,
+                                cornerRadius = tokens.radiusSm,
+                                borderlessWhenIdle = true
+                            ) {
                                 onTouchOsd()
                                 onSelectSleepTimerMin(mins)
                             }

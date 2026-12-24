@@ -30,17 +30,21 @@ data class NexusPalette(
     val isMultiGradient: Boolean = true,
     val rootGradient: Brush
 ) {
-    // Deep cinema surface base blended from obsidian black + theme solidBg so cards separate cleanly from backdrop
-    val cardSurfaceBase: Color = lerp(Color(0xFF0A0F12), solidBg, 0.38f)
+    // Tinted cinema glass base blended strongly from theme solidBg + subtle accent warmth so cards inherit active theme mood
+    val cardSurfaceBase: Color = lerp(
+        lerp(Color(0xFF080C10), solidBg, 0.72f),
+        accent,
+        0.045f
+    )
 
-    // Lazy-cached luminous focused card fill (vibrant high-contrast gradient wash so D-Pad focus pops immediately while keeping inner white & accent text crisp)
+    // Lazy-cached luminous focused card fill (high-contrast gradient wash so D-Pad focus pops immediately while keeping typography crisp)
     private val focusedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.42f).copy(alpha = 0.96f),
+                    lerp(cardSurfaceBase, accent, 0.44f).copy(alpha = 0.96f),
                     lerp(cardSurfaceBase, secondary, 0.30f).copy(alpha = 0.94f),
-                    lerp(cardSurfaceBase, accent, 0.22f).copy(alpha = 0.97f)
+                    lerp(cardSurfaceBase, accent, 0.24f).copy(alpha = 0.97f)
                 )
             )
         } else {
@@ -53,53 +57,52 @@ data class NexusPalette(
         }
     }
 
-    // Lazy-cached selected card fill (calm subtle tint WITHOUT loud focus brightness so active tabs never look like the D-Pad cursor)
+    // Lazy-cached selected card fill (calm ambient tint separating active tabs/choices cleanly without loud focus brightness)
     private val selectedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.13f).copy(alpha = 0.86f),
-                    cardSurfaceBase.copy(alpha = 0.88f)
+                    lerp(cardSurfaceBase, accent, 0.18f).copy(alpha = 0.86f),
+                    lerp(cardSurfaceBase, secondary, 0.10f).copy(alpha = 0.86f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.11f).copy(alpha = 0.88f),
+                    lerp(cardSurfaceBase, accent, 0.15f).copy(alpha = 0.88f),
                     cardSurfaceBase.copy(alpha = 0.92f)
                 )
             )
         }
     }
 
-    // Lazy-cached dark obsidian resting card fill so thumbnails and white typography pop on TV screens
+    // Lazy-cached theme-tinted translucent glass fill for resting borderless cards
     private val idleCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
+        val deepFloor = lerp(bgBottom, Color(0xFF040709), 0.45f)
         if (isMultiGradient) {
             Brush.verticalGradient(
                 colors = listOf(
-                    cardSurfaceBase.copy(alpha = 0.78f),
-                    Color(0xFF070B0D).copy(alpha = 0.84f)
+                    cardSurfaceBase.copy(alpha = 0.72f),
+                    deepFloor.copy(alpha = 0.78f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    cardSurfaceBase.copy(alpha = 0.88f),
-                    Color(0xFF06090B).copy(alpha = 0.93f)
+                    cardSurfaceBase.copy(alpha = 0.86f),
+                    deepFloor.copy(alpha = 0.92f)
                 )
             )
         }
     }
 
-    // Lazy-cached specular border brushes:
-    // - Focused: delicate luminous glass edge (no heavy wireframe ring)
-    // - Selected (unfocused): neutral whisper hairline so active options never look like the D-Pad cursor
+    // Lazy-cached specular focus rim (subtle neutral whisper when selected, clean glow edge when focused)
     private val focusedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.62f),
-                lerp(Color.White, accent, 0.55f).copy(alpha = 0.42f),
-                secondary.copy(alpha = 0.36f)
+                Color.White.copy(alpha = 0.68f),
+                lerp(Color.White, accent, 0.58f).copy(alpha = 0.48f),
+                secondary.copy(alpha = 0.40f)
             )
         )
     }
@@ -107,8 +110,8 @@ data class NexusPalette(
     private val selectedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.11f),
-                Color.White.copy(alpha = 0.04f)
+                Color.White.copy(alpha = 0.08f),
+                Color.Transparent
             )
         )
     }
@@ -116,8 +119,8 @@ data class NexusPalette(
     private val idleBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.10f),
-                Color.White.copy(alpha = 0.04f)
+                Color.White.copy(alpha = 0.06f),
+                Color.Transparent
             )
         )
     }
@@ -137,7 +140,7 @@ data class NexusPalette(
     }
 }
 
-// Resolve a NexusThemePreset and ThemeSurfaceStyle into a cinema-contrast NexusPalette
+// Resolve a NexusThemePreset and ThemeSurfaceStyle into a rich cinema-contrast NexusPalette
 fun NexusThemePreset.toPalette(
     surfaceStyle: ThemeSurfaceStyle = ThemeSurfaceStyle.AURORA_GRADIENT
 ): NexusPalette {
@@ -145,11 +148,11 @@ fun NexusThemePreset.toPalette(
     val rawMid = Color(bgMidHex)
     val rawBottom = Color(bgBottomHex)
     val rawSolid = Color(solidBgHex)
-    // Deepen backdrop into luxury obsidian-cinema tone so TV gamma never washes screens into flat glare
-    val deepTop = lerp(Color(0xFF05080A), rawTop, 0.68f)
-    val deepMid = lerp(Color(0xFF060A0D), rawMid, 0.56f)
-    val deepBottom = lerp(Color(0xFF030507), rawBottom, 0.52f)
-    val deepSolid = lerp(Color(0xFF05080A), rawSolid, 0.62f)
+    // Preserve deep chromatic theme identity while anchoring OLED black floor depth
+    val deepTop = lerp(Color(0xFF04070B), rawTop, 0.86f)
+    val deepMid = lerp(Color(0xFF05080D), rawMid, 0.80f)
+    val deepBottom = lerp(Color(0xFF020406), rawBottom, 0.76f)
+    val deepSolid = lerp(Color(0xFF05080B), rawSolid, 0.84f)
 
     val glow = Color(glowHex)
     val tertiaryGlow = Color(tertiaryGlowHex)
@@ -163,7 +166,7 @@ fun NexusThemePreset.toPalette(
         )
     } else {
         Brush.verticalGradient(
-            colors = listOf(deepSolid, Color(0xFF040608))
+            colors = listOf(deepSolid, lerp(deepSolid, Color(0xFF030508), 0.55f))
         )
     }
 

@@ -293,11 +293,10 @@ fun Modifier.tvGlassFocusable(
     )
 
     val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
-    // Only focused/hovered gets a delicate specular highlight; selected-unfocused stays border-calm (idleBorderWidth neutral hairline)
+    // Borderless at rest: eliminate boxed wireframe outlines while keeping soft tonal cards; illuminate focus/hover rim cleanly
     val borderWidth = when {
         isDpadFocused -> tokens.focusBorderWidth
         isHovered -> tokens.focusBorderWidth * 0.85f
-        !borderlessWhenIdle || isSelected -> tokens.idleBorderWidth
         else -> 0.dp
     }
 
@@ -420,17 +419,17 @@ fun Modifier.cinemaCircleFocusable(
         isDpadFocused -> accentColor.copy(alpha = 0.44f)
         isHovered -> accentColor.copy(alpha = 0.30f)
         isActive -> accentColor.copy(alpha = 0.16f)
-        else -> Color(0x780A1114)
+        else -> Color(0x660A1114)
     }
 
     val borderColor = when {
         isDpadFocused -> Color.White.copy(alpha = 0.72f)
         isHovered -> Color.White.copy(alpha = 0.52f)
-        isActive -> Color.White.copy(alpha = 0.14f)
-        else -> Color(0x28FFFFFF)
+        else -> Color.Transparent
     }
 
-    val borderWidth = if (isHighlighted) tokens.focusBorderWidth else tokens.idleBorderWidth
+    // Draw focus ring ONLY on active highlight so OSD playback controls stay silky & borderless at rest
+    val borderWidth = if (isHighlighted) tokens.focusBorderWidth else 0.dp
 
     this
         .zIndex(if (isDpadFocused) 8f else if (isHovered) 6f else if (isActive) 2f else 0f)
@@ -458,7 +457,9 @@ fun Modifier.cinemaCircleFocusable(
             }
         }
         .background(bgColor, CircleShape)
-        .border(borderWidth, borderColor, CircleShape)
+        .then(
+            if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, CircleShape) else Modifier
+        )
         .hoverable(interactionSource = hoverInteractionSource)
         .tvInteractive(
             onFocusStateChanged = { focused ->

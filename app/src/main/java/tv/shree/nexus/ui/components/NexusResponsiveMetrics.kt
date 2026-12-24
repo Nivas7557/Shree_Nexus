@@ -152,6 +152,8 @@ data class NexusResponsiveMetrics(
     val radiusMd: Dp get() = canonicalPctH(0.021f, min = 10.dp, max = 13.dp)
     val radiusLg: Dp get() = canonicalPctH(0.026f, min = 13.dp, max = 16.dp)
     val radiusXl: Dp get() = canonicalPctH(0.032f, min = 16.dp, max = 20.dp)
+    // Pill corner radius shared across floating capsules, omniboxes, and status badges
+    val radiusPill: Dp get() = canonicalPctH(0.5f, min = 96.dp, max = 999.dp)
 
     // Dynamic Browser chrome & workspace sizing (zero hardcoded dp/sp values)
     val browserTabHeight: Dp get() = canonicalPctH(0.050f, min = 24.dp, max = 30.dp)

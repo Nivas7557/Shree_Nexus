@@ -11,6 +11,7 @@ import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserHistoryItem
+import tv.shree.nexus.model.BrowserNavMode
 import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.CompiledSettingDefaults
@@ -106,6 +107,13 @@ class NexusStore(context: Context) {
             ?.trim()
             ?.ifBlank { CompiledSettingDefaults.mediaPluginRepo }
             ?: CompiledSettingDefaults.mediaPluginRepo
+        val resolvedVirtualCursor = prefs.getBoolean("virtual_cursor", CompiledSettingDefaults.virtualCursorEnabled)
+        val resolvedBrowserNavMode = prefs.getString("browser_nav_mode", null)
+            ?: if (prefs.contains("virtual_cursor") && !resolvedVirtualCursor) {
+                BrowserNavMode.DPAD_ONLY.id
+            } else {
+                CompiledSettingDefaults.browserNavModeId
+            }
         return NexusSettingsState(
             sidebarRatio = prefs.getFloat("sidebar_ratio", CompiledSettingDefaults.sidebarRatio).coerceIn(0.18f, 0.30f),
             autoHideSidebarInFullscreen = prefs.getBoolean("auto_hide_sidebar", CompiledSettingDefaults.autoHideSidebarInFullscreen),
@@ -119,7 +127,8 @@ class NexusStore(context: Context) {
             aggressiveAdBlock = prefs.getBoolean("aggressive_ad_block", false),
             popupBlockEnabled = prefs.getBoolean("popup_block", CompiledSettingDefaults.popupBlockEnabled),
             elementBlockMode = prefs.getBoolean("element_block", false),
-            virtualCursorEnabled = prefs.getBoolean("virtual_cursor", CompiledSettingDefaults.virtualCursorEnabled),
+            virtualCursorEnabled = resolvedVirtualCursor,
+            browserNavModeId = resolvedBrowserNavMode,
             cursorSpeed = prefs.getFloat("cursor_speed", CompiledSettingDefaults.cursorSpeed).coerceIn(10f, 32f),
             aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", CompiledSettingDefaults.aiEnhanceEnabled),
             aiEnhanceModeId = prefs.getString("ai_enhance_mode", CompiledSettingDefaults.aiEnhanceModeId)
@@ -309,6 +318,7 @@ class NexusStore(context: Context) {
                 .putBoolean("popup_block", state.popupBlockEnabled)
                 .putBoolean("element_block", state.elementBlockMode)
                 .putBoolean("virtual_cursor", state.virtualCursorEnabled)
+                .putString("browser_nav_mode", state.browserNavModeId)
                 .putFloat("cursor_speed", state.cursorSpeed)
                 .putBoolean("ai_enhance_enabled", state.aiEnhanceEnabled)
                 .putString("ai_enhance_mode", state.aiEnhanceModeId)

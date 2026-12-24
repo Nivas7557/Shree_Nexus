@@ -77,6 +77,7 @@ import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.engine.YourTubePluginLoader
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
+import tv.shree.nexus.model.BrowserNavMode
 import tv.shree.nexus.model.DISPLAY_SCALE_STEP
 import tv.shree.nexus.model.DisplayScalePreset
 import tv.shree.nexus.model.LiveTvUiMode
@@ -265,8 +266,7 @@ fun SettingsScreen(
                                     palette.secondary.copy(alpha = 0.14f)
                                 )
                             )
-                        )
-                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusMd)),
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     VectorIcon(selectedCategory.iconKey, palette.accent, Modifier.size(metrics.iconMd))
@@ -300,7 +300,7 @@ fun SettingsScreen(
                         .settingsInteractiveSurface(
                             palette = palette,
                             isSelected = false,
-                            cornerRadius = metrics.radiusSm,
+                            cornerRadius = tokens.radiusPill,
                             idleFill = Color(0x18FFFFFF)
                         ) {
                             showResetDefaultsDialog = true
@@ -325,15 +325,14 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(metrics.radiusSm))
+                        .clip(RoundedCornerShape(tokens.radiusPill))
                         .background(palette.accent.copy(alpha = 0.14f))
-                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(metrics.radiusSm))
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                 )
             }
         }
 
-        // 2-Column Cinema Glass Settings Console: Docked Category Rail + Structured Glass Detail Canvas
+        // 2-Column Cinema Glass Settings Console: Borderless Category Rail + Structured Glass Detail Canvas
         val railWidth = metrics.pctW(0.24f, metrics.scaledDp(176f), metrics.scaledDp(242f))
         Row(
             modifier = Modifier
@@ -349,12 +348,11 @@ fun SettingsScreen(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                palette.cardSurfaceBase.copy(alpha = 0.62f),
-                                palette.solidBg.copy(alpha = 0.48f)
+                                palette.cardSurfaceBase.copy(alpha = 0.56f),
+                                palette.solidBg.copy(alpha = 0.42f)
                             )
                         )
                     )
-                    .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.10f), RoundedCornerShape(metrics.radiusXl))
                     .tvDpadWorkspaceLayer(
                         layerId = "settings_rail",
                         externalLayer = railLayer,
@@ -551,11 +549,6 @@ fun SettingsScreen(
                                                                     )
                                                                 )
                                                             }
-                                                        )
-                                                        .border(
-                                                            metrics.hairlineWidth,
-                                                            Color.White.copy(alpha = 0.16f),
-                                                            RoundedCornerShape(metrics.radiusMd)
                                                         ),
                                                     contentAlignment = Alignment.Center
                                                 ) {
@@ -595,7 +588,7 @@ fun SettingsScreen(
                                 }
                             }
 
-                            // 2. Color Theme Swatch Gallery (Wider 3-col TV / 2-col Phone grid so full theme names never clip)
+                            // 2. Color Theme Swatch Gallery (Wider 3-col TV / 2-col Phone grid with borderless luminous swatches)
                             SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("COLOR THEME", palette)
                                 val showAuroraSwatch = settings.surfaceStyle == ThemeSurfaceStyle.AURORA_GRADIENT
@@ -615,7 +608,7 @@ fun SettingsScreen(
                                                         .settingsInteractiveSurface(
                                                             palette = palette,
                                                             isSelected = isSelected,
-                                                            cornerRadius = metrics.radiusMd,
+                                                            cornerRadius = metrics.radiusLg,
                                                             idleFill = Color(0x14FFFFFF)
                                                         ) { onUpdateSettings(settings.copy(themePresetId = preset.id)) }
                                                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
@@ -624,16 +617,15 @@ fun SettingsScreen(
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(width = metrics.scaledDp(26f), height = metrics.scaledDp(20f))
-                                                            .clip(RoundedCornerShape(metrics.radiusSm))
+                                                            .size(width = metrics.scaledDp(28f), height = metrics.scaledDp(22f))
+                                                            .clip(CircleShape)
                                                             .background(
                                                                 if (showAuroraSwatch) {
                                                                     Brush.linearGradient(
                                                                         listOf(
-                                                                            Color(preset.bgTopHex),
                                                                             Color(preset.glowHex),
                                                                             Color(preset.tertiaryGlowHex),
-                                                                            Color(preset.secondaryHex)
+                                                                            Color(preset.accentHex)
                                                                         )
                                                                     )
                                                                 } else {
@@ -644,11 +636,6 @@ fun SettingsScreen(
                                                                         )
                                                                     )
                                                                 }
-                                                            )
-                                                            .border(
-                                                                metrics.hairlineWidth,
-                                                                Color.White.copy(alpha = 0.14f),
-                                                                RoundedCornerShape(metrics.radiusSm)
                                                             ),
                                                         contentAlignment = Alignment.Center
                                                     ) {
@@ -902,12 +889,7 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(metrics.radiusLg))
-                                        .background(palette.cardSurfaceBase.copy(alpha = 0.52f))
-                                        .border(
-                                            metrics.hairlineWidth,
-                                            palette.glassHairline,
-                                            RoundedCornerShape(metrics.radiusLg)
-                                        )
+                                        .background(palette.cardSurfaceBase.copy(alpha = 0.48f))
                                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                                     verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                 ) {
@@ -939,11 +921,6 @@ fun SettingsScreen(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(tokens.radiusPill))
                                                     .background(palette.accent.copy(alpha = 0.18f))
-                                                    .border(
-                                                        metrics.hairlineWidth,
-                                                        palette.accent.copy(alpha = 0.55f),
-                                                        RoundedCornerShape(tokens.radiusPill)
-                                                    )
                                                     .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs)
                                             ) {
                                                 Text(
@@ -1645,6 +1622,28 @@ fun SettingsScreen(
                                     }
                                 }
 
+                                SettingsSubLabel("REMOTE NAVIGATION MODE", palette)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    // Allow switching between Auto (Cursor on Webpages / D-Pad on Chrome) and pure D-Pad Only
+                                    BrowserNavMode.entries.forEach { navMode ->
+                                        GlassOptionPill(
+                                            label = navMode.label,
+                                            isSelected = settings.browserNavMode == navMode,
+                                            palette = palette
+                                        ) {
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    browserNavModeId = navMode.id,
+                                                    virtualCursorEnabled = navMode == BrowserNavMode.AUTO_CURSOR
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
                                     GlassToggleRow(
                                         label = "Auto-Clean Unwanted Cache (Keeps Logins Safe)",
@@ -1676,10 +1675,17 @@ fun SettingsScreen(
 
                                     GlassToggleRow(
                                         label = "TV Remote Virtual Mouse Cursor",
-                                        subtitle = "Smooth accelerated pointer for clicking web links & video players",
-                                        checked = settings.virtualCursorEnabled,
+                                        subtitle = "Auto-enables virtual pointer when entering webpages; turn OFF for pure D-Pad surfing",
+                                        checked = settings.browserNavMode == BrowserNavMode.AUTO_CURSOR && settings.virtualCursorEnabled,
                                         palette = palette
-                                    ) { onUpdateSettings(settings.copy(virtualCursorEnabled = it)) }
+                                    ) { cursorOn ->
+                                        onUpdateSettings(
+                                            settings.copy(
+                                                virtualCursorEnabled = cursorOn,
+                                                browserNavModeId = if (cursorOn) BrowserNavMode.AUTO_CURSOR.id else BrowserNavMode.DPAD_ONLY.id
+                                            )
+                                        )
+                                    }
                                 }
                             }
 
@@ -2575,6 +2581,7 @@ internal fun Modifier.settingsInteractiveSurface(
         }
         .background(bgBrush, shape)
 
+    // Draw specular border ONLY when focused or hovered so resting cards remain silky & borderless
     val styled = when {
         isFocused -> base.border(
             width = tokens.focusBorderWidth,
@@ -2586,16 +2593,7 @@ internal fun Modifier.settingsInteractiveSurface(
             brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
             shape = shape
         )
-        isSelected -> base.border(
-            width = metrics.hairlineWidth,
-            brush = palette.glossyBorderBrush(focused = false, selected = true),
-            shape = shape
-        )
-        else -> base.border(
-            width = metrics.hairlineWidth,
-            brush = palette.glossyBorderBrush(focused = false, selected = false),
-            shape = shape
-        )
+        else -> base
     }
 
     styled
@@ -2620,6 +2618,7 @@ private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
     )
 }
 
+// Borderless translucent section canvas grouping related Settings controls cleanly
 @Composable
 internal fun SettingsGlassCard(
     palette: NexusPalette,
@@ -2628,17 +2627,12 @@ internal fun SettingsGlassCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
-    val shape = remember(metrics.radiusLg) { RoundedCornerShape(metrics.radiusLg) }
-    val borderColor = if (highlighted) {
-        palette.accent.copy(alpha = 0.42f)
-    } else {
-        Color.White.copy(alpha = 0.11f)
-    }
+    val shape = remember(metrics.radiusXl) { RoundedCornerShape(metrics.radiusXl) }
     val bgBrush = remember(palette, highlighted) {
         Brush.verticalGradient(
             listOf(
-                if (highlighted) palette.accent.copy(alpha = 0.12f) else palette.cardSurfaceBase.copy(alpha = 0.70f),
-                palette.solidBg.copy(alpha = 0.56f)
+                if (highlighted) palette.accent.copy(alpha = 0.14f) else palette.cardSurfaceBase.copy(alpha = 0.56f),
+                palette.solidBg.copy(alpha = 0.40f)
             )
         )
     }
@@ -2647,7 +2641,6 @@ internal fun SettingsGlassCard(
             .fillMaxWidth()
             .clip(shape)
             .background(bgBrush)
-            .border(metrics.hairlineWidth, borderColor, shape)
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
         content = content

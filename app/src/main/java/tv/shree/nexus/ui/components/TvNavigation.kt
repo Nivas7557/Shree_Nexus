@@ -187,20 +187,32 @@ fun TvModalFocusAnchor(
     enabled: Boolean = true,
     vararg keys: Any?
 ) {
+    val director = LocalTvDpadDirector.current
     LaunchedEffect(enabled, *keys) {
         if (!enabled) return@LaunchedEffect
-        val retryDelaysMs = longArrayOf(0L, 28L, 64L, 120L)
-        for (waitMs in retryDelaysMs) {
+        // Retry across initial animation frames until the target or another modal control captures focus.
+        val retryDelaysMs = longArrayOf(0L, 28L, 72L, 140L, 220L)
+        for (idx in retryDelaysMs.indices) {
+            val waitMs = retryDelaysMs[idx]
             if (waitMs == 0L) {
                 withFrameNanos { }
             } else {
                 delay(waitMs)
             }
-            val acquired = runCatching {
+            if (idx > 0 && director?.topModalHasFocusedNode() == true) {
+                break
+            }
+            val invoked = runCatching {
                 focusRequester.requestFocus()
                 true
             }.getOrDefault(false)
-            if (acquired) break
+            if (invoked) {
+                withFrameNanos { }
+                // Stop early only once a focusable node in the modal actually reports focus.
+                if (director == null || director.topModalHasFocusedNode()) {
+                    break
+                }
+            }
         }
     }
 }

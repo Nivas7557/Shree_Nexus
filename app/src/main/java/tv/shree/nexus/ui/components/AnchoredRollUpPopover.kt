@@ -219,16 +219,17 @@ fun BoxScope.AnchoredRollUpPopover(
     val caretCenterInCardPx = (targetCenterX - clampedLeftPx)
         .coerceIn(caretInsetPx, (resolvedPrimaryWidthPx - caretInsetPx).coerceAtLeast(caretInsetPx))
 
+    // Use slideInVertically + fadeIn instead of expandVertically so child D-Pad bounds are full-height on frame 0.
     AnimatedVisibility(
         visible = visible,
-        enter = expandVertically(
-            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-            expandFrom = Alignment.Bottom
-        ) + fadeIn(tween(130)),
-        exit = shrinkVertically(
-            animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
-            shrinkTowards = Alignment.Bottom
-        ) + fadeOut(tween(100)),
+        enter = androidx.compose.animation.slideInVertically(
+            animationSpec = tween(durationMillis = 155, easing = FastOutSlowInEasing),
+            initialOffsetY = { (it / 5).coerceAtLeast(24) }
+        ) + fadeIn(tween(120)),
+        exit = androidx.compose.animation.slideOutVertically(
+            animationSpec = tween(durationMillis = 115, easing = FastOutSlowInEasing),
+            targetOffsetY = { (it / 5).coerceAtLeast(24) }
+        ) + fadeOut(tween(95)),
         modifier = Modifier
             .align(Alignment.BottomStart)
             .offset {
@@ -244,7 +245,7 @@ fun BoxScope.AnchoredRollUpPopover(
         val popoverSecondaryLayer = rememberTvDpadLayer("popover_secondary_$anchorKey")
         LaunchedEffect(visible, canShowSideBySide, secondaryContent != null) {
             if (visible && secondaryContent != null && canShowSideBySide) {
-                kotlinx.coroutines.delay(32L)
+                kotlinx.coroutines.delay(36L)
                 if (!popoverPrimaryLayer.hasFocusedNode() && !popoverSecondaryLayer.hasFocusedNode()) {
                     popoverPrimaryLayer.focusFirstItem()
                 }
@@ -255,7 +256,7 @@ fun BoxScope.AnchoredRollUpPopover(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(secondaryGapDp)
         ) {
-            // Primary rolled-up popover column + anchored downward pointer caret
+            // Primary rolled-up popover column + anchored downward pointer caret (borderless tonal obsidian float).
             Column(
                 modifier = Modifier.width(resolvedPrimaryWidthDp),
                 horizontalAlignment = Alignment.Start
@@ -266,7 +267,7 @@ fun BoxScope.AnchoredRollUpPopover(
                         .heightIn(max = maxCardHeightDp)
                         .clip(RoundedCornerShape(resolvedCornerRadius))
                         .background(containerColor)
-                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.48f), RoundedCornerShape(resolvedCornerRadius))
+                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(resolvedCornerRadius))
                         .then(
                             if (secondaryContent != null && canShowSideBySide) {
                                 Modifier.tvDpadPaneLayer(
@@ -274,6 +275,7 @@ fun BoxScope.AnchoredRollUpPopover(
                                     isActive = true,
                                     exitLeftToSidebar = false,
                                     wrapRightToNextRow = false,
+                                    ignoreModalPause = true,
                                     onEdgeOverflow = { dir ->
                                         if (dir == TvDpadDirection.RIGHT) {
                                             popoverSecondaryLayer.focusFirstItem()
@@ -295,8 +297,8 @@ fun BoxScope.AnchoredRollUpPopover(
                     }
                 )
 
-                // Crisp glowing downward pointer triangle linking the rolled-up menu to the exact trigger button
-                val borderStrokeColor = palette.accent.copy(alpha = 0.55f)
+                // Soft glowing downward pointer triangle linking the rolled-up menu to the trigger button.
+                val borderStrokeColor = palette.glassHairline
                 val fillPath = remember { Path() }
                 val edgePath = remember { Path() }
                 Canvas(
@@ -326,7 +328,7 @@ fun BoxScope.AnchoredRollUpPopover(
                 }
             }
 
-            // Optional Side-by-Side Cascading Sub-Panel using the open canvas right beside the primary popover
+            // Optional Side-by-Side Cascading Sub-Panel using the open canvas right beside the primary popover.
             if (secondaryContent != null && canShowSideBySide) {
                 Column(
                     modifier = Modifier
@@ -335,11 +337,12 @@ fun BoxScope.AnchoredRollUpPopover(
                         .heightIn(max = maxCardHeightDp)
                         .clip(RoundedCornerShape(resolvedCornerRadius))
                         .background(containerColor)
-                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(resolvedCornerRadius))
+                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(resolvedCornerRadius))
                         .tvDpadPaneLayer(
                             layer = popoverSecondaryLayer,
                             isActive = true,
                             exitLeftToSidebar = false,
+                            ignoreModalPause = true,
                             onEdgeOverflow = { dir ->
                                 if (dir == TvDpadDirection.LEFT) {
                                     popoverPrimaryLayer.restoreLastOrFirstFocus()

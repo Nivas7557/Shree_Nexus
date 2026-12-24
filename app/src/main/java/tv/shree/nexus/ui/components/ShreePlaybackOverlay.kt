@@ -923,12 +923,14 @@ fun ShreePlaybackOverlay(
             }
 
             // NORMAL MINI-MODE (Inside Right Pane): Wire full TvDpadEngine navigation across SeekBar & bottom pills
+            // Pause mini-mode D-Pad interception whenever any popover or VPN dialog sits above the bottom bar.
+            val miniLayerActive = isScreenActive && !isFullscreen && panelMode == OverlayPanelMode.NONE && !showVpnSheet
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .tvDpadWorkspaceLayer(
                         layerId = "video_mini_workspace",
-                        isScreenActive = isScreenActive && !isFullscreen,
+                        isScreenActive = miniLayerActive,
                         exitLeftToSidebar = true,
                         wrapRightToNextRow = false,
                         externalLayer = miniWorkspaceLayer,
@@ -1931,7 +1933,6 @@ fun ShreePlaybackOverlay(
             SheetHeader(
                 title = "Playback Tools",
                 palette = palette,
-                closeFocusRequester = toolsFocusRequester,
                 onClose = {
                     activeToolsSubPanel = ToolsSubPanel.NONE
                     panelMode = OverlayPanelMode.NONE
@@ -1945,7 +1946,7 @@ fun ShreePlaybackOverlay(
                     .verticalScroll(toolsScrollState),
                 verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                // 1. Playback Speed + inline drop-down options
+                // 1. Playback Speed row (receives initial popover focus directly instead of close [X]).
                 QuickToolRow(
                     icon = "PLAY",
                     title = "Playback Speed",
@@ -1953,7 +1954,9 @@ fun ShreePlaybackOverlay(
                     accentColor = palette.accent,
                     palette = palette,
                     isSelected = speedOpen,
-                    modifier = Modifier.focusRequester(speedRowRequester)
+                    modifier = Modifier
+                        .focusRequester(toolsFocusRequester)
+                        .focusRequester(speedRowRequester)
                 ) {
                     touchOsd()
                     activeToolsSubPanel = if (speedOpen) ToolsSubPanel.NONE else ToolsSubPanel.SPEED
@@ -2350,7 +2353,6 @@ fun ShreePlaybackOverlay(
             SheetHeader(
                 title = "Playback Speed",
                 palette = palette,
-                closeFocusRequester = speedFocusRequester,
                 onClose = {
                     panelMode = OverlayPanelMode.NONE
                     touchOsd()
@@ -2361,14 +2363,20 @@ fun ShreePlaybackOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                speedOptions.forEach { spd ->
+                speedOptions.forEachIndexed { idx, spd ->
                     val label = if (spd == 1.0f) "1.0x (Normal)" else "${spd}x"
                     val isSelected = (spd == 1.0f && (speedLabel == "1x" || speedLabel == "1.0x")) ||
                         speedLabel.equals("${spd}x", ignoreCase = true)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd) {
+                            .then(if (idx == 0) Modifier.focusRequester(speedFocusRequester) else Modifier)
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = isSelected,
+                                cornerRadius = metrics.radiusMd,
+                                borderlessWhenIdle = true
+                            ) {
                                 touchOsd()
                                 if (onSelectSpeed != null) {
                                     onSelectSpeed(spd)
@@ -2414,7 +2422,6 @@ fun ShreePlaybackOverlay(
             SheetHeader(
                 title = "Aspect Ratio / Fit",
                 palette = palette,
-                closeFocusRequester = aspectFocusRequester,
                 onClose = {
                     panelMode = OverlayPanelMode.NONE
                     touchOsd()
@@ -2431,12 +2438,18 @@ fun ShreePlaybackOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                aspectOptions.forEach { (mode, desc) ->
+                aspectOptions.forEachIndexed { idx, (mode, desc) ->
                     val isSelected = aspectLabel.equals(mode, ignoreCase = true)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd) {
+                            .then(if (idx == 0) Modifier.focusRequester(aspectFocusRequester) else Modifier)
+                            .tvGlassFocusable(
+                                palette = palette,
+                                isSelected = isSelected,
+                                cornerRadius = metrics.radiusMd,
+                                borderlessWhenIdle = true
+                            ) {
                                 touchOsd()
                                 onSelectAspect?.invoke(mode)
                                 hudToast = "Aspect Ratio: $mode"

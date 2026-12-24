@@ -4,12 +4,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -308,13 +308,13 @@ fun BrowserVpnPanel(
                         .cinemaDialogSurface(
                             palette = palette,
                             cornerRadius = tokens.radiusXl,
-                            borderColor = if (isTunnelProtected) palette.accent.copy(alpha = 0.62f) else palette.glassHairline
+                            borderColor = Color.Transparent
                         )
                         .tvModalSurface(onDismiss = onClose)
                         .padding(safeMetrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(safeTokens.spaceMd)
                 ) {
-                    // 1. Desktop Extension Header Bar
+                    // 1. Sleek Borderless Command Header Bar
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -325,15 +325,19 @@ fun BrowserVpnPanel(
                             horizontalArrangement = Arrangement.spacedBy(safeTokens.spaceSm),
                             modifier = Modifier.weight(1f)
                         ) {
+                            // Luminous borderless shield orb
                             Box(
                                 modifier = Modifier
                                     .size(safeMetrics.badgeSquareSize)
-                                    .clip(RoundedCornerShape(safeTokens.radiusMd))
-                                    .background(if (isTunnelProtected) palette.accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f))
-                                    .border(
-                                        safeMetrics.hairlineWidth,
-                                        if (isTunnelProtected) palette.accent.copy(alpha = 0.55f) else palette.glassHairline,
-                                        RoundedCornerShape(safeTokens.radiusMd)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.radialGradient(
+                                            colors = if (isTunnelProtected) {
+                                                listOf(palette.accent.copy(alpha = 0.34f), palette.accent.copy(alpha = 0.10f))
+                                            } else {
+                                                listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.04f))
+                                            }
+                                        )
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -540,9 +544,7 @@ fun BrowserVpnPanel(
     }
 }
 
-/**
- * Left control & live exit-IP telemetry column inside BrowserVpnPanel.
- */
+// Left borderless frosted control & live exit-IP telemetry column with luminous Power-Orb hero trigger
 @Composable
 private fun VpnControlTelemetryPane(
     settings: NexusSettingsState,
@@ -561,34 +563,63 @@ private fun VpnControlTelemetryPane(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
+    val isProtected = settings.browserVpnEnabled || isSystemVpnActive
 
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(tokens.radiusLg))
-            .background(Color(0x36000000))
-            .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusLg))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        if (isProtected) palette.accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.05f),
+                        Color(0x3602060A)
+                    )
+                )
+            )
             .padding(tokens.spaceMd),
         verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
     ) {
-        // Master Connect / Disconnect Switch Card
+        // Master Connect / Disconnect Power-Orb Card
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(heroToggleFocus)
                 .testTag("vpn_master_toggle")
-                .tvGlassFocusable(palette = palette, isSelected = settings.browserVpnEnabled, cornerRadius = tokens.radiusMd) {
+                .tvGlassFocusable(palette = palette, isSelected = settings.browserVpnEnabled, cornerRadius = tokens.radiusLg) {
                     onToggleTunnel()
                 }
                 .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceMd),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
+            // Glowing Power-Orb indicator reflecting live tunnel protection state
+            Box(
+                modifier = Modifier
+                    .size(metrics.badgeSquareSize)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = if (settings.browserVpnEnabled) {
+                                listOf(palette.accent.copy(alpha = 0.85f), palette.accent.copy(alpha = 0.28f))
+                            } else {
+                                listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f))
+                            }
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                VectorIcon(
+                    type = "VPN",
+                    tint = if (settings.browserVpnEnabled) Color(0xFF041012) else palette.textPrimary,
+                    modifier = Modifier.size(metrics.iconMd)
+                )
+            }
             Column(
-                modifier = Modifier.weight(1f).padding(end = tokens.spaceSm),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.5f)
             ) {
                 Text(
-                    text = if (settings.browserVpnEnabled) "Tunnel Connected" else "Connect ShreeVPN",
+                    text = if (settings.browserVpnEnabled) "Tunnel Protected" else "Connect ShreeVPN",
                     color = if (settings.browserVpnEnabled) palette.accent else palette.textPrimary,
                     fontSize = metrics.bodySp,
                     fontWeight = FontWeight.Bold
@@ -606,16 +637,19 @@ private fun VpnControlTelemetryPane(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Switch(
-                checked = settings.browserVpnEnabled,
-                onCheckedChange = null,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.Black,
-                    checkedTrackColor = palette.accent,
-                    uncheckedThumbColor = Color.White,
-                    uncheckedTrackColor = Color(0xFF1F3834)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(tokens.radiusPill))
+                    .background(if (settings.browserVpnEnabled) palette.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs)
+            ) {
+                Text(
+                    text = if (settings.browserVpnEnabled) "ON" else "OFF",
+                    color = if (settings.browserVpnEnabled) palette.accent else palette.textMuted,
+                    fontSize = metrics.microSp,
+                    fontWeight = FontWeight.ExtraBold
                 )
-            )
+            }
         }
 
         // Instant Auto-Failover Action when Auto/Country Relay is active
@@ -624,27 +658,26 @@ private fun VpnControlTelemetryPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("vpn_failover_btn")
-                    .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) { onFailoverNode() }
-                    .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
+                    .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) { onFailoverNode() }
+                    .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
             ) {
                 VectorIcon("REFRESH", palette.secondary, Modifier.size(metrics.iconSm))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Switch Fastest Relay", color = palette.textPrimary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
-                    Text("Instant failover to next live node", color = palette.textMuted, fontSize = metrics.microSp)
+                    Text("Instant health-checked failover to next live node", color = palette.textMuted, fontSize = metrics.microSp)
                 }
             }
         }
 
-        // Public Exit IP & Tunnel Integrity Probe Card
+        // Borderless Public Exit IP & Tunnel Integrity Probe Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(tokens.radiusMd))
-                .background(Color(0x45000000))
-                .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
-                .padding(tokens.spaceSm),
+                .background(Color(0x4202060B))
+                .padding(tokens.spaceMd),
             verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
             Row(
@@ -653,12 +686,19 @@ private fun VpnControlTelemetryPane(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Public Exit IP", color = palette.textSecondary, fontSize = metrics.captionSp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = if (settings.browserVpnBlockWebRtc) "WebRTC Protected" else "WebRTC Open",
-                    color = if (settings.browserVpnBlockWebRtc) Color(0xFF34D399) else palette.textMuted,
-                    fontSize = metrics.microSp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(tokens.radiusPill))
+                        .background(if (settings.browserVpnBlockWebRtc) Color(0x2434D399) else Color.White.copy(alpha = 0.06f))
+                        .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs * 0.5f)
+                ) {
+                    Text(
+                        text = if (settings.browserVpnBlockWebRtc) "WebRTC Shielded" else "WebRTC Open",
+                        color = if (settings.browserVpnBlockWebRtc) Color(0xFF6EE7B7) else palette.textMuted,
+                        fontSize = metrics.microSp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
 
             if (exitInfo != null) {
@@ -687,7 +727,7 @@ private fun VpnControlTelemetryPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("vpn_verify_exit_ip")
-                    .tvGlassFocusable(palette = palette, isSelected = exitInfo != null, cornerRadius = tokens.radiusSm) {
+                    .tvGlassFocusable(palette = palette, isSelected = exitInfo != null, cornerRadius = tokens.radiusPill) {
                         onVerifyExitIp()
                     }
                     .padding(vertical = tokens.spaceSm),
@@ -761,38 +801,21 @@ private fun VpnRightWorkspacePane(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
     ) {
-        // Segmented Desktop Tab Strip
+        // Floating borderless workspace capsule tab strip with luminous underline indicator
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(tokens.radiusMd))
-                .background(Color(0x36000000))
-                .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
-                .padding(tokens.spaceXs),
-            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             visibleTabs.forEach { tab ->
-                val selected = activeTab == tab
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = tokens.radiusSm, borderlessWhenIdle = !selected) {
-                            onSelectTab(tab)
-                        }
-                        .padding(horizontal = tokens.spaceXs, vertical = tokens.spaceSm),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                CinemaFloatingTabPill(
+                    label = tab.label,
+                    leadingIcon = tab.icon,
+                    isSelected = activeTab == tab,
+                    palette = palette,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    VectorIcon(tab.icon, if (selected) palette.accent else palette.textMuted, Modifier.size(metrics.iconXs))
-                    Spacer(Modifier.width(tokens.spaceXs))
-                    Text(
-                        text = tab.label,
-                        color = if (selected) palette.accent else palette.textPrimary,
-                        fontSize = metrics.captionSp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    onSelectTab(tab)
                 }
             }
         }
@@ -906,26 +929,32 @@ private fun VpnRightWorkspacePane(
                         }
                     }
 
-                    // Smooth inline roll-down Sort & Auto-Ping selector (zero click-to-change cycling)
+                    // Smooth borderless slide-in Sort & Auto-Ping selector with D-Pad FocusAnchor
+                    val locationsSortFirstFocus = remember { FocusRequester() }
                     AnimatedVisibility(
                         visible = showLocationsSortMenu,
-                        enter = expandVertically(tween(180)) + fadeIn(tween(140)),
-                        exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
+                        enter = slideInVertically(tween(180)) { -it / 3 } + fadeIn(tween(140)),
+                        exit = slideOutVertically(tween(140)) { -it / 3 } + fadeOut(tween(100))
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(tokens.radiusMd))
-                                .background(Color(0x55000000))
-                                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(tokens.radiusMd))
+                                .background(Color(0xD8050B11))
                                 .padding(tokens.spaceSm),
                             verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                         ) {
-                            VpnSortOption.entries.forEach { option ->
+                            TvModalFocusAnchor(
+                                focusRequester = locationsSortFirstFocus,
+                                enabled = showLocationsSortMenu,
+                                keys = arrayOf(showLocationsSortMenu)
+                            )
+                            VpnSortOption.entries.forEachIndexed { index, option ->
                                 val isChosen = activeSort == option
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .then(if (index == 0) Modifier.focusRequester(locationsSortFirstFocus) else Modifier)
                                         .testTag("vpn_sort_opt_${option.id}")
                                         .tvGlassFocusable(palette = palette, isSelected = isChosen, cornerRadius = tokens.radiusSm) {
                                             onUpdateSettings(settings.copy(browserVpnSortId = option.id))
@@ -1147,16 +1176,12 @@ private fun VpnRightWorkspacePane(
                         }
                     }
 
+                    // Borderless system tunnel detector banner
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(tokens.radiusMd))
-                            .background(Color(0x40000000))
-                            .border(
-                                metrics.hairlineWidth,
-                                if (isSystemVpnActive) Color(0x6634D399) else palette.glassHairline,
-                                RoundedCornerShape(tokens.radiusMd)
-                            )
+                            .background(if (isSystemVpnActive) Color(0x2034D399) else Color(0x36050B11))
                             .padding(tokens.spaceMd),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
@@ -1287,25 +1312,32 @@ private fun VpnRightWorkspacePane(
                         }
                     }
 
+                    // Borderless OpenVPN sort menu with slide-in transition and D-Pad FocusAnchor
+                    val openVpnSortFirstFocus = remember { FocusRequester() }
                     AnimatedVisibility(
                         visible = showOpenVpnSortMenu,
-                        enter = expandVertically(tween(180)) + fadeIn(tween(140)),
-                        exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
+                        enter = slideInVertically(tween(180)) { -it / 3 } + fadeIn(tween(140)),
+                        exit = slideOutVertically(tween(140)) { -it / 3 } + fadeOut(tween(100))
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(tokens.radiusMd))
-                                .background(Color(0x55000000))
-                                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(tokens.radiusMd))
+                                .background(Color(0xD8050B11))
                                 .padding(tokens.spaceXs),
                             horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                         ) {
-                            OpenVpnSortOption.entries.forEach { option ->
+                            TvModalFocusAnchor(
+                                focusRequester = openVpnSortFirstFocus,
+                                enabled = showOpenVpnSortMenu,
+                                keys = arrayOf(showOpenVpnSortMenu)
+                            )
+                            OpenVpnSortOption.entries.forEachIndexed { index, option ->
                                 val isChosen = openVpnSort == option
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .then(if (index == 0) Modifier.focusRequester(openVpnSortFirstFocus) else Modifier)
                                         .tvGlassFocusable(palette = palette, isSelected = isChosen, cornerRadius = tokens.radiusSm) {
                                             openVpnSort = option
                                             showOpenVpnSortMenu = false
@@ -1418,9 +1450,8 @@ private fun VpnRightWorkspacePane(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(tokens.radiusSm))
-                                        .background(Color(0x36000000))
-                                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusSm))
+                                        .clip(RoundedCornerShape(tokens.radiusMd))
+                                        .background(Color(0x36050B11))
                                         .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)

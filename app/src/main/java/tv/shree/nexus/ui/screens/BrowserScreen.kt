@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
@@ -70,6 +72,7 @@ import tv.shree.nexus.engine.TvQrRemoteInputDialog
 import tv.shree.nexus.engine.rememberShreeSurfSession
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserHistoryItem
+import tv.shree.nexus.model.BrowserNavMode
 import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.DetectedMedia
 import tv.shree.nexus.model.NexusSettingsState
@@ -180,6 +183,7 @@ fun BrowserScreen(
     val pointerFocus = remember { FocusRequester() }
     val dockFocus = remember { FocusRequester() }
     var isPointerFocused by remember { mutableStateOf(false) }
+    var wasStartPage by remember { mutableStateOf(session.isStartPage) }
 
     // Pause workspace D-Pad layer whenever any modal window or fullscreen video overlay is active.
     val isDialogModalOpen = session.isRightPanelExpanded ||
@@ -190,9 +194,41 @@ fun BrowserScreen(
         session.contextMenuTarget != null ||
         session.fullscreenVideoView != null
 
-    // Hardware Back handles fullscreen exit -> picker exit -> WebView back -> cursor-to-toolbar -> Start page.
+    // Auto-engage Virtual Cursor only when actively entering a webpage in AUTO_CURSOR mode; keep D-Pad focus in DPAD_ONLY mode
+    LaunchedEffect(isScreenActive, session.isStartPage, settings.browserNavModeId) {
+        if (!isScreenActive) return@LaunchedEffect
+        val isAutoCursorMode = settings.browserNavMode == BrowserNavMode.AUTO_CURSOR
+        if (!session.isStartPage) {
+            if (isAutoCursorMode && !settings.virtualCursorEnabled) {
+                onUpdateSettings(settings.copy(virtualCursorEnabled = true))
+            } else if (!isAutoCursorMode && settings.virtualCursorEnabled) {
+                onUpdateSettings(settings.copy(virtualCursorEnabled = false))
+            }
+            // When transitioning from Start Page into a webpage, auto-place remote focus onto the webpage viewport
+            if (wasStartPage && !isDialogModalOpen) {
+                delay(120L)
+                if (isAutoCursorMode) {
+                    runCatching { pointerFocus.requestFocus() }
+                } else {
+                    session.activeWebView?.apply {
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        requestFocus()
+                    }
+                }
+            }
+        }
+        wasStartPage = session.isStartPage
+    }
+
+    // Hardware Back steps cleanly: Fullscreen video -> Picker -> WebView history -> Webpage-to-Toolbar -> Start Page -> Exit Full-Width.
     BackHandler(
-        enabled = isScreenActive && (session.fullscreenVideoView != null || settings.elementBlockMode || !session.isStartPage)
+        enabled = isScreenActive && (
+            session.fullscreenVideoView != null ||
+                settings.elementBlockMode ||
+                !session.isStartPage ||
+                (isBrowserFullWidth && !isDialogModalOpen)
+            )
     ) {
         when {
             session.fullscreenVideoView != null -> session.dismissFullscreenVideo()
@@ -201,10 +237,12 @@ fun BrowserScreen(
                 session.resetSnifferForNewNavigation()
                 session.activeWebView?.goBack()
             }
-            !session.isStartPage && isPointerFocused -> {
+            !session.isStartPage && (isPointerFocused || session.activeWebView?.hasFocus() == true) -> {
+                session.activeWebView?.clearFocus()
                 runCatching { omniboxFocus.requestFocus() }
             }
             !session.isStartPage -> session.navigateTo(BrowserTab.START_PAGE_URL)
+            isBrowserFullWidth -> onToggleFullWidth()
         }
     }
 
@@ -215,20 +253,32 @@ fun BrowserScreen(
                 layerId = "browser_workspace",
                 isScreenActive = isScreenActive && !isDialogModalOpen,
                 entryEnabled = !isDialogModalOpen,
-                exitLeftToSidebar = !isBrowserFullWidth,
-                // On live webpages, pressing Down/Right from the top toolbar enters the Virtual Pointer or StreamRadar Dock.
+                // Allow left-edge jump to Sidebar ONLY on Start Page; never jump to Sidebar while surfing a webpage
+                exitLeftToSidebar = session.isStartPage && !isBrowserFullWidth,
+                // On live webpages, pressing Down from toolbar enters Virtual Pointer (Auto) or focusable WebView (D-Pad Only)
                 onEdgeOverflow = { dir ->
                     if (!session.isStartPage) {
                         when (dir) {
                             TvDpadDirection.DOWN -> {
-                                if (!settings.virtualCursorEnabled) {
-                                    onToggleCursor()
-                                    scope.launch {
-                                        delay(60L)
+                                if (settings.browserNavMode == BrowserNavMode.AUTO_CURSOR) {
+                                    if (!settings.virtualCursorEnabled) {
+                                        onUpdateSettings(settings.copy(virtualCursorEnabled = true))
+                                        scope.launch {
+                                            delay(60L)
+                                            runCatching { pointerFocus.requestFocus() }
+                                        }
+                                    } else {
                                         runCatching { pointerFocus.requestFocus() }
                                     }
                                 } else {
-                                    runCatching { pointerFocus.requestFocus() }
+                                    if (settings.virtualCursorEnabled) {
+                                        onUpdateSettings(settings.copy(virtualCursorEnabled = false))
+                                    }
+                                    session.activeWebView?.apply {
+                                        isFocusable = true
+                                        isFocusableInTouchMode = true
+                                        requestFocus()
+                                    }
                                 }
                                 true
                             }
@@ -297,16 +347,24 @@ fun BrowserScreen(
                     )
                 } else {
                     val blockWebViewFocus = !isScreenActive || isDialogModalOpen || session.loadErrorMessage != null
+                    val isCursorSurfActive = isScreenActive &&
+                        settings.browserNavMode == BrowserNavMode.AUTO_CURSOR &&
+                        settings.virtualCursorEnabled &&
+                        !isDialogModalOpen &&
+                        session.loadErrorMessage == null
                     ShreeSurfPointerOverlay(
-                        enabled = isScreenActive && settings.virtualCursorEnabled && !isDialogModalOpen && session.loadErrorMessage == null,
+                        enabled = isCursorSurfActive,
                         cursorSpeed = settings.cursorSpeed,
                         accentColor = palette.accent,
                         webView = session.activeWebView,
                         allowWebViewFocus = !blockWebViewFocus,
                         focusRequester = pointerFocus,
-                        onExitTop = { runCatching { omniboxFocus.requestFocus() } },
+                        onExitTop = {
+                            session.activeWebView?.clearFocus()
+                            runCatching { omniboxFocus.requestFocus() }
+                        },
                         onExitRight = { runCatching { dockFocus.requestFocus() } },
-                        onExitLeft = { if (!isBrowserFullWidth) returnToSidebar() },
+                        onExitLeft = { /* Left arrow inside webpage never exits to Sidebar */ },
                         onFocusStateChanged = { isPointerFocused = it },
                         onLongPressAt = { x, y -> session.inspectCursorTargetForContextMenu(x, y) }
                     ) {
@@ -532,14 +590,8 @@ private fun BrowserDesktopHeader(
     val maxAllowedTabs = settings.browserMaxTabs.coerceIn(1, 3)
     val isStartPage = session.isStartPage
     val barGap = metrics.browserGap
-    val tabStripBg = lerp(palette.bgTop, Color(0xFF040709), 0.45f).copy(alpha = 0.96f)
-    val commandBarBg = lerp(palette.cardSurfaceBase, palette.bgMid, 0.28f).copy(alpha = 0.96f)
-    val tabShape = RoundedCornerShape(
-        topStart = tokens.radiusMd,
-        topEnd = tokens.radiusMd,
-        bottomStart = tokens.spaceXs,
-        bottomEnd = tokens.spaceXs
-    )
+    val tabStripBg = lerp(palette.bgTop, Color(0xFF040709), 0.36f).copy(alpha = 0.92f)
+    val commandBarBg = lerp(palette.cardSurfaceBase, palette.bgMid, 0.30f).copy(alpha = 0.94f)
     val navBtnH = metrics.browserNavBtnHeight
     val navIconSz = metrics.browserNavIconSize
     val tabCloseSize = (metrics.browserTabHeight - tokens.spaceXs * 1.5f).coerceAtLeast(metrics.iconMd)
@@ -551,7 +603,7 @@ private fun BrowserDesktopHeader(
             .fillMaxWidth()
             .background(commandBarBg)
     ) {
-        // Row 0: Desktop Tab Strip
+        // Row 0: Floating Capsule Tab Strip (borderless pills with luminous active indicator bar)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -568,91 +620,120 @@ private fun BrowserDesktopHeader(
                 session.tabs.forEachIndexed { tabIdx, tab ->
                     val selected = tab.id == session.activeTabId
                     val isTabStart = tab.url == BrowserTab.START_PAGE_URL
-                    val tabBg = if (selected) palette.cardSurfaceBase.copy(alpha = 0.96f) else Color.White.copy(alpha = 0.04f)
-                    val tabBorder = if (selected) palette.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f)
+                    val tabBg = if (selected) {
+                        Brush.horizontalGradient(
+                            listOf(
+                                palette.accent.copy(alpha = 0.16f),
+                                palette.cardSurfaceBase.copy(alpha = 0.88f)
+                            )
+                        )
+                    } else {
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.05f),
+                                Color.White.copy(alpha = 0.03f)
+                            )
+                        )
+                    }
 
-                    Row(
+                    Box(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .widthIn(min = metrics.browserTabMinWidth, max = metrics.browserTabMaxWidth)
                             .height(metrics.browserTabHeight)
-                            .clip(tabShape)
+                            .clip(RoundedCornerShape(tokens.radiusPill))
                             .background(tabBg)
-                            .border(if (selected) metrics.hairlineWidth else metrics.hairlineWidth * 0.8f, tabBorder, tabShape)
-                            .padding(horizontal = tokens.spaceXs),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                     ) {
                         Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .testTag("surf_tab_$tabIdx")
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    cornerRadius = tokens.radiusSm,
-                                    borderlessWhenIdle = true
-                                ) { session.selectTab(tab) }
+                                .fillMaxSize()
                                 .padding(horizontal = tokens.spaceXs),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .size(metrics.statusDotSize)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            selected && !isTabStart -> palette.accent
-                                            selected -> palette.secondary
-                                            else -> palette.textMuted.copy(alpha = 0.6f)
-                                        }
-                                    )
-                            )
-                            Text(
-                                text = tab.title.ifBlank { "New Tab" },
-                                color = if (selected) palette.textPrimary else palette.textSecondary,
-                                fontSize = metrics.captionSp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        if (session.tabs.size > 1) {
-                            Box(
-                                modifier = Modifier
-                                    .size(tabCloseSize)
-                                    .testTag("surf_tab_${tabIdx}_close")
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .testTag("surf_tab_$tabIdx")
                                     .tvGlassFocusable(
                                         palette = palette,
-                                        cornerRadius = tokens.radiusSm,
+                                        cornerRadius = tokens.radiusPill,
                                         borderlessWhenIdle = true
-                                    ) { session.closeTab(tab.id) },
-                                contentAlignment = Alignment.Center
+                                    ) { session.selectTab(tab) }
+                                    .padding(horizontal = tokens.spaceSm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                             ) {
-                                VectorIcon(
-                                    type = "CLOSE",
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.size(tabCloseIconSz)
+                                Box(
+                                    modifier = Modifier
+                                        .size(metrics.statusDotSize)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                selected && !isTabStart -> palette.accent
+                                                selected -> palette.secondary
+                                                else -> palette.textMuted.copy(alpha = 0.55f)
+                                            }
+                                        )
+                                )
+                                Text(
+                                    text = tab.title.ifBlank { "New Tab" },
+                                    color = if (selected) palette.textPrimary else palette.textSecondary,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
+
+                            if (session.tabs.size > 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(tabCloseSize)
+                                        .testTag("surf_tab_${tabIdx}_close")
+                                        .tvGlassFocusable(
+                                            palette = palette,
+                                            cornerRadius = tokens.radiusPill,
+                                            borderlessWhenIdle = true
+                                        ) { session.closeTab(tab.id) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VectorIcon(
+                                        type = "CLOSE",
+                                        tint = palette.textMuted,
+                                        modifier = Modifier.size(tabCloseIconSz)
+                                    )
+                                }
+                            }
+                        }
+                        // Soft luminous bottom underline bar marking the active tab cleanly without a box border
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth(0.56f)
+                                    .height(metrics.scaledDp(2f, 1.5f, 3f))
+                                    .clip(CircleShape)
+                                    .background(Brush.horizontalGradient(listOf(palette.accent, palette.secondary)))
+                            )
                         }
                     }
                 }
             }
 
-            // Virtual Pointer vs D-Pad Mode Toggle Pill
+            // Auto (Cursor on Webpage) vs Pure D-Pad Only Surfing Mode Toggle Pill
+            val isAutoCursorMode = settings.browserNavMode == BrowserNavMode.AUTO_CURSOR
             Row(
                 modifier = Modifier
                     .height(metrics.browserControlHeight)
                     .testTag("surf_cursor_toggle")
                     .tvGlassFocusable(
                         palette = palette,
-                        isSelected = settings.virtualCursorEnabled,
-                        cornerRadius = tokens.radiusSm,
-                        borderlessWhenIdle = !settings.virtualCursorEnabled
+                        isSelected = isAutoCursorMode,
+                        cornerRadius = tokens.radiusPill,
+                        borderlessWhenIdle = true
                     ) { onToggleCursor() }
                     .padding(horizontal = controlPadH),
                 verticalAlignment = Alignment.CenterVertically,
@@ -660,25 +741,25 @@ private fun BrowserDesktopHeader(
             ) {
                 VectorIcon(
                     type = "CURSOR",
-                    tint = if (settings.virtualCursorEnabled) palette.accent else palette.textMuted,
+                    tint = if (isAutoCursorMode) palette.accent else palette.textMuted,
                     modifier = Modifier.size(metrics.iconXs)
                 )
                 if (!metrics.isCompact) {
                     Text(
-                        text = if (settings.virtualCursorEnabled) "Cursor" else "D-Pad",
-                        color = if (settings.virtualCursorEnabled) palette.accent else palette.textMuted,
+                        text = if (isAutoCursorMode) "Auto • Cursor" else "D-Pad Only",
+                        color = if (isAutoCursorMode) palette.accent else palette.textSecondary,
                         fontSize = metrics.microSp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
 
-            // New Tab + Tab Quota Counter Pill
+            // New Tab + Tab Quota Counter Capsule
             Row(
                 modifier = Modifier
                     .height(metrics.browserControlHeight)
                     .testTag("surf_new_tab")
-                    .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                    .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusPill) {
                         session.createNewStartTab()
                     }
                     .padding(horizontal = controlPadH),
@@ -765,19 +846,25 @@ private fun BrowserDesktopHeader(
                 session.navigateTo(BrowserTab.START_PAGE_URL)
             }
 
-            // Frosted Desktop Omnibox (Address Bar & Instant Search)
+            // Floating Borderless Frosted Omnibox (illuminates specular rim ONLY when actively focused)
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .height(navBtnH)
-                    .clip(RoundedCornerShape(tokens.radiusMd))
-                    .background(Color(0x88030608))
-                    .border(
-                        width = if (session.isAddressBarFocused) tokens.focusBorderWidth else metrics.hairlineWidth,
-                        brush = palette.glossyBorderBrush(focused = session.isAddressBarFocused, selected = false),
-                        shape = RoundedCornerShape(tokens.radiusMd)
+                    .clip(RoundedCornerShape(tokens.radiusPill))
+                    .background(Color(0x6E04080C))
+                    .then(
+                        if (session.isAddressBarFocused) {
+                            Modifier.border(
+                                width = tokens.focusBorderWidth,
+                                brush = palette.glossyBorderBrush(focused = true, selected = false),
+                                shape = RoundedCornerShape(tokens.radiusPill)
+                            )
+                        } else {
+                            Modifier
+                        }
                     )
-                    .padding(horizontal = controlPadH),
+                    .padding(horizontal = metrics.gapMd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(barGap)
             ) {
@@ -1206,9 +1293,8 @@ private fun BrowserStartWorkspace(
                     Box(
                         modifier = Modifier
                             .size(metrics.badgeSquareSize)
-                            .clip(RoundedCornerShape(tokens.radiusMd))
-                            .background(palette.accent.copy(alpha = 0.16f))
-                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.44f), RoundedCornerShape(tokens.radiusMd)),
+                            .clip(CircleShape)
+                            .background(palette.accent.copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
                         VectorIcon("BROWSER", palette.accent, Modifier.size(metrics.iconMd))
@@ -1233,7 +1319,7 @@ private fun BrowserStartWorkspace(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                // Non-focusable display telemetry info cards (Shield, StreamRadar, ShreeVPN)
+                // Non-focusable display telemetry info capsules (Shield, StreamRadar, ShreeVPN)
                 StartInfoTelemetryCard(
                     icon = "SHIELD",
                     label = "${session.lifetimeBlockedCount} Blocked",
@@ -1257,13 +1343,12 @@ private fun BrowserStartWorkspace(
                 )
             }
 
-            // 2. Hero Search Row: Single Search Field + Phone QR + VPN Pill (NO AdBlocker Pill)
+            // 2. Hero Search Capsule: Borderless Translucent Pill + Phone QR + VPN Pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(tokens.radiusLg))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.86f))
-                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusLg))
+                    .clip(RoundedCornerShape(tokens.radiusPill))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.72f))
                     .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
@@ -1377,14 +1462,13 @@ private fun BrowserStartWorkspace(
                 }
 
                 if (savedStreams.isEmpty()) {
-                    // Slim display-only empty notice when no StreamRadar streams are saved yet
+                    // Slim borderless empty notice when no StreamRadar streams are saved yet
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvSkipFocus()
-                            .clip(RoundedCornerShape(tokens.radiusMd))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.52f))
-                            .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
+                            .clip(RoundedCornerShape(tokens.radiusPill))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.44f))
                             .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -1490,9 +1574,8 @@ private fun BrowserStartWorkspace(
                             .fillMaxWidth()
                             .weight(1f)
                             .tvSkipFocus()
-                            .clip(RoundedCornerShape(tokens.radiusMd))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.52f))
-                            .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd)),
+                            .clip(RoundedCornerShape(tokens.radiusLg))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.44f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1526,7 +1609,7 @@ private fun BrowserStartWorkspace(
                                             .tvGlassFocusable(
                                                 palette = palette,
                                                 isSelected = bm.useVpn,
-                                                cornerRadius = tokens.radiusMd,
+                                                cornerRadius = tokens.radiusLg,
                                                 onLongClick = { menuBookmark = bm }
                                             ) { onOpenBookmark(bm) }
                                             .padding(horizontal = tokens.spaceSm, vertical = quickSiteCardPadV),
@@ -1536,9 +1619,8 @@ private fun BrowserStartWorkspace(
                                         Box(
                                             modifier = Modifier
                                                 .size(metrics.badgeSquareSize * 0.86f)
-                                                .clip(RoundedCornerShape(tokens.radiusSm))
-                                                .background(tileColor.copy(alpha = 0.16f))
-                                                .border(metrics.hairlineWidth, tileColor.copy(alpha = 0.42f), RoundedCornerShape(tokens.radiusSm)),
+                                                .clip(CircleShape)
+                                                .background(tileColor.copy(alpha = 0.20f)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -1644,9 +1726,8 @@ private fun BrowserStartWorkspace(
                         modifier = Modifier
                             .fillMaxWidth()
                             .tvSkipFocus()
-                            .clip(RoundedCornerShape(tokens.radiusMd))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.50f))
-                            .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
+                            .clip(RoundedCornerShape(tokens.radiusPill))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.42f))
                             .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceXs),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -1822,12 +1903,19 @@ private fun StartInfoTelemetryCard(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
+    // Borderless frosted telemetry capsule in the Start Page header
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(tokens.radiusMd))
-            .background(palette.cardSurfaceBase.copy(alpha = 0.65f))
-            .border(metrics.hairlineWidth, accentColor.copy(alpha = 0.34f), RoundedCornerShape(tokens.radiusMd))
-            .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
+            .clip(RoundedCornerShape(tokens.radiusPill))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        accentColor.copy(alpha = 0.13f),
+                        palette.cardSurfaceBase.copy(alpha = 0.62f)
+                    )
+                )
+            )
+            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceXs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
     ) {
@@ -2039,7 +2127,6 @@ private fun BoxScope.BrowserViewportBanners(
                     .widthIn(max = metrics.dialogWidthMedium)
                     .clip(RoundedCornerShape(tokens.radiusXl))
                     .background(palette.glossyCardBrush(false, false))
-                    .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(tokens.radiusXl))
                     .padding(metrics.dialogInnerPad),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)

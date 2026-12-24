@@ -73,6 +73,7 @@ import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.YourTubeChannelPin
 import tv.shree.nexus.model.YourTubeMode
 import tv.shree.nexus.model.YourTubeVideoItem
+import tv.shree.nexus.ui.components.CinemaFloatingTabPill
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusDialogProperties
@@ -508,17 +509,16 @@ fun YourTubeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                // Sleek YourTube Brand Pill with Accent Gradient
+                // Sleek Borderless YourTube Brand Capsule
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(metrics.radiusMd))
+                        .clip(RoundedCornerShape(metrics.radiusPill))
                         .background(
                             Brush.horizontalGradient(
-                                listOf(palette.accent.copy(alpha = 0.22f), palette.cardSurfaceBase)
+                                listOf(palette.accent.copy(alpha = 0.22f), palette.cardSurfaceBase.copy(alpha = 0.78f))
                             )
                         )
-                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.40f), RoundedCornerShape(metrics.radiusMd))
-                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
@@ -535,14 +535,13 @@ fun YourTubeScreen(
                     }
                 }
 
-                // Wide Search Box with dynamic glass styling
+                // Wide Search Capsule with borderless glass styling
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(metrics.radiusMd))
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.88f))
-                        .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.12f), RoundedCornerShape(metrics.radiusMd))
-                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2),
+                        .clip(RoundedCornerShape(metrics.radiusPill))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.74f))
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs / 2),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
@@ -699,9 +698,8 @@ fun YourTubeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(metrics.radiusLg))
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.90f))
-                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusLg))
+                        .clip(RoundedCornerShape(metrics.radiusXl))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -771,25 +769,19 @@ fun YourTubeScreen(
                     }
                 }
 
-                // SnapTube Category Discovery Pills
+                // Floating Capsule Category Discovery Tabs with Glow Underline
                 items(YOURTUBE_DISCOVERY_CATEGORIES.size) { idx ->
                     val (label, query) = YOURTUBE_DISCOVERY_CATEGORIES[idx]
                     val isSelected = activeSearchLabel.equals(label, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.scaledDp(99f)) {
-                                searchQuery = query
-                                runSearch(rawInput = query, displayChipLabel = label, saveToHistory = false)
-                            }
-                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (isSelected) palette.accent else palette.textPrimary,
-                            fontSize = metrics.labelSp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
+                    CinemaFloatingTabPill(
+                        label = label,
+                        isSelected = isSelected,
+                        palette = palette,
+                        onClick = {
+                            searchQuery = query
+                            runSearch(rawInput = query, displayChipLabel = label, saveToHistory = false)
+                        }
+                    )
                 }
 
                 // Pinned Channels in the ribbon with Monogram avatar
@@ -910,9 +902,8 @@ fun YourTubeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(metrics.radiusMd))
+                        .clip(RoundedCornerShape(metrics.radiusLg))
                         .background(palette.danger.copy(alpha = 0.20f))
-                        .border(metrics.hairlineWidth, palette.danger.copy(alpha = 0.40f), RoundedCornerShape(metrics.radiusMd))
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -998,13 +989,12 @@ fun YourTubeScreen(
                     }
 
                     videos.isEmpty() -> {
-                        // Empty Welcome Card with Quick Discovery Options
+                        // Borderless frosted welcome surface with Quick Discovery Options
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(metrics.radiusXl))
-                                .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
-                                .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.10f), RoundedCornerShape(metrics.radiusXl))
+                                .background(palette.cardSurfaceBase.copy(alpha = 0.68f))
                                 .padding(metrics.gapLg),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.Start
@@ -1494,15 +1484,14 @@ private fun YourTubeVideoCard(
                     )
             )
 
-            // High-Definition 4K / UHD Badge (SnapTube aesthetic)
+            // High-Definition 4K / UHD Capsule (borderless translucent pill)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = metrics.gapXs, end = metrics.gapXs)
-                    .clip(RoundedCornerShape(metrics.radiusSm))
-                    .background(Color(0xD9020608))
-                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.50f), RoundedCornerShape(metrics.radiusSm))
-                    .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs / 3)
+                    .clip(RoundedCornerShape(metrics.radiusPill))
+                    .background(Color(0xC8020608))
+                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 3)
             ) {
                 Text(
                     text = "4K UHD",
@@ -1577,7 +1566,7 @@ private fun YourTubeVideoCard(
             }
         }
 
-        // SnapTube style video info row: Channel monogram avatar on left, Title & subtitle on right
+        // Video metadata row: borderless channel monogram avatar + title & channel subtitle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1585,13 +1574,12 @@ private fun YourTubeVideoCard(
             horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
             verticalAlignment = Alignment.Top
         ) {
-            // Channel circular monogram badge
+            // Borderless channel circular monogram badge
             Box(
                 modifier = Modifier
                     .size(metrics.scaledDp(24f))
                     .clip(CircleShape)
-                    .background(palette.accent.copy(alpha = 0.20f))
-                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.40f), CircleShape),
+                    .background(palette.accent.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(

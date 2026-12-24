@@ -51,101 +51,109 @@ enum class NexusThemePreset(
     val accentHex: Long,
     val secondaryHex: Long
 ) {
+    // Rich rainforest emerald with crisp cyan-mint highlights
     EMERALD_GARDEN(
         id = "emerald_garden",
         label = "Emerald Botanical",
-        bgTopHex = 0xFF0A241E,
-        bgMidHex = 0xFF0E1F24,
-        bgBottomHex = 0xFF060E0D,
-        solidBgHex = 0xFF0A1513,
-        glowHex = 0xFF19B37A,
-        tertiaryGlowHex = 0xFF1A8A9C,
-        accentHex = 0xFF2EE58D,
-        secondaryHex = 0xFF56E0C8
+        bgTopHex = 0xFF072F24,
+        bgMidHex = 0xFF0B2732,
+        bgBottomHex = 0xFF040F0D,
+        solidBgHex = 0xFF0B1C18,
+        glowHex = 0xFF14D992,
+        tertiaryGlowHex = 0xFF0EB7C9,
+        accentHex = 0xFF34F5A4,
+        secondaryHex = 0xFF5CE8DF
     ),
+    // Electric northern lights aurora fading from arctic teal into indigo night
     NORTHERN_AURORA(
         id = "northern_aurora",
         label = "Northern Aurora",
-        bgTopHex = 0xFF082221,
-        bgMidHex = 0xFF0E1D33,
-        bgBottomHex = 0xFF090D1C,
-        solidBgHex = 0xFF0B141D,
-        glowHex = 0xFF1DD1A1,
-        tertiaryGlowHex = 0xFF4F46E5,
-        accentHex = 0xFF3BF0B8,
-        secondaryHex = 0xFF60A5FA
+        bgTopHex = 0xFF062A2D,
+        bgMidHex = 0xFF121C44,
+        bgBottomHex = 0xFF06091A,
+        solidBgHex = 0xFF0C1726,
+        glowHex = 0xFF22E5B4,
+        tertiaryGlowHex = 0xFF6366F1,
+        accentHex = 0xFF42F7C5,
+        secondaryHex = 0xFF7CB7FF
     ),
+    // Deep sapphire ocean glass paired with luminous aqua accents
     OCEAN_GLASS(
         id = "ocean_glass",
         label = "Oceanic Lagoon",
-        bgTopHex = 0xFF081B2C,
-        bgMidHex = 0xFF0B2533,
-        bgBottomHex = 0xFF060D17,
-        solidBgHex = 0xFF09141E,
-        glowHex = 0xFF1D9BF0,
-        tertiaryGlowHex = 0xFF14B8A6,
-        accentHex = 0xFF38C6FF,
-        secondaryHex = 0xFF5EEAD4
+        bgTopHex = 0xFF051E3B,
+        bgMidHex = 0xFF073147,
+        bgBottomHex = 0xFF030B17,
+        solidBgHex = 0xFF08192A,
+        glowHex = 0xFF1DA8FF,
+        tertiaryGlowHex = 0xFF14D6C1,
+        accentHex = 0xFF4AD2FF,
+        secondaryHex = 0xFF67F3DF
     ),
+    // Royal amethyst dusk with sky-cyan contrast highlights
     AURORA_SLATE(
         id = "aurora_slate",
         label = "Velvet Dusk",
-        bgTopHex = 0xFF15142C,
-        bgMidHex = 0xFF1D1730,
-        bgBottomHex = 0xFF090B16,
-        solidBgHex = 0xFF10111D,
-        glowHex = 0xFF7C3AED,
-        tertiaryGlowHex = 0xFF2563EB,
-        accentHex = 0xFFA78BFA,
-        secondaryHex = 0xFF38BDF8
+        bgTopHex = 0xFF1D133B,
+        bgMidHex = 0xFF271747,
+        bgBottomHex = 0xFF080917,
+        solidBgHex = 0xFF141126,
+        glowHex = 0xFF9353FF,
+        tertiaryGlowHex = 0xFF3B82F6,
+        accentHex = 0xFFB89CFF,
+        secondaryHex = 0xFF56CCFF
     ),
+    // Warm amber sunset blending into deep terracotta plum
     TWILIGHT_AMBER(
         id = "twilight_amber",
         label = "Terracotta Sunset",
-        bgTopHex = 0xFF231510,
-        bgMidHex = 0xFF24141D,
-        bgBottomHex = 0xFF0E0A0A,
-        solidBgHex = 0xFF16100E,
-        glowHex = 0xFFE67E22,
-        tertiaryGlowHex = 0xFFBE4B6C,
-        accentHex = 0xFFFF9B54,
-        secondaryHex = 0xFFF7CE68
+        bgTopHex = 0xFF2F170F,
+        bgMidHex = 0xFF2E1222,
+        bgBottomHex = 0xFF10080A,
+        solidBgHex = 0xFF1D110E,
+        glowHex = 0xFFFF8A33,
+        tertiaryGlowHex = 0xFFE04875,
+        accentHex = 0xFFFFA55E,
+        secondaryHex = 0xFFFFD873
     ),
+    // Luminous rose quartz mist layered over velvet berry twilight
     ROSE_MIST(
         id = "rose_mist",
         label = "Rose Quartz Mist",
-        bgTopHex = 0xFF22121B,
-        bgMidHex = 0xFF191627,
-        bgBottomHex = 0xFF0B0910,
-        solidBgHex = 0xFF150E14,
-        glowHex = 0xFFEC4899,
-        tertiaryGlowHex = 0xFF8B5CF6,
-        accentHex = 0xFFF472B6,
-        secondaryHex = 0xFFF5D0A9
+        bgTopHex = 0xFF2E1123,
+        bgMidHex = 0xFF201533,
+        bgBottomHex = 0xFF0C0812,
+        solidBgHex = 0xFF1A0F18,
+        glowHex = 0xFFF45BA4,
+        tertiaryGlowHex = 0xFFA855F7,
+        accentHex = 0xFFFF85C2,
+        secondaryHex = 0xFFFFDAB3
     ),
+    // Crisp botanical sage moss warmed by lime-mint foliage glow
     BOTANICAL_JADE(
         id = "botanical_jade",
         label = "Sage Garden",
-        bgTopHex = 0xFF102116,
-        bgMidHex = 0xFF15251E,
-        bgBottomHex = 0xFF070D09,
-        solidBgHex = 0xFF0E1611,
-        glowHex = 0xFF4ADE80,
-        tertiaryGlowHex = 0xFF84CC16,
-        accentHex = 0xFF6EE798,
-        secondaryHex = 0xFFBEF264
+        bgTopHex = 0xFF0E2916,
+        bgMidHex = 0xFF162C1E,
+        bgBottomHex = 0xFF050E08,
+        solidBgHex = 0xFF0F1D14,
+        glowHex = 0xFF4CE886,
+        tertiaryGlowHex = 0xFFA3E635,
+        accentHex = 0xFF74F7A4,
+        secondaryHex = 0xFFCFF876
     ),
+    // Refined obsidian graphite accented by warm champagne gold
     OBSIDIAN_PLATINUM(
         id = "obsidian_platinum",
         label = "Obsidian Platinum",
-        bgTopHex = 0xFF151921,
-        bgMidHex = 0xFF11151B,
-        bgBottomHex = 0xFF080A0D,
-        solidBgHex = 0xFF0E1014,
-        glowHex = 0xFFCBD5E1,
-        tertiaryGlowHex = 0xFFEAB308,
-        accentHex = 0xFFF3D382,
-        secondaryHex = 0xFF94A3B8
+        bgTopHex = 0xFF161B24,
+        bgMidHex = 0xFF12161E,
+        bgBottomHex = 0xFF07090D,
+        solidBgHex = 0xFF101319,
+        glowHex = 0xFFE2E8F0,
+        tertiaryGlowHex = 0xFFFACC15,
+        accentHex = 0xFFF7DA88,
+        secondaryHex = 0xFFAAB8CA
     );
 
     companion object {
@@ -649,6 +657,25 @@ enum class BrowserVpnMode(val id: String, val label: String, val subtitle: Strin
     }
 }
 
+// Browser TV remote surfing mode: Auto engages virtual pointer only on active webpages; D-Pad stays pure spatial nav
+enum class BrowserNavMode(val id: String, val label: String, val subtitle: String) {
+    AUTO_CURSOR(
+        id = "auto_cursor",
+        label = "Auto (Cursor / D-Pad)",
+        subtitle = "Toolbar & Start Page stay on D-Pad; entering a webpage auto-switches to smooth Virtual Cursor"
+    ),
+    DPAD_ONLY(
+        id = "dpad_only",
+        label = "D-Pad Only",
+        subtitle = "Complete webpage browsing, link focus & scrolling via TV D-Pad arrows without virtual pointer"
+    );
+
+    companion object {
+        // Resolve persisted browser control mode ID cleanly with Auto Cursor as default
+        fun fromId(id: String?): BrowserNavMode = entries.firstOrNull { it.id == id } ?: AUTO_CURSOR
+    }
+}
+
 // Global UI Display Scaling range & quantization constants (0.70x..1.30x in 0.05x steps)
 const val MIN_DISPLAY_SCALE = 0.70f
 const val MAX_DISPLAY_SCALE = 1.30f
@@ -799,6 +826,7 @@ data class NexusSettingsState(
     val popupBlockEnabled: Boolean = CompiledSettingDefaults.popupBlockEnabled,
     val elementBlockMode: Boolean = false,
     val virtualCursorEnabled: Boolean = CompiledSettingDefaults.virtualCursorEnabled,
+    val browserNavModeId: String = CompiledSettingDefaults.browserNavModeId,
     val cursorSpeed: Float = CompiledSettingDefaults.cursorSpeed,
     val aiEnhanceEnabled: Boolean = CompiledSettingDefaults.aiEnhanceEnabled,
     val aiEnhanceModeId: String = CompiledSettingDefaults.aiEnhanceModeId,
@@ -932,6 +960,7 @@ data class NexusSettingsState(
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
     val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
+    val browserNavMode: BrowserNavMode get() = BrowserNavMode.fromId(browserNavModeId)
     val decoderPriority: DecoderPriority get() = DecoderPriority.fromId(decoderPriorityId)
     val effectiveAiEnhanceMode: AiEnhanceMode
         get() = if (!aiEnhanceEnabled) AiEnhanceMode.OFF else AiEnhanceMode.fromId(aiEnhanceModeId)

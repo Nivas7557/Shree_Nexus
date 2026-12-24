@@ -10,6 +10,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.model.BrowserNavMode
 import tv.shree.nexus.model.LiveTvRemoteAction
 import tv.shree.nexus.model.PipCorner
 import tv.shree.nexus.model.PlayerRemoteAction
@@ -34,7 +35,9 @@ class NexusStoreAndSettingsTest {
             videoMiniPopupEnabled = true,
             pipCornerId = PipCorner.TOP_END.id,
             liveKeyUpId = LiveTvRemoteAction.OPEN_GUIDE.id,
-            playerKeyOkId = PlayerRemoteAction.SYSTEM_PIP.id
+            playerKeyOkId = PlayerRemoteAction.SYSTEM_PIP.id,
+            browserNavModeId = BrowserNavMode.DPAD_ONLY.id,
+            virtualCursorEnabled = false
         )
         store.saveSettings(customized)
         store.flushPendingWritesForTest()
@@ -47,6 +50,8 @@ class NexusStoreAndSettingsTest {
         assertEquals(PipCorner.TOP_END.id, reloaded.pipCornerId)
         assertEquals(LiveTvRemoteAction.OPEN_GUIDE.id, reloaded.liveKeyUpId)
         assertEquals(PlayerRemoteAction.SYSTEM_PIP.id, reloaded.playerKeyOkId)
+        assertEquals(BrowserNavMode.DPAD_ONLY.id, reloaded.browserNavModeId)
+        assertFalse(reloaded.virtualCursorEnabled)
     }
 
     @Test

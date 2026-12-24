@@ -431,9 +431,8 @@ fun FileManagerScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(metrics.radiusMd))
+                        .clip(RoundedCornerShape(metrics.radiusLg))
                         .background(palette.accent.copy(alpha = 0.13f))
-                        .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.40f), RoundedCornerShape(metrics.radiusMd))
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
@@ -638,24 +637,24 @@ fun FileManagerScreen(
                     }
                 }
 
-                // Animated Roll-Down Sort Selector anchored beneath the top-right Sort pill
+                // Smooth top-right floating Sort Selector anchored beneath Sort pill (full-height layout on frame 0 for instant D-Pad entry).
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showSortMenu,
-                    enter = expandVertically(tween(170), expandFrom = Alignment.Top) + fadeIn(tween(130)),
-                    exit = shrinkVertically(tween(130), shrinkTowards = Alignment.Top) + fadeOut(tween(90)),
+                    enter = androidx.compose.animation.slideInVertically(tween(145)) { -it / 5 } + fadeIn(tween(115)),
+                    exit = androidx.compose.animation.slideOutVertically(tween(110)) { -it / 5 } + fadeOut(tween(90)),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = metrics.gapXs, end = metrics.gapMd)
                         .zIndex(20f)
                 ) {
                     val sortFocus = remember { FocusRequester() }
-                    TvModalFocusAnchor(focusRequester = sortFocus, enabled = true, keys = arrayOf("fmSortRollDown"))
+                    TvModalFocusAnchor(focusRequester = sortFocus, enabled = showSortMenu, keys = arrayOf("fmSortRollDown"))
                     Column(
                         modifier = Modifier
-                            .width(metrics.scaledDp(190f))
+                            .width(metrics.scaledDp(196f))
                             .clip(RoundedCornerShape(metrics.radiusMd))
-                            .background(Color(0xF0071116))
-                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusMd))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
                             .tvModalSurface(onDismiss = { showSortMenu = false }, lockFocusExit = true)
                             .padding(metrics.gapXs),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
@@ -673,7 +672,12 @@ fun FileManagerScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .then(if (idx == 0) Modifier.focusRequester(sortFocus) else Modifier)
-                                    .tvGlassFocusable(palette = palette, isSelected = selected, cornerRadius = metrics.radiusSm) {
+                                    .tvGlassFocusable(
+                                        palette = palette,
+                                        isSelected = selected,
+                                        cornerRadius = metrics.radiusSm,
+                                        borderlessWhenIdle = true
+                                    ) {
                                         sortMode = mode
                                         showSortMenu = false
                                     }
@@ -706,9 +710,8 @@ fun FileManagerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(metrics.rowHeightCompact)
-                    .clip(RoundedCornerShape(metrics.radiusMd))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.86f))
-                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
+                    .clip(RoundedCornerShape(metrics.radiusPill))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.76f))
                     .padding(horizontal = metrics.gapMd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
