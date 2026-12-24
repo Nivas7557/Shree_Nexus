@@ -203,25 +203,27 @@ fun LiveTvCinemaStageLayout(
                     Text(
                         text = "Live TV",
                         color = palette.textPrimary,
+                        fontFamily = NexusDisplayFont,
                         fontSize = metrics.headingSp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = activeSource?.let { "${it.name} • ${allChannels.size} ch" } ?: "Cinema Stage",
                         color = palette.textMuted,
+                        fontFamily = NexusMonoFont,
                         fontSize = metrics.microSp,
                         fontWeight = FontWeight.Medium
                     )
                 }
             }
 
-            // Sleek Borderless Obsidian Search Capsule
+            // Sleek Borderless Frosted Search Capsule
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(metrics.radiusPill))
-                    .background(Color(0x5A000000))
-                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.45f))
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
@@ -242,7 +244,7 @@ fun LiveTvCinemaStageLayout(
                 if (hasClear) {
                     Box(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusPill, borderlessWhenIdle = true) {
                                 onSearchChange("")
                             }
                             .padding(metrics.scaledDp(3f))
@@ -314,13 +316,21 @@ fun LiveTvCinemaStageLayout(
             }
         }
 
-        // TOP 58%: WIDE FRAMELESS LIVE CINEMA STAGE (zero static wireframe box border)
+        // TOP 58%: WIDE FRAMELESS LIVE CINEMA STAGE (ambient glow frame, zero rigid box border)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(0.58f)
                 .clip(RoundedCornerShape(metrics.radiusXl))
-                .background(Color(0xFF04080C))
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            palette.glow.copy(alpha = 0.14f),
+                            Color(0xFF050A10),
+                            Color(0xFF020508)
+                        )
+                    )
+                )
         ) {
             // Live video viewport (touch tap -> Fullscreen; D-Pad focuses non-overlapping bottom stage bar or top-right pills)
             Box(
@@ -339,7 +349,7 @@ fun LiveTvCinemaStageLayout(
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
                         ChannelMonogramBadge(ch.name, size = metrics.playerControlSize, isActive = true, accent = palette.accent)
-                        Text("Mini-Preview Paused (Data Saver)", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                        Text("Mini-Preview Paused (Data Saver)", color = palette.textPrimary, fontFamily = NexusDisplayFont, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
                         Text("Press OK to watch ${ch.name} in Fullscreen", color = palette.textSecondary, fontSize = metrics.labelSp)
                     }
                 } else {
@@ -350,13 +360,17 @@ fun LiveTvCinemaStageLayout(
                         Box(
                             modifier = Modifier
                                 .size(metrics.playerControlSize)
-                                .clip(RoundedCornerShape(metrics.radiusLg))
-                                .background(palette.accent.copy(alpha = 0.14f)),
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.08f))
+                                    )
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             VectorIcon("LIVE_TV", palette.accent, Modifier.size(metrics.iconLg))
                         }
-                        Text("Cinema Stage Ready", color = palette.textPrimary, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
+                        Text("Cinema Stage Ready", color = palette.textPrimary, fontFamily = NexusDisplayFont, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
                         Text("Pick any channel from the ribbon below to begin live playback", color = palette.textSecondary, fontSize = metrics.labelSp)
                     }
                 }
@@ -366,11 +380,11 @@ fun LiveTvCinemaStageLayout(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(metrics.pctH(0.20f, min = metrics.scaledDp(84f), max = metrics.scaledDp(132f)))
+                    .height(metrics.pctH(0.22f, min = metrics.scaledDp(88f), max = metrics.scaledDp(138f)))
                     .align(Alignment.BottomCenter)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xAA050A0E), Color(0xEA050A0E))
+                            listOf(Color.Transparent, Color(0x9E04080D), Color(0xE804080D))
                         )
                     )
             )
@@ -386,25 +400,26 @@ fun LiveTvCinemaStageLayout(
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(metrics.radiusSm))
-                            .background(Color(0xD8DC2626))
-                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3.5f)),
+                            .clip(RoundedCornerShape(metrics.radiusPill))
+                            .background(Color(0xDDDC2626))
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.scaledDp(3.5f)),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
                         Box(modifier = Modifier.size(metrics.statusDotSize).clip(CircleShape).background(Color.White))
-                        Text("LIVE", color = Color.White, fontSize = metrics.microSp, fontWeight = FontWeight.ExtraBold)
+                        Text("LIVE", color = Color.White, fontFamily = NexusMonoFont, fontSize = metrics.microSp, fontWeight = FontWeight.ExtraBold)
                     }
                     if (streamTechBadge.isNotBlank()) {
                         Text(
                             text = streamTechBadge,
                             color = Color.White,
+                            fontFamily = NexusMonoFont,
                             fontSize = metrics.microSp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(metrics.radiusPill))
                                 .background(Color(0x88000000))
-                                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3.5f))
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.scaledDp(3.5f))
                         )
                     }
                     if (isBuffering) {
@@ -414,14 +429,14 @@ fun LiveTvCinemaStageLayout(
                             fontSize = metrics.microSp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(metrics.radiusSm))
+                                .clip(RoundedCornerShape(metrics.radiusPill))
                                 .background(Color(0xA6000000))
-                                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3.5f))
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.scaledDp(3.5f))
                         )
                     }
                 }
 
-                // Top-Right Floating Stage Controls (Sleep Roll-Down • Mute • Fullscreen)
+                // Top-Right Floating Capsule Stage Controls (Sleep Roll-Down • Mute • Fullscreen)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -431,9 +446,9 @@ fun LiveTvCinemaStageLayout(
                 ) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(metrics.radiusSm))
-                            .background(Color(0x96000000))
-                            .tvGlassFocusable(palette = palette, isSelected = sleepRemainingMin > 0 || showStageSleepMenu, cornerRadius = metrics.radiusSm) {
+                            .clip(RoundedCornerShape(metrics.radiusPill))
+                            .background(Color(0x8804080C))
+                            .tvGlassFocusable(palette = palette, isSelected = sleepRemainingMin > 0 || showStageSleepMenu, cornerRadius = metrics.radiusPill) {
                                 showStageSleepMenu = !showStageSleepMenu
                             }
                             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
@@ -444,24 +459,25 @@ fun LiveTvCinemaStageLayout(
                         Text(
                             text = if (sleepRemainingMin > 0) "${sleepRemainingMin}m" else "Sleep",
                             color = if (sleepRemainingMin > 0 || showStageSleepMenu) palette.accent else Color.White,
+                            fontFamily = NexusMonoFont,
                             fontSize = metrics.captionSp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(metrics.radiusSm))
-                            .background(Color(0x96000000))
-                            .tvGlassFocusable(palette = palette, isSelected = isMuted, cornerRadius = metrics.radiusSm) { onToggleMute() }
+                            .clip(CircleShape)
+                            .background(Color(0x8804080C))
+                            .tvGlassFocusable(palette = palette, isSelected = isMuted, cornerRadius = metrics.radiusPill) { onToggleMute() }
                             .padding(metrics.gapSm)
                     ) {
                         VectorIcon(if (isMuted) "MUTE" else "VOLUME", Color.White, Modifier.size(metrics.iconSm))
                     }
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(metrics.radiusSm))
-                            .background(Color(0xB8000000))
-                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) { onEnterFullscreen() }
+                            .clip(RoundedCornerShape(metrics.radiusPill))
+                            .background(Color(0xB404080C))
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusPill) { onEnterFullscreen() }
                             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
@@ -542,12 +558,13 @@ fun LiveTvCinemaStageLayout(
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                     ) {
                         ChannelMonogramBadge(ch.name, size = metrics.badgeSquareSize, isActive = true, accent = palette.accent)
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(1f))) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(1.5f))) {
                             Text(
                                 text = if (settings.liveTvShowChannelNumbers) {
                                     "${ch.channelNumber.toString().padStart(3, '0')}  •  ${ch.name}"
                                 } else ch.name,
                                 color = Color.White,
+                                fontFamily = NexusDisplayFont,
                                 fontSize = metrics.headingSp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -692,8 +709,9 @@ fun LiveTvCinemaStageLayout(
                                         Text(
                                             text = item.channelNumber.toString().padStart(3, '0'),
                                             color = if (isCurrent) palette.accent else palette.textMuted,
-                                            fontSize = metrics.labelSp,
-                                            fontWeight = FontWeight.ExtraBold
+                                            fontFamily = NexusMonoFont,
+                                            fontSize = metrics.captionSp,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
@@ -706,21 +724,23 @@ fun LiveTvCinemaStageLayout(
                                         Text(
                                             text = "OFF",
                                             color = Color(0xFFFF8A80),
+                                            fontFamily = NexusMonoFont,
                                             fontSize = metrics.microSp,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier
-                                                .background(Color(0x28FF5252), RoundedCornerShape(metrics.radiusSm))
-                                                .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1f))
+                                                .background(Color(0x28FF5252), RoundedCornerShape(metrics.radiusPill))
+                                                .padding(horizontal = metrics.gapXs * 1.4f, vertical = metrics.scaledDp(1f))
                                         )
                                     } else if (latencyMs != null) {
                                         Text(
                                             text = "${latencyMs}ms",
                                             color = Color(0xFF81E6D9),
+                                            fontFamily = NexusMonoFont,
                                             fontSize = metrics.microSp,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier
-                                                .background(Color(0x2200D4AA), RoundedCornerShape(metrics.radiusSm))
-                                                .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1f))
+                                                .background(Color(0x2200D4AA), RoundedCornerShape(metrics.radiusPill))
+                                                .padding(horizontal = metrics.gapXs * 1.4f, vertical = metrics.scaledDp(1f))
                                         )
                                     }
                                     if (isCurrent) {
@@ -741,6 +761,7 @@ fun LiveTvCinemaStageLayout(
                                 Text(
                                     text = item.name,
                                     color = if (isCurrent) palette.accent else palette.textPrimary,
+                                    fontFamily = NexusDisplayFont,
                                     fontSize = metrics.bodySp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -760,7 +781,7 @@ fun LiveTvCinemaStageLayout(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(metrics.progressBarHeight)
-                                        .clip(RoundedCornerShape(metrics.radiusSm))
+                                        .clip(RoundedCornerShape(metrics.radiusPill))
                                 )
                             }
                         }
@@ -1460,10 +1481,11 @@ fun LiveTvZenTwoPaneLayout(
                     VectorIcon("LIVE_TV", palette.accent, Modifier.size(metrics.iconMd))
                 }
                 Column {
-                    Text("Live TV", color = palette.textPrimary, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
+                    Text("Live TV", color = palette.textPrimary, fontFamily = NexusDisplayFont, fontSize = metrics.headingSp, fontWeight = FontWeight.Bold)
                     Text(
                         text = activeSource?.let { "${it.name} • ${allChannels.size} ch" } ?: "Zen Theater",
                         color = palette.textMuted,
+                        fontFamily = NexusMonoFont,
                         fontSize = metrics.microSp,
                         fontWeight = FontWeight.Medium
                     )
@@ -1473,8 +1495,8 @@ fun LiveTvZenTwoPaneLayout(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(metrics.radiusPill))
-                    .background(Color(0x5A000000))
-                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.45f))
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
@@ -1720,6 +1742,7 @@ fun LiveTvZenTwoPaneLayout(
                                         Text(
                                             text = item.channelNumber.toString().padStart(3, '0'),
                                             color = if (isCurrent) palette.accent else palette.textMuted,
+                                            fontFamily = NexusMonoFont,
                                             fontSize = metrics.captionSp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -1727,6 +1750,7 @@ fun LiveTvZenTwoPaneLayout(
                                     Text(
                                         text = item.name,
                                         color = if (isCurrent) palette.accent else palette.textPrimary,
+                                        fontFamily = NexusDisplayFont,
                                         fontSize = metrics.bodySp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -1735,9 +1759,9 @@ fun LiveTvZenTwoPaneLayout(
                                     )
                                     val latencyMs = channelLatencyMs[item.streamUrl]
                                     if (isDead) {
-                                        Text("OFF", color = Color(0xFFFF8A80), fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                                        Text("OFF", color = Color(0xFFFF8A80), fontFamily = NexusMonoFont, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                                     } else if (latencyMs != null) {
-                                        Text("${latencyMs}ms", color = Color(0xFF81E6D9), fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
+                                        Text("${latencyMs}ms", color = Color(0xFF81E6D9), fontFamily = NexusMonoFont, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 Text(

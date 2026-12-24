@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -51,6 +52,8 @@ import tv.shree.nexus.ui.components.CinemaEmptyStateCard
 import tv.shree.nexus.ui.components.CinemaShimmerGrid
 import tv.shree.nexus.ui.components.CinemaTelemetryPill
 import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.NexusDisplayFont
+import tv.shree.nexus.ui.components.NexusMonoFont
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.TvActionMenuItem
 import tv.shree.nexus.ui.components.TvConfirmDeleteDialog
@@ -333,6 +336,7 @@ fun FileManagerScreen(
         ) {
             // 1. Unified Cinema Top Command Bar: Title + Drives + Live Storage & RAM Telemetry
             CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
+                // Luminous orbital folder emblem + Outfit heading & monospace item telemetry
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -340,8 +344,8 @@ fun FileManagerScreen(
                     Box(
                         modifier = Modifier
                             .size(metrics.badgeSquareSize)
-                            .clip(RoundedCornerShape(metrics.radiusSm))
-                            .background(palette.accent.copy(alpha = 0.16f)),
+                            .clip(CircleShape)
+                            .background(palette.accent.copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
                         VectorIcon("FOLDER", palette.accent, Modifier.size(metrics.iconMd))
@@ -350,6 +354,7 @@ fun FileManagerScreen(
                         Text(
                             text = "Files",
                             color = palette.textPrimary,
+                            fontFamily = NexusDisplayFont,
                             fontSize = metrics.headingSp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
@@ -357,13 +362,14 @@ fun FileManagerScreen(
                         Text(
                             text = "${files.size} items",
                             color = palette.textMuted,
+                            fontFamily = NexusMonoFont,
                             fontSize = metrics.microSp,
                             fontWeight = FontWeight.Medium
                         )
                     }
                 }
 
-                // Drive Switcher Pills
+                // Frosted pill switcher for connected internal & USB storage volumes
                 LazyRow(
                     state = driveRowState,
                     modifier = Modifier
@@ -380,7 +386,7 @@ fun FileManagerScreen(
                                 .tvGlassFocusable(
                                     palette = palette,
                                     isSelected = active,
-                                    cornerRadius = metrics.radiusMd,
+                                    cornerRadius = metrics.radiusPill,
                                     borderlessWhenIdle = !active
                                 ) {
                                     selectedCategory = "ALL"
@@ -426,13 +432,13 @@ fun FileManagerScreen(
                 }
             }
 
-            // Storage permission banner (shown cleanly only when needed)
+            // Frosted smoked-glass storage permission callout with rounded pill actions
             if (!hasStoragePermission || needsAllFilesGrant) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(metrics.radiusLg))
-                        .background(palette.accent.copy(alpha = 0.13f))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.52f))
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
@@ -451,7 +457,7 @@ fun FileManagerScreen(
                     if (needsAllFilesGrant) {
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusSm) {
+                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusPill) {
                                     onRequestAllFilesAccess()
                                 }
                                 .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
@@ -462,7 +468,7 @@ fun FileManagerScreen(
                     if (!hasStoragePermission) {
                         Box(
                             modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = !needsAllFilesGrant, cornerRadius = metrics.radiusSm) {
+                                .tvGlassFocusable(palette = palette, isSelected = !needsAllFilesGrant, cornerRadius = metrics.radiusPill) {
                                     onRequestStoragePermission()
                                 }
                                 .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
@@ -473,7 +479,7 @@ fun FileManagerScreen(
                 }
             }
 
-            // 2. Slim Filter, Breadcrumb, Sort & View Strip
+            // 2. Slim Filter, Breadcrumb, Sort & View Strip with floating pill chips
             var showSortMenu by remember { mutableStateOf(false) }
             BackHandler(enabled = isScreenActive && showSortMenu) { showSortMenu = false }
             Row(
@@ -486,10 +492,10 @@ fun FileManagerScreen(
                 if (canGoUp) {
                     Row(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                            .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusPill) {
                                 currentDir.parentFile?.let { currentDir = it }
                             }
-                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
@@ -505,7 +511,7 @@ fun FileManagerScreen(
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = isActive,
-                                cornerRadius = metrics.radiusSm,
+                                cornerRadius = metrics.radiusPill,
                                 borderlessWhenIdle = !isActive
                             ) { selectedCategory = key }
                             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
@@ -519,7 +525,7 @@ fun FileManagerScreen(
                     }
                 }
 
-                // Inline Breadcrumb Pill
+                // Inline Breadcrumb Path in clean monospace tone
                 Text(
                     text = if (selectedCategory == "DOWNLOADS") {
                         "Internal › Downloads"
@@ -527,6 +533,7 @@ fun FileManagerScreen(
                         currentDir.absolutePath.replace(internalRoot.absolutePath, "Internal").replace("/", " › ")
                     },
                     color = palette.textMuted,
+                    fontFamily = NexusMonoFont,
                     fontSize = metrics.captionSp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -537,10 +544,10 @@ fun FileManagerScreen(
 
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = showSortMenu, cornerRadius = metrics.radiusSm, borderlessWhenIdle = !showSortMenu) {
+                        .tvGlassFocusable(palette = palette, isSelected = showSortMenu, cornerRadius = metrics.radiusPill, borderlessWhenIdle = !showSortMenu) {
                             showSortMenu = !showSortMenu
                         }
-                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm)
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                 ) {
                     Text(
                         text = if (showSortMenu) "Sort: ${sortMode.label} ▾" else "Sort: ${sortMode.label}",
@@ -552,7 +559,7 @@ fun FileManagerScreen(
 
                 Box(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
+                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusPill) {
                             isGridView = !isGridView
                         }
                         .padding(metrics.gapSm)
@@ -937,6 +944,7 @@ private fun CinemaFileGridCard(
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
+        // Borderless circular icon medallion & capsule extension badge
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -945,9 +953,8 @@ private fun CinemaFileGridCard(
             Box(
                 modifier = Modifier
                     .size(metrics.badgeSquareSize)
-                    .clip(RoundedCornerShape(metrics.radiusMd))
-                    .background(tint.copy(alpha = 0.16f))
-                    .border(metrics.hairlineWidth, tint.copy(alpha = 0.40f), RoundedCornerShape(metrics.radiusMd)),
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 VectorIcon(iconType, tint, Modifier.size(metrics.iconMd))
@@ -955,10 +962,11 @@ private fun CinemaFileGridCard(
             Text(
                 text = badgeLabel,
                 color = tint,
+                fontFamily = NexusMonoFont,
                 fontSize = metrics.microSp,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(metrics.radiusSm))
+                    .clip(RoundedCornerShape(metrics.radiusPill))
                     .background(tint.copy(alpha = 0.14f))
                     .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
             )
@@ -968,6 +976,7 @@ private fun CinemaFileGridCard(
             Text(
                 text = entry.name,
                 color = palette.textPrimary,
+                fontFamily = NexusDisplayFont,
                 fontSize = metrics.bodySp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -976,6 +985,7 @@ private fun CinemaFileGridCard(
             Text(
                 text = if (entry.isDirectory) "Open directory" else formatFileSize(entry.sizeBytes),
                 color = palette.textMuted,
+                fontFamily = if (entry.isDirectory) null else NexusMonoFont,
                 fontSize = metrics.captionSp,
                 maxLines = 1
             )
@@ -1014,7 +1024,7 @@ private fun CinemaFileListRow(
             .fillMaxWidth()
             .tvGlassFocusable(
                 palette = palette,
-                cornerRadius = metrics.radiusMd,
+                cornerRadius = metrics.radiusLg,
                 onFocusStateChanged = { if (it) onFocused() },
                 onLongClick = onOpenMenu,
                 onClick = onOpen
@@ -1023,12 +1033,12 @@ private fun CinemaFileListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
+        // Soft circular medallion replacing boxed row icon stroke
         Box(
             modifier = Modifier
                 .size(metrics.badgeSquareSize)
-                .clip(RoundedCornerShape(metrics.radiusSm))
-                .background(tint.copy(alpha = 0.16f))
-                .border(metrics.hairlineWidth, tint.copy(alpha = 0.36f), RoundedCornerShape(metrics.radiusSm)),
+                .clip(CircleShape)
+                .background(tint.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
             VectorIcon(iconType, tint, Modifier.size(metrics.iconMd))
@@ -1036,6 +1046,7 @@ private fun CinemaFileListRow(
         Text(
             text = entry.name,
             color = palette.textPrimary,
+            fontFamily = NexusDisplayFont,
             fontSize = metrics.bodySp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -1045,6 +1056,7 @@ private fun CinemaFileListRow(
         Text(
             text = if (entry.isDirectory) "FOLDER" else "${entry.extension.uppercase().ifBlank { "FILE" }}  •  ${formatFileSize(entry.sizeBytes)}",
             color = palette.textMuted,
+            fontFamily = NexusMonoFont,
             fontSize = metrics.captionSp,
             fontWeight = FontWeight.Medium
         )

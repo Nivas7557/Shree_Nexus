@@ -32,77 +32,78 @@ data class NexusPalette(
 ) {
     // Tinted cinema glass base blended strongly from theme solidBg + subtle accent warmth so cards inherit active theme mood
     val cardSurfaceBase: Color = lerp(
-        lerp(Color(0xFF080C10), solidBg, 0.72f),
+        lerp(Color(0xFF0A1016), solidBg, 0.74f),
         accent,
-        0.045f
+        0.06f
     )
 
-    // Lazy-cached luminous focused card fill (high-contrast gradient wash so D-Pad focus pops immediately while keeping typography crisp)
+    // Lazy-cached luminous focused card fill (sculpted high-contrast glass gradient so TV focus pops cleanly)
     private val focusedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.44f).copy(alpha = 0.96f),
-                    lerp(cardSurfaceBase, secondary, 0.30f).copy(alpha = 0.94f),
-                    lerp(cardSurfaceBase, accent, 0.24f).copy(alpha = 0.97f)
+                    lerp(cardSurfaceBase, accent, 0.48f).copy(alpha = 0.96f),
+                    lerp(cardSurfaceBase, secondary, 0.34f).copy(alpha = 0.94f),
+                    lerp(cardSurfaceBase, accent, 0.26f).copy(alpha = 0.98f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.38f).copy(alpha = 0.96f),
-                    lerp(cardSurfaceBase, accent, 0.22f).copy(alpha = 0.97f)
+                    lerp(cardSurfaceBase, accent, 0.42f).copy(alpha = 0.96f),
+                    lerp(cardSurfaceBase, accent, 0.24f).copy(alpha = 0.98f)
                 )
             )
         }
     }
 
-    // Lazy-cached selected card fill (calm ambient tint separating active tabs/choices cleanly without loud focus brightness)
+    // Lazy-cached selected card fill (ambient glass illumination separating active tabs/channels without glare)
     private val selectedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.18f).copy(alpha = 0.86f),
-                    lerp(cardSurfaceBase, secondary, 0.10f).copy(alpha = 0.86f)
+                    lerp(cardSurfaceBase, accent, 0.22f).copy(alpha = 0.84f),
+                    lerp(cardSurfaceBase, secondary, 0.13f).copy(alpha = 0.82f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.15f).copy(alpha = 0.88f),
-                    cardSurfaceBase.copy(alpha = 0.92f)
+                    lerp(cardSurfaceBase, accent, 0.18f).copy(alpha = 0.86f),
+                    cardSurfaceBase.copy(alpha = 0.90f)
                 )
             )
         }
     }
 
-    // Lazy-cached theme-tinted translucent glass fill for resting borderless cards
+    // Lazy-cached translucent smoked-glass fill for resting cards so the aurora backdrop breathes softly through
     private val idleCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
-        val deepFloor = lerp(bgBottom, Color(0xFF040709), 0.45f)
+        val frostedTop = lerp(cardSurfaceBase, Color.White, 0.045f)
+        val deepFloor = lerp(bgBottom, Color(0xFF04070B), 0.50f)
         if (isMultiGradient) {
             Brush.verticalGradient(
                 colors = listOf(
-                    cardSurfaceBase.copy(alpha = 0.72f),
-                    deepFloor.copy(alpha = 0.78f)
+                    frostedTop.copy(alpha = 0.62f),
+                    deepFloor.copy(alpha = 0.72f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    cardSurfaceBase.copy(alpha = 0.86f),
-                    deepFloor.copy(alpha = 0.92f)
+                    frostedTop.copy(alpha = 0.80f),
+                    deepFloor.copy(alpha = 0.88f)
                 )
             )
         }
     }
 
-    // Lazy-cached specular focus rim (subtle neutral whisper when selected, clean glow edge when focused)
+    // Lazy-cached specular focus rim highlighting top specular reflection and accent sheen
     private val focusedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.68f),
-                lerp(Color.White, accent, 0.58f).copy(alpha = 0.48f),
-                secondary.copy(alpha = 0.40f)
+                Color.White.copy(alpha = 0.78f),
+                lerp(Color.White, accent, 0.55f).copy(alpha = 0.56f),
+                secondary.copy(alpha = 0.44f)
             )
         )
     }
@@ -110,7 +111,7 @@ data class NexusPalette(
     private val selectedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.14f),
                 Color.Transparent
             )
         )
@@ -119,7 +120,7 @@ data class NexusPalette(
     private val idleBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.06f),
+                Color.White.copy(alpha = 0.09f),
                 Color.Transparent
             )
         )
@@ -149,10 +150,10 @@ fun NexusThemePreset.toPalette(
     val rawBottom = Color(bgBottomHex)
     val rawSolid = Color(solidBgHex)
     // Preserve deep chromatic theme identity while anchoring OLED black floor depth
-    val deepTop = lerp(Color(0xFF04070B), rawTop, 0.86f)
-    val deepMid = lerp(Color(0xFF05080D), rawMid, 0.80f)
-    val deepBottom = lerp(Color(0xFF020406), rawBottom, 0.76f)
-    val deepSolid = lerp(Color(0xFF05080B), rawSolid, 0.84f)
+    val deepTop = lerp(Color(0xFF04070C), rawTop, 0.90f)
+    val deepMid = lerp(Color(0xFF05080E), rawMid, 0.85f)
+    val deepBottom = lerp(Color(0xFF020407), rawBottom, 0.80f)
+    val deepSolid = lerp(Color(0xFF05080C), rawSolid, 0.86f)
 
     val glow = Color(glowHex)
     val tertiaryGlow = Color(tertiaryGlowHex)

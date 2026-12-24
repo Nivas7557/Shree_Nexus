@@ -1365,7 +1365,8 @@ fun VideoPlayerScreen(
                             activeSubSection.label
                         },
                         color = palette.textPrimary,
-                        fontSize = metrics.titleSp,
+                        fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
+                        fontSize = metrics.heroTitleSp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -2188,12 +2189,20 @@ fun VideoPlayerScreen(
             }
         }
 
-        // FLOATING Left Sub-Menu Rail Overlay scaled to active viewport (zero right-side resizing)
+        // FLOATING Left Sub-Menu Rail Overlay dissolving gently into the workspace canvas
         Row(
             modifier = Modifier
                 .fillMaxHeight()
                 .width(railWidth)
-                .background(Color(0x28000000))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            palette.solidBg.copy(alpha = 0.44f),
+                            palette.bgMid.copy(alpha = 0.18f),
+                            Color.Transparent
+                        )
+                    )
+                )
                 .align(Alignment.CenterStart)
         ) {
             Spacer(modifier = Modifier.weight(1f))
@@ -2201,7 +2210,16 @@ fun VideoPlayerScreen(
                 modifier = Modifier
                     .width(metrics.hairlineWidth)
                     .fillMaxHeight()
-                    .background(palette.glassHairline)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.08f),
+                                palette.accent.copy(alpha = 0.16f),
+                                Color.Transparent
+                            )
+                        )
+                    )
             )
         }
         Column(
@@ -2774,12 +2792,13 @@ private fun VideoThumbnailCard(
             Text(
                 text = video.formatTag,
                 color = Color.White,
+                fontFamily = tv.shree.nexus.ui.components.NexusMonoFont,
                 fontSize = metrics.microSp,
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(metrics.gapSm)
-                    .clip(RoundedCornerShape(metrics.scaledDp(5f)))
+                    .clip(RoundedCornerShape(metrics.radiusPill))
                     .background(Color(0xB804080C))
                     .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
             )
@@ -2788,12 +2807,13 @@ private fun VideoThumbnailCard(
                 Text(
                     text = formatTime(video.durationMs),
                     color = Color.White,
+                    fontFamily = tv.shree.nexus.ui.components.NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(metrics.gapSm)
-                        .clip(RoundedCornerShape(metrics.scaledDp(5f)))
+                        .clip(RoundedCornerShape(metrics.radiusPill))
                         .background(Color(0xCC04080C))
                         .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
                 )
@@ -2803,6 +2823,7 @@ private fun VideoThumbnailCard(
         Text(
             text = video.title,
             color = if (isFocused) Color.White else palette.textPrimary,
+            fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
             fontSize = metrics.bodySp,
             fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 2,
@@ -2825,25 +2846,39 @@ private fun GlassEmptyState(
     actionModifier: Modifier = Modifier,
     onAction: (() -> Unit)? = null
 ) {
-    // Bind empty-state card geometry and copy hierarchy to viewport metrics
+    // Bind empty-state card geometry and copy hierarchy to viewport metrics with radial ambient glow
     val metrics = LocalNexusMetrics.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(metrics.radiusXl))
-            .background(palette.cardSurfaceBase.copy(alpha = 0.68f))
-            .padding(metrics.scaledDp(24f)),
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        palette.accent.copy(alpha = 0.12f),
+                        palette.cardSurfaceBase.copy(alpha = 0.56f),
+                        palette.bgBottom.copy(alpha = 0.72f)
+                    )
+                )
+            )
+            .padding(metrics.scaledDp(26f)),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
-        Text(title, color = palette.textPrimary, fontSize = metrics.titleSp, fontWeight = FontWeight.Bold)
+        Text(
+            text = title,
+            color = palette.textPrimary,
+            fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
+            fontSize = metrics.titleSp,
+            fontWeight = FontWeight.Bold
+        )
         Text(subtitle, color = palette.textSecondary, fontSize = metrics.bodySp, lineHeight = metrics.scaledSp(18f))
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(metrics.scaledDp(2f)))
             Row(
                 modifier = actionModifier
                     .then(if (actionFocusRequester != null) Modifier.focusRequester(actionFocusRequester) else Modifier)
-                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusMd, onClick = onAction)
-                    .padding(horizontal = metrics.scaledDp(16f), vertical = metrics.gapSm),
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusPill, onClick = onAction)
+                    .padding(horizontal = metrics.scaledDp(18f), vertical = metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
@@ -2950,21 +2985,21 @@ private fun LeanbackVideoLibraryHub(
         ),
         verticalArrangement = Arrangement.spacedBy(metrics.gapLg)
     ) {
-        // 1. Dynamic Leanback Hero Spotlight Banner (viewport-scaled height prevents layout jump between rows)
+        // 1. Dynamic Leanback Hero Spotlight Banner (atmospheric gradient bloom + editorial display typography)
         item(key = "leanback_hero") {
             val heroBgBrush = remember(palette) {
                 Brush.linearGradient(
                     listOf(
-                        palette.cardSurfaceBase.copy(alpha = 0.94f),
-                        palette.bgMid.copy(alpha = 0.92f),
-                        palette.accent.copy(alpha = 0.14f)
+                        palette.cardSurfaceBase.copy(alpha = 0.72f),
+                        palette.bgMid.copy(alpha = 0.56f),
+                        palette.accent.copy(alpha = 0.20f)
                     )
                 )
             }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = metrics.pctH(0.20f, min = metrics.scaledDp(104f), max = metrics.scaledDp(136f)))
+                    .heightIn(min = metrics.pctH(0.21f, min = metrics.scaledDp(108f), max = metrics.scaledDp(142f)))
                     .clip(RoundedCornerShape(metrics.radiusXl))
                     .background(heroBgBrush)
                     .padding(horizontal = metrics.padH, vertical = metrics.padV)
@@ -2992,12 +3027,13 @@ private fun LeanbackVideoLibraryHub(
                                     Text(
                                         text = activeSpotlight.badge,
                                         color = Color.Black,
+                                        fontFamily = tv.shree.nexus.ui.components.NexusMonoFont,
                                         fontSize = metrics.microSp,
                                         fontWeight = FontWeight.ExtraBold,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(metrics.radiusSm))
+                                            .clip(RoundedCornerShape(metrics.radiusPill))
                                             .background(palette.accent)
-                                            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2.5f))
+                                            .padding(horizontal = metrics.gapMd, vertical = metrics.scaledDp(2.5f))
                                     )
                                     Text(
                                         text = activeSpotlight.hint,
@@ -3020,7 +3056,8 @@ private fun LeanbackVideoLibraryHub(
                             Text(
                                 text = activeSpotlight.title,
                                 color = palette.textPrimary,
-                                fontSize = metrics.titleSp,
+                                fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
+                                fontSize = metrics.heroTitleSp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -3043,7 +3080,7 @@ private fun LeanbackVideoLibraryHub(
                                 .fillMaxWidth(0.45f)
                                 .height(metrics.progressBarHeight)
                                 .alpha(if (progressFraction != null) 1f else 0f)
-                                .clip(RoundedCornerShape(metrics.radiusSm))
+                                .clip(RoundedCornerShape(metrics.radiusPill))
                         )
                     }
                 }

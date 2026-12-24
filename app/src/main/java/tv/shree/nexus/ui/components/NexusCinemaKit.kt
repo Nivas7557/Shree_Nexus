@@ -44,18 +44,19 @@ fun CinemaCommandBar(
     palette: NexusPalette,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = LocalNexusTokens.current.radiusXl,
-    horizontalPadding: Dp = LocalNexusMetrics.current.padH,
-    verticalPadding: Dp = LocalNexusMetrics.current.gapSm,
+    horizontalPadding: Dp = LocalNexusMetrics.current.gapMd,
+    verticalPadding: Dp = LocalNexusMetrics.current.gapXs,
     content: @Composable RowScope.() -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    // Light, airy floating glass veil instead of a heavy boxed dark container so screens breathe openly
     val bgBrush = remember(palette) {
         Brush.horizontalGradient(
             listOf(
-                palette.cardSurfaceBase.copy(alpha = 0.82f),
-                palette.bgMid.copy(alpha = 0.72f),
-                palette.cardSurfaceBase.copy(alpha = 0.82f)
+                palette.cardSurfaceBase.copy(alpha = 0.44f),
+                palette.bgMid.copy(alpha = 0.28f),
+                palette.cardSurfaceBase.copy(alpha = 0.44f)
             )
         )
     }
@@ -73,7 +74,7 @@ fun CinemaCommandBar(
             horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
             content = content
         )
-        // Subtle horizon highlight fade along bottom edge instead of enclosed box border
+        // Soft luminous aurora horizon fade along bottom edge instead of enclosed box border
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -82,8 +83,8 @@ fun CinemaCommandBar(
                     Brush.horizontalGradient(
                         listOf(
                             Color.Transparent,
-                            palette.accent.copy(alpha = 0.22f),
-                            palette.secondary.copy(alpha = 0.16f),
+                            palette.accent.copy(alpha = 0.26f),
+                            palette.secondary.copy(alpha = 0.18f),
                             Color.Transparent
                         )
                     )
@@ -113,8 +114,8 @@ fun CinemaFloatingTabPill(
     // Smoothly animate underline pill width when selected or D-Pad focused
     val indicatorWidth by animateDpAsState(
         targetValue = when {
-            isFocused -> metrics.scaledDp(28f, 20f, 36f)
-            isSelected -> metrics.scaledDp(20f, 14f, 26f)
+            isFocused -> metrics.scaledDp(30f, 22f, 38f)
+            isSelected -> metrics.scaledDp(22f, 16f, 28f)
             else -> 0.dp
         },
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
@@ -159,6 +160,7 @@ fun CinemaFloatingTabPill(
             Text(
                 text = label,
                 color = labelColor,
+                fontFamily = NexusBodyFont,
                 fontSize = metrics.labelSp,
                 fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
@@ -167,7 +169,8 @@ fun CinemaFloatingTabPill(
             if (!countBadge.isNullOrBlank()) {
                 Text(
                     text = countBadge,
-                    color = if (isFocused) Color.White.copy(alpha = 0.86f) else palette.textMuted,
+                    color = if (isFocused) Color.White.copy(alpha = 0.88f) else palette.textMuted,
+                    fontFamily = NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
@@ -204,15 +207,15 @@ fun CinemaTelemetryPill(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val shape = remember(tokens.radiusPill) { RoundedCornerShape(tokens.radiusLg) }
+    val shape = remember(tokens.radiusLg) { RoundedCornerShape(tokens.radiusLg) }
     Column(
         modifier = modifier
             .clip(shape)
             .background(
                 Brush.horizontalGradient(
                     listOf(
-                        accentColor.copy(alpha = 0.12f),
-                        palette.cardSurfaceBase.copy(alpha = 0.72f)
+                        accentColor.copy(alpha = 0.14f),
+                        palette.cardSurfaceBase.copy(alpha = 0.54f)
                     )
                 )
             )
@@ -236,7 +239,8 @@ fun CinemaTelemetryPill(
             Text(
                 text = value,
                 color = palette.textPrimary,
-                fontSize = metrics.bodySp,
+                fontFamily = NexusMonoFont,
+                fontSize = metrics.captionSp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -244,6 +248,7 @@ fun CinemaTelemetryPill(
             Text(
                 text = label,
                 color = palette.textMuted,
+                fontFamily = NexusBodyFont,
                 fontSize = metrics.captionSp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -292,15 +297,16 @@ fun CinemaSectionHeader(
             } else {
                 Box(
                     modifier = Modifier
-                        .width(metrics.scaledDp(3f, 2f, 4f))
+                        .width(metrics.scaledDp(3.5f, 2.5f, 4.5f))
                         .height(metrics.iconSm)
                         .clip(RoundedCornerShape(tokens.radiusPill))
-                        .background(palette.accent)
+                        .background(Brush.verticalGradient(listOf(palette.accent, palette.secondary)))
                 )
             }
             Text(
                 text = title,
                 color = palette.textPrimary,
+                fontFamily = NexusDisplayFont,
                 fontSize = metrics.headingSp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -310,12 +316,13 @@ fun CinemaSectionHeader(
                 Text(
                     text = countBadge,
                     color = palette.accent,
-                    fontSize = metrics.labelSp,
+                    fontFamily = NexusMonoFont,
+                    fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     modifier = Modifier
                         .clip(RoundedCornerShape(tokens.radiusPill))
-                        .background(palette.accent.copy(alpha = 0.14f))
+                        .background(palette.accent.copy(alpha = 0.16f))
                         .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f, 1.5f, 3f))
                 )
             }
@@ -325,7 +332,7 @@ fun CinemaSectionHeader(
 }
 
 /**
- * Unified Cinema Empty State card with centered obsidian medallion icon, borderless frosted backdrop, and optional CTA.
+ * Unified Cinema Empty State card with radial aura medallion, borderless frosted backdrop, and optional CTA.
  */
 @Composable
 fun CinemaEmptyStateCard(
@@ -344,16 +351,28 @@ fun CinemaEmptyStateCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.cardSurfaceBase.copy(alpha = 0.68f))
-            .padding(horizontal = metrics.scaledDp(24f, 18f, 32f), vertical = metrics.scaledDp(28f, 20f, 36f)),
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        palette.accent.copy(alpha = 0.10f),
+                        palette.cardSurfaceBase.copy(alpha = 0.62f),
+                        palette.bgBottom.copy(alpha = 0.72f)
+                    )
+                )
+            )
+            .padding(horizontal = metrics.scaledDp(28f, 20f, 36f), vertical = metrics.scaledDp(32f, 22f, 40f)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
         Box(
             modifier = Modifier
-                .size(metrics.scaledDp(48f, 38f, 58f))
+                .size(metrics.scaledDp(54f, 42f, 64f))
                 .clip(CircleShape)
-                .background(palette.accent.copy(alpha = 0.16f)),
+                .background(
+                    Brush.radialGradient(
+                        listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.10f))
+                    )
+                ),
             contentAlignment = Alignment.Center
         ) {
             VectorIcon(iconType, palette.accent, Modifier.size(metrics.iconMd))
@@ -361,7 +380,8 @@ fun CinemaEmptyStateCard(
         Text(
             text = title,
             color = palette.textPrimary,
-            fontSize = metrics.headingSp,
+            fontFamily = NexusDisplayFont,
+            fontSize = metrics.titleSp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -369,6 +389,7 @@ fun CinemaEmptyStateCard(
         Text(
             text = subtitle,
             color = palette.textSecondary,
+            fontFamily = NexusBodyFont,
             fontSize = metrics.bodySp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
@@ -387,6 +408,7 @@ fun CinemaEmptyStateCard(
                 Text(
                     text = actionLabel,
                     color = palette.accent,
+                    fontFamily = NexusBodyFont,
                     fontSize = metrics.bodySp,
                     fontWeight = FontWeight.Bold
                 )

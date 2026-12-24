@@ -42,6 +42,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -123,6 +125,10 @@ import tv.shree.nexus.ui.components.LocalTvDpadDirector
 import tv.shree.nexus.ui.components.LocalTvWorkspaceFocusGate
 import tv.shree.nexus.ui.components.LocalUiIconStyle
 import tv.shree.nexus.ui.components.LocalWorkspaceEntryNonce
+import tv.shree.nexus.ui.components.NexusDefaultTextStyle
+import tv.shree.nexus.ui.components.NexusDisplayFont
+import tv.shree.nexus.ui.components.NexusMaterialTypography
+import tv.shree.nexus.ui.components.NexusMonoFont
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusPhoneBottomNav
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
@@ -825,7 +831,9 @@ fun ShreeNexusApp(
 
     tv.shree.nexus.ui.components.ProvideNexusResponsiveScale(userScaleFactor = settings.effectiveDisplayScale) {
     ProvideNexusDesignTokens(isLeanbackMode = isLeanbackMode) {
+    MaterialTheme(typography = NexusMaterialTypography) {
     CompositionLocalProvider(
+        LocalTextStyle provides NexusDefaultTextStyle,
         LocalUiIconStyle provides settings.uiIconStyle,
         LocalTvDpadDirector provides dpadDirector,
         LocalTvWorkspaceFocusGate provides workspaceFocusGate,
@@ -1517,6 +1525,7 @@ fun ShreeNexusApp(
     }
     }
     }
+    }
 }
 
 // Styled borderless frosted Exit Confirmation Dialog that keeps accidental Back presses from closing ShreeNexus
@@ -1586,6 +1595,7 @@ private fun ExitAppConfirmDialog(
                             Text(
                                 text = "Exit ShreeNexus?",
                                 color = palette.textPrimary,
+                                fontFamily = NexusDisplayFont,
                                 fontSize = metrics.titleSp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1715,11 +1725,35 @@ private fun FeelGoodAuroraVectorBackground(
                         close()
                     }
 
+                    // Volumetric radial aurora blooms anchored off-center so glass surfaces refract luminous color
+                    val primaryOrbCenter = Offset(w * 0.78f, h * 0.16f)
+                    val primaryOrbRadius = maxOf(w, h) * 0.52f
+                    val primaryOrbBrush = Brush.radialGradient(
+                        colors = listOf(
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.24f else 0.08f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.10f else 0.03f),
+                            Color.Transparent
+                        ),
+                        center = primaryOrbCenter,
+                        radius = primaryOrbRadius
+                    )
+                    val secondaryOrbCenter = Offset(w * 0.18f, h * 0.82f)
+                    val secondaryOrbRadius = maxOf(w, h) * 0.48f
+                    val secondaryOrbBrush = Brush.radialGradient(
+                        colors = listOf(
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.20f else 0.06f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.08f else 0.02f),
+                            Color.Transparent
+                        ),
+                        center = secondaryOrbCenter,
+                        radius = secondaryOrbRadius
+                    )
+
                     // Rich silk aurora fills giving each theme visible atmospheric depth behind borderless cards
                     val upperFillBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.16f else 0.04f),
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.10f else 0.02f),
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.045f),
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.025f),
                             Color.Transparent
                         ),
                         start = Offset(0f, 0f),
@@ -1727,8 +1761,8 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val midFillBrush = Brush.verticalGradient(
                         colors = listOf(
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.035f),
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.07f else 0.015f),
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.15f else 0.04f),
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.08f else 0.018f),
                             Color.Transparent
                         ),
                         startY = h * 0.45f,
@@ -1736,8 +1770,8 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val lowerFillBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.12f else 0.028f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.06f else 0.014f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.13f else 0.03f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.07f else 0.015f),
                             Color.Transparent
                         ),
                         start = Offset(w * 0.1f, h * 0.70f),
@@ -1745,7 +1779,7 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val prismBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.08f else 0.02f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.09f else 0.025f),
                             Color.Transparent
                         ),
                         start = Offset(w * 0.72f, 0f),
@@ -1754,16 +1788,16 @@ private fun FeelGoodAuroraVectorBackground(
                     val contourBrushA = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.24f else 0.07f),
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.05f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.26f else 0.08f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.19f else 0.055f),
                             Color.Transparent
                         )
                     )
                     val contourBrushB = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.20f else 0.06f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.25f else 0.07f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.22f else 0.065f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.27f else 0.075f),
                             Color.Transparent
                         )
                     )
@@ -1771,6 +1805,9 @@ private fun FeelGoodAuroraVectorBackground(
                     val fineStroke = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round)
 
                     onDrawBehind {
+                        // Volumetric ambient light orbs for organic cinema theater depth
+                        drawCircle(brush = primaryOrbBrush, radius = primaryOrbRadius, center = primaryOrbCenter)
+                        drawCircle(brush = secondaryOrbBrush, radius = secondaryOrbRadius, center = secondaryOrbCenter)
                         // Soft architectural prism light veil
                         drawPath(prismBeam, brush = prismBrush)
                         // Layered feel-good aurora silk wave planes

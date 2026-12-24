@@ -515,7 +515,7 @@ fun YourTubeScreen(
                         .clip(RoundedCornerShape(metrics.radiusPill))
                         .background(
                             Brush.horizontalGradient(
-                                listOf(palette.accent.copy(alpha = 0.22f), palette.cardSurfaceBase.copy(alpha = 0.78f))
+                                listOf(palette.accent.copy(alpha = 0.24f), palette.cardSurfaceBase.copy(alpha = 0.56f))
                             )
                         )
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
@@ -529,18 +529,19 @@ fun YourTubeScreen(
                         Text(
                             text = "YourTube",
                             color = palette.textPrimary,
+                            fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
                             fontSize = metrics.headingSp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
-                // Wide Search Capsule with borderless glass styling
+                // Wide Search Capsule with airy frosted glass styling
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(metrics.radiusPill))
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.74f))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.48f))
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs / 2),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -989,13 +990,21 @@ fun YourTubeScreen(
                     }
 
                     videos.isEmpty() -> {
-                        // Borderless frosted welcome surface with Quick Discovery Options
+                        // Radial-lit borderless theater welcome surface with Quick Discovery Options
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(metrics.radiusXl))
-                                .background(palette.cardSurfaceBase.copy(alpha = 0.68f))
-                                .padding(metrics.gapLg),
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            palette.accent.copy(alpha = 0.14f),
+                                            palette.cardSurfaceBase.copy(alpha = 0.56f),
+                                            palette.bgBottom.copy(alpha = 0.70f)
+                                        )
+                                    )
+                                )
+                                .padding(metrics.scaledDp(28f)),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.Start
                         ) {
@@ -1005,9 +1014,13 @@ fun YourTubeScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(metrics.scaledDp(44f))
-                                        .clip(RoundedCornerShape(metrics.radiusMd))
-                                        .background(palette.accent.copy(alpha = 0.18f)),
+                                        .size(metrics.scaledDp(52f))
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.radialGradient(
+                                                listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.10f))
+                                            )
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     VectorIcon("YOUTUBE", palette.accent, Modifier.size(metrics.iconMd))
@@ -1016,8 +1029,9 @@ fun YourTubeScreen(
                                     Text(
                                         text = "YourTube Cinema Hub",
                                         color = palette.textPrimary,
-                                        fontSize = metrics.titleSp,
-                                        fontWeight = FontWeight.Bold
+                                        fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
+                                        fontSize = metrics.heroTitleSp,
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
                                         text = if (isSmartTubeMode) "SmartTube Hybrid • Zero Background RAM" else "Native Engine • AI Video & Audio Enhancer",
@@ -1496,6 +1510,7 @@ private fun YourTubeVideoCard(
                 Text(
                     text = "4K UHD",
                     color = palette.accent,
+                    fontFamily = tv.shree.nexus.ui.components.NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold
                 )
@@ -1507,11 +1522,10 @@ private fun YourTubeVideoCard(
                     modifier = Modifier
                         .size(metrics.badgeSquareSize)
                         .clip(CircleShape)
-                        .background(Color(0xEE060C0E))
-                        .border(metrics.scaledDp(1.5f), palette.accent, CircleShape),
+                        .background(palette.accent.copy(alpha = 0.94f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconMd))
+                    VectorIcon("PLAY", Color.Black, Modifier.size(metrics.iconMd))
                 }
             }
 
@@ -1521,14 +1535,15 @@ private fun YourTubeVideoCard(
                 Text(
                     text = "Resume ${formatTime(video.lastPositionMs)}",
                     color = palette.accent,
+                    fontFamily = tv.shree.nexus.ui.components.NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = metrics.gapSm, bottom = metrics.gapSm)
-                        .clip(RoundedCornerShape(metrics.radiusSm))
+                        .clip(RoundedCornerShape(metrics.radiusPill))
                         .background(Color(0xDD04080A))
-                        .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs / 2)
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
                 )
                 Box(
                     modifier = Modifier
@@ -1551,6 +1566,7 @@ private fun YourTubeVideoCard(
                 Text(
                     text = video.durationLabel,
                     color = Color.White,
+                    fontFamily = tv.shree.nexus.ui.components.NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
@@ -1559,9 +1575,9 @@ private fun YourTubeVideoCard(
                             end = metrics.gapSm,
                             bottom = if (video.lastPositionMs > 5_000L && video.durationMs > 0L) metrics.gapSm else metrics.gapXs
                         )
-                        .clip(RoundedCornerShape(metrics.radiusSm))
-                        .background(Color(0xE6000000))
-                        .padding(horizontal = metrics.gapXs, vertical = metrics.gapXs / 2)
+                        .clip(RoundedCornerShape(metrics.radiusPill))
+                        .background(Color(0xDD04080A))
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
                 )
             }
         }
@@ -1585,6 +1601,7 @@ private fun YourTubeVideoCard(
                 Text(
                     text = video.channelName.firstOrNull()?.uppercase() ?: "Y",
                     color = palette.accent,
+                    fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
@@ -1597,7 +1614,8 @@ private fun YourTubeVideoCard(
             ) {
                 Text(
                     text = video.title,
-                    color = palette.textPrimary,
+                    color = if (isFocused) Color.White else palette.textPrimary,
+                    fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
                     fontSize = metrics.labelSp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
@@ -1624,6 +1642,7 @@ private fun YourTubeVideoCard(
                         Text(
                             text = " • ${video.publishedLabel}",
                             color = palette.textMuted,
+                            fontFamily = tv.shree.nexus.ui.components.NexusMonoFont,
                             fontSize = metrics.microSp,
                             maxLines = 1
                         )
@@ -1634,7 +1653,7 @@ private fun YourTubeVideoCard(
     }
 }
 
-// Action pill button
+// Floating capsule action pill button
 @Composable
 private fun YourTubeActionChip(
     label: String,
@@ -1647,7 +1666,7 @@ private fun YourTubeActionChip(
     val metrics = LocalNexusMetrics.current
     Row(
         modifier = modifier
-            .tvGlassFocusable(palette = palette, isSelected = highlighted, cornerRadius = metrics.radiusMd, onClick = onClick)
+            .tvGlassFocusable(palette = palette, isSelected = highlighted, cornerRadius = metrics.radiusPill, onClick = onClick)
             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)

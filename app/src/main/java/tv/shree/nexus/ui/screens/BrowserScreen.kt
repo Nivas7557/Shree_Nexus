@@ -83,6 +83,8 @@ import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.LocalReturnToSidebar
 import tv.shree.nexus.ui.components.NexusDialogProperties
+import tv.shree.nexus.ui.components.NexusDisplayFont
+import tv.shree.nexus.ui.components.NexusMonoFont
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.RightPanelTab
@@ -754,7 +756,7 @@ private fun BrowserDesktopHeader(
                 }
             }
 
-            // New Tab + Tab Quota Counter Capsule
+            // Tab quota badge uses crisp tabular monospace numerals inside a pill capsule
             Row(
                 modifier = Modifier
                     .height(metrics.browserControlHeight)
@@ -774,6 +776,7 @@ private fun BrowserDesktopHeader(
                 Text(
                     text = "${session.tabs.size}/$maxAllowedTabs",
                     color = palette.textSecondary,
+                    fontFamily = NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -846,13 +849,13 @@ private fun BrowserDesktopHeader(
                 session.navigateTo(BrowserTab.START_PAGE_URL)
             }
 
-            // Floating Borderless Frosted Omnibox (illuminates specular rim ONLY when actively focused)
+            // Floating translucent smoked-glass omnibox letting backdrop glow breathe through
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .height(navBtnH)
                     .clip(RoundedCornerShape(tokens.radiusPill))
-                    .background(Color(0x6E04080C))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.50f))
                     .then(
                         if (session.isAddressBarFocused) {
                             Modifier.border(
@@ -941,12 +944,12 @@ private fun BrowserDesktopHeader(
                 }
             }
 
-            // Phone QR Input Button
+            // Circular Phone QR input launcher button
             Box(
                 modifier = Modifier
                     .size(navBtnH)
                     .testTag("surf_toolbar_qr")
-                    .tvGlassFocusable(palette = palette, isSelected = session.showQrDialog, cornerRadius = tokens.radiusSm) {
+                    .tvGlassFocusable(palette = palette, isSelected = session.showQrDialog, cornerRadius = tokens.radiusPill) {
                         session.qrDialogMode = QrRemoteInputMode.BROWSER_URL
                         session.showQrDialog = true
                     },
@@ -955,18 +958,24 @@ private fun BrowserDesktopHeader(
                 VectorIcon("QR_CODE", palette.accent, Modifier.size(navIconSz))
             }
 
-            // Go Navigation Pill
+            // Frosted Go action capsule matching the omnibox curvature
             Box(
                 modifier = Modifier
                     .height(navBtnH)
                     .testTag("surf_toolbar_go")
-                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusSm) {
+                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusPill) {
                         session.navigateTo(session.urlInput)
                     }
                     .padding(horizontal = controlPadH),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Go", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = metrics.captionSp)
+                Text(
+                    text = "Go",
+                    color = palette.textPrimary,
+                    fontFamily = NexusDisplayFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = metrics.captionSp
+                )
             }
 
             // History Dialog Extension Button
@@ -982,7 +991,7 @@ private fun BrowserDesktopHeader(
                 session.isRightPanelExpanded = false
             }
 
-            // ShreeVPN Pro Extension Pill
+            // ShreeVPN Pro extension capsule with tabular ping telemetry
             val vpnGlowing = settings.browserVpnEnabled || session.isSystemVpnActive
             val vpnNode = session.activeVpnNode
             val vpnBadgeLabel = when {
@@ -998,7 +1007,7 @@ private fun BrowserDesktopHeader(
                     .tvGlassFocusable(
                         palette = palette,
                         isSelected = session.showVpnPanel || vpnGlowing,
-                        cornerRadius = tokens.radiusSm
+                        cornerRadius = tokens.radiusPill
                     ) {
                         session.isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
                         session.showVpnPanel = !session.showVpnPanel
@@ -1022,13 +1031,14 @@ private fun BrowserDesktopHeader(
                 Text(
                     text = vpnBadgeLabel,
                     color = if (vpnGlowing) palette.accent else palette.textSecondary,
+                    fontFamily = NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
             }
 
-            // ShreeShield AdBlocker Extension Pill
+            // ShreeShield AdBlocker extension capsule with blocked counter
             val shieldActive = settings.shieldEnabled && !session.isCurrentSitePaused
             Row(
                 modifier = Modifier
@@ -1038,7 +1048,7 @@ private fun BrowserDesktopHeader(
                     .tvGlassFocusable(
                         palette = palette,
                         isSelected = session.isRightPanelExpanded && session.activeRightTab == RightPanelTab.SHREE_SHIELD,
-                        cornerRadius = tokens.radiusSm
+                        cornerRadius = tokens.radiusPill
                     ) {
                         session.showVpnPanel = false
                         session.activeRightTab = RightPanelTab.SHREE_SHIELD
@@ -1056,13 +1066,14 @@ private fun BrowserDesktopHeader(
                 Text(
                     text = if (session.isCurrentSitePaused) "Paused" else "${session.sessionBlockedCount}",
                     color = if (shieldActive) palette.textPrimary else palette.textMuted,
+                    fontFamily = NexusMonoFont,
                     fontSize = metrics.captionSp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
             }
 
-            // StreamRadar Capture Extension Pill
+            // StreamRadar Capture extension capsule
             val hasStreams = session.detectedMedia.isNotEmpty()
             Row(
                 modifier = Modifier
@@ -1072,7 +1083,7 @@ private fun BrowserDesktopHeader(
                     .tvGlassFocusable(
                         palette = palette,
                         isSelected = hasStreams,
-                        cornerRadius = tokens.radiusSm
+                        cornerRadius = tokens.radiusPill
                     ) {
                         session.showVpnPanel = false
                         session.activeRightTab = RightPanelTab.STREAM_RADAR
@@ -1090,6 +1101,7 @@ private fun BrowserDesktopHeader(
                 Text(
                     text = "${session.detectedMedia.size}",
                     color = if (hasStreams) palette.accent else palette.textPrimary,
+                    fontFamily = NexusMonoFont,
                     fontSize = metrics.captionSp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
@@ -1142,13 +1154,14 @@ private fun ChromeIconButton(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
+    // Circular toolbar icon button removing squared idle corners
     Box(
         modifier = modifier
             .size(metrics.browserNavBtnHeight)
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = isActive,
-                cornerRadius = tokens.radiusSm,
+                cornerRadius = tokens.radiusPill,
                 borderlessWhenIdle = !isActive,
                 onClick = onClick
             ),
@@ -1290,11 +1303,16 @@ private fun BrowserStartWorkspace(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
                 ) {
+                    // Luminous gradient orbital emblem beside Outfit hero wordmark
                     Box(
                         modifier = Modifier
-                            .size(metrics.badgeSquareSize)
+                            .size(metrics.badgeSquareSize * 1.08f)
                             .clip(CircleShape)
-                            .background(palette.accent.copy(alpha = 0.18f)),
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.08f))
+                                )
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         VectorIcon("BROWSER", palette.accent, Modifier.size(metrics.iconMd))
@@ -1303,8 +1321,9 @@ private fun BrowserStartWorkspace(
                         Text(
                             text = "ShreeSurf",
                             color = palette.textPrimary,
+                            fontFamily = NexusDisplayFont,
                             fontSize = metrics.heroTitleSp,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                         Text(
@@ -1343,12 +1362,20 @@ private fun BrowserStartWorkspace(
                 )
             }
 
-            // 2. Hero Search Capsule: Borderless Translucent Pill + Phone QR + VPN Pill
+            // 2. Hero Search Capsule: Soft translucent glass bloom + rounded pill Search / QR / VPN buttons
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(tokens.radiusPill))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.72f))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                palette.cardSurfaceBase.copy(alpha = 0.48f),
+                                palette.accent.copy(alpha = 0.10f),
+                                palette.cardSurfaceBase.copy(alpha = 0.48f)
+                            )
+                        )
+                    )
                     .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
@@ -1360,7 +1387,7 @@ private fun BrowserStartWorkspace(
                     placeholder = "Search ${settings.searchEngine.label} or enter website URL...",
                     palette = palette,
                     fontSize = metrics.bodySp,
-                    cornerRadius = tokens.radiusSm,
+                    cornerRadius = tokens.radiusPill,
                     horizontalPadding = tokens.spaceSm,
                     verticalPadding = tokens.spaceXs,
                     backgroundColor = Color.Transparent,
@@ -1376,17 +1403,23 @@ private fun BrowserStartWorkspace(
                 Box(
                     modifier = Modifier
                         .testTag("surf_hero_go")
-                        .tvGlassFocusable(palette = palette, isSelected = query.isNotBlank(), cornerRadius = tokens.radiusSm) {
+                        .tvGlassFocusable(palette = palette, isSelected = query.isNotBlank(), cornerRadius = tokens.radiusPill) {
                             if (query.isNotBlank()) session.navigateTo(query)
                         }
                         .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm)
                 ) {
-                    Text("Search", color = palette.accent, fontSize = metrics.labelSp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Search",
+                        color = palette.accent,
+                        fontFamily = NexusDisplayFont,
+                        fontSize = metrics.labelSp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 Row(
                     modifier = Modifier
                         .testTag("surf_hero_qr")
-                        .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) {
+                        .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusPill) {
                             session.qrDialogMode = QrRemoteInputMode.BROWSER_URL
                             session.showQrDialog = true
                         }
@@ -1405,7 +1438,7 @@ private fun BrowserStartWorkspace(
                         .tvGlassFocusable(
                             palette = palette,
                             isSelected = isVpnActive || session.showVpnPanel,
-                            cornerRadius = tokens.radiusSm
+                            cornerRadius = tokens.radiusPill
                         ) {
                             session.isSystemVpnActive = BrowserVpnManager.isSystemVpnActive(context)
                             session.showVpnPanel = true
@@ -1424,6 +1457,7 @@ private fun BrowserStartWorkspace(
                     Text(
                         text = if (isVpnActive) "VPN On" else "VPN",
                         color = if (isVpnActive) palette.accent else palette.textPrimary,
+                        fontFamily = NexusMonoFont,
                         fontSize = metrics.labelSp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1447,6 +1481,7 @@ private fun BrowserStartWorkspace(
                     Text(
                         text = "Saved Streams",
                         color = palette.textPrimary,
+                        fontFamily = NexusDisplayFont,
                         fontSize = metrics.headingSp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1455,6 +1490,7 @@ private fun BrowserStartWorkspace(
                         Text(
                             text = "(${savedStreams.size})",
                             color = palette.accent,
+                            fontFamily = NexusMonoFont,
                             fontSize = metrics.captionSp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1544,14 +1580,15 @@ private fun BrowserStartWorkspace(
                     Text(
                         text = "Quick Sites",
                         color = palette.textPrimary,
+                        fontFamily = NexusDisplayFont,
                         fontSize = metrics.titleSp,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.width(tokens.spaceMd))
                     Row(
                         modifier = Modifier
                             .testTag("surf_sd_add_site_btn")
-                            .tvGlassFocusable(palette = palette, isSelected = showAddQuickSiteDialog, cornerRadius = tokens.radiusSm) {
+                            .tvGlassFocusable(palette = palette, isSelected = showAddQuickSiteDialog, cornerRadius = tokens.radiusPill) {
                                 showAddQuickSiteDialog = true
                             }
                             .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceXs),
@@ -1620,20 +1657,22 @@ private fun BrowserStartWorkspace(
                                             modifier = Modifier
                                                 .size(metrics.badgeSquareSize * 0.86f)
                                                 .clip(CircleShape)
-                                                .background(tileColor.copy(alpha = 0.20f)),
+                                                .background(tileColor.copy(alpha = 0.22f)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = bm.title.firstOrNull()?.uppercaseChar()?.toString() ?: "S",
                                                 color = tileColor,
+                                                fontFamily = NexusDisplayFont,
                                                 fontSize = metrics.bodySp,
-                                                fontWeight = FontWeight.ExtraBold
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = bm.title,
                                                 color = palette.textPrimary,
+                                                fontFamily = NexusDisplayFont,
                                                 fontSize = metrics.labelSp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
@@ -1651,12 +1690,13 @@ private fun BrowserStartWorkspace(
                                             Text(
                                                 text = "VPN",
                                                 color = Color.Black,
+                                                fontFamily = NexusMonoFont,
                                                 fontSize = metrics.microSp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(tokens.radiusSm * 0.6f))
+                                                    .clip(RoundedCornerShape(tokens.radiusPill))
                                                     .background(palette.accent)
-                                                    .padding(horizontal = tokens.spaceXs, vertical = tokens.spaceXs * 0.3f)
+                                                    .padding(horizontal = tokens.spaceXs * 1.35f, vertical = tokens.spaceXs * 0.35f)
                                             )
                                         }
                                     }
@@ -1670,7 +1710,7 @@ private fun BrowserStartWorkspace(
                 }
             }
 
-            // 5. History Section: Centered heading + focusable "Clear All" button + Recently Visited Pills
+            // 5. History Section: Centered heading + focusable "Clear All" capsule + Recently Visited Pills
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(innerGap)
@@ -1685,6 +1725,7 @@ private fun BrowserStartWorkspace(
                     Text(
                         text = "History",
                         color = palette.textPrimary,
+                        fontFamily = NexusDisplayFont,
                         fontSize = metrics.headingSp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1694,7 +1735,7 @@ private fun BrowserStartWorkspace(
                             .testTag("surf_history_clear_all_btn")
                             .tvGlassFocusable(
                                 palette = palette,
-                                cornerRadius = tokens.radiusSm,
+                                cornerRadius = tokens.radiusPill,
                                 borderlessWhenIdle = recentHistory.isEmpty()
                             ) {
                                 if (session.historyItems.isEmpty()) {
@@ -1920,10 +1961,12 @@ private fun StartInfoTelemetryCard(
         horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
     ) {
         VectorIcon(icon, accentColor, Modifier.size(metrics.iconSm))
+        // Tabular telemetry numbers in Start Page frosted capsule
         Column {
             Text(
                 text = label,
                 color = palette.textPrimary,
+                fontFamily = NexusMonoFont,
                 fontSize = metrics.captionSp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1

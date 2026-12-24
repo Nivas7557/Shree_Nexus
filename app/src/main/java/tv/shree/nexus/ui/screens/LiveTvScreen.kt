@@ -2278,6 +2278,7 @@ private fun LiveTvClassicSplitWorkspace(
                 Text(
                     text = "Live TV",
                     color = palette.textPrimary,
+                    fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
                     fontSize = metrics.titleSp,
                     fontWeight = FontWeight.Bold
                 )
@@ -2285,6 +2286,7 @@ private fun LiveTvClassicSplitWorkspace(
                     text = activeSource?.let { "${it.name}  •  ${allChannels.size} channels" }
                         ?: "Connect M3U or Xtream playlist",
                     color = palette.textSecondary,
+                    fontFamily = tv.shree.nexus.ui.components.NexusMonoFont,
                     fontSize = metrics.labelSp
                 )
             }
@@ -2378,9 +2380,8 @@ private fun LiveTvClassicSplitWorkspace(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(metrics.radiusMd))
-                        .background(Color(0x45000000))
-                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
+                        .clip(RoundedCornerShape(metrics.radiusPill))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.50f))
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -2552,17 +2553,28 @@ private fun LiveTvClassicSplitWorkspace(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(metrics.radiusXl))
-                    .background(palette.glossyCardBrush(false, false))
-                    .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusXl))
-                    .padding(metrics.scaledDp(26f)),
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = 0.14f),
+                                palette.cardSurfaceBase.copy(alpha = 0.56f),
+                                palette.bgBottom.copy(alpha = 0.68f)
+                            )
+                        )
+                    )
+                    .padding(metrics.scaledDp(28f)),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(metrics.scaledDp(58f))
-                        .clip(RoundedCornerShape(metrics.radiusLg))
-                        .background(palette.accent.copy(alpha = 0.16f)),
+                        .size(metrics.scaledDp(64f))
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.10f))
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     VectorIcon("LIVE_TV", palette.accent, Modifier.size(metrics.iconLg))
@@ -2571,8 +2583,9 @@ private fun LiveTvClassicSplitWorkspace(
                 Text(
                     text = "Bring Your Own Live TV",
                     color = palette.textPrimary,
-                    fontSize = metrics.titleSp,
-                    fontWeight = FontWeight.Bold
+                    fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
+                    fontSize = metrics.heroTitleSp,
+                    fontWeight = FontWeight.ExtraBold
                 )
                 Spacer(Modifier.height(metrics.gapSm))
                 Text(
@@ -2583,10 +2596,10 @@ private fun LiveTvClassicSplitWorkspace(
                 Spacer(Modifier.height(metrics.gapLg))
                 Row(
                     modifier = Modifier
-                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusMd) {
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.radiusPill) {
                             onOpenSources()
                         }
-                        .padding(horizontal = metrics.scaledDp(20f), vertical = metrics.gapMd),
+                        .padding(horizontal = metrics.scaledDp(24f), vertical = metrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
@@ -2630,15 +2643,15 @@ private fun LiveTvClassicSplitWorkspace(
                                 }
                             }
                         )
-                        .clip(RoundedCornerShape(metrics.radiusLg))
-                        .background(Color(0x28000000))
-                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusLg))
+                        .clip(RoundedCornerShape(metrics.radiusXl))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.44f))
                         .padding(metrics.gapSm),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
                     Text(
                         text = "CATEGORIES",
                         color = palette.textMuted,
+                        fontFamily = tv.shree.nexus.ui.components.NexusMonoFont,
                         fontSize = metrics.captionSp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = metrics.scaledSp(1.2f),

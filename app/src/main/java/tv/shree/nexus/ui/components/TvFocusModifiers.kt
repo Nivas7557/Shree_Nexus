@@ -315,21 +315,21 @@ fun Modifier.tvGlassFocusable(
                 val baseCr = resolvedCornerRadius.toPx()
                 val spreadOuter = (tokens.focusHaloWidth * 3.6f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.055f * glowAlpha),
+                    color = palette.accent.copy(alpha = 0.06f * glowAlpha),
                     topLeft = Offset(-spreadOuter, -spreadOuter),
                     size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                 )
                 val spreadMid = (tokens.focusHaloWidth * 2.0f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.11f * glowAlpha),
+                    color = palette.accent.copy(alpha = 0.12f * glowAlpha),
                     topLeft = Offset(-spreadMid, -spreadMid),
                     size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
                 )
                 val spreadInner = (tokens.focusHaloWidth * 0.9f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.16f * glowAlpha),
+                    color = palette.accent.copy(alpha = 0.18f * glowAlpha),
                     topLeft = Offset(-spreadInner, -spreadInner),
                     size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
@@ -338,10 +338,34 @@ fun Modifier.tvGlassFocusable(
         }
 
     val surfaceModifier = if (showSurface) {
-        baseModifier.background(
-            brush = palette.glossyCardBrush(focused = isHighlighted, selected = isSelected),
-            shape = shape
-        )
+        baseModifier
+            .background(
+                brush = palette.glossyCardBrush(focused = isHighlighted, selected = isSelected),
+                shape = shape
+            )
+            // Draw top-edge specular light catch fading cleanly downward so smoked glass cards have physical depth
+            .drawBehind {
+                val baseCr = resolvedCornerRadius.toPx()
+                val sheenAlpha = when {
+                    isHighlighted -> 0.18f
+                    isSelected -> 0.11f
+                    else -> 0.065f
+                }
+                val sheenH = (size.height * 0.28f).coerceAtMost(22.dp.toPx())
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = sheenAlpha),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = sheenH
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, sheenH),
+                    cornerRadius = CornerRadius(baseCr, baseCr)
+                )
+            }
     } else {
         baseModifier
     }

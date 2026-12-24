@@ -70,7 +70,16 @@ fun NexusSidebar(
     BoxWithConstraints(
         modifier = modifier
             .tvDpadIsolate()
-            .background(Color(0x66040709))
+            // Seamless frosted gradient rail melting into the atmospheric canvas instead of a heavy flat dark strip
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        palette.solidBg.copy(alpha = 0.68f),
+                        palette.bgMid.copy(alpha = 0.36f),
+                        Color.Transparent
+                    )
+                )
+            )
             .onFocusChanged { state -> onFocusWithinChanged(state.hasFocus) }
     ) {
         val compactRail = isCollapsed || maxWidth < metrics.scaledDp(88f, 72f, 108f)
@@ -116,6 +125,7 @@ fun NexusSidebar(
                         Text(
                             text = "S",
                             color = palette.accent,
+                            fontFamily = NexusDisplayFont,
                             fontSize = metrics.titleSp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -195,6 +205,7 @@ fun NexusSidebar(
                         Text(
                             text = "v${BuildConfig.VERSION_NAME}  •  Build ${BuildConfig.VERSION_CODE}",
                             color = palette.textMuted,
+                            fontFamily = NexusMonoFont,
                             fontSize = versionSp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -205,7 +216,7 @@ fun NexusSidebar(
                 }
             }
 
-            // Whisper-thin vertical edge separator between rail and workspace canvas
+            // Whisper-thin vertical edge light dissolve between rail and workspace canvas
             Box(
                 modifier = Modifier
                     .width(metrics.hairlineWidth)
@@ -214,9 +225,9 @@ fun NexusSidebar(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.White.copy(alpha = 0.14f),
-                                palette.accent.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.10f),
+                                Color.White.copy(alpha = 0.08f),
+                                palette.accent.copy(alpha = 0.16f),
+                                Color.White.copy(alpha = 0.06f),
                                 Color.Transparent
                             )
                         )
@@ -346,8 +357,9 @@ private fun SidebarNavItem(
                 color = when {
                     isFocused -> Color.White
                     isSelected -> palette.accent
-                    else -> palette.textPrimary.copy(alpha = 0.86f)
+                    else -> palette.textPrimary.copy(alpha = 0.88f)
                 },
+                fontFamily = NexusDisplayFont,
                 fontSize = labelSp,
                 fontWeight = when {
                     isFocused -> FontWeight.Bold
@@ -362,11 +374,12 @@ private fun SidebarNavItem(
                 Text(
                     text = badge,
                     color = Color.Black,
+                    fontFamily = NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .background(palette.accent, RoundedCornerShape(tokens.radiusSm))
-                        .padding(horizontal = metrics.gapXs, vertical = metrics.scaledDp(1.5f, 1f, 2.5f))
+                        .background(palette.accent, RoundedCornerShape(tokens.radiusPill))
+                        .padding(horizontal = metrics.gapXs * 1.4f, vertical = metrics.scaledDp(1.5f, 1f, 2.5f))
                 )
             }
         }
@@ -473,10 +486,19 @@ fun NexusPhoneBottomNav(
                     Text(
                         text = shortLabel,
                         color = if (isSelected) palette.accent else palette.textSecondary,
+                        fontFamily = NexusBodyFont,
                         fontSize = metrics.microSp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    // Subtle accent glow pill beneath active phone dock tab
+                    Box(
+                        modifier = Modifier
+                            .width(if (isSelected) metrics.scaledDp(14f, 10f, 18f) else 0.dp)
+                            .height(metrics.scaledDp(2f, 1.5f, 2.5f))
+                            .clip(CircleShape)
+                            .background(palette.accent)
                     )
                 }
             }

@@ -93,6 +93,8 @@ import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.TvUiMode
 import tv.shree.nexus.model.UiIconStyle
 import tv.shree.nexus.model.YourTubeMode
+import tv.shree.nexus.ui.components.NexusDisplayFont
+import tv.shree.nexus.ui.components.NexusMonoFont
 import tv.shree.nexus.ui.components.CinemaCommandBar
 import tv.shree.nexus.ui.components.CrashLogViewerDialog
 import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
@@ -255,15 +257,16 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                 modifier = Modifier.weight(1f)
             ) {
+                // Luminous circular category medallion + Outfit command bar heading
                 Box(
                     modifier = Modifier
                         .size(metrics.badgeSquareSize)
-                        .clip(RoundedCornerShape(metrics.radiusMd))
+                        .clip(CircleShape)
                         .background(
-                            Brush.linearGradient(
+                            Brush.radialGradient(
                                 listOf(
-                                    palette.accent.copy(alpha = 0.24f),
-                                    palette.secondary.copy(alpha = 0.14f)
+                                    palette.accent.copy(alpha = 0.26f),
+                                    palette.secondary.copy(alpha = 0.10f)
                                 )
                             )
                         ),
@@ -275,6 +278,7 @@ fun SettingsScreen(
                     Text(
                         text = "Settings  •  ${selectedCategory.title}",
                         color = palette.textPrimary,
+                        fontFamily = NexusDisplayFont,
                         fontSize = metrics.titleSp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -301,7 +305,7 @@ fun SettingsScreen(
                             palette = palette,
                             isSelected = false,
                             cornerRadius = tokens.radiusPill,
-                            idleFill = Color(0x18FFFFFF)
+                            idleFill = Color(0x16FFFFFF)
                         ) {
                             showResetDefaultsDialog = true
                         }
@@ -321,6 +325,7 @@ fun SettingsScreen(
                 Text(
                     text = "v${BuildConfig.VERSION_NAME}  •  #${BuildConfig.VERSION_CODE}",
                     color = palette.accent,
+                    fontFamily = NexusMonoFont,
                     fontSize = metrics.captionSp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -332,7 +337,7 @@ fun SettingsScreen(
             }
         }
 
-        // 2-Column Cinema Glass Settings Console: Borderless Category Rail + Structured Glass Detail Canvas
+        // 2-Column Cinema Glass Settings Console: Soft airy frosted category rail + open detail canvas
         val railWidth = metrics.pctW(0.24f, metrics.scaledDp(176f), metrics.scaledDp(242f))
         Row(
             modifier = Modifier
@@ -348,8 +353,8 @@ fun SettingsScreen(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                palette.cardSurfaceBase.copy(alpha = 0.56f),
-                                palette.solidBg.copy(alpha = 0.42f)
+                                palette.cardSurfaceBase.copy(alpha = 0.42f),
+                                palette.solidBg.copy(alpha = 0.26f)
                             )
                         )
                     )
@@ -424,10 +429,11 @@ fun SettingsScreen(
                                 .clip(CircleShape)
                                 .background(if (isItemFocused) Color.White else if (isSelected) palette.accent else Color(0x28FFFFFF))
                         )
+                        // Soft circular icon medallion inside category rail tile
                         Box(
                             modifier = Modifier
                                 .size(metrics.scaledDp(30f, min = 26f, max = 36f))
-                                .clip(RoundedCornerShape(metrics.radiusSm))
+                                .clip(CircleShape)
                                 .background(
                                     if (isItemFocused) palette.accent.copy(alpha = 0.28f)
                                     else if (isSelected) palette.accent.copy(alpha = 0.16f)
@@ -448,6 +454,7 @@ fun SettingsScreen(
                             Text(
                                 text = category.title,
                                 color = if (isItemFocused) Color.White else if (isSelected) palette.accent else palette.textPrimary,
+                                fontFamily = NexusDisplayFont,
                                 fontSize = metrics.bodySp,
                                 fontWeight = if (isItemFocused || isSelected) FontWeight.Bold else FontWeight.SemiBold,
                                 maxLines = 1,
@@ -456,6 +463,7 @@ fun SettingsScreen(
                             Text(
                                 text = badgeText,
                                 color = if (isItemFocused) Color.White.copy(alpha = 0.90f) else if (isSelected) palette.accent.copy(alpha = 0.88f) else palette.textMuted,
+                                fontFamily = NexusMonoFont,
                                 fontSize = metrics.captionSp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
@@ -2618,7 +2626,7 @@ private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
     )
 }
 
-// Borderless translucent section canvas grouping related Settings controls cleanly
+// Luminous airy frosted section canvas letting aurora backdrop waves breathe softly through
 @Composable
 internal fun SettingsGlassCard(
     palette: NexusPalette,
@@ -2631,8 +2639,8 @@ internal fun SettingsGlassCard(
     val bgBrush = remember(palette, highlighted) {
         Brush.verticalGradient(
             listOf(
-                if (highlighted) palette.accent.copy(alpha = 0.14f) else palette.cardSurfaceBase.copy(alpha = 0.56f),
-                palette.solidBg.copy(alpha = 0.40f)
+                if (highlighted) palette.accent.copy(alpha = 0.16f) else palette.cardSurfaceBase.copy(alpha = 0.44f),
+                palette.solidBg.copy(alpha = 0.26f)
             )
         )
     }
@@ -2667,6 +2675,7 @@ internal fun SettingsSubLabel(label: String, palette: NexusPalette) {
         Text(
             text = label,
             color = palette.textSecondary,
+            fontFamily = NexusDisplayFont,
             fontSize = metrics.captionSp,
             fontWeight = FontWeight.Bold,
             letterSpacing = metrics.scaledSp(1.1f, min = 0.6f, max = 1.5f),
@@ -2822,6 +2831,7 @@ private fun SystemResourceMeterTile(
         Text(
             text = primaryText,
             color = palette.textPrimary,
+            fontFamily = NexusMonoFont,
             fontSize = metrics.bodySp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -2851,7 +2861,7 @@ private fun StorageStatTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(metrics.radiusMd))
-            .background(Color(0x18FFFFFF))
+            .background(Color(0x14FFFFFF))
             .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
     ) {
@@ -2865,6 +2875,7 @@ private fun StorageStatTile(
         Text(
             text = value,
             color = palette.textPrimary,
+            fontFamily = NexusMonoFont,
             fontSize = metrics.bodySp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
