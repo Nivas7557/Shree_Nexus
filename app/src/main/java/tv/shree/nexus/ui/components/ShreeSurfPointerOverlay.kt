@@ -437,9 +437,17 @@ fun ShreeSurfPointerOverlay(
                     return@onPreviewKeyEvent when (ev.type) {
                         KeyEventType.KeyDown -> {
                             val repeat = ev.nativeKeyEvent.repeatCount
+                            val hasLongPressFlag = (ev.nativeKeyEvent.flags and android.view.KeyEvent.FLAG_LONG_PRESS) != 0
                             if (TvOkKeyGuard.onOkKeyDown(repeat)) {
                                 isHoldingOk = false
                                 longPressTriggered = false
+                                return@onPreviewKeyEvent true
+                            }
+                            if (repeat == 0 && hasLongPressFlag) {
+                                isHoldingOk = false
+                                longPressTriggered = true
+                                TvOkKeyGuard.markLongPressTriggered()
+                                onLongPressAt(cursorX, cursorY)
                                 return@onPreviewKeyEvent true
                             }
                             if (repeat == 0 && !isHoldingOk) {

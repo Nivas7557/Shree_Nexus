@@ -5,7 +5,10 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
+import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -45,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -97,10 +101,12 @@ import tv.shree.nexus.engine.BackgroundSyncEngine
 import tv.shree.nexus.engine.CrashLogger
 import tv.shree.nexus.engine.ExoPlayerPool
 import tv.shree.nexus.engine.MemoryGuardEngine
+import tv.shree.nexus.engine.PairingInfo
 import tv.shree.nexus.engine.StorageHygieneEngine
 import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.engine.StreamThumbnailExtractor
 import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.engine.TvRemoteBridge
 import tv.shree.nexus.engine.YourTubeHubEngine
 import tv.shree.nexus.engine.YourTubePluginLoader
 import tv.shree.nexus.model.ActiveMediaSession
@@ -165,11 +171,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private val osPipModeFlow = MutableStateFlow(false)
+    private val remotePairingFlow = MutableStateFlow<PairingInfo?>(null)
     private var activePipPlayer: ExoPlayer? = null
     private var pipWidth: Int = 16
     private var pipHeight: Int = 9
     private var pipIsPlaying: Boolean = false
     private var pipAutoEnterEnabled: Boolean = false
+
+    // Runtime permission launcher for BLUETOOTH_CONNECT on Android 12+ (API 31+)
+    private val bluetoothConnectPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            TvRemoteBridge.onBluetoothPermissionGranted(this)
+        }
+    }
 
     private val pipControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -210,18 +226,17 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        // Enable edge-to-edge full-screen immersive mode by hiding system status & navigation bars
+        // Enable edge-to-edge layout first and hide system bars once decorView is attached so initial SurfaceSyncGroup never races
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
-        insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        insetsController.hide(WindowInsetsCompat.Type.systemBars())
 
         setContent {
             val isInOsPipMode by osPipModeFlow.collectAsStateWithLifecycle()
+            val remotePairingInfo by remotePairingFlow.collectAsStateWithLifecycle()
             val supportsPip = remember { supportsSystemPip() }
             ShreeNexusApp(
                 isInOsPipMode = isInOsPipMode,
                 supportsSystemPip = supportsPip,
+                remotePairingInfo = remotePairingInfo,
                 onEnterOsPip = { enterShreePipMode() },
                 onUpdatePipTelemetry = { player, w, h, playing, autoEnter ->
                     activePipPlayer = player
@@ -233,9 +248,47 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+
+        // Apply transient immersive system bar hiding cleanly after setContent posts the initial window tree
+        window.decorView.post { applyImmersiveSystemBars() }
+
+        // Attach external Android TV Remote Simulator bridge with dynamic Wi-Fi port & BT UUID pairing
+        TvRemoteBridge.attach(this) { pairingInfo ->
+            remotePairingFlow.value = pairingInfo
+        }
+        requestBluetoothConnectIfNeeded()
+    }
+
+    // Request BLUETOOTH_CONNECT at runtime on Android 12+ only when device Bluetooth is enabled
+    private fun requestBluetoothConnectIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val btManager = runCatching {
+            getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        }.getOrNull() ?: return
+        val btEnabled = runCatching { btManager.adapter?.isEnabled == true }.getOrDefault(false)
+        if (!btEnabled) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            runCatching {
+                bluetoothConnectPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }
+    }
+
+    // Hide status and navigation bars smoothly without triggering a duplicate pre-draw relayout sync on cold launch
+    private fun applyImmersiveSystemBars() {
+        runCatching {
+            val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+            insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     override fun onDestroy() {
+        TvRemoteBridge.detach(this)
         runCatching { unregisterReceiver(pipControlReceiver) }
         super.onDestroy()
     }
@@ -244,8 +297,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !osPipModeFlow.value) {
-            WindowInsetsControllerCompat(window, window.decorView)
-                .hide(WindowInsetsCompat.Type.systemBars())
+            window.decorView.post { applyImmersiveSystemBars() }
         }
     }
 
@@ -358,6 +410,7 @@ class MainActivity : ComponentActivity() {
 fun ShreeNexusApp(
     isInOsPipMode: Boolean = false,
     supportsSystemPip: Boolean = false,
+    remotePairingInfo: PairingInfo? = null,
     onEnterOsPip: () -> Unit = {},
     onUpdatePipTelemetry: (ExoPlayer?, Int, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> }
 ) {
@@ -537,32 +590,35 @@ fun ShreeNexusApp(
         }
     }
 
-    // Pre-warm Chromium UA, record OS exit logs, schedule background sync, & run silent startup updates
+    // Wait until the very first Compose frame completes SurfaceSyncGroup commit, then run heavy WebView/IO initialization strictly on Dispatchers.IO
     LaunchedEffect(Unit) {
-        CrashLogger.captureSystemExitReasons(context)
-        tv.shree.nexus.engine.ShreeSurfCoreEngine.warmUp(context)
-        if (latestSettings.browserAutoCleanCache) {
-            // Protect both active downloads and current playback streams from cache eviction
-            val playingUrls = listOfNotNull(activeSession?.uri, activeSession?.sourceStreamUrl)
-            val activeUrls = downloadManager.activeTasks.value.keys + playingUrls
-            val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeUrls)
-            StorageHygieneEngine.runSafeAutoHygiene(
-                context = context,
-                store = store,
-                clearWebViewDiskCache = false,
-                activeDownloadUrls = activeUrls,
-                activeTelegramFiles = protectedTg
-            )
-        } else {
-            store.prunePreferencesBounds()
-        }
-
-        // Schedule native periodic JobScheduler sync, migrate legacy watch history to Room, and run startup checks
-        BackgroundSyncEngine.scheduleOrCancelJob(context, latestSettings)
+        withFrameNanos { }
+        delay(250L)
         launch(Dispatchers.IO) {
+            CrashLogger.captureSystemExitReasons(context)
+            tv.shree.nexus.engine.ShreeSurfCoreEngine.warmUp(context)
+            if (latestSettings.browserAutoCleanCache) {
+                // Protect both active downloads and current playback streams from cache eviction
+                val playingUrls = listOfNotNull(activeSession?.uri, activeSession?.sourceStreamUrl)
+                val activeUrls = downloadManager.activeTasks.value.keys + playingUrls
+                val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeUrls)
+                StorageHygieneEngine.runSafeAutoHygiene(
+                    context = context,
+                    store = store,
+                    clearWebViewDiskCache = false,
+                    activeDownloadUrls = activeUrls,
+                    activeTelegramFiles = protectedTg
+                )
+            } else {
+                StorageHygieneEngine.sanitizeStaleWebViewSeeds(context)
+                store.prunePreferencesBounds()
+            }
+
+            // Schedule native periodic JobScheduler sync, migrate legacy watch history to Room, and run startup checks
+            BackgroundSyncEngine.scheduleOrCancelJob(context, latestSettings)
             recentMediaRepo.migrateLegacyIfNeeded(store)
             BackgroundSyncEngine.syncAllContent(context, store, force = false)
-            delay(2_200L)
+            delay(1_950L)
             AppUpdaterEngine.checkForUpdates(context, store, manual = false)
         }
     }
@@ -694,8 +750,9 @@ fun ShreeNexusApp(
         }
     }
 
-    // Track explicit app exit confirmation dialog state so Back never closes ShreeNexus unexpectedly
+    // Track explicit app exit confirmation and Remote Pairing info modal states
     var showExitConfirmDialog by remember { mutableStateOf(false) }
+    var showRemotePairingDialog by remember { mutableStateOf(false) }
 
     // Update settings in memory and persist immediately to SharedPreferences
     fun updateSettings(newSettings: NexusSettingsState) {
@@ -862,22 +919,49 @@ fun ShreeNexusApp(
             showExitConfirmDialog = true
         }
     }
+    // Wire Compose keyboard InputMode and initial sidebar focus recovery into TvRemoteBridge
+    DisposableEffect(showLeftRail, inputModeManager) {
+        TvRemoteBridge.registerComposeHooks(
+            onRequestKeyboardMode = {
+                runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
+            },
+            onEnsureComposeFocus = {
+                if (showLeftRail) {
+                    returnFocusToSidebar()
+                }
+            }
+        )
+        onDispose {
+            TvRemoteBridge.unregisterComposeHooks()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.rootGradient)
-            // Bubble-up Android TV remote Menu / Guide handler: focused cards consume Menu for context menus first,
-            // and unhandled Menu/Guide presses jump cleanly to the left navigation rail
+            // Bubble-up Android TV remote handler: Menu/Guide or unhandled D-Pad keys when unfocused snap cleanly to the rail
             .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && (event.key == Key.Menu || event.key == Key.Guide)) {
-                    if (showLeftRail) {
-                        returnFocusToSidebar()
-                        true
-                    } else {
-                        false
+                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                when (event.key) {
+                    Key.Menu, Key.Guide -> {
+                        if (showLeftRail) {
+                            returnFocusToSidebar()
+                            true
+                        } else {
+                            false
+                        }
                     }
-                } else {
-                    false
+                    Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.DirectionCenter -> {
+                        if (showLeftRail) {
+                            runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
+                            returnFocusToSidebar()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
                 }
             }
     ) {
@@ -1405,7 +1489,13 @@ fun ShreeNexusApp(
             val showLiveStatusBadge = !isInOsPipMode && showSidebar &&
                 currentDestination == NavDestination.LIVE_TV &&
                 !isLiveTvFullscreen
-            if (showLiveStatusBadge || showRemoteHints) {
+            val showRemotePairingBadge = remotePairingInfo != null &&
+                !isInOsPipMode &&
+                showSidebar &&
+                currentDestination != NavDestination.BROWSER &&
+                !(currentDestination == NavDestination.VIDEO && activeSession != null && !isVideoMiniPopupDocked) &&
+                !isLiveTvFullscreen
+            if (showLiveStatusBadge || showRemotePairingBadge || showRemoteHints) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1414,6 +1504,14 @@ fun ShreeNexusApp(
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (showRemotePairingBadge && remotePairingInfo != null) {
+                        RemotePairingBadge(
+                            info = remotePairingInfo,
+                            palette = palette,
+                            isCompact = metrics.isCompact,
+                            onClick = { showRemotePairingDialog = true }
+                        )
+                    }
                     if (showLiveStatusBadge) {
                         LiveConnectionStatusBadge(
                             palette = palette,
@@ -1510,6 +1608,14 @@ fun ShreeNexusApp(
                 )
             }
 
+            if (showRemotePairingDialog && remotePairingInfo != null) {
+                RemotePairingDialog(
+                    info = remotePairingInfo,
+                    palette = palette,
+                    onDismiss = { showRemotePairingDialog = false }
+                )
+            }
+
             if (showExitConfirmDialog) {
                 ExitAppConfirmDialog(
                     palette = palette,
@@ -1525,6 +1631,295 @@ fun ShreeNexusApp(
     }
     }
     }
+    }
+}
+
+// Non-intrusive frosted HUD pill showing dynamic Remote Pairing PIN & Wi-Fi endpoint at a glance
+@Composable
+private fun RemotePairingBadge(
+    info: PairingInfo,
+    palette: NexusPalette,
+    isCompact: Boolean,
+    onClick: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    val label = if (isCompact) {
+        "Pair • ${info.pairCode}"
+    } else {
+        "Pair ${info.ip}:${info.wifiPort} • PIN ${info.pairCode}"
+    }
+
+    Row(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("remote_pairing_badge")
+            .tvGlassFocusable(
+                palette = palette,
+                cornerRadius = tokens.radiusPill,
+                onClick = onClick
+            )
+            .background(palette.cardSurfaceBase.copy(alpha = 0.88f), RoundedCornerShape(tokens.radiusPill))
+            .border(
+                width = metrics.hairlineWidth,
+                color = palette.accent.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(tokens.radiusPill)
+            )
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+    ) {
+        VectorIcon(
+            type = "REMOTE",
+            tint = palette.accent,
+            modifier = Modifier.size(metrics.iconXs)
+        )
+        Text(
+            text = label,
+            color = palette.textPrimary,
+            fontFamily = NexusMonoFont,
+            fontSize = metrics.captionSp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+// Frosted Remote Pairing dialog displaying IP, dynamic Port, 4-digit Pair Code, and Bluetooth UUID with quick Copy actions
+@Composable
+private fun RemotePairingDialog(
+    info: PairingInfo,
+    palette: NexusPalette,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    val closeFocus = remember { FocusRequester() }
+
+    // Copy any pairing field cleanly to Android system clipboard with short feedback toast
+    fun copyPairingValue(label: String, value: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = tv.shree.nexus.ui.components.NexusDialogProperties
+    ) {
+        NexusResponsiveDialogHost {
+            BackHandler(enabled = true) { onDismiss() }
+            TvModalFocusAnchor(
+                focusRequester = closeFocus,
+                enabled = true,
+                keys = arrayOf("remotePairingDialog")
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xD403060A))
+                    .tvScrimDismiss { onDismiss() }
+                    .padding(metrics.padH),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = metrics.scaledDp(340f), max = metrics.dialogWidthMedium)
+                        .clip(RoundedCornerShape(tokens.radiusXl))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    palette.cardSurfaceBase.copy(alpha = 0.96f),
+                                    palette.bgBottom.copy(alpha = 0.98f)
+                                )
+                            )
+                        )
+                        .tvModalSurface(onDismiss = onDismiss)
+                        .padding(metrics.dialogInnerPad),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(metrics.badgeSquareSize)
+                                .clip(RoundedCornerShape(tokens.radiusMd))
+                                .background(palette.accent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon(
+                                type = "REMOTE",
+                                tint = palette.accent,
+                                modifier = Modifier.size(metrics.iconMd)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.35f)) {
+                            Text(
+                                text = "Remote Pairing",
+                                color = palette.textPrimary,
+                                fontFamily = NexusDisplayFont,
+                                fontSize = metrics.titleSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Enter these details in your mobile TV Remote app",
+                                color = palette.textSecondary,
+                                fontSize = metrics.captionSp
+                            )
+                        }
+                    }
+
+                    PairingDetailRow(
+                        label = "Wi-Fi IP",
+                        value = info.ip,
+                        palette = palette,
+                        testTag = "pairing_copy_ip",
+                        onCopy = { copyPairingValue("IP Address", info.ip) }
+                    )
+                    PairingDetailRow(
+                        label = "Wi-Fi Port",
+                        value = info.wifiPort.toString(),
+                        palette = palette,
+                        testTag = "pairing_copy_port",
+                        onCopy = { copyPairingValue("Wi-Fi Port", info.wifiPort.toString()) }
+                    )
+                    PairingDetailRow(
+                        label = "Pair Code",
+                        value = info.pairCode,
+                        palette = palette,
+                        highlight = true,
+                        testTag = "pairing_copy_code",
+                        onCopy = { copyPairingValue("Pair Code", info.pairCode) }
+                    )
+                    PairingDetailRow(
+                        label = "Bluetooth UUID",
+                        value = info.btUuid,
+                        palette = palette,
+                        testTag = "pairing_copy_bt_uuid",
+                        onCopy = { copyPairingValue("Bluetooth UUID", info.btUuid) }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(metrics.controlPillHeight)
+                                .testTag("pairing_copy_all")
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = false,
+                                    cornerRadius = tokens.radiusPill,
+                                    borderlessWhenIdle = true,
+                                    onClick = {
+                                        val payload = "IP: ${info.ip}\nPort: ${info.wifiPort}\nPair Code: ${info.pairCode}\nBT UUID: ${info.btUuid}"
+                                        copyPairingValue("Pairing Info", payload)
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Copy All",
+                                color = palette.accent,
+                                fontSize = metrics.labelSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(metrics.controlPillHeight)
+                                .focusRequester(closeFocus)
+                                .testTag("pairing_dialog_close")
+                                .tvGlassFocusable(
+                                    palette = palette,
+                                    isSelected = true,
+                                    cornerRadius = tokens.radiusPill,
+                                    borderlessWhenIdle = true,
+                                    onClick = onDismiss
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Close",
+                                color = palette.textPrimary,
+                                fontSize = metrics.labelSp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single focusable pairing credential row allowing one-click copy on TV or phone
+@Composable
+private fun PairingDetailRow(
+    label: String,
+    value: String,
+    palette: NexusPalette,
+    testTag: String,
+    highlight: Boolean = false,
+    onCopy: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag(testTag)
+            .tvGlassFocusable(
+                palette = palette,
+                isSelected = highlight,
+                cornerRadius = tokens.radiusMd,
+                onClick = onCopy
+            )
+            .background(
+                if (highlight) palette.accent.copy(alpha = 0.14f) else palette.cardSurfaceBase.copy(alpha = 0.55f),
+                RoundedCornerShape(tokens.radiusMd)
+            )
+            .border(
+                metrics.hairlineWidth,
+                if (highlight) palette.accent.copy(alpha = 0.45f) else palette.glassHairline,
+                RoundedCornerShape(tokens.radiusMd)
+            )
+            .padding(horizontal = metrics.padH * 0.7f, vertical = metrics.gapSm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.25f)
+        ) {
+            Text(
+                text = label,
+                color = palette.textSecondary,
+                fontSize = metrics.microSp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = value,
+                color = if (highlight) palette.accent else palette.textPrimary,
+                fontFamily = NexusMonoFont,
+                fontSize = if (highlight) metrics.titleSp else metrics.captionSp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+        Text(
+            text = "Copy",
+            color = palette.accent,
+            fontSize = metrics.microSp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

@@ -79,6 +79,13 @@ object StorageHygieneEngine {
         "app_webview/ShaderCache"
     )
 
+    // Chromium variations seed files that log `Seed missing signature` when truncated or unsigned on disk
+    private val STALE_WEBVIEW_VARIATIONS_FILES = listOf(
+        "app_webview/variations_seed",
+        "app_webview/variations_seed_new",
+        "app_webview/variations_stamp"
+    )
+
     // Track whether a live Chromium WebView has been mounted in this process; once active, deleting
     // raw app_webview/Cache files from disk causes native Chromium SIGSEGV/SIGABRT crashes.
     @Volatile
@@ -89,6 +96,25 @@ object StorageHygieneEngine {
     }
 
     fun isWebViewProcessActive(): Boolean = webViewProcessActive
+
+    // Remove stale/unsigned Chromium variations seed files safely ONLY before WebView native code loads
+    fun sanitizeStaleWebViewSeeds(context: Context): Pair<Long, Int> {
+        if (webViewProcessActive) return 0L to 0
+        val dataDir = context.applicationContext.filesDir.parentFile ?: return 0L to 0
+        var freed = 0L
+        var removed = 0
+        STALE_WEBVIEW_VARIATIONS_FILES.forEach { rel ->
+            val file = File(dataDir, rel)
+            if (file.exists() && file.isFile) {
+                val len = file.length()
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    freed += len
+                    removed++
+                }
+            }
+        }
+        return freed to removed
+    }
 
     // CacheDir subdirectories owned by Chromium WebView HTTP/shader caches
     private val SAFE_CACHE_DIR_WEBVIEW_NAMES = setOf(
@@ -307,6 +333,13 @@ object StorageHygieneEngine {
                     filesRemoved += count
                 }
             }
+        }
+
+        // 4b. Remove stale/unsigned variations_seed files only before WebView initializes in this process
+        if (!webViewProcessActive) {
+            val (seedFreed, seedCount) = sanitizeStaleWebViewSeeds(appCtx)
+            bytesFreed += seedFreed
+            filesRemoved += seedCount
         }
 
         // 5. Enforce SharedPreferences key bounds so preference XML never bloats over months of browsing

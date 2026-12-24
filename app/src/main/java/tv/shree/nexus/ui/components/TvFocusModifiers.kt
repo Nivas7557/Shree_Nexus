@@ -176,8 +176,17 @@ fun Modifier.tvInteractive(
             when (event.type) {
                 KeyEventType.KeyDown -> {
                     val repeat = event.nativeKeyEvent.repeatCount
+                    val hasLongPressFlag = (event.nativeKeyEvent.flags and android.view.KeyEvent.FLAG_LONG_PRESS) != 0
                     if (TvOkKeyGuard.onOkKeyDown(repeat)) {
                         resetKeyPressState()
+                        return@onPreviewKeyEvent true
+                    }
+                    // Immediately honor synthetic FLAG_LONG_PRESS dispatched by external TV Remote Simulator
+                    if (repeat == 0 && hasLongPressFlag && latestOnLongClick != null) {
+                        resetKeyPressState()
+                        longPressConsumed = true
+                        TvOkKeyGuard.markLongPressTriggered()
+                        latestOnLongClick?.invoke()
                         return@onPreviewKeyEvent true
                     }
                     if (repeat == 0) {
@@ -311,25 +320,25 @@ fun Modifier.tvGlassFocusable(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                // Soft Gaussian-like feathered bloom using concentric low-alpha fills (zero hard strokes/lines)
+                // Multi-tone feathered Android TV focus halo: wide secondary bloom -> accent corona -> crisp white-tinted inner glow
                 val baseCr = resolvedCornerRadius.toPx()
-                val spreadOuter = (tokens.focusHaloWidth * 3.6f).toPx()
+                val spreadOuter = (tokens.focusHaloWidth * 4.2f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.06f * glowAlpha),
+                    color = palette.focusHaloSecondary.copy(alpha = 0.075f * glowAlpha),
                     topLeft = Offset(-spreadOuter, -spreadOuter),
                     size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                 )
-                val spreadMid = (tokens.focusHaloWidth * 2.0f).toPx()
+                val spreadMid = (tokens.focusHaloWidth * 2.2f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.12f * glowAlpha),
+                    color = palette.accent.copy(alpha = 0.15f * glowAlpha),
                     topLeft = Offset(-spreadMid, -spreadMid),
                     size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
                 )
-                val spreadInner = (tokens.focusHaloWidth * 0.9f).toPx()
+                val spreadInner = (tokens.focusHaloWidth * 0.95f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.18f * glowAlpha),
+                    color = palette.focusHaloPrimary.copy(alpha = 0.24f * glowAlpha),
                     topLeft = Offset(-spreadInner, -spreadInner),
                     size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
@@ -343,15 +352,15 @@ fun Modifier.tvGlassFocusable(
                 brush = palette.glossyCardBrush(focused = isHighlighted, selected = isSelected),
                 shape = shape
             )
-            // Draw top-edge specular light catch fading cleanly downward so smoked glass cards have physical depth
+            // Draw upper glass specular sheen so smoked crystal cards catch light smoothly
             .drawBehind {
                 val baseCr = resolvedCornerRadius.toPx()
                 val sheenAlpha = when {
-                    isHighlighted -> 0.18f
-                    isSelected -> 0.11f
-                    else -> 0.065f
+                    isHighlighted -> 0.21f
+                    isSelected -> 0.12f
+                    else -> 0.075f
                 }
-                val sheenH = (size.height * 0.28f).coerceAtMost(22.dp.toPx())
+                val sheenH = (size.height * 0.30f).coerceAtMost(24.dp.toPx())
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -466,12 +475,14 @@ fun Modifier.cinemaCircleFocusable(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 3.6f).toPx()
+                // Multi-ring radial glow halo giving circular TV playback buttons high-contrast 10ft focus illumination
+                val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 4.2f).toPx()
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            accentColor.copy(alpha = 0.32f * glowAlpha),
-                            accentColor.copy(alpha = 0.11f * glowAlpha),
+                            Color.White.copy(alpha = 0.28f * glowAlpha),
+                            accentColor.copy(alpha = 0.36f * glowAlpha),
+                            accentColor.copy(alpha = 0.13f * glowAlpha),
                             Color.Transparent
                         ),
                         radius = outerRadius

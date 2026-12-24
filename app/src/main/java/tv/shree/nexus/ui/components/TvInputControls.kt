@@ -20,7 +20,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import tv.shree.nexus.engine.TvRemoteBridge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -177,6 +179,75 @@ fun TvGlassTextField(
             }
             if (isEditing) {
                 keyboardController?.show()
+            }
+        }
+    }
+
+    // Receive direct QWERTY text_char payloads from TvRemoteBridge while this Compose text field is editing
+    val latestSyncedTextFieldValue by rememberUpdatedState(syncedTextFieldValue)
+    DisposableEffect(isEditing) {
+        if (!isEditing) {
+            onDispose { }
+        } else {
+            val handler: (String) -> Boolean = { incoming ->
+                when (incoming) {
+                    "\b" -> {
+                        val current = latestSyncedTextFieldValue
+                        val curText = current.text
+                        val start = current.selection.min.coerceIn(0, curText.length)
+                        val end = current.selection.max.coerceIn(0, curText.length)
+                        val updatedText: String
+                        val nextCursor: Int
+                        if (end > start) {
+                            updatedText = curText.removeRange(start, end)
+                            nextCursor = start
+                        } else if (start > 0) {
+                            updatedText = curText.removeRange(start - 1, start)
+                            nextCursor = start - 1
+                        } else {
+                            updatedText = curText
+                            nextCursor = 0
+                        }
+                        textFieldValueState = TextFieldValue(updatedText, TextRange(nextCursor))
+                        if (updatedText != latestValue) {
+                            latestOnValueChange(updatedText)
+                        }
+                        true
+                    }
+                    "\n", "\r" -> {
+                        if (singleLine) {
+                            finishEditing(submit = true)
+                            true
+                        } else {
+                            val current = latestSyncedTextFieldValue
+                            val curText = current.text
+                            val start = current.selection.min.coerceIn(0, curText.length)
+                            val end = current.selection.max.coerceIn(0, curText.length)
+                            val updatedText = curText.replaceRange(start, end, "\n")
+                            textFieldValueState = TextFieldValue(updatedText, TextRange(start + 1))
+                            if (updatedText != latestValue) {
+                                latestOnValueChange(updatedText)
+                            }
+                            true
+                        }
+                    }
+                    else -> {
+                        val current = latestSyncedTextFieldValue
+                        val curText = current.text
+                        val start = current.selection.min.coerceIn(0, curText.length)
+                        val end = current.selection.max.coerceIn(0, curText.length)
+                        val updatedText = curText.replaceRange(start, end, incoming)
+                        textFieldValueState = TextFieldValue(updatedText, TextRange(start + incoming.length))
+                        if (updatedText != latestValue) {
+                            latestOnValueChange(updatedText)
+                        }
+                        true
+                    }
+                }
+            }
+            TvRemoteBridge.registerActiveComposeTextHandler(handler)
+            onDispose {
+                TvRemoteBridge.unregisterActiveComposeTextHandler(handler)
             }
         }
     }

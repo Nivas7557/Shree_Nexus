@@ -37,73 +37,81 @@ data class NexusPalette(
         0.06f
     )
 
-    // Lazy-cached luminous focused card fill (sculpted high-contrast glass gradient so TV focus pops cleanly)
+    // Pre-cached halo colors for zero-allocation dual-tone Android TV focus glow rings
+    val focusHaloPrimary: Color = lerp(accent, Color.White, 0.24f)
+    val focusHaloSecondary: Color = if (isMultiGradient) secondary else lerp(glow, accent, 0.50f)
+
+    // Lazy-cached luminous focused card fill (sculpted diagonal glass sheen so TV focus pops cleanly from 10ft away)
     private val focusedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.48f).copy(alpha = 0.96f),
-                    lerp(cardSurfaceBase, secondary, 0.34f).copy(alpha = 0.94f),
-                    lerp(cardSurfaceBase, accent, 0.26f).copy(alpha = 0.98f)
+                    lerp(cardSurfaceBase, accent, 0.52f).copy(alpha = 0.96f),
+                    lerp(cardSurfaceBase, secondary, 0.36f).copy(alpha = 0.94f),
+                    lerp(bgBottom, accent, 0.26f).copy(alpha = 0.98f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.42f).copy(alpha = 0.96f),
+                    lerp(cardSurfaceBase, accent, 0.44f).copy(alpha = 0.96f),
                     lerp(cardSurfaceBase, accent, 0.24f).copy(alpha = 0.98f)
                 )
             )
         }
     }
 
-    // Lazy-cached selected card fill (ambient glass illumination separating active tabs/channels without glare)
+    // Lazy-cached selected card fill (diagonal crystal wash separating active items/channels smoothly)
     private val selectedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.22f).copy(alpha = 0.84f),
-                    lerp(cardSurfaceBase, secondary, 0.13f).copy(alpha = 0.82f)
+                    lerp(cardSurfaceBase, accent, 0.26f).copy(alpha = 0.84f),
+                    lerp(cardSurfaceBase, secondary, 0.16f).copy(alpha = 0.80f),
+                    lerp(bgBottom, cardSurfaceBase, 0.65f).copy(alpha = 0.86f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    lerp(cardSurfaceBase, accent, 0.18f).copy(alpha = 0.86f),
+                    lerp(cardSurfaceBase, accent, 0.20f).copy(alpha = 0.86f),
                     cardSurfaceBase.copy(alpha = 0.90f)
                 )
             )
         }
     }
 
-    // Lazy-cached translucent smoked-glass fill for resting cards so the aurora backdrop breathes softly through
+    // Lazy-cached translucent smoked-glass fill for resting cards so aurora light refracts cleanly in Gradient Aura mode
     private val idleCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
-        val frostedTop = lerp(cardSurfaceBase, Color.White, 0.045f)
-        val deepFloor = lerp(bgBottom, Color(0xFF04070B), 0.50f)
+        val frostedTop = lerp(cardSurfaceBase, Color.White, 0.06f)
+        val tintMid = if (isMultiGradient) lerp(cardSurfaceBase, glow, 0.08f) else cardSurfaceBase
+        val deepFloor = lerp(bgBottom, Color(0xFF04070B), 0.48f)
         if (isMultiGradient) {
-            Brush.verticalGradient(
+            Brush.linearGradient(
                 colors = listOf(
-                    frostedTop.copy(alpha = 0.62f),
-                    deepFloor.copy(alpha = 0.72f)
+                    frostedTop.copy(alpha = 0.58f),
+                    tintMid.copy(alpha = 0.60f),
+                    deepFloor.copy(alpha = 0.70f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    frostedTop.copy(alpha = 0.80f),
+                    frostedTop.copy(alpha = 0.78f),
                     deepFloor.copy(alpha = 0.88f)
                 )
             )
         }
     }
 
-    // Lazy-cached specular focus rim highlighting top specular reflection and accent sheen
+    // Lazy-cached jewel-like prismatic focus ring highlighting top-left specular catch and dual-accent shimmer
     private val focusedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.78f),
-                lerp(Color.White, accent, 0.55f).copy(alpha = 0.56f),
-                secondary.copy(alpha = 0.44f)
+                Color.White.copy(alpha = 0.88f),
+                lerp(Color.White, accent, 0.46f).copy(alpha = 0.76f),
+                focusHaloSecondary.copy(alpha = 0.62f),
+                accent.copy(alpha = 0.74f)
             )
         )
     }
@@ -111,7 +119,7 @@ data class NexusPalette(
     private val selectedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.16f),
                 Color.Transparent
             )
         )
@@ -120,7 +128,7 @@ data class NexusPalette(
     private val idleBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.09f),
+                Color.White.copy(alpha = 0.10f),
                 Color.Transparent
             )
         )

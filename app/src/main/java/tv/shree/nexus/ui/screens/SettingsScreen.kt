@@ -2467,38 +2467,26 @@ internal fun Modifier.settingsInteractiveSurface(
     val isHovered by hoverSource.collectIsHoveredAsState()
     val shape = remember(resolvedCorner) { RoundedCornerShape(resolvedCorner) }
 
-    // Pre-cache gradient brushes so state transitions never allocate Brush objects on every frame.
-    // D-Pad focus pops with rich luminous gradient fill while Selected (unfocused) stays calm & understated.
+    // Pre-cache multi-stop glassmorphism gradient fills synced with AURORA_GRADIENT vs SOLID_GLASS
     val focusedBrush = remember(palette) {
-        Brush.linearGradient(
-            listOf(
-                lerp(palette.cardSurfaceBase, palette.accent, 0.42f).copy(alpha = 0.96f),
-                lerp(palette.cardSurfaceBase, palette.secondary, 0.30f).copy(alpha = 0.94f),
-                lerp(palette.cardSurfaceBase, palette.accent, 0.22f).copy(alpha = 0.97f)
-            )
-        )
+        palette.glossyCardBrush(focused = true, selected = false)
     }
     val hoveredBrush = remember(palette) {
         Brush.linearGradient(
             listOf(
-                lerp(palette.cardSurfaceBase, palette.accent, 0.28f).copy(alpha = 0.94f),
+                lerp(palette.cardSurfaceBase, palette.accent, 0.30f).copy(alpha = 0.94f),
                 lerp(palette.cardSurfaceBase, palette.secondary, 0.20f).copy(alpha = 0.94f)
             )
         )
     }
     val selectedBrush = remember(palette) {
-        Brush.horizontalGradient(
-            listOf(
-                lerp(palette.cardSurfaceBase, palette.accent, 0.13f).copy(alpha = 0.86f),
-                palette.cardSurfaceBase.copy(alpha = 0.88f)
-            )
-        )
+        palette.glossyCardBrush(focused = false, selected = true)
     }
     val idleBrush = remember(idleFill, palette) {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             listOf(
                 idleFill,
-                palette.cardSurfaceBase.copy(alpha = 0.68f)
+                lerp(palette.cardSurfaceBase, Color.Black, 0.15f).copy(alpha = 0.58f)
             )
         )
     }
@@ -2562,25 +2550,25 @@ internal fun Modifier.settingsInteractiveSurface(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                // Soft feathered glow pads (zero sharp wireframe strokes)
+                // Multi-tone feathered Android TV focus halo synced with TvFocusModifiers
                 val baseCr = resolvedCorner.toPx()
-                val spreadOuter = (tokens.focusHaloWidth * 3.6f).toPx()
+                val spreadOuter = (tokens.focusHaloWidth * 4.2f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.055f * glowAlpha),
+                    color = palette.focusHaloSecondary.copy(alpha = 0.075f * glowAlpha),
                     topLeft = Offset(-spreadOuter, -spreadOuter),
                     size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                 )
-                val spreadMid = (tokens.focusHaloWidth * 2.0f).toPx()
+                val spreadMid = (tokens.focusHaloWidth * 2.2f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.11f * glowAlpha),
+                    color = palette.accent.copy(alpha = 0.145f * glowAlpha),
                     topLeft = Offset(-spreadMid, -spreadMid),
                     size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
                 )
-                val spreadInner = (tokens.focusHaloWidth * 0.9f).toPx()
+                val spreadInner = (tokens.focusHaloWidth * 0.95f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.16f * glowAlpha),
+                    color = palette.focusHaloPrimary.copy(alpha = 0.23f * glowAlpha),
                     topLeft = Offset(-spreadInner, -spreadInner),
                     size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
@@ -2588,6 +2576,27 @@ internal fun Modifier.settingsInteractiveSurface(
             }
         }
         .background(bgBrush, shape)
+        // Subtle top-edge specular crystal sheen matching core cinema tiles
+        .drawBehind {
+            val baseCr = resolvedCorner.toPx()
+            val sheenAlpha = when {
+                isFocused -> 0.20f
+                isHovered -> 0.14f
+                isSelected -> 0.10f
+                else -> 0.055f
+            }
+            val sheenH = (size.height * 0.28f).coerceAtMost(20.dp.toPx())
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = sheenAlpha), Color.Transparent),
+                    startY = 0f,
+                    endY = sheenH
+                ),
+                topLeft = Offset.Zero,
+                size = Size(size.width, sheenH),
+                cornerRadius = CornerRadius(baseCr, baseCr)
+            )
+        }
 
     // Draw specular border ONLY when focused or hovered so resting cards remain silky & borderless
     val styled = when {
@@ -2637,18 +2646,38 @@ internal fun SettingsGlassCard(
     val metrics = LocalNexusMetrics.current
     val shape = remember(metrics.radiusXl) { RoundedCornerShape(metrics.radiusXl) }
     val bgBrush = remember(palette, highlighted) {
-        Brush.verticalGradient(
-            listOf(
-                if (highlighted) palette.accent.copy(alpha = 0.16f) else palette.cardSurfaceBase.copy(alpha = 0.44f),
-                palette.solidBg.copy(alpha = 0.26f)
+        if (highlighted) {
+            Brush.linearGradient(
+                listOf(
+                    palette.accent.copy(alpha = 0.18f),
+                    palette.secondary.copy(alpha = 0.10f),
+                    palette.solidBg.copy(alpha = 0.28f)
+                )
             )
-        )
+        } else {
+            palette.glossyCardBrush(focused = false, selected = false)
+        }
     }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(bgBrush)
+            // Delicate top-edge crystal catch giving grouped Settings panels multi-plane glass depth
+            .drawBehind {
+                val cr = metrics.radiusXl.toPx()
+                val sheenH = 18.dp.toPx().coerceAtMost(size.height * 0.25f)
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = if (highlighted) 0.12f else 0.06f), Color.Transparent),
+                        startY = 0f,
+                        endY = sheenH
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, sheenH),
+                    cornerRadius = CornerRadius(cr, cr)
+                )
+            }
             .padding(metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
         content = content

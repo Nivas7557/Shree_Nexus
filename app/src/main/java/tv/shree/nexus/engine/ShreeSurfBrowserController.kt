@@ -867,6 +867,7 @@ class ShreeSurfSession(
     // Creates and configures a hardware-accelerated WebView instance bound to a specific tab ID.
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebViewForTab(tabId: String, viewContext: Context): WebView {
+        StorageHygieneEngine.sanitizeStaleWebViewSeeds(viewContext)
         StorageHygieneEngine.markWebViewProcessActive()
         return WebView(viewContext).apply {
             layoutParams = ViewGroup.LayoutParams(

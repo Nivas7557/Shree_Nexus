@@ -29,6 +29,9 @@ object ShreeSurfCoreEngine {
         val cleanDesktopTabletUa: String
     )
 
+    private const val UA_CACHE_PREFS = "shree_webview_ua_cache"
+    private const val KEY_CACHED_DEFAULT_UA = "default_ua"
+
     @Volatile
     private var cachedVersionInfo: ChromiumVersionInfo? = null
 
@@ -48,9 +51,9 @@ object ShreeSurfCoreEngine {
         "challenges.turnstile.cloudflare.com"
     )
 
-    // Pre-warm device Chromium UA cache once during app startup so background engines reuse the real UA
+    // Pre-warm cached Chromium UA from SharedPreferences without triggering native WebView/Variations init on cold boot
     fun warmUp(context: Context) {
-        readDeviceChromiumInfo(context)
+        readDeviceChromiumInfo(context, allowNativeProbe = false)
     }
 
     // Returns the real device Chromium UA for background HTTP clients (IPTV, filter lists, ExoPlayer) without outdated hardcodes
@@ -62,11 +65,37 @@ object ShreeSurfCoreEngine {
         return if (desktopPreferred) NexusUserAgents.DESKTOP_CHROME else NexusUserAgents.MOBILE_CHROME
     }
 
-    private fun readDeviceChromiumInfo(context: Context): ChromiumVersionInfo {
+    // Thread-safe Chromium UA resolver: loads SharedPreferences first and only probes WebSettings inside live WebView flows
+    @Synchronized
+    private fun readDeviceChromiumInfo(
+        context: Context,
+        allowNativeProbe: Boolean = false
+    ): ChromiumVersionInfo {
         cachedVersionInfo?.let { return it }
-        val defaultUa = runCatching { WebSettings.getDefaultUserAgent(context.applicationContext) }
-            .getOrDefault(NexusUserAgents.MOBILE_CHROME)
+        val appCtx = context.applicationContext
+        val prefs = runCatching {
+            appCtx.getSharedPreferences(UA_CACHE_PREFS, Context.MODE_PRIVATE)
+        }.getOrNull()
+        val persistedUa = prefs?.getString(KEY_CACHED_DEFAULT_UA, null)?.takeIf { it.isNotBlank() }
 
+        val defaultUa = persistedUa ?: if (allowNativeProbe) {
+            StorageHygieneEngine.markWebViewProcessActive()
+            runCatching { WebSettings.getDefaultUserAgent(appCtx) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.also { probed ->
+                    prefs?.edit()?.putString(KEY_CACHED_DEFAULT_UA, probed)?.apply()
+                }
+                ?: NexusUserAgents.MOBILE_CHROME
+        } else {
+            return buildVersionInfoFromUa(NexusUserAgents.MOBILE_CHROME)
+        }
+
+        return buildVersionInfoFromUa(defaultUa).also { cachedVersionInfo = it }
+    }
+
+    // Parse major/full Chrome version and build consistent mobile & desktop/TV UAs from a raw WebView UA
+    private fun buildVersionInfoFromUa(defaultUa: String): ChromiumVersionInfo {
         val match = chromeVersionRegex.find(defaultUa)
         val major = match?.groupValues?.getOrNull(1) ?: "131"
         val full = match?.let { "${it.groupValues[1]}.${it.groupValues[2]}.${it.groupValues[3]}.${it.groupValues[4]}" }
@@ -92,19 +121,21 @@ object ShreeSurfCoreEngine {
             majorVersion = major,
             cleanMobileUa = cleanedMobile,
             cleanDesktopTabletUa = cleanedDesktopTablet
-        ).also { cachedVersionInfo = it }
+        )
     }
 
-    // Resolve authentic Chromium User-Agent matching the device's real TLS/GPU/CPU fingerprint (no fake x86 spoofing!)
+    // Resolve authentic Chromium User-Agent matching the device's real TLS/GPU/CPU fingerprint without spawning WebView off-thread
     fun resolveUserAgent(context: Context, desktopMode: Boolean): String {
-        val info = readDeviceChromiumInfo(context)
+        val allowProbe = StorageHygieneEngine.isWebViewProcessActive() ||
+            android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        val info = readDeviceChromiumInfo(context, allowNativeProbe = allowProbe)
         return if (desktopMode) info.cleanDesktopTabletUa else info.cleanMobileUa
     }
 
     // Synchronize User-Agent AND authentic Android Sec-CH-UA Client Hints so Cloudflare Turnstile/WAF never detects a spoof mismatch
     fun applyBrowserProfile(context: Context, webSettings: WebSettings, desktopMode: Boolean) {
-        val info = readDeviceChromiumInfo(context)
-        val ua = resolveUserAgent(context, desktopMode)
+        val info = readDeviceChromiumInfo(context, allowNativeProbe = true)
+        val ua = if (desktopMode) info.cleanDesktopTabletUa else info.cleanMobileUa
         webSettings.userAgentString = ua
         webSettings.useWideViewPort = true
         webSettings.loadWithOverviewMode = true

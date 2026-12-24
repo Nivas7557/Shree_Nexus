@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import tv.shree.nexus.engine.TvRemoteBridge
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -224,7 +226,17 @@ fun NexusResponsiveDialogHost(
     content: @Composable () -> Unit
 ) {
     val parentMetrics = LocalNexusMetrics.current
-    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+    val hostView = LocalView.current
+    val dialogWindow = (hostView.parent as? DialogWindowProvider)?.window
+
+    // Register open modal root with TvRemoteBridge so external simulator KeyEvents target active dialogs
+    DisposableEffect(hostView) {
+        val rootView = hostView.rootView
+        TvRemoteBridge.registerDialogWindowRoot(rootView)
+        onDispose {
+            TvRemoteBridge.unregisterDialogWindowRoot(rootView)
+        }
+    }
 
     // Configure dialog window flags, cutout mode, blur, and full-viewport layout once per dialog window instance
     LaunchedEffect(dialogWindow) {

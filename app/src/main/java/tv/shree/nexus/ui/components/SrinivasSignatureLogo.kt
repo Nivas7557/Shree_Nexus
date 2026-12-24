@@ -157,14 +157,17 @@ private fun SignatureCanvases(
     spectrumShift: Float,
     sheenProgress: Float?
 ) {
-    val prismColors = listOf(
-        palette.accent,
-        palette.textPrimary.copy(alpha = 0.92f),
-        palette.secondary,
-        palette.accent.copy(alpha = 0.85f),
-        palette.secondary.copy(alpha = 0.90f),
-        palette.accent
-    )
+    // Cache prismatic edge stops by palette so animated signature sweeps allocate zero lists per frame
+    val prismColors = androidx.compose.runtime.remember(palette) {
+        listOf(
+            palette.accent,
+            palette.textPrimary.copy(alpha = 0.92f),
+            palette.secondary,
+            palette.accent.copy(alpha = 0.85f),
+            palette.secondary.copy(alpha = 0.90f),
+            palette.accent
+        )
+    }
 
     // LAYER 1: Crisp Prismatic Edge-Lighting tightly clipped to the letter rim alpha
     Canvas(
