@@ -178,6 +178,8 @@ object OnlineSubtitleEngine {
      * Evaluate active TimedSubtitleCues at [positionMs] with VLC-style [offsetMs]:
      * - Positive offsetMs (+500ms) DELAYS subtitles so they appear 500ms later (lookup at positionMs - offsetMs).
      * - Negative offsetMs (-500ms) ADVANCES subtitles so they appear 500ms earlier (lookup at positionMs - offsetMs).
+     *
+     * Uses binary search on sorted startMs to eliminate O(N) allocation and GC churn on every playback frame.
      */
     fun cuesAtPosition(
         cues: List<TimedSubtitleCue>,
@@ -187,7 +189,41 @@ object OnlineSubtitleEngine {
         if (cues.isEmpty()) return emptyList()
         val effectivePos = positionMs - offsetMs
         if (effectivePos < 0L) return emptyList()
-        return cues.filter { cue -> effectivePos >= cue.startMs && effectivePos <= cue.endMs }
+
+        // Fast path for small cue lists
+        if (cues.size < 24) {
+            return cues.filter { cue -> effectivePos >= cue.startMs && effectivePos <= cue.endMs }
+        }
+
+        // Binary search: find highest index where startMs <= effectivePos
+        var low = 0
+        var high = cues.size - 1
+        var candidateIndex = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (cues[mid].startMs <= effectivePos) {
+                candidateIndex = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        if (candidateIndex == -1) return emptyList()
+
+        // Scan backwards from candidateIndex while cue start time is within reasonable span
+        val result = mutableListOf<TimedSubtitleCue>()
+        var idx = candidateIndex
+        while (idx >= 0) {
+            val cue = cues[idx]
+            if (effectivePos >= cue.startMs && effectivePos <= cue.endMs) {
+                result.add(cue)
+            } else if (effectivePos - cue.startMs > 35_000L) {
+                // Cease scan once cue starts more than 35s prior to current playback position
+                break
+            }
+            idx--
+        }
+        return if (result.size > 1) result.reversed() else result
     }
 
     fun toMedia3Cues(cues: List<TimedSubtitleCue>): List<Cue> {

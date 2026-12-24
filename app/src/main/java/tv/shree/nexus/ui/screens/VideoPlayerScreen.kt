@@ -485,8 +485,12 @@ fun VideoPlayerScreen(
                     initialResumeMs = livePositionRef.longValue
                 )
                 override fun onRemembered() = Unit
-                override fun onForgotten() = Unit
+                override fun onForgotten() {
+                    // Release ExoPlayer if this composable session leaves composition without re-entering
+                    VideoPlayerEngine.releaseSafely(session.player)
+                }
                 override fun onAbandoned() {
+                    // Release ExoPlayer if composition was aborted before committing
                     VideoPlayerEngine.releaseSafely(session.player)
                 }
             }

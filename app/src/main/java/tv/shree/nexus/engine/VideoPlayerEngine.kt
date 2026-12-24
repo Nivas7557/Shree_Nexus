@@ -58,8 +58,8 @@ object VideoPlayerEngine {
         useCloudTranscoder: Boolean,
         initialResumeMs: Long
     ): BuiltPlayerSession {
-        // Free any parked Live TV ExoPlayer immediately so TV hardware MediaCodec slots never contend
-        ExoPlayerPool.evictIdle()
+        // Free any parked or checked-out Live TV ExoPlayer immediately to prevent hardware MediaCodec contention
+        ExoPlayerPool.evictForVodPlayback()
 
         val appCtx = context.applicationContext
         val connectTimeout = if (useCloudTranscoder || isTelegramLiveProxy) 22_000 else 12_000

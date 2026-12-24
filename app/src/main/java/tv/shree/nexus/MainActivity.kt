@@ -525,7 +525,9 @@ fun ShreeNexusApp(
         CrashLogger.captureSystemExitReasons(context)
         tv.shree.nexus.engine.ShreeSurfCoreEngine.warmUp(context)
         if (latestSettings.browserAutoCleanCache) {
-            val activeUrls = downloadManager.activeTasks.value.keys
+            // Protect both active downloads and current playback streams from cache eviction
+            val playingUrls = listOfNotNull(activeSession?.uri, activeSession?.sourceStreamUrl)
+            val activeUrls = downloadManager.activeTasks.value.keys + playingUrls
             val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeUrls)
             StorageHygieneEngine.runSafeAutoHygiene(
                 context = context,
@@ -602,6 +604,7 @@ fun ShreeNexusApp(
 
     var videoReturnDestination by remember { mutableStateOf(NavDestination.VIDEO) }
 
+    // Cleanly close active video session, detach surface, and navigate back to caller screen if requested
     fun closeActiveVideoSession(returnToOrigin: Boolean = false) {
         val targetReturn = videoReturnDestination
         isVideoFullscreen = false
@@ -612,8 +615,12 @@ fun ShreeNexusApp(
             activeOfflineDownloadUrls = downloadManager.activeTasks.value.keys,
             cancelBubbleDownloads = true
         )
-        if (returnToOrigin && targetReturn == NavDestination.YOUTUBE) {
-            currentDestination = NavDestination.YOUTUBE
+        // If returning to origin and origin is not the video library, return cleanly to that destination
+        if (returnToOrigin && targetReturn != NavDestination.VIDEO) {
+            if (targetReturn != NavDestination.LIVE_TV) isLiveTvFullscreen = false
+            if (targetReturn != NavDestination.BROWSER) isBrowserFullWidth = false
+            if (targetReturn == NavDestination.BROWSER) hasMountedBrowser = true
+            currentDestination = targetReturn
         }
     }
 
@@ -676,11 +683,20 @@ fun ShreeNexusApp(
         !(currentDestination == NavDestination.VIDEO && activeSession != null) &&
         !isBrowserFullWidth
     BackHandler(enabled = isAtRootLevel) {
+        // Standard Android TV Leanback behavior: Back from content jumps cleanly to the left navigation rail first
         if (isLeanbackMode && !isSidebarFocused) {
-            // Standard Android TV Leanback behavior: Back from content jumps cleanly to the left navigation rail first!
             returnFocusToSidebar()
             return@BackHandler
         }
+        // If currently on a secondary tab (Files, Settings, Browser, YouTube), Back navigates back to Home (Live TV)
+        if (currentDestination != NavDestination.LIVE_TV) {
+            selectDestination(NavDestination.LIVE_TV)
+            if (isLeanbackMode) {
+                returnFocusToSidebar()
+            }
+            return@BackHandler
+        }
+        // If already on primary Home tab, double-back within 2 seconds cleanly exits the application
         val now = System.currentTimeMillis()
         if (now - lastBackPressMs <= 2_000L) {
             (context as? Activity)?.finish()
@@ -967,12 +983,14 @@ fun ShreeNexusApp(
                                 onRequestStoragePermission = { permissionLauncher.launch(requiredPermissions) },
                                 onRequestAllFilesAccess = { openAllFilesAccessSettings(context) },
                                 onPlayVideo = { uri, title ->
+                                    // Launch local file in unified player and preserve return navigation to Files tab
                                     launchInUnifiedPlayer(
                                         ActiveMediaSession(
                                             uri = uri,
                                             title = title,
                                             format = "LOCAL"
-                                        )
+                                        ),
+                                        returnDestination = NavDestination.FILES
                                     )
                                 }
                             )
@@ -1057,7 +1075,8 @@ fun ShreeNexusApp(
                                             sourceStreamUrl = freshMedia.url,
                                             originPageUrl = freshMedia.originPageUrl.ifBlank { req.originPageUrl },
                                             telegramSourceUrl = freshMedia.telegramSourceUrl.ifBlank { req.telegramSourceUrl }
-                                        )
+                                        ),
+                                        returnDestination = NavDestination.BROWSER
                                     )
                                 },
                                 onDismissRecapture = { pendingRecapture = null },
@@ -1075,7 +1094,8 @@ fun ShreeNexusApp(
                                             sourceStreamUrl = stream.url,
                                             originPageUrl = stream.originPageUrl,
                                             telegramSourceUrl = stream.telegramSourceUrl
-                                        )
+                                        ),
+                                        returnDestination = NavDestination.BROWSER
                                     )
                                 },
                                 onDeleteSavedStream = { streamId ->
@@ -1108,7 +1128,8 @@ fun ShreeNexusApp(
                                             headers = media.headers,
                                             originPageUrl = media.originPageUrl,
                                             telegramSourceUrl = media.telegramSourceUrl
-                                        )
+                                        ),
+                                        returnDestination = NavDestination.BROWSER
                                     )
                                 },
                                 onSaveStreamToPlayer = { media ->

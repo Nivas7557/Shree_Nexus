@@ -156,13 +156,17 @@ object YourTubeHubEngine {
                 url = "https://www.youtube.com/results?search_query=$encoded",
                 userAgent = NexusUserAgents.DESKTOP_CHROME
             )
+            // Locate start of ytInitialData JSON assignment block
             val marker = "var ytInitialData = "
             val start = html.indexOf(marker).takeIf { it >= 0 }?.let { it + marker.length }
                 ?: html.indexOf("ytInitialData = ").takeIf { it >= 0 }?.let { it + "ytInitialData = ".length }
                 ?: error("Search data unavailable right now")
+            // Locate closing script tag; support both standard ;</script> and minified </script>
             val end = html.indexOf(";</script>", startIndex = start).takeIf { it > start }
+                ?: html.indexOf("</script>", startIndex = start).takeIf { it > start }
                 ?: error("Malformed search response")
-            val json = JSONObject(html.substring(start, end))
+            val rawJson = html.substring(start, end).trimEnd(';')
+            val json = JSONObject(rawJson)
             val results = mutableListOf<YourTubeVideoItem>()
             collectVideoRenderers(json, results, maxItems = 24)
             results.distinctBy { it.videoId }

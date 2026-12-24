@@ -195,6 +195,33 @@ object ExoPlayerPool {
     }
 
     /**
+     * Stop and evict any Live TV player (idle or checked-out) before starting VOD.
+     * Prevents MediaCodec ERROR_INSUFFICIENT_RESOURCE on single-decoder Android TV chips.
+     */
+    fun evictForVodPlayback() {
+        // Enforce cleanup on main thread to guarantee synchronous decoder release before VOD init
+        val task = Runnable {
+            synchronized(lock) {
+                cancelIdleEvictLocked()
+                val existing = pooledPlayer
+                if (existing != null) {
+                    // Detach surface and release native audio/video decoders immediately
+                    releaseSafely(existing)
+                    pooledPlayer = null
+                    pooledConfig = null
+                    isCheckedOut = false
+                    _liveStreamActive.value = false
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run()
+        } else {
+            mainHandler.post(task)
+        }
+    }
+
+    /**
      * Force-release any pooled player during full app teardown (MainActivity shutdown).
      */
     fun evictAll() {

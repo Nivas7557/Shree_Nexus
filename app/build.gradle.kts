@@ -93,8 +93,14 @@ android {
         }
     }
 
-    // Single permanent signing certificate used across both debug and release builds for seamless in-place updates
+    // Single permanent signing certificate used across release builds; debug uses platform debug.keystore
     signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("nexusSigning") {
             storeFile = resolvedSigning.storeFile
             storePassword = resolvedSigning.storePassword
@@ -108,7 +114,7 @@ android {
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("nexusSigning")
+            signingConfig = signingConfigs.getByName("debugConfig")
         }
         release {
             isMinifyEnabled = true
