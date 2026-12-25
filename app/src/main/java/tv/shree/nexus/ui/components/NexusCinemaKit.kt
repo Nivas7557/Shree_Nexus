@@ -118,7 +118,7 @@ fun CinemaFloatingTabPill(
             isSelected -> metrics.scaledDp(22f, 16f, 28f)
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "floatingTabIndicator"
     )
     val labelColor by animateColorAsState(

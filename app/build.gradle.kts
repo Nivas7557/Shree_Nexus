@@ -142,14 +142,6 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += listOf(
-            "-opt-in=androidx.compose.ui.ExperimentalComposeUiApi",
-            "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi"
-        )
-    }
-
     packaging {
         // Compress native .so libraries (e.g. libffmpegJNI.so) inside the APK (~1.36 MB savings across arm64/armeabi-v7a)
         jniLibs {
@@ -186,18 +178,30 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.addAll(
+            "-opt-in=androidx.compose.ui.ExperimentalComposeUiApi",
+            "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi"
+        )
+    }
+}
+
 val shreeDefaultsConfigFile = rootProject.file("DEFAULT_SETTINGS.txt")
 val shreeDefaultsOutDir = layout.buildDirectory.dir("generated/source/shreeDefaults/kotlin")
 
 val generateShreeDefaults by tasks.registering {
-    if (shreeDefaultsConfigFile.exists()) {
-        inputs.file(shreeDefaultsConfigFile)
+    val configFile = shreeDefaultsConfigFile
+    val outputDir = shreeDefaultsOutDir.get().asFile
+    if (configFile.exists()) {
+        inputs.file(configFile)
     }
-    outputs.dir(shreeDefaultsOutDir)
+    outputs.dir(outputDir)
     doLast {
         val parsed = linkedMapOf<String, String>()
-        if (shreeDefaultsConfigFile.exists()) {
-            shreeDefaultsConfigFile.readLines().forEach { rawLine ->
+        if (configFile.exists()) {
+            configFile.readLines().forEach { rawLine ->
                 val line = rawLine.trim()
                 if (line.isEmpty() || line.startsWith("#") || line.startsWith("-") || line.startsWith("=")) return@forEach
                 val eqIdx = line.indexOf('=')
@@ -464,7 +468,7 @@ val generateShreeDefaults by tasks.registering {
         }
         val contentSyncWifiOnly = mapOnOff("8. updates & sync -> v)", true)
 
-        val outFile = shreeDefaultsOutDir.get().asFile.resolve("tv/shree/nexus/model/CompiledSettingDefaults.kt")
+        val outFile = outputDir.resolve("tv/shree/nexus/model/CompiledSettingDefaults.kt")
         outFile.parentFile.mkdirs()
         outFile.writeText(
             """

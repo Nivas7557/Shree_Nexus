@@ -2491,23 +2491,23 @@ internal fun Modifier.settingsInteractiveSurface(
         )
     }
 
-    // Smooth 60fps spring scale, lift & outer glow aura on TV D-Pad focus and pointer hover
+    // Smooth critically-damped spring scale, lift & outer glow aura on TV D-Pad focus and pointer hover
     val scale by animateFloatAsState(
         targetValue = when {
-            isFocused -> 1.045f
-            isHovered -> 1.022f
+            isFocused -> tokens.focusScaleCard
+            isHovered -> 1.018f
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "settingsTileScale"
     )
     val liftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -3.0f
-            isHovered -> -1.6f
+            isFocused -> -2.0f
+            isHovered -> -1.2f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "settingsTileLift"
     )
     val glowAlpha by animateFloatAsState(
@@ -2516,7 +2516,7 @@ internal fun Modifier.settingsInteractiveSurface(
             isHovered -> 0.6f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
         label = "settingsTileGlow"
     )
     val zeroDp = remember { Dp(0f) }
@@ -2528,7 +2528,7 @@ internal fun Modifier.settingsInteractiveSurface(
             isSelected -> slideOnFocusDp * 0.30f
             else -> zeroDp
         },
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "settingsTileSlideX"
     )
     val bgBrush = when {
@@ -2545,30 +2545,29 @@ internal fun Modifier.settingsInteractiveSurface(
             scaleY = scale
             translationX = slideX.toPx()
             translationY = liftY
-            this.shape = shape
             clip = false
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                // Multi-tone feathered Android TV focus halo synced with TvFocusModifiers
+                // Balanced dual-tone Android TV focus halo synced with TvFocusModifiers (prevents edge clipping)
                 val baseCr = resolvedCorner.toPx()
-                val spreadOuter = (tokens.focusHaloWidth * 4.2f).toPx()
+                val spreadOuter = (tokens.focusHaloWidth * 2.15f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloSecondary.copy(alpha = 0.075f * glowAlpha),
+                    color = palette.focusHaloSecondary.copy(alpha = 0.11f * glowAlpha),
                     topLeft = Offset(-spreadOuter, -spreadOuter),
                     size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                 )
-                val spreadMid = (tokens.focusHaloWidth * 2.2f).toPx()
+                val spreadMid = (tokens.focusHaloWidth * 1.25f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.145f * glowAlpha),
+                    color = palette.accent.copy(alpha = 0.19f * glowAlpha),
                     topLeft = Offset(-spreadMid, -spreadMid),
                     size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
                 )
-                val spreadInner = (tokens.focusHaloWidth * 0.95f).toPx()
+                val spreadInner = (tokens.focusHaloWidth * 0.55f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloPrimary.copy(alpha = 0.23f * glowAlpha),
+                    color = palette.focusHaloPrimary.copy(alpha = 0.28f * glowAlpha),
                     topLeft = Offset(-spreadInner, -spreadInner),
                     size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)

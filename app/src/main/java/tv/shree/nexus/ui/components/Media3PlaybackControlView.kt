@@ -366,7 +366,7 @@ fun Media3SeekBar(
 
     val trackHeight by animateDpAsState(
         targetValue = if (isFocused || isDragging) metrics.scaledDp(3.8f, 3f, 5f) else metrics.progressBarHeight,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "seekTrackHeight"
     )
 

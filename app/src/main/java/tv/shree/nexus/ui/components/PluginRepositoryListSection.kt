@@ -345,19 +345,19 @@ private fun PluginRepositoryListCard(
     val cardScale by animateFloatAsState(
         targetValue = when {
             isFocused -> tokens.focusScaleCard
-            isHovered -> 1.022f
+            isHovered -> 1.018f
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "pluginRepoScale"
     )
     val cardLiftY by animateFloatAsState(
         targetValue = when {
-            isFocused -> -3.0f
-            isHovered -> -1.6f
+            isFocused -> -2.0f
+            isHovered -> -1.2f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "pluginRepoLift"
     )
     val glowAlpha by animateFloatAsState(
@@ -366,7 +366,7 @@ private fun PluginRepositoryListCard(
             isHovered -> 0.6f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
         label = "pluginRepoGlow"
     )
     val borderWidth = when {
@@ -381,7 +381,7 @@ private fun PluginRepositoryListCard(
             isActive -> metrics.scaledDp(20f, 15f, 24f)
             else -> metrics.scaledDp(10f, 8f, 14f)
         },
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "pluginRepoBarHeight"
     )
 
@@ -414,22 +414,21 @@ private fun PluginRepositoryListCard(
                     scaleX = cardScale
                     scaleY = cardScale
                     translationY = cardLiftY
-                    shape = cardShape
                     clip = false
                 }
                 .drawBehind {
                     if (glowAlpha > 0.01f) {
                         val baseCr = tokens.radiusLg.toPx()
-                        val spreadOuter = (tokens.focusHaloWidth * 3.6f).toPx()
+                        val spreadOuter = (tokens.focusHaloWidth * 2.15f).toPx()
                         drawRoundRect(
-                            color = palette.accent.copy(alpha = 0.055f * glowAlpha),
+                            color = palette.accent.copy(alpha = 0.09f * glowAlpha),
                             topLeft = Offset(-spreadOuter, -spreadOuter),
                             size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                             cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                         )
-                        val spreadMid = (tokens.focusHaloWidth * 2.0f).toPx()
+                        val spreadMid = (tokens.focusHaloWidth * 1.25f).toPx()
                         drawRoundRect(
-                            color = palette.accent.copy(alpha = 0.11f * glowAlpha),
+                            color = palette.accent.copy(alpha = 0.16f * glowAlpha),
                             topLeft = Offset(-spreadMid, -spreadMid),
                             size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                             cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)

@@ -276,8 +276,8 @@ fun TvGlassTextField(
     val isDpadDisplayFocused = isDisplayFocused
     val shape = remember(resolvedCornerRadius) { RoundedCornerShape(resolvedCornerRadius) }
     val fieldFocusScale by animateFloatAsState(
-        targetValue = if (isEditing || isDpadDisplayFocused) 1.022f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 560f),
+        targetValue = if (isEditing || isDpadDisplayFocused) 1.018f else 1.0f,
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "tvTextFieldScale"
     )
     val activeBorder = when {
