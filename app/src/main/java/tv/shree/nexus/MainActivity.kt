@@ -40,6 +40,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -926,7 +928,7 @@ fun ShreeNexusApp(
                 runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
             },
             onEnsureComposeFocus = {
-                if (showLeftRail) {
+                if (showLeftRail && !isSidebarFocused && !dpadDirector.hasOpenModal() && !dpadDirector.hasActiveWorkspaceFocus()) {
                     returnFocusToSidebar()
                 }
             }
@@ -936,11 +938,13 @@ fun ShreeNexusApp(
         }
     }
 
+    val workspaceStateHolder = rememberSaveableStateHolder()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.rootGradient)
-            // Bubble-up Android TV remote handler: Menu/Guide or unhandled D-Pad keys when unfocused snap cleanly to the rail
+            // Bubble-up Android TV remote handler: Menu/Guide or truly unfocused D-Pad keys snap cleanly to the rail
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (event.key) {
@@ -953,7 +957,7 @@ fun ShreeNexusApp(
                         }
                     }
                     Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.DirectionCenter -> {
-                        if (showLeftRail) {
+                        if (showLeftRail && !isSidebarFocused && !dpadDirector.hasOpenModal() && !dpadDirector.hasActiveWorkspaceFocus()) {
                             runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
                             returnFocusToSidebar()
                             true
@@ -1005,15 +1009,21 @@ fun ShreeNexusApp(
                         .tvWorkspaceFocusLock(enabled = showLeftRail, focusGate = workspaceFocusGate)
                 ) {
                     if (currentDestination != NavDestination.BROWSER && currentDestination != NavDestination.VIDEO) {
-                        // Smooth 60fps GPU crossfade + subtle slide transition between top-level TV workspaces
+                        // Balanced GPU crossfade + gentle directional glide between top-level TV workspaces
                         AnimatedContent(
                             targetState = currentDestination,
                             transitionSpec = {
-                                (fadeIn(animationSpec = tween(durationMillis = 175, easing = FastOutSlowInEasing)) +
+                                (fadeIn(animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)) +
                                     slideInHorizontally(
-                                        animationSpec = tween(durationMillis = 195, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { fullWidth -> fullWidth / 44 }
-                                    )) togetherWith fadeOut(animationSpec = tween(durationMillis = 105))
+                                        animationSpec = tween(durationMillis = 270, easing = FastOutSlowInEasing),
+                                        initialOffsetX = { fullWidth -> (fullWidth / 36).coerceAtLeast(18) }
+                                    )) togetherWith (
+                                    fadeOut(animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)) +
+                                        slideOutHorizontally(
+                                            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                                            targetOffsetX = { fullWidth -> -(fullWidth / 52).coerceAtLeast(10) }
+                                        )
+                                    )
                             },
                             label = "workspaceScreenTransition",
                             modifier = Modifier
@@ -1021,7 +1031,8 @@ fun ShreeNexusApp(
                                 .tvFocusMemory()
                         ) { screenDest ->
                             val isActiveScreen = screenDest == currentDestination
-                            when (screenDest) {
+                            workspaceStateHolder.SaveableStateProvider(key = screenDest.name) {
+                                when (screenDest) {
                                     NavDestination.LIVE_TV -> {
                             LiveTvScreen(
                                 isScreenActive = isActiveScreen,
@@ -1099,6 +1110,7 @@ fun ShreeNexusApp(
                         }
 
                                 NavDestination.BROWSER -> Unit
+                                }
                             }
                         }
                     }

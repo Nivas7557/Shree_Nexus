@@ -223,13 +223,13 @@ fun BoxScope.AnchoredRollUpPopover(
     AnimatedVisibility(
         visible = visible,
         enter = androidx.compose.animation.slideInVertically(
-            animationSpec = tween(durationMillis = 155, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
             initialOffsetY = { (it / 5).coerceAtLeast(24) }
-        ) + fadeIn(tween(120)),
+        ) + fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)),
         exit = androidx.compose.animation.slideOutVertically(
-            animationSpec = tween(durationMillis = 115, easing = FastOutSlowInEasing),
-            targetOffsetY = { (it / 5).coerceAtLeast(24) }
-        ) + fadeOut(tween(95)),
+            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+            targetOffsetY = { (it / 6).coerceAtLeast(18) }
+        ) + fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing)),
         modifier = Modifier
             .align(Alignment.BottomStart)
             .offset {

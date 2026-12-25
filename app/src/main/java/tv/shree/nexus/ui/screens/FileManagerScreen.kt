@@ -375,7 +375,7 @@ fun FileManagerScreen(
                     modifier = Modifier
                         .weight(1f)
                         .tvDpadScrollContainer(driveRowState, isVertical = false),
-                    contentPadding = PaddingValues(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                    contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

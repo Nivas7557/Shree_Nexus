@@ -266,8 +266,18 @@ class NexusStore(context: Context) {
                 ?: CompiledSettingDefaults.playerKeyRightId,
             playerKeyUpId = prefs.getString("player_key_up", CompiledSettingDefaults.playerKeyUpId)
                 ?: CompiledSettingDefaults.playerKeyUpId,
-            playerKeyDownId = prefs.getString("player_key_down", CompiledSettingDefaults.playerKeyDownId)
-                ?: CompiledSettingDefaults.playerKeyDownId,
+            playerKeyDownId = run {
+                val migratedKey = "migrated_player_down_controls_v1"
+                val stored = prefs.getString("player_key_down", CompiledSettingDefaults.playerKeyDownId)
+                    ?: CompiledSettingDefaults.playerKeyDownId
+                if (!prefs.getBoolean(migratedKey, false)) {
+                    val migrated = if (stored == "playback_tools") "show_controls" else stored
+                    prefs.edit().putString("player_key_down", migrated).putBoolean(migratedKey, true).apply()
+                    migrated
+                } else {
+                    stored
+                }
+            },
             playerKeyOkId = prefs.getString("player_key_ok", CompiledSettingDefaults.playerKeyOkId)
                 ?: CompiledSettingDefaults.playerKeyOkId,
             playerKeyMenuId = prefs.getString("player_key_menu", CompiledSettingDefaults.playerKeyMenuId)

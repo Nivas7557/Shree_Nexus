@@ -8,11 +8,16 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1166,41 +1171,50 @@ fun ShreePlaybackOverlay(
             }
         } else {
             // FULLSCREEN CINEMA MODE:
-            // Direct conditional mount (zero full-screen offscreen alpha layer over hardware SurfaceView -> zero jitter!)
-            if (osdVisible) {
-                if (isLocked) {
-                    TvModalFocusAnchor(
-                        focusRequester = unlockRequester,
-                        enabled = isFullscreen && osdVisible && isLocked,
-                        keys = arrayOf(osdVisible, isLocked)
-                    )
-                    Box(
+            // Animate Top Bar, Center Transport, and Bottom Deck independently so controls glide smoothly
+            // without creating a single full-screen offscreen alpha layer over the hardware SurfaceView.
+            val showUnlockedOsd = osdVisible && !isLocked
+            val showLockedOsd = osdVisible && isLocked
+            AnimatedVisibility(
+                visible = showLockedOsd,
+                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                TvModalFocusAnchor(
+                    focusRequester = unlockRequester,
+                    enabled = isFullscreen && showLockedOsd,
+                    keys = arrayOf(osdVisible, isLocked)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvFocusTrap(enabled = true)
+                        .padding(metrics.gapLg)
+                ) {
+                    Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .tvFocusTrap(enabled = true)
-                            .padding(metrics.gapLg)
+                            .align(Alignment.BottomStart)
+                            .focusRequester(unlockRequester)
+                            .cinemaCircleFocusable(palette.accent, isActive = true) {
+                                isLocked = false
+                                touchOsd()
+                            }
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .focusRequester(unlockRequester)
-                                .cinemaCircleFocusable(palette.accent, isActive = true) {
-                                    isLocked = false
-                                    touchOsd()
-                                }
-                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                        ) {
-                            VectorIcon("LOCK", palette.accent, Modifier.size(metrics.iconMd))
-                            Text("Unlock Screen", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
-                        }
+                        VectorIcon("LOCK", palette.accent, Modifier.size(metrics.iconMd))
+                        Text("Unlock Screen", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
                     }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .tvFocusTrap(
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (showUnlockedOsd) {
+                            Modifier.tvFocusTrap(
                                 enabled = panelMode == OverlayPanelMode.NONE && !showVpnSheet,
                                 onDismiss = if (panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
                                     { osdVisible = false }
@@ -1208,17 +1222,34 @@ fun ShreePlaybackOverlay(
                                     null
                                 }
                             )
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                // TOP BAR: STRICTLY Back Button + File Name ONLY
+                AnimatedVisibility(
+                    visible = showUnlockedOsd,
+                    enter = slideInVertically(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        initialOffsetY = { -it / 2 }
+                    ) + fadeIn(tween(220, easing = FastOutSlowInEasing)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        targetOffsetY = { -it / 2 }
+                    ) + fadeOut(tween(170, easing = FastOutSlowInEasing)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent)))
+                            .padding(horizontal = metrics.gapLg, vertical = metrics.gapLg),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                     ) {
-                        // TOP BAR: STRICTLY Back Button + File Name ONLY
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.TopCenter)
-                                .background(Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent)))
-                                .padding(horizontal = metrics.gapLg, vertical = metrics.gapLg),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(metrics.playerControlSize)
@@ -1263,19 +1294,27 @@ fun ShreePlaybackOverlay(
                                 }
                             }
                         }
+                }
 
-                        // CENTER CINEMA TRANSPORT STAGE: Only shown for standard VOD mode (YourTube uses SmartTube bottom bar)
-                        if (panelMode == OverlayPanelMode.NONE && !isYourTubeStyle && !isLiveTvStyle) {
-                            TvModalFocusAnchor(
-                                focusRequester = playPauseRequester,
-                                enabled = isFullscreen && osdVisible && !isLocked && panelMode == OverlayPanelMode.NONE && !showVpnSheet,
-                                keys = arrayOf(isFullscreen, osdVisible, isLocked, panelMode, showVpnSheet)
-                            )
-                            Row(
-                                modifier = Modifier.align(Alignment.Center),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(metrics.scaledDp(if (isLeanbackMode) 42f else 34f))
-                            ) {
+                // CENTER CINEMA TRANSPORT STAGE: Only shown for standard VOD mode (YourTube uses SmartTube bottom bar)
+                val showCenterTransport = showUnlockedOsd && panelMode == OverlayPanelMode.NONE && !isYourTubeStyle && !isLiveTvStyle
+                AnimatedVisibility(
+                    visible = showCenterTransport,
+                    enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.90f, animationSpec = tween(260, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(170, easing = FastOutSlowInEasing)) +
+                        scaleOut(targetScale = 0.92f, animationSpec = tween(170, easing = FastOutSlowInEasing)),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    TvModalFocusAnchor(
+                        focusRequester = playPauseRequester,
+                        enabled = isFullscreen && showCenterTransport && !showVpnSheet,
+                        keys = arrayOf(isFullscreen, osdVisible, isLocked, panelMode, showVpnSheet)
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.scaledDp(if (isLeanbackMode) 42f else 34f))
+                    ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -1351,22 +1390,35 @@ fun ShreePlaybackOverlay(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                            }
-                        }
+                    }
+                }
 
-                        // BOTTOM CINEMA DECK: Ultra-Slim Seekbar + Airy 5-Pill Primary Cinema Bar
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.BottomCenter)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color.Transparent, Color(0x9E000000), Color(0xEA000000))
-                                    )
+                // BOTTOM CINEMA DECK: Ultra-Slim Seekbar + Airy 5-Pill Primary Cinema Bar
+                AnimatedVisibility(
+                    visible = showUnlockedOsd,
+                    enter = slideInVertically(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        initialOffsetY = { it / 2 }
+                    ) + fadeIn(tween(220, easing = FastOutSlowInEasing)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        targetOffsetY = { it / 2 }
+                    ) + fadeOut(tween(170, easing = FastOutSlowInEasing)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color(0x9E000000), Color(0xEA000000))
                                 )
-                                .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
-                            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                        ) {
+                            )
+                            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                    ) {
                             // SmartTube / SnapTube video metadata header
                             if (isYourTubeStyle) {
                                 Row(
@@ -1586,7 +1638,7 @@ fun ShreePlaybackOverlay(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = metrics.scaledDp(6f), horizontal = metrics.scaledDp(2f))
+                                        .padding(vertical = metrics.scaledDp(10f), horizontal = metrics.gapSm)
                                         .then(
                                             if (useScrollCinemaBar) {
                                                 Modifier
@@ -1884,14 +1936,18 @@ fun ShreePlaybackOverlay(
                                     }
                                 }
                             }
-                        }
                     }
                 }
             }
         }
 
         // FOCUSED SPOTLIGHT DIM SCRIM: softly darkens video & controls whenever any in-player floating sheet is open
-        if (panelMode != OverlayPanelMode.NONE) {
+        AnimatedVisibility(
+            visible = panelMode != OverlayPanelMode.NONE,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+            modifier = Modifier.fillMaxSize()
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

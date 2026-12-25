@@ -23,4 +23,9 @@
 -keep interface tv.shree.nexus.plugin.** { *; }
 -keep class tv.shree.nexus.plugin.** { *; }
 
-
+# Keep Media3 streaming factories & FFmpeg audio decoder loaded via reflection in release APKs
+-keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory { <init>(...); }
+-keep class androidx.media3.exoplayer.dash.DashMediaSource$Factory { <init>(...); }
+-keep class androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer { <init>(...); }
+-keep class androidx.media3.decoder.ffmpeg.FfmpegLibrary { *; }
+-keep class androidx.media3.decoder.ffmpeg.FfmpegAudioDecoder { *; }

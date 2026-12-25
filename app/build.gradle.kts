@@ -342,7 +342,7 @@ val generateShreeDefaults by tasks.registering {
         val playerKeyLeftId = mapPlayerKey("3. remote & pip -> xvi)", "b")
         val playerKeyRightId = mapPlayerKey("3. remote & pip -> xvii)", "c")
         val playerKeyUpId = mapPlayerKey("3. remote & pip -> xviii)", "d")
-        val playerKeyDownId = mapPlayerKey("3. remote & pip -> xix)", "e")
+        val playerKeyDownId = mapPlayerKey("3. remote & pip -> xix)", "d")
         val playerKeyOkId = mapPlayerKey("3. remote & pip -> xx)", "a")
         val playerKeyMenuId = mapPlayerKey("3. remote & pip -> xxi)", "e")
         val playerKeyPlayPauseId = mapPlayerKey("3. remote & pip -> xxii)", "a")

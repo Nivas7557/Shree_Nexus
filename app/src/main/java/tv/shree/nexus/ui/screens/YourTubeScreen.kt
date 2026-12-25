@@ -736,7 +736,7 @@ fun YourTubeScreen(
                 state = pillsRowState,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                 verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                 modifier = Modifier
                     .fillMaxWidth()
                     .tvDpadScrollContainer(pillsRowState, isVertical = false)
@@ -840,7 +840,7 @@ fun YourTubeScreen(
                     state = recentRowState,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically,
-                    contentPadding = PaddingValues(horizontal = metrics.gapSm),
+                    contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     modifier = Modifier
                         .fillMaxWidth()
                         .tvDpadScrollContainer(recentRowState, isVertical = false)

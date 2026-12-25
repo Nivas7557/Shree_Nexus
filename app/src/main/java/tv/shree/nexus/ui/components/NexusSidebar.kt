@@ -40,9 +40,10 @@ import tv.shree.nexus.model.NavDestination
 /**
  * Zero-Rebuild Cinema Left Navigation Rail:
  * - Uses ONE permanent stable Row focus node per nav item across expanded/collapsed states.
- * - Pressing OK or Right on ANY sidebar tab activates that tab (if not active) and immediately
- *   moves focus to Item 0 of the active workspace screen.
- * - Displays a crisp 60fps GPU spring scale (1.04x/1.05x), slide glide, and specular focus ring on every focused tab.
+ * - Deterministic D-Pad Up/Down traversal across all 6 tabs (including across the Settings footer gap).
+ * - Pressing OK/Center/Enter on ANY sidebar tab activates that tab and naturally moves focus
+ *   to the first usable child of the active workspace screen. Right arrow never auto-enters.
+ * - Displays a crisp 60fps GPU spring scale, subtle slide glide, and specular focus ring without edge clipping.
  * - Focus only returns here from a screen via Back (workspace directional exits are locked).
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -64,8 +65,25 @@ fun NexusSidebar(
     val navRequesters = remember {
         NavDestination.entries.associateWith { FocusRequester() }
     }
+    val orderedDestinations = remember {
+        listOf(
+            NavDestination.LIVE_TV,
+            NavDestination.VIDEO,
+            NavDestination.YOUTUBE,
+            NavDestination.FILES,
+            NavDestination.BROWSER,
+            NavDestination.SETTINGS
+        )
+    }
+    fun resolveRequester(dest: NavDestination): FocusRequester {
+        return if (currentDestination == dest && externalFocusRequester != null) {
+            externalFocusRequester
+        } else {
+            navRequesters.getValue(dest)
+        }
+    }
     // Always resolve the active destination's FocusRequester for deterministic Back-to-Sidebar return
-    val activeItemRequester = externalFocusRequester ?: navRequesters.getValue(currentDestination)
+    val activeItemRequester = resolveRequester(currentDestination)
 
     BoxWithConstraints(
         modifier = modifier
@@ -84,10 +102,11 @@ fun NexusSidebar(
     ) {
         val compactRail = isCollapsed || maxWidth < metrics.scaledDp(88f, 72f, 108f)
 
-        val padH = if (compactRail) tokens.spaceSm else (maxWidth * 0.055f).coerceIn(metrics.scaledDp(7f, 5f, 10f), metrics.scaledDp(16f, 12f, 22f))
+        val padH = if (compactRail) tokens.spaceSm else (maxWidth * 0.068f).coerceIn(metrics.scaledDp(10f, 8f, 14f), metrics.scaledDp(20f, 14f, 26f))
+        val padEndExtra = if (compactRail) 0.dp else metrics.gapXs
         val padV = (maxHeight * 0.032f).coerceIn(metrics.scaledDp(10f, 8f, 14f), metrics.scaledDp(20f, 16f, 26f))
         val navGap = (maxHeight * 0.016f).coerceIn(metrics.scaledDp(5f, 3f, 7f), metrics.scaledDp(11f, 8f, 15f))
-        val itemPadH = if (compactRail) 0.dp else (maxWidth * 0.052f).coerceIn(metrics.scaledDp(7f, 5f, 10f), metrics.scaledDp(14f, 10f, 18f))
+        val itemPadH = if (compactRail) 0.dp else (maxWidth * 0.052f).coerceIn(metrics.scaledDp(8f, 6f, 12f), metrics.scaledDp(14f, 10f, 18f))
         val iconSize = if (compactRail) metrics.iconMd else (maxWidth * 0.105f).coerceIn(metrics.iconSm, metrics.scaledDp(22f, 18f, 28f))
         val itemSpacing = (maxWidth * 0.048f).coerceIn(metrics.gapSm, metrics.gapMd)
         val labelSp = metrics.scaledSp((maxWidth.value * 0.068f).coerceIn(10.5f, 14.5f), min = 9.5f, max = 16.5f)
@@ -102,9 +121,10 @@ fun NexusSidebar(
                     .focusProperties {
                         enter = { activeItemRequester }
                         left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
                     }
                     .tvFocusMemory()
-                    .padding(horizontal = padH, vertical = padV),
+                    .padding(start = padH, end = padH + padEndExtra, top = padV, bottom = padV),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start
             ) {
@@ -145,19 +165,10 @@ fun NexusSidebar(
                     verticalArrangement = Arrangement.spacedBy(navGap),
                     horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start
                 ) {
-                    listOf(
-                        NavDestination.LIVE_TV,
-                        NavDestination.VIDEO,
-                        NavDestination.YOUTUBE,
-                        NavDestination.FILES,
-                        NavDestination.BROWSER
-                    ).forEach { dest ->
+                    orderedDestinations.take(5).forEachIndexed { idx, dest ->
                         val isSelected = currentDestination == dest
-                        val itemRequester = if (isSelected && externalFocusRequester != null) {
-                            externalFocusRequester
-                        } else {
-                            navRequesters.getValue(dest)
-                        }
+                        val upReq = orderedDestinations.getOrNull(idx - 1)?.let { resolveRequester(it) }
+                        val downReq = orderedDestinations.getOrNull(idx + 1)?.let { resolveRequester(it) }
                         SidebarNavItem(
                             destination = dest,
                             isSelected = isSelected,
@@ -169,7 +180,9 @@ fun NexusSidebar(
                             iconSize = iconSize,
                             itemSpacing = itemSpacing,
                             labelSp = labelSp,
-                            focusRequester = itemRequester,
+                            focusRequester = resolveRequester(dest),
+                            upRequester = upReq,
+                            downRequester = downReq,
                             onEnterWorkspace = { onEnterWorkspace(dest) }
                         )
                     }
@@ -181,14 +194,11 @@ fun NexusSidebar(
                     verticalArrangement = Arrangement.spacedBy(navGap),
                     horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start
                 ) {
-                    val isSettingsSelected = currentDestination == NavDestination.SETTINGS
-                    val settingsRequester = if (isSettingsSelected && externalFocusRequester != null) {
-                        externalFocusRequester
-                    } else {
-                        navRequesters.getValue(NavDestination.SETTINGS)
-                    }
+                    val settingsIdx = orderedDestinations.lastIndex
+                    val settingsDest = orderedDestinations[settingsIdx]
+                    val isSettingsSelected = currentDestination == settingsDest
                     SidebarNavItem(
-                        destination = NavDestination.SETTINGS,
+                        destination = settingsDest,
                         isSelected = isSettingsSelected,
                         compactRail = compactRail,
                         palette = palette,
@@ -198,8 +208,10 @@ fun NexusSidebar(
                         iconSize = iconSize,
                         itemSpacing = itemSpacing,
                         labelSp = labelSp,
-                        focusRequester = settingsRequester,
-                        onEnterWorkspace = { onEnterWorkspace(NavDestination.SETTINGS) }
+                        focusRequester = resolveRequester(settingsDest),
+                        upRequester = orderedDestinations.getOrNull(settingsIdx - 1)?.let { resolveRequester(it) },
+                        downRequester = null,
+                        onEnterWorkspace = { onEnterWorkspace(settingsDest) }
                     )
                     if (!compactRail) {
                         Text(
@@ -239,8 +251,8 @@ fun NexusSidebar(
 
 /**
  * Single permanent Row focus node — NEVER swaps between Box and Row on collapse/expand.
- * Pressing OK or Right on any tab activates that destination and sends focus straight
- * to Row 0, Item 0 of the active screen.
+ * D-Pad Up/Down moves sequentially across all 6 tabs; only OK/Center/Enter activates and
+ * moves focus naturally to the first usable child inside the target screen.
  */
 @Composable
 private fun SidebarNavItem(
@@ -255,6 +267,8 @@ private fun SidebarNavItem(
     itemSpacing: Dp,
     labelSp: TextUnit,
     focusRequester: FocusRequester,
+    upRequester: FocusRequester?,
+    downRequester: FocusRequester?,
     onEnterWorkspace: () -> Unit
 ) {
     val tokens = LocalNexusTokens.current
@@ -264,11 +278,11 @@ private fun SidebarNavItem(
     val slideX by animateDpAsState(
         targetValue = when {
             compactRail -> 0.dp
-            isFocused -> metrics.gapSm
-            isSelected -> metrics.gapXs * 0.5f
+            isFocused -> metrics.gapXs * 0.85f
+            isSelected -> metrics.gapXs * 0.35f
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
         label = "sidebarItemSlide"
     )
     val indicatorHeight by animateDpAsState(
@@ -277,7 +291,7 @@ private fun SidebarNavItem(
             isSelected -> iconSize
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
         label = "sidebarBarHeight"
     )
 
@@ -288,15 +302,29 @@ private fun SidebarNavItem(
             .graphicsLayer {
                 translationX = slideX.toPx()
             }
+            .focusProperties {
+                up = upRequester ?: FocusRequester.Cancel
+                down = downRequester ?: FocusRequester.Cancel
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
             .onPreviewKeyEvent { event ->
-                // Pressing Right on ANY focused sidebar tab activates it and enters its first focusable child
-                if (event.key == Key.DirectionRight) {
-                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                        onEnterWorkspace()
+                when (event.key) {
+                    Key.DirectionUp -> {
+                        if (event.type == KeyEventType.KeyDown && upRequester != null) {
+                            runCatching { upRequester.requestFocus() }
+                        }
+                        true
                     }
-                    true
-                } else {
-                    false
+                    Key.DirectionDown -> {
+                        if (event.type == KeyEventType.KeyDown && downRequester != null) {
+                            runCatching { downRequester.requestFocus() }
+                        }
+                        true
+                    }
+                    // Consume Left/Right cleanly on the sidebar; only OK/Center/Enter opens the focused screen
+                    Key.DirectionRight, Key.DirectionLeft -> true
+                    else -> false
                 }
             }
             .focusRequester(focusRequester)
@@ -304,7 +332,7 @@ private fun SidebarNavItem(
                 palette = palette,
                 isSelected = isSelected,
                 cornerRadius = tokens.radiusLg,
-                scaleOnFocus = if (compactRail) 1.055f else 1.045f,
+                scaleOnFocus = if (compactRail) 1.04f else 1.032f,
                 borderlessWhenIdle = true,
                 onFocusStateChanged = { isFocused = it },
                 onClick = { onEnterWorkspace() }

@@ -284,8 +284,8 @@ fun Modifier.tvGlassFocusable(
     )
     val liftY by animateFloatAsState(
         targetValue = when {
-            isDpadFocused -> -3.2f
-            isHovered -> -1.8f
+            isDpadFocused -> -2.0f
+            isHovered -> -1.2f
             else -> 0f
         },
         animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
@@ -320,25 +320,25 @@ fun Modifier.tvGlassFocusable(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                // Multi-tone feathered Android TV focus halo: wide secondary bloom -> accent corona -> crisp white-tinted inner glow
+                // Balanced dual-tone Android TV focus halo kept crisp inside standard item gutters (no edge clipping)
                 val baseCr = resolvedCornerRadius.toPx()
-                val spreadOuter = (tokens.focusHaloWidth * 4.2f).toPx()
+                val spreadOuter = (tokens.focusHaloWidth * 2.15f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloSecondary.copy(alpha = 0.075f * glowAlpha),
+                    color = palette.focusHaloSecondary.copy(alpha = 0.11f * glowAlpha),
                     topLeft = Offset(-spreadOuter, -spreadOuter),
                     size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                 )
-                val spreadMid = (tokens.focusHaloWidth * 2.2f).toPx()
+                val spreadMid = (tokens.focusHaloWidth * 1.25f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.15f * glowAlpha),
+                    color = palette.accent.copy(alpha = 0.19f * glowAlpha),
                     topLeft = Offset(-spreadMid, -spreadMid),
                     size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
                 )
-                val spreadInner = (tokens.focusHaloWidth * 0.95f).toPx()
+                val spreadInner = (tokens.focusHaloWidth * 0.55f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloPrimary.copy(alpha = 0.24f * glowAlpha),
+                    color = palette.focusHaloPrimary.copy(alpha = 0.28f * glowAlpha),
                     topLeft = Offset(-spreadInner, -spreadInner),
                     size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
@@ -475,14 +475,14 @@ fun Modifier.cinemaCircleFocusable(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                // Multi-ring radial glow halo giving circular TV playback buttons high-contrast 10ft focus illumination
-                val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 4.2f).toPx()
+                // Crisp multi-ring radial glow halo sized to stay cleanly within OSD bar gutters
+                val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 2.25f).toPx()
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.28f * glowAlpha),
-                            accentColor.copy(alpha = 0.36f * glowAlpha),
-                            accentColor.copy(alpha = 0.13f * glowAlpha),
+                            Color.White.copy(alpha = 0.30f * glowAlpha),
+                            accentColor.copy(alpha = 0.38f * glowAlpha),
+                            accentColor.copy(alpha = 0.14f * glowAlpha),
                             Color.Transparent
                         ),
                         radius = outerRadius

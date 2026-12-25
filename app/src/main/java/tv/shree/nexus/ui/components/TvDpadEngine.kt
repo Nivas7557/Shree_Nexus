@@ -189,6 +189,9 @@ class TvDpadDirector {
         }
     }
 
+    // Returns true when any node in the active workspace layer currently owns focus.
+    fun hasActiveWorkspaceFocus(): Boolean = activeWorkspaceLayer?.hasFocusedNode() == true
+
     // Returns true when any popup, drawer, or modal layer is open above workspaces.
     fun hasOpenModal(): Boolean = modalStack.isNotEmpty()
 

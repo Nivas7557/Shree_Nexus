@@ -147,7 +147,7 @@ iv) Live TV Android PiP on Home (Optional):
 3. Remote & PiP -> xvi) Media3 D-Pad Left = b
 3. Remote & PiP -> xvii) Media3 D-Pad Right = c
 3. Remote & PiP -> xviii) Media3 D-Pad Up = d
-3. Remote & PiP -> xix) Media3 D-Pad Down = e
+3. Remote & PiP -> xix) Media3 D-Pad Down = d
 3. Remote & PiP -> xx) Media3 Center OK = a
 3. Remote & PiP -> xxi) Media3 Menu / Info = e
 3. Remote & PiP -> xxii) Media3 Play / Pause = a

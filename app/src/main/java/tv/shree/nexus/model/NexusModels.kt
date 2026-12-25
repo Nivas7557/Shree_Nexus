@@ -1005,7 +1005,7 @@ data class NexusSettingsState(
     val playerKeyLeft: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyLeftId, PlayerRemoteAction.SEEK_BACK)
     val playerKeyRight: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyRightId, PlayerRemoteAction.SEEK_FORWARD)
     val playerKeyUp: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyUpId, PlayerRemoteAction.SHOW_CONTROLS)
-    val playerKeyDown: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyDownId, PlayerRemoteAction.PLAYBACK_TOOLS)
+    val playerKeyDown: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyDownId, PlayerRemoteAction.SHOW_CONTROLS)
     val playerKeyOk: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyOkId, PlayerRemoteAction.PLAY_PAUSE)
     val playerKeyMenu: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyMenuId, PlayerRemoteAction.PLAYBACK_TOOLS)
     val playerKeyPlayPause: PlayerRemoteAction get() = PlayerRemoteAction.fromId(playerKeyPlayPauseId, PlayerRemoteAction.PLAY_PAUSE)

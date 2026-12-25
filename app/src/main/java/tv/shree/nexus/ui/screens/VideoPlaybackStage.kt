@@ -331,7 +331,6 @@ internal fun ActiveVideoPlaybackStage(
                     )
                 }
             }
-            VideoPlayerEngine.releaseSafely(exoPlayer)
         }
     }
 
