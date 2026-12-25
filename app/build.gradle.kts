@@ -130,6 +130,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = false
+        renderScript = false
+        shaders = false
+        viewBinding = false
     }
 
     compileOptions {
@@ -160,6 +164,8 @@ android {
                 "/META-INF/*.version",
                 "/META-INF/CHANGES",
                 "/META-INF/README.md",
+                "/META-INF/INDEX.LIST",
+                "/META-INF/proguard/*",
                 "META-INF/*.kotlin_module",
                 "kotlin-tooling-metadata.json",
                 "DebugProbesKt.bin"

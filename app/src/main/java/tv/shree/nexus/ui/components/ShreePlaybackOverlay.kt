@@ -3301,12 +3301,22 @@ private fun ColumnScope.PlayerSettingsContent(
         }
 
         // 2. Min Buffer Duration
-        SettingSectionLabel("Min Buffer Time (${settings.minBufferSec}s)", palette)
+        SettingSectionLabel("Min Buffer Time (${settings.minBufferSec}s)  •  60s Back-Buffer", palette)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-            listOf(10, 15, 30, 60).forEach { sec ->
+            listOf(2, 5, 7, 10).forEach { sec ->
                 OptionChip("${sec}s", settings.minBufferSec == sec, palette, Modifier.weight(1f)) {
-                    val safeMax = settings.maxBufferSec.coerceAtLeast(sec + 15)
-                    onUpdateSettings(settings.copy(minBufferSec = sec, maxBufferSec = safeMax))
+                    val safeMax = settings.maxBufferSec.coerceAtLeast((sec + 20).coerceAtLeast(30))
+                    val maxThresholdMs = sec * 1000
+                    val safeStart = settings.startBufferMs.coerceAtMost(maxThresholdMs)
+                    val safeRebuf = settings.rebufferMs.coerceIn(safeStart, maxThresholdMs)
+                    onUpdateSettings(
+                        settings.copy(
+                            minBufferSec = sec,
+                            maxBufferSec = safeMax,
+                            startBufferMs = safeStart,
+                            rebufferMs = safeRebuf
+                        )
+                    )
                 }
             }
         }
@@ -3314,9 +3324,9 @@ private fun ColumnScope.PlayerSettingsContent(
         // 3. Max Buffer Duration
         SettingSectionLabel("Max Buffer Time (${settings.maxBufferSec}s)", palette)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-            listOf(30, 50, 120, 240).forEach { sec ->
+            listOf(30, 60, 120, 240).forEach { sec ->
                 OptionChip("${sec}s", settings.maxBufferSec == sec, palette, Modifier.weight(1f)) {
-                    val safeMin = settings.minBufferSec.coerceAtMost(sec - 5).coerceAtLeast(5)
+                    val safeMin = settings.minBufferSec.coerceAtMost(sec - 5).coerceAtLeast(2)
                     onUpdateSettings(settings.copy(minBufferSec = safeMin, maxBufferSec = sec))
                 }
             }

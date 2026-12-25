@@ -283,13 +283,17 @@ object ExoPlayerPool {
         // trimOnReset = true ensures stop() + clearMediaItems() immediately frees allocated buffer chunks
         val allocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
         val targetBufferBytes = computeLiveBufferCapBytes(appContext, config.timeshiftMinutes)
+        val liveMinMs = config.minBufferMs.coerceAtLeast(2_000)
+        val liveMaxMs = config.maxBufferMs.coerceAtLeast(liveMinMs + 5_000)
+        val liveStartMs = config.startBufferMs.coerceIn(500, liveMinMs)
+        val liveRebufMs = config.rebufferMs.coerceIn(liveStartMs, liveMinMs)
         val loadControl = DefaultLoadControl.Builder()
             .setAllocator(allocator)
             .setBufferDurationsMs(
-                config.minBufferMs,
-                config.maxBufferMs,
-                config.startBufferMs,
-                config.rebufferMs
+                liveMinMs,
+                liveMaxMs,
+                liveStartMs,
+                liveRebufMs
             )
             .setTargetBufferBytes(targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(true)

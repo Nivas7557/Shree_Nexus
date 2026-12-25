@@ -261,42 +261,58 @@ object VideoPlayerEngine {
 
         if (isLocalPlayback) {
             builder.setBufferDurationsMs(
-                if (isConstrained) 15_000 else DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                if (isConstrained) 10_000 else DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
                 if (isConstrained) 30_000 else DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
                 500,
                 1_000
             )
+            // Keep a short rolling RAM back-buffer for instant backward skips on local files too
+            builder.setBackBuffer(if (isConstrained) 20_000 else 30_000, /* retainBackBufferFromKeyframe = */ true)
             builder.setPrioritizeTimeOverSizeThresholds(true)
             return builder.build()
         }
 
+        // Honor 2s/5s/7s/10s (and higher) min buffer selections while preventing invalid ExoPlayer bounds
         val minBufMs = if (isTelegramLiveProxy) {
-            (settings.minBufferSec.coerceIn(6, 25)) * 1000
+            (settings.minBufferSec.coerceIn(2, 25)) * 1000
         } else {
-            (settings.minBufferSec.coerceIn(5, if (isConstrained) 45 else 120)) * 1000
+            (settings.minBufferSec.coerceIn(2, if (isConstrained) 45 else 120)) * 1000
         }
         val maxBufMs = if (isTelegramLiveProxy) {
-            (settings.maxBufferSec.coerceIn(15, 45) * 1000).coerceAtLeast(minBufMs + 5_000)
+            (settings.maxBufferSec.coerceIn(15, 60) * 1000).coerceAtLeast(minBufMs + 10_000)
         } else {
-            (settings.maxBufferSec.coerceIn(15, if (isConstrained) 60 else 300) * 1000).coerceAtLeast(minBufMs + 5_000)
+            (settings.maxBufferSec.coerceIn(20, if (isConstrained) 90 else 300) * 1000).coerceAtLeast(minBufMs + 15_000)
         }
+        // Minimize initial streaming latency while never exceeding minBufMs
         val startBufMs = if (isTelegramLiveProxy) {
-            settings.startBufferMs.coerceIn(1_200, 2_500)
+            settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(2_000))
         } else {
-            // Android TV requires at least 1500ms initial buffer to prevent immediate stall and flickering
-            settings.startBufferMs.coerceIn(1_500, minBufMs)
+            settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(2_500))
         }
+        // Cushion low-bandwidth stalls safely while guaranteeing startBufMs <= rebufMs <= minBufMs
         val rebufMs = if (isTelegramLiveProxy) {
-            settings.rebufferMs.coerceIn(startBufMs, 3_500)
+            settings.rebufferMs.coerceIn(startBufMs, minBufMs.coerceAtMost(3_500))
         } else {
-            // Minimum 2500ms rebuffer prevents cyclic buffering jitter on Android TV devices
-            settings.rebufferMs.coerceIn(2_500.coerceAtLeast(startBufMs), minBufMs)
+            val rebufFloor = 2_000.coerceAtMost(minBufMs).coerceAtLeast(startBufMs)
+            settings.rebufferMs.coerceIn(rebufFloor, minBufMs)
         }
 
-        builder.setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)
-        val ramSafeCapMb = if (isConstrained) 24 else 48
+        // Rolling RAM-only back-buffer (0s at fresh start, grows up to 60s as playback advances, never writes to disk).
+        // Keeps already-buffered forward segments intact when seeking back (e.g., -10s from 15:40 -> 15:30).
+        val backBufferMs = when {
+            isConstrained -> 45_000
+            isTelegramLiveProxy -> 30_000
+            else -> 60_000
+        }
+
+        builder
+            .setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)
+            .setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ true)
+
+        // Size memory cap generously enough to hold both 60s back-buffer and forward buffer without OOM on low-RAM TVs
+        val ramSafeCapMb = if (isConstrained) 32 else 96
         val effectiveCapMb = when {
-            isTelegramLiveProxy -> 16
+            isTelegramLiveProxy -> 24
             settings.bufferSizeMb > 0 -> settings.bufferSizeMb.coerceAtMost(ramSafeCapMb)
             isConstrained -> ramSafeCapMb
             else -> 0

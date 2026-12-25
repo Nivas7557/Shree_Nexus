@@ -56,8 +56,8 @@ import kotlinx.coroutines.launch
 // ============================================================================
 
 private const val TV_LONG_PRESS_MS = 480L
-private const val TV_SPRING_DAMPING = 0.84f
-private const val TV_SPRING_STIFFNESS = 520f
+private const val TV_SPRING_DAMPING = 1.0f
+private const val TV_SPRING_STIFFNESS = 380f
 
 /**
  * Process-wide OK/Enter release guard shared by TV cards, modals, and the ShreeSurf
@@ -297,7 +297,7 @@ fun Modifier.tvGlassFocusable(
             isHovered -> 0.6f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
         label = "tvCardGlow"
     )
 
@@ -315,7 +315,6 @@ fun Modifier.tvGlassFocusable(
             scaleX = scale
             scaleY = scale
             translationY = liftY
-            this.shape = shape
             clip = false
         }
         .drawBehind {
@@ -444,7 +443,7 @@ fun Modifier.cinemaCircleFocusable(
             isHovered -> 0.6f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 480f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
         label = "cinemaControlGlow"
     )
 

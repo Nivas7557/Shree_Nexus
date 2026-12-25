@@ -140,8 +140,8 @@ class NexusStore(context: Context) {
             streamQualityCapId = prefs.getString("stream_quality_cap", CompiledSettingDefaults.streamQualityCapId)
                 ?: CompiledSettingDefaults.streamQualityCapId,
             desktopUserAgent = prefs.getBoolean("desktop_user_agent", CompiledSettingDefaults.desktopUserAgent),
-            minBufferSec = prefs.getInt("player_min_buffer_sec", 15).coerceIn(5, 120),
-            maxBufferSec = prefs.getInt("player_max_buffer_sec", 50).coerceIn(15, 300),
+            minBufferSec = prefs.getInt("player_min_buffer_sec", 5).coerceIn(2, 120),
+            maxBufferSec = prefs.getInt("player_max_buffer_sec", 60).coerceIn(15, 300),
             startBufferMs = prefs.getInt("player_start_buffer_ms", 1200).coerceIn(500, 10_000),
             rebufferMs = prefs.getInt("player_rebuffer_ms", 2200).coerceIn(1000, 15_000),
             bufferSizeMb = prefs.getInt("player_buffer_size_mb", 0).coerceIn(0, 512),

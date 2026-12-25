@@ -185,10 +185,10 @@ enum class BufferProfile(
     val rebufferMs: Int,
     val bufferSizeMb: Int
 ) {
-    LOW_LATENCY("low_latency", "Fast Start", 10, 30, 800, 1500, 0),
-    BALANCED("balanced", "Balanced", 15, 50, 1200, 2200, 64),
-    CINEMA("cinema", "Cinema Smooth", 30, 120, 2500, 4000, 128),
-    ULTRA("ultra", "Ultra Stream", 60, 240, 4000, 6000, 256);
+    LOW_LATENCY("low_latency", "Fast Start", 2, 30, 800, 1500, 0),
+    BALANCED("balanced", "Balanced", 5, 60, 1200, 2200, 64),
+    CINEMA("cinema", "Cinema Smooth", 7, 120, 1800, 3200, 128),
+    ULTRA("ultra", "Ultra Stream", 10, 240, 2500, 4500, 256);
 
     companion object {
         fun fromId(id: String?): BufferProfile = entries.find { it.id == id } ?: BALANCED
@@ -837,8 +837,8 @@ data class NexusSettingsState(
     val streamQualityCapId: String = CompiledSettingDefaults.streamQualityCapId,
     val desktopUserAgent: Boolean = CompiledSettingDefaults.desktopUserAgent,
     // In-player ExoPlayer buffer, decoder, seek, subtitle & fullscreen brightness preferences
-    val minBufferSec: Int = 15,
-    val maxBufferSec: Int = 50,
+    val minBufferSec: Int = 5,
+    val maxBufferSec: Int = 60,
     val startBufferMs: Int = 1200,
     val rebufferMs: Int = 2200,
     val bufferSizeMb: Int = 0,

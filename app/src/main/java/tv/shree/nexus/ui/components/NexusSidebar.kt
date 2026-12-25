@@ -282,7 +282,7 @@ private fun SidebarNavItem(
             isSelected -> metrics.gapXs * 0.35f
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "sidebarItemSlide"
     )
     val indicatorHeight by animateDpAsState(
@@ -291,7 +291,7 @@ private fun SidebarNavItem(
             isSelected -> iconSize
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "sidebarBarHeight"
     )
 

@@ -36,9 +36,9 @@ data class NexusDesignTokens(
     val sidebarCollapsedWidth: Dp = 66.dp,
     val sidebarItemHeight: Dp = 42.dp,
 
-    // Pixel-sharp 1.0f idle scale with crisp 1.04x GPU pop on focus (zero downscale blur!)
+    // Pixel-sharp 1.0f idle scale with subtle, calm GPU lift on focus (zero jarring pop or downscale blur)
     val idleScaleCard: Float = 1.0f,
-    val focusScaleCard: Float = 1.04f,
+    val focusScaleCard: Float = 1.032f,
     val idleScaleCircle: Float = 1.0f,
     val focusScaleCircle: Float = 1.06f,
     val focusBorderWidth: Dp = 1.15.dp,
@@ -46,10 +46,10 @@ data class NexusDesignTokens(
     val selectedBorderWidth: Dp = 0.75.dp,
     val idleBorderWidth: Dp = 0.75.dp,
 
-    // Crisp, uniform motion timings (ms)
-    val animFastMs: Int = 130,
-    val animStandardMs: Int = 170,
-    val animFadeMs: Int = 150,
+    // Smooth, uniform motion timings (ms)
+    val animFastMs: Int = 150,
+    val animStandardMs: Int = 200,
+    val animFadeMs: Int = 180,
 
     // Dynamic scannable QR card dimensions for TV remote phone-input dialogs
     val qrDisplaySize: Dp = 224.dp,
@@ -80,9 +80,9 @@ fun ProvideNexusDesignTokens(
             sidebarCollapsedWidth = metrics.canonicalPctW(0.064f, 60.dp, 72.dp),
             sidebarItemHeight = metrics.canonicalPctH(0.074f, 38.dp, 46.dp),
             idleScaleCard = 1.0f,
-            focusScaleCard = if (isLeanbackMode) 1.045f else 1.038f,
+            focusScaleCard = if (isLeanbackMode) 1.032f else 1.028f,
             idleScaleCircle = 1.0f,
-            focusScaleCircle = if (isLeanbackMode) 1.10f else 1.08f,
+            focusScaleCircle = if (isLeanbackMode) 1.07f else 1.06f,
             focusBorderWidth = metrics.scaledDp(if (isLeanbackMode) 1.25f else 1.05f, min = 0.9f, max = 1.6f),
             focusHaloWidth = metrics.scaledDp(if (isLeanbackMode) 2.2f else 1.8f, min = 1.5f, max = 2.8f),
             selectedBorderWidth = metrics.hairlineWidth,
