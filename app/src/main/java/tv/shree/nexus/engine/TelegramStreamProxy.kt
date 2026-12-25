@@ -101,6 +101,8 @@ object TelegramStreamProxy {
     private const val PROGRESSIVE_IDLE_TIMEOUT_MS = 90_000L
     private const val MAX_CACHED_ENTRIES = 2
     private const val MAX_SUBCHUNK_FILL_PASSES = 6
+    private const val MAX_SUBCHUNK_RETRIES = 3
+    private const val LIVE_ENTRY_PROTECT_WINDOW_MS = 10L * 60_000L // 10 min pause/re-open protection for live WebView entries
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val clientPool = Executors.newFixedThreadPool(12) { r ->
@@ -280,17 +282,23 @@ object TelegramStreamProxy {
     }
 
     fun cleanupIdleCache(context: Context, activeUrls: Set<String> = emptySet()) {
+        val now = System.currentTimeMillis()
         val activeIds = activeUrls.mapNotNull { extractStreamIdFromProxyUrl(it) }.toSet()
+        val liveProtectedPaths = mutableSetOf<String>()
         val iterator = entries.entries.iterator()
         while (iterator.hasNext()) {
             val (id, entry) = iterator.next()
-            if (id !in activeIds) {
+            val keepLive = id in activeIds ||
+                (entry.webViewRef.get() != null && (now - entry.lastAccessMs) < LIVE_ENTRY_PROTECT_WINDOW_MS)
+            if (!keepLive) {
                 entry.releaseResources(deleteTempFile = true)
                 urlToId.remove(entry.sourceUrl)
                 iterator.remove()
+            } else {
+                entry.cacheFile?.absolutePath?.let { liveProtectedPaths.add(it) }
             }
         }
-        val protectedPaths = getProtectedCacheFilePaths(activeUrls)
+        val protectedPaths = getProtectedCacheFilePaths(activeUrls) + liveProtectedPaths
         val dir = File(context.applicationContext.cacheDir, "tg_live_cache")
         if (dir.exists() && dir.isDirectory) {
             dir.listFiles()?.forEach { file ->
@@ -311,7 +319,7 @@ object TelegramStreamProxy {
                 entry.blockCache.clear()
             }
             val isStaleIdle = evictIdleEntries &&
-                (entry.webViewRef.get() == null || (now - entry.lastAccessMs) > PROGRESSIVE_IDLE_TIMEOUT_MS)
+                (entry.webViewRef.get() == null || (now - entry.lastAccessMs) > LIVE_ENTRY_PROTECT_WINDOW_MS)
             if (isStaleIdle) {
                 entry.releaseResources(deleteTempFile = true)
                 urlToId.remove(entry.sourceUrl)
@@ -744,6 +752,7 @@ object TelegramStreamProxy {
             writeSimpleResponse(output, 503, "Telegram tab closed")
             return
         }
+        entry.lastAccessMs = System.currentTimeMillis()
 
         if (method == "HEAD" && entry.knownSize > 0L) {
             val headResp = buildString {
@@ -839,6 +848,7 @@ object TelegramStreamProxy {
                 output.flush()
             }.onFailure { return }
 
+            entry.lastAccessMs = System.currentTimeMillis()
             cursor += writeLen.toLong()
             if (cursor <= finalEnd) {
                 scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
@@ -925,12 +935,30 @@ object TelegramStreamProxy {
                 }
                 if (currentEnd < nextReqStart) break
 
-                val part = fetchSingleRangeFromWebView(wv, entry.sourceUrl, nextReqStart, currentEnd)
+                var part: RangeChunkResult? = null
+                var attempt = 0
+                while (attempt <= MAX_SUBCHUNK_RETRIES) {
+                    if (entries[entry.id] !== entry || entry.webViewRef.get() == null) break
+                    val candidate = fetchSingleRangeFromWebView(wv, entry.sourceUrl, nextReqStart, currentEnd)
+                    val isValidOffset = candidate != null &&
+                        candidate.bytes.isNotEmpty() &&
+                        (candidate.statusCode in 200..299 || candidate.statusCode == 206) &&
+                        candidate.rangeStart == nextReqStart
+                    if (isValidOffset) {
+                        part = candidate
+                        break
+                    }
+                    attempt++
+                    if (attempt <= MAX_SUBCHUNK_RETRIES && entry.webViewRef.get() != null) {
+                        runCatching { Thread.sleep(150L * attempt) }
+                    }
+                }
                 if (part == null || part.bytes.isEmpty()) break
                 if (part.statusCode !in 200..299 && part.statusCode != 206) break
                 // Reject any misaligned payload so byte-0 or wrong-offset chunks NEVER enter the stream!
                 if (part.rangeStart != nextReqStart) break
 
+                entry.lastAccessMs = System.currentTimeMillis()
                 if (part.totalSize > 0L) {
                     discoveredTotal = part.totalSize
                     if (entry.knownSize <= 0L) entry.knownSize = part.totalSize

@@ -449,11 +449,15 @@ fun ShreeNexusApp(
     var livePipHeight by remember { mutableIntStateOf(9) }
     var livePipPlaying by remember { mutableStateOf(false) }
     val latestSettings by rememberUpdatedState(settings)
+    val latestDestination by rememberUpdatedState(currentDestination)
+    val latestHasMountedBrowser by rememberUpdatedState(hasMountedBrowser)
+    val latestActiveSession by rememberUpdatedState(activeSession)
     val lifecycleOwner = LocalLifecycleOwner.current
     val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
     val showAppUpdatePrompt by AppUpdaterEngine.showPromptModal.collectAsStateWithLifecycle()
     // Collect active download tasks, Live TV playback activity, and background sync status reactively
     val activeDownloadTasks by downloadManager.activeTasks.collectAsStateWithLifecycle()
+    val latestActiveDownloads by rememberUpdatedState(activeDownloadTasks)
     val isLiveTvStreaming by ExoPlayerPool.liveStreamActive.collectAsStateWithLifecycle()
     val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
 
@@ -552,9 +556,15 @@ fun ShreeNexusApp(
         tv.shree.nexus.engine.BrowserVpnManager.syncTunnelFromSettings(context, settings)
     }
 
-    // Release idle hidden WebView renderer when OS or LMKD watchdog reports memory pressure while another tab is active
+    // Release idle hidden WebView renderer when OS or LMKD watchdog reports memory pressure while another tab is active,
+    // except while an active Telegram proxy stream or download depends on that live WebView session.
     LaunchedEffect(memoryTrimEpoch) {
-        if (memoryTrimEpoch > 0 && hasMountedBrowser && currentDestination != NavDestination.BROWSER) {
+        val activeStreamProtected = (latestActiveSession?.uri?.let {
+            TelegramStreamProxy.isLocalTelegramProxyUrl(it) && !TelegramStreamProxy.isDeadLocalProxyUrl(it)
+        } == true) || latestActiveDownloads.keys.any {
+            TelegramStreamProxy.isLocalTelegramProxyUrl(it) && !TelegramStreamProxy.isDeadLocalProxyUrl(it)
+        }
+        if (memoryTrimEpoch > 0 && hasMountedBrowser && currentDestination != NavDestination.BROWSER && !activeStreamProtected) {
             hasMountedBrowser = false
         }
     }
@@ -579,7 +589,12 @@ fun ShreeNexusApp(
                     CrashLogger.recordEvent("LIFECYCLE", "ON_STOP")
                     MemoryGuardEngine.stopAutoMonitor()
                     MemoryGuardEngine.handleUiHidden(context)
-                    if (currentDestination != NavDestination.BROWSER && hasMountedBrowser) {
+                    val activeStreamProtected = (latestActiveSession?.uri?.let {
+                        TelegramStreamProxy.isLocalTelegramProxyUrl(it) && !TelegramStreamProxy.isDeadLocalProxyUrl(it)
+                    } == true) || latestActiveDownloads.keys.any {
+                        TelegramStreamProxy.isLocalTelegramProxyUrl(it) && !TelegramStreamProxy.isDeadLocalProxyUrl(it)
+                    }
+                    if (latestDestination != NavDestination.BROWSER && latestHasMountedBrowser && !activeStreamProtected) {
                         hasMountedBrowser = false
                     }
                 }

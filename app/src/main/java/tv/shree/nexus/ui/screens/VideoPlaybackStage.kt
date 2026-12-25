@@ -69,6 +69,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.shree.nexus.engine.ActiveDownloadProgress
@@ -337,7 +338,7 @@ internal fun ActiveVideoPlaybackStage(
     DisposableEffect(activeSession.uri) {
         onDispose {
             val appCtx = context.applicationContext
-            val activeUrls = downloadManager.activeTasks.value.keys
+            val activeUrls = downloadManager.activeTasks.value.keys + activeSession.uri
             scope.launch(Dispatchers.IO) {
                 downloadManager.purgeExpiredDownloads()
                 TelegramStreamProxy.cleanupIdleCache(appCtx, activeUrls)
@@ -403,6 +404,7 @@ internal fun ActiveVideoPlaybackStage(
     )
 
     var liveAutoRetries by remember(playerConfigKey) { mutableIntStateOf(0) }
+    var liveRetryJob by remember(playerConfigKey) { mutableStateOf<Job?>(null) }
 
     // Attach ExoPlayer listener for video geometry, subtitle cues, audio DSP ID, and VPN failover errors
     DisposableEffect(exoPlayer, aspectFrameRef, aiSurfaceRef, subtitleViewRef, isTelegramLiveProxy) {
@@ -447,18 +449,34 @@ internal fun ActiveVideoPlaybackStage(
                 if (playbackState == Player.STATE_READY) {
                     playbackErrorMessage = null
                     playerFailureDiagnostic = null
+                    liveAutoRetries = 0
+                    liveRetryJob?.cancel()
+                    liveRetryJob = null
                     videoAudioSessionId = runCatching { exoPlayer.audioSessionId }.getOrDefault(videoAudioSessionId)
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 val deadProxyNow = TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
-                if (isTelegramLiveProxy && !deadProxyNow && liveAutoRetries < 2) {
-                    liveAutoRetries++
-                    val resumePos = exoPlayer.currentPosition.coerceAtLeast(livePositionRef.longValue)
-                    exoPlayer.prepare()
-                    if (!isTelegramProgressiveOnly && resumePos > 3000L) exoPlayer.seekTo(resumePos)
-                    exoPlayer.playWhenReady = true
+                if (isTelegramLiveProxy && !deadProxyNow && liveAutoRetries < 3) {
+                    val attempt = ++liveAutoRetries
+                    val resumePos = runCatching { exoPlayer.currentPosition }
+                        .getOrDefault(0L)
+                        .coerceAtLeast(livePositionRef.longValue)
+                    liveRetryJob?.cancel()
+                    liveRetryJob = scope.launch {
+                        delay(650L * attempt)
+                        if (TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)) {
+                            exoPlayer.stop()
+                            playbackErrorMessage = "Telegram stream session expired or closed. Tap Auto Re-Capture to refresh."
+                            return@launch
+                        }
+                        runCatching {
+                            exoPlayer.prepare()
+                            if (!isTelegramProgressiveOnly && resumePos > 3000L) exoPlayer.seekTo(resumePos)
+                            exoPlayer.playWhenReady = true
+                        }
+                    }
                     return
                 }
 
@@ -499,14 +517,19 @@ internal fun ActiveVideoPlaybackStage(
                 val detail = error.cause?.message?.take(72) ?: error.errorCodeName
                 playbackErrorMessage = when {
                     isOfflineLocalFile -> "Could not decode or read this local file ($detail)."
-                    isTelegramLiveProxy -> "Telegram stream session expired or closed. Tap Auto Re-Capture to refresh."
+                    isTelegramLiveProxy && deadProxyNow -> "Telegram stream session expired or closed. Tap Auto Re-Capture to refresh."
+                    isTelegramLiveProxy -> "Telegram chunk timed out or stalled ($detail). Tap Retry or Auto Re-Capture to continue."
                     diag != null && diag.kind != BrowserVpnManager.StreamFailureKind.NONE -> diag.detail
                     else -> "Stream link expired or failed to load ($detail)."
                 }
             }
         }
         exoPlayer.addListener(listener)
-        onDispose { exoPlayer.removeListener(listener) }
+        onDispose {
+            liveRetryJob?.cancel()
+            liveRetryJob = null
+            exoPlayer.removeListener(listener)
+        }
     }
 
     // Push GPU shader & subtitle state directly to native views without recomposing the video surface
@@ -714,7 +737,7 @@ internal fun ActiveVideoPlaybackStage(
                     isNetworkStream = isNetworkStream,
                     isOfflineLocalFile = isOfflineLocalFile,
                     isTelegramLiveProxy = isTelegramLiveProxy,
-                    isDeadLocalProxy = isDeadLocalProxy,
+                    isDeadLocalProxy = isDeadLocalProxy || TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri),
                     diag = playerFailureDiagnostic,
                     isScreenActive = isScreenActive,
                     showVpnSheet = showVpnSheet,
@@ -905,8 +928,8 @@ private fun VideoPlaybackErrorDialog(
                 .width(metrics.dialogWidthMedium)
                 .heightIn(max = metrics.dialogMaxHeight)
                 .clip(RoundedCornerShape(errorTokens.radiusXl))
-                .background(palette.glossyCardBrush(true, false))
-                .border(metrics.hairlineWidth, palette.glossyBorderBrush(true, false), RoundedCornerShape(errorTokens.radiusXl))
+                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(errorTokens.radiusXl))
                 .tvModalSurface(onDismiss = onExit)
                 .padding(metrics.dialogInnerPad),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -924,7 +947,8 @@ private fun VideoPlaybackErrorDialog(
             Text(
                 text = when {
                     isOfflineLocalFile -> "Local Video Playback Issue"
-                    isTelegramLiveProxy -> "Stream Session Expired"
+                    isTelegramLiveProxy && isDeadLocalProxy -> "Stream Session Expired"
+                    isTelegramLiveProxy -> "Stream Interrupted"
                     diag != null && diag.kind != BrowserVpnManager.StreamFailureKind.NONE -> diag.headline
                     else -> "Stream Unavailable"
                 },
