@@ -323,21 +323,21 @@ fun Modifier.tvGlassFocusable(
                 val baseCr = resolvedCornerRadius.toPx()
                 val spreadOuter = (tokens.focusHaloWidth * 2.15f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloSecondary.copy(alpha = 0.11f * glowAlpha),
+                    color = palette.focusHaloSecondary.copy(alpha = 0.08f * glowAlpha),
                     topLeft = Offset(-spreadOuter, -spreadOuter),
                     size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                 )
                 val spreadMid = (tokens.focusHaloWidth * 1.25f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.19f * glowAlpha),
+                    color = palette.accent.copy(alpha = 0.14f * glowAlpha),
                     topLeft = Offset(-spreadMid, -spreadMid),
                     size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
                 )
                 val spreadInner = (tokens.focusHaloWidth * 0.55f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloPrimary.copy(alpha = 0.28f * glowAlpha),
+                    color = palette.focusHaloPrimary.copy(alpha = 0.21f * glowAlpha),
                     topLeft = Offset(-spreadInner, -spreadInner),
                     size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
@@ -351,13 +351,13 @@ fun Modifier.tvGlassFocusable(
                 brush = palette.glossyCardBrush(focused = isHighlighted, selected = isSelected),
                 shape = shape
             )
-            // Draw upper glass specular sheen so smoked crystal cards catch light smoothly
+            // Draw soft top highlight so matte-organic cards catch ambient light gently
             .drawBehind {
                 val baseCr = resolvedCornerRadius.toPx()
                 val sheenAlpha = when {
-                    isHighlighted -> 0.21f
-                    isSelected -> 0.12f
-                    else -> 0.075f
+                    isHighlighted -> 0.13f
+                    isSelected -> 0.08f
+                    else -> 0.04f
                 }
                 val sheenH = (size.height * 0.30f).coerceAtMost(24.dp.toPx())
                 drawRoundRect(

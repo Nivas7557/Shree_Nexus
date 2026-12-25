@@ -107,12 +107,12 @@ fun CrashLogViewerDialog(
                 modifier = Modifier
                     .width(safeMetrics.pctW(0.90f, safeMetrics.scaledDp(340f, 280f, 380f), safeMetrics.scaledDp(880f, 700f, 980f)).coerceAtMost((safeMetrics.viewportWidth - safeMetrics.padH).coerceAtLeast(safeMetrics.scaledDp(300f, 260f, 340f))))
                     .height(safeMetrics.dialogMaxHeight)
-                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.glassHairline)
                     .tvModalSurface(onDismiss = {
                         if (showQrTransfer) showQrTransfer = false else onDismiss()
                     })
                     .padding(safeMetrics.dialogInnerPad),
-                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
+                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapLg)
             ) {
                 // Header row with title, storage path hint, and action buttons
                 Row(
@@ -234,10 +234,9 @@ fun CrashLogViewerDialog(
                             modifier = Modifier
                                 .weight(0.34f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(safeTokens.radiusMd))
-                                .background(Color(0x28000000))
-                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusMd))
-                                .padding(safeMetrics.gapSm),
+                                .clip(RoundedCornerShape(safeTokens.radiusLg))
+                                .background(Color.White.copy(alpha = 0.03f)),
+                            contentPadding = PaddingValues(safeMetrics.gapMd),
                             verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                         ) {
                             items(logs, key = { it.file.absolutePath }) { item ->
@@ -307,12 +306,18 @@ fun CrashLogViewerDialog(
                             modifier = Modifier
                                 .weight(0.66f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(safeTokens.radiusMd))
-                                .background(Color(0x55000000))
-                                .border(
-                                    width = if (traceFocused) safeMetrics.scaledDp(1.4f, 1.1f, 1.8f) else safeMetrics.hairlineWidth,
-                                    color = if (traceFocused) palette.accent else palette.glassHairline,
-                                    shape = RoundedCornerShape(safeTokens.radiusMd)
+                                .clip(RoundedCornerShape(safeTokens.radiusLg))
+                                .background(Color.White.copy(alpha = 0.035f))
+                                .then(
+                                    if (traceFocused) {
+                                        Modifier.border(
+                                            width = safeMetrics.scaledDp(1.4f, 1.1f, 1.8f),
+                                            color = palette.accent.copy(alpha = 0.72f),
+                                            shape = RoundedCornerShape(safeTokens.radiusLg)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
                                 )
                                 .onFocusChanged { traceFocused = it.isFocused }
                                 .focusable()
@@ -420,10 +425,9 @@ private fun CrashLogQrTransferPane(
                             fontSize = metrics.bodySp,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(tokens.radiusSm))
-                                .background(Color(0x44000000))
-                                .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusSm))
-                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs)
+                                .clip(RoundedCornerShape(tokens.radiusMd))
+                                .background(Color.White.copy(alpha = 0.055f))
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         )
                     }
                 }

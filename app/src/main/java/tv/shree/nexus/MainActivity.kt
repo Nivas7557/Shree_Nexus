@@ -2137,8 +2137,8 @@ private fun FeelGoodAuroraVectorBackground(
                     val primaryOrbRadius = maxOf(w, h) * 0.52f
                     val primaryOrbBrush = Brush.radialGradient(
                         colors = listOf(
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.24f else 0.08f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.10f else 0.03f),
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.05f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.06f else 0.02f),
                             Color.Transparent
                         ),
                         center = primaryOrbCenter,
@@ -2148,19 +2148,19 @@ private fun FeelGoodAuroraVectorBackground(
                     val secondaryOrbRadius = maxOf(w, h) * 0.48f
                     val secondaryOrbBrush = Brush.radialGradient(
                         colors = listOf(
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.20f else 0.06f),
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.08f else 0.02f),
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.12f else 0.04f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.05f else 0.015f),
                             Color.Transparent
                         ),
                         center = secondaryOrbCenter,
                         radius = secondaryOrbRadius
                     )
 
-                    // Rich silk aurora fills giving each theme visible atmospheric depth behind borderless cards
+                    // Gentle atmospheric mist fills giving each natural theme serene depth
                     val upperFillBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.18f else 0.045f),
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.025f),
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.10f else 0.03f),
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.06f else 0.015f),
                             Color.Transparent
                         ),
                         start = Offset(0f, 0f),
@@ -2168,8 +2168,8 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val midFillBrush = Brush.verticalGradient(
                         colors = listOf(
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.15f else 0.04f),
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.08f else 0.018f),
+                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.09f else 0.025f),
+                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.045f else 0.012f),
                             Color.Transparent
                         ),
                         startY = h * 0.45f,
@@ -2177,8 +2177,8 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val lowerFillBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.13f else 0.03f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.07f else 0.015f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.075f else 0.02f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.04f else 0.01f),
                             Color.Transparent
                         ),
                         start = Offset(w * 0.1f, h * 0.70f),
@@ -2186,7 +2186,7 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val prismBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.09f else 0.025f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.045f else 0.015f),
                             Color.Transparent
                         ),
                         start = Offset(w * 0.72f, 0f),
@@ -2195,16 +2195,16 @@ private fun FeelGoodAuroraVectorBackground(
                     val contourBrushA = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.26f else 0.08f),
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.19f else 0.055f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.13f else 0.045f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.09f else 0.03f),
                             Color.Transparent
                         )
                     )
                     val contourBrushB = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.22f else 0.065f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.27f else 0.075f),
+                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.035f),
+                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.04f),
                             Color.Transparent
                         )
                     )

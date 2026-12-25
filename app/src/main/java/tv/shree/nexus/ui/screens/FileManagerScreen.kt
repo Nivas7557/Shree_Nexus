@@ -659,11 +659,10 @@ fun FileManagerScreen(
                     Column(
                         modifier = Modifier
                             .width(metrics.scaledDp(196f))
-                            .clip(RoundedCornerShape(metrics.radiusMd))
+                            .clip(RoundedCornerShape(metrics.radiusLg))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusMd))
                             .tvModalSurface(onDismiss = { showSortMenu = false }, lockFocusExit = true)
-                            .padding(metrics.gapXs),
+                            .padding(metrics.gapSm),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
                         Text(

@@ -899,8 +899,7 @@ fun ShreePlaybackOverlay(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(bottom = if (liftAboveCenterTransport) metrics.scaledDp(138f) else metrics.scaledDp(0f, min = 0f))
-                    .background(Color(0xB8030A09), RoundedCornerShape(metrics.radiusXl))
-                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.52f), RoundedCornerShape(metrics.radiusXl))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.90f), RoundedCornerShape(metrics.radiusPill))
                     .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm)
             ) {
                 Text(
@@ -3549,10 +3548,9 @@ fun BoxScope.StreamDownloadValiditySheet(
                 .padding(horizontal = metrics.padH, vertical = metrics.padV)
                 .clip(RoundedCornerShape(metrics.radiusXl))
                 .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(metrics.radiusXl))
                 .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
-                .padding(metrics.gapMd),
-            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                .padding(metrics.gapLg),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
         ) {
             StreamDownloadValidityContent(
                 title = title,
@@ -3895,8 +3893,8 @@ private fun OptionChip(
     val metrics = LocalNexusMetrics.current
     Box(
         modifier = modifier
-            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusSm, onClick = onClick)
-            .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(7f)),
+            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusPill, borderlessWhenIdle = !isSelected, onClick = onClick)
+            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -4037,13 +4035,8 @@ fun FloatingBadgeCinemaPill(
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(if (badgeActive) accentColor.copy(alpha = 0.22f) else Color(0x99060E0D))
-                .border(
-                    width = metrics.hairlineWidth,
-                    color = if (badgeActive) accentColor.copy(alpha = 0.82f) else Color(0x45FFFFFF),
-                    shape = CircleShape
-                )
-                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(1.5f)),
+                .background(if (badgeActive) accentColor.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.48f))
+                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -4130,8 +4123,8 @@ private fun QuickToolRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusMd, onClick = onClick)
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            .tvGlassFocusable(palette = palette, isSelected = isSelected, cornerRadius = metrics.radiusLg, borderlessWhenIdle = !isSelected, onClick = onClick)
+            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -4205,10 +4198,9 @@ fun BoxScope.StreamQualitySheet(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(metrics.radiusMd))
-                .background(palette.accent.copy(alpha = 0.12f))
-                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.32f), RoundedCornerShape(metrics.radiusMd))
-                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                .clip(RoundedCornerShape(metrics.radiusLg))
+                .background(palette.accent.copy(alpha = 0.10f))
+                .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -4367,12 +4359,11 @@ fun BoxScope.StreamQualitySheet(
                 .padding(end = metrics.padH, bottom = metrics.pctH(0.18f, min = metrics.scaledDp(84f)))
                 .width(metrics.drawerWidthMedium)
                 .heightIn(max = metrics.pctH(0.66f, max = metrics.dialogMaxHeight))
-                .clip(RoundedCornerShape(metrics.radiusLg))
+                .clip(RoundedCornerShape(metrics.radiusXl))
                 .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(metrics.radiusLg))
                 .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
-                .padding(metrics.gapMd),
-            verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                .padding(metrics.gapLg),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
             content = sheetBody
         )
     }

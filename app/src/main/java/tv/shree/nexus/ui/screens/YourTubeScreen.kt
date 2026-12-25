@@ -1188,9 +1188,8 @@ fun YourTubeScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(metrics.radiusLg))
+                            .clip(RoundedCornerShape(metrics.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(metrics.radiusLg))
                             .padding(horizontal = metrics.gapLg, vertical = metrics.gapLg)
                     ) {
                         CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(metrics.badgeSquareSize))
@@ -1262,7 +1261,6 @@ fun YourTubeScreen(
                             .heightIn(max = menuMetrics.dialogMaxHeight)
                             .clip(RoundedCornerShape(menuTokens.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(menuMetrics.hairlineWidth, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(menuTokens.radiusXl))
                             .tvModalSurface(onDismiss = { selectedChannelForMenu = null })
                             .padding(menuMetrics.dialogInnerPad),
                         verticalArrangement = Arrangement.spacedBy(menuMetrics.gapMd)
@@ -1374,9 +1372,8 @@ private fun YourTubeShimmerLoadingGrid(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(metrics.radiusMd))
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.72f))
-                        .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.08f), RoundedCornerShape(metrics.radiusMd))
+                        .clip(RoundedCornerShape(metrics.radiusLg))
+                        .background(Color.White.copy(alpha = 0.035f))
                         .padding(metrics.gapSm),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {

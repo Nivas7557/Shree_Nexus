@@ -2379,10 +2379,9 @@ fun SettingsScreen(
                             .width(dlgMetrics.dialogWidthCompact)
                             .clip(RoundedCornerShape(dlgMetrics.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(dlgMetrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(dlgMetrics.radiusXl))
                             .tvModalSurface(onDismiss = { showResetDefaultsDialog = false })
                             .padding(dlgMetrics.dialogInnerPad),
-                        verticalArrangement = Arrangement.spacedBy(dlgMetrics.gapMd)
+                        verticalArrangement = Arrangement.spacedBy(dlgMetrics.gapLg)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -2483,12 +2482,12 @@ internal fun Modifier.settingsInteractiveSurface(
         palette.glossyCardBrush(focused = false, selected = true)
     }
     val idleBrush = remember(idleFill, palette) {
-        Brush.linearGradient(
-            listOf(
-                idleFill,
-                lerp(palette.cardSurfaceBase, Color.Black, 0.15f).copy(alpha = 0.58f)
-            )
-        )
+        val softBase = if (idleFill.alpha > 0.5f) {
+            Color.White.copy(alpha = 0.045f)
+        } else {
+            idleFill.copy(alpha = idleFill.alpha.coerceAtMost(0.06f))
+        }
+        Brush.verticalGradient(listOf(softBase, softBase.copy(alpha = softBase.alpha * 0.65f)))
     }
 
     // Smooth critically-damped spring scale, lift & outer glow aura on TV D-Pad focus and pointer hover
@@ -2549,25 +2548,25 @@ internal fun Modifier.settingsInteractiveSurface(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                // Balanced dual-tone Android TV focus halo synced with TvFocusModifiers (prevents edge clipping)
+                // Soft restrained focus halo synced with TvFocusModifiers (prevents edge clipping)
                 val baseCr = resolvedCorner.toPx()
                 val spreadOuter = (tokens.focusHaloWidth * 2.15f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloSecondary.copy(alpha = 0.11f * glowAlpha),
+                    color = palette.focusHaloSecondary.copy(alpha = 0.08f * glowAlpha),
                     topLeft = Offset(-spreadOuter, -spreadOuter),
                     size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                 )
                 val spreadMid = (tokens.focusHaloWidth * 1.25f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.19f * glowAlpha),
+                    color = palette.accent.copy(alpha = 0.14f * glowAlpha),
                     topLeft = Offset(-spreadMid, -spreadMid),
                     size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
                 )
                 val spreadInner = (tokens.focusHaloWidth * 0.55f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloPrimary.copy(alpha = 0.28f * glowAlpha),
+                    color = palette.focusHaloPrimary.copy(alpha = 0.21f * glowAlpha),
                     topLeft = Offset(-spreadInner, -spreadInner),
                     size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
@@ -2575,14 +2574,14 @@ internal fun Modifier.settingsInteractiveSurface(
             }
         }
         .background(bgBrush, shape)
-        // Subtle top-edge specular crystal sheen matching core cinema tiles
+        // Soft restrained top highlight matching core matte-organic tiles
         .drawBehind {
             val baseCr = resolvedCorner.toPx()
             val sheenAlpha = when {
-                isFocused -> 0.20f
-                isHovered -> 0.14f
-                isSelected -> 0.10f
-                else -> 0.055f
+                isFocused -> 0.12f
+                isHovered -> 0.08f
+                isSelected -> 0.06f
+                else -> 0.028f
             }
             val sheenH = (size.height * 0.28f).coerceAtMost(20.dp.toPx())
             drawRoundRect(
@@ -2634,7 +2633,7 @@ private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
     )
 }
 
-// Luminous airy frosted section canvas letting aurora backdrop waves breathe softly through
+// Open, calm borderless section surface eliminating boxed-inside-boxed visual noise
 @Composable
 internal fun SettingsGlassCard(
     palette: NexusPalette,
@@ -2648,13 +2647,18 @@ internal fun SettingsGlassCard(
         if (highlighted) {
             Brush.linearGradient(
                 listOf(
-                    palette.accent.copy(alpha = 0.18f),
-                    palette.secondary.copy(alpha = 0.10f),
-                    palette.solidBg.copy(alpha = 0.28f)
+                    palette.accent.copy(alpha = 0.11f),
+                    palette.secondary.copy(alpha = 0.05f),
+                    Color.White.copy(alpha = 0.02f)
                 )
             )
         } else {
-            palette.glossyCardBrush(focused = false, selected = false)
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.032f),
+                    Color.White.copy(alpha = 0.014f)
+                )
+            )
         }
     }
     Column(
@@ -2662,23 +2666,8 @@ internal fun SettingsGlassCard(
             .fillMaxWidth()
             .clip(shape)
             .background(bgBrush)
-            // Delicate top-edge crystal catch giving grouped Settings panels multi-plane glass depth
-            .drawBehind {
-                val cr = metrics.radiusXl.toPx()
-                val sheenH = 18.dp.toPx().coerceAtMost(size.height * 0.25f)
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = if (highlighted) 0.12f else 0.06f), Color.Transparent),
-                        startY = 0f,
-                        endY = sheenH
-                    ),
-                    topLeft = Offset.Zero,
-                    size = Size(size.width, sheenH),
-                    cornerRadius = CornerRadius(cr, cr)
-                )
-            }
-            .padding(metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
+            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
         content = content
     )
 }
@@ -2742,11 +2731,11 @@ internal fun GlassOptionPill(
                 palette = palette,
                 isSelected = isSelected,
                 cornerRadius = metrics.scaledDp(99f),
-                idleFill = Color(0x16FFFFFF),
+                idleFill = Color(0x0EFFFFFF),
                 onFocusStateChanged = { isFocused = it },
                 onClick = onClick
             )
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
@@ -2787,11 +2776,11 @@ internal fun GlassToggleRow(
                 palette = palette,
                 isSelected = false,
                 cornerRadius = metrics.radiusMd,
-                idleFill = Color(0x12FFFFFF)
+                idleFill = Color(0x0AFFFFFF)
             ) {
                 onCheckedChange(!checked)
             }
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2828,9 +2817,9 @@ private fun SystemResourceMeterTile(
     val metrics = LocalNexusMetrics.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(metrics.radiusMd))
-            .background(Color(0x1CFFFFFF))
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            .clip(RoundedCornerShape(metrics.radiusLg))
+            .background(Color.White.copy(alpha = 0.045f))
+            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         Row(
@@ -2888,9 +2877,9 @@ private fun StorageStatTile(
     val metrics = LocalNexusMetrics.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(metrics.radiusMd))
-            .background(Color(0x14FFFFFF))
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            .clip(RoundedCornerShape(metrics.radiusLg))
+            .background(Color.White.copy(alpha = 0.04f))
+            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
     ) {
         Text(

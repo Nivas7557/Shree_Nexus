@@ -267,7 +267,6 @@ fun BoxScope.AnchoredRollUpPopover(
                         .heightIn(max = maxCardHeightDp)
                         .clip(RoundedCornerShape(resolvedCornerRadius))
                         .background(containerColor)
-                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(resolvedCornerRadius))
                         .then(
                             if (secondaryContent != null && canShowSideBySide) {
                                 Modifier.tvDpadPaneLayer(
@@ -289,7 +288,7 @@ fun BoxScope.AnchoredRollUpPopover(
                                 Modifier
                             }
                         )
-                        .padding(LocalNexusMetrics.current.gapMd),
+                        .padding(LocalNexusMetrics.current.gapLg),
                     content = if (secondaryContent != null && secondaryVisible && !canShowSideBySide) {
                         secondaryContent
                     } else {
@@ -297,10 +296,8 @@ fun BoxScope.AnchoredRollUpPopover(
                     }
                 )
 
-                // Soft glowing downward pointer triangle linking the rolled-up menu to the trigger button.
-                val borderStrokeColor = palette.glassHairline
+                // Seamless downward pointer triangle linking the rolled-up menu to the trigger button.
                 val fillPath = remember { Path() }
-                val edgePath = remember { Path() }
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -315,16 +312,6 @@ fun BoxScope.AnchoredRollUpPopover(
                     fillPath.lineTo(cx, tipY)
                     fillPath.close()
                     drawPath(path = fillPath, color = containerColor)
-
-                    edgePath.reset()
-                    edgePath.moveTo(cx - halfW, 0f)
-                    edgePath.lineTo(cx, tipY)
-                    edgePath.lineTo(cx + halfW, 0f)
-                    drawPath(
-                        path = edgePath,
-                        color = borderStrokeColor,
-                        style = Stroke(width = metrics.hairlineWidth.toPx())
-                    )
                 }
             }
 
@@ -337,7 +324,6 @@ fun BoxScope.AnchoredRollUpPopover(
                         .heightIn(max = maxCardHeightDp)
                         .clip(RoundedCornerShape(resolvedCornerRadius))
                         .background(containerColor)
-                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(resolvedCornerRadius))
                         .tvDpadPaneLayer(
                             layer = popoverSecondaryLayer,
                             isActive = true,
@@ -352,7 +338,7 @@ fun BoxScope.AnchoredRollUpPopover(
                                 }
                             }
                         )
-                        .padding(LocalNexusMetrics.current.gapMd),
+                        .padding(LocalNexusMetrics.current.gapLg),
                     content = secondaryContent
                 )
             }

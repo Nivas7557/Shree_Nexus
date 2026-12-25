@@ -2072,9 +2072,8 @@ private fun LiveTvFullscreenChannelDrawer(
                         .fillMaxHeight()
                         .width(drawerSafeMetrics.drawerWidthNarrow)
                         .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                        .border(drawerSafeMetrics.hairlineWidth, palette.glassHairline)
                         .tvModalSurface(onDismiss = onDismiss)
-                        .padding(drawerSafeMetrics.gapMd),
+                        .padding(drawerSafeMetrics.gapLg),
                     verticalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm)
                 ) {
                     Row(
@@ -2882,9 +2881,8 @@ private fun LiveTvClassicSplitWorkspace(
                             }
                         )
                         .clip(RoundedCornerShape(metrics.radiusLg))
-                        .background(palette.glossyCardBrush(false, false))
-                        .border(metrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(metrics.radiusLg))
-                        .padding(metrics.gapMd),
+                        .background(Color.White.copy(alpha = 0.032f))
+                        .padding(metrics.gapLg),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
                 ) {
                     val ch = activeChannel
@@ -3088,10 +3086,10 @@ private fun LiveTvGeoBypassRecoveryCard(
                     modifier = Modifier
                         .widthIn(max = metrics.dialogWidthMedium)
                         .clip(RoundedCornerShape(tokens.radiusXl))
-                        .background(Color(0xF2081217))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                         .border(
-                            width = metrics.scaledDp(1.3f),
-                            color = palette.accent.copy(alpha = 0.65f),
+                            width = metrics.hairlineWidth,
+                            color = palette.glassHairline,
                             shape = RoundedCornerShape(tokens.radiusXl)
                         )
                         .tvModalSurface(onDismiss = onDismiss, lockFocusExit = true)
@@ -3582,9 +3580,8 @@ private fun BoxScope.LiveAudioSubtitleSheet(
                             .padding(m.gapMd)
                             .clip(RoundedCornerShape(m.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(m.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(m.radiusXl))
                             .tvModalSurface(onDismiss = onClose)
-                            .padding(m.padH)
+                            .padding(m.gapLg)
                     )
                 }
             }
@@ -3736,7 +3733,6 @@ private fun IptvSourcesManagerSheet(
                 .heightIn(max = modalMetrics.dialogMaxHeight)
                 .clip(RoundedCornerShape(modalTokens.radiusXl))
                 .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                .border(modalMetrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(modalTokens.radiusXl))
                 .tvModalSurface(onDismiss = onClose)
                 .padding(modalMetrics.dialogInnerPad),
             verticalArrangement = Arrangement.spacedBy(modalMetrics.gapLg)
@@ -3790,8 +3786,8 @@ private fun IptvSourcesManagerSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(modalMetrics.radiusMd))
-                    .background(Color(0x35000000))
+                    .clip(RoundedCornerShape(modalMetrics.radiusLg))
+                    .background(Color.White.copy(alpha = 0.035f))
                     .padding(modalMetrics.gapXs),
                 horizontalArrangement = Arrangement.spacedBy(modalMetrics.gapSm)
             ) {
@@ -3885,8 +3881,7 @@ private fun IptvSourcesManagerSheet(
                                     modifier = Modifier
                                         .size(modalMetrics.qrBoxSize)
                                         .clip(RoundedCornerShape(modalMetrics.radiusLg))
-                                        .background(Color(0x28FFFFFF))
-                                        .border(modalMetrics.hairlineWidth, palette.danger.copy(alpha = 0.55f), RoundedCornerShape(modalMetrics.radiusLg))
+                                        .background(palette.danger.copy(alpha = 0.10f))
                                         .padding(modalMetrics.padH),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -3936,9 +3931,8 @@ private fun IptvSourcesManagerSheet(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(modalMetrics.radiusSm))
+                                        .clip(RoundedCornerShape(modalMetrics.radiusMd))
                                         .background(palette.accent.copy(alpha = 0.10f))
-                                        .border(modalMetrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(modalMetrics.radiusSm))
                                         .padding(horizontal = modalMetrics.gapMd, vertical = modalMetrics.gapSm)
                                 )
                                 Row(
@@ -4928,9 +4922,8 @@ private fun BoxScope.LiveTvSettingsDrawer(
                             .padding(drawerMetrics.gapMd)
                             .clip(RoundedCornerShape(drawerMetrics.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(drawerMetrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(drawerMetrics.radiusXl))
                             .tvModalSurface(onDismiss = onClose)
-                            .padding(drawerMetrics.padH)
+                            .padding(drawerMetrics.gapLg)
                     )
                 }
             }

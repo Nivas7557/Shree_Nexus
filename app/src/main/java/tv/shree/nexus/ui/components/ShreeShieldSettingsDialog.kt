@@ -97,10 +97,10 @@ fun ShreeShieldSettingsDialog(
                 modifier = Modifier
                     .width(safeMetrics.pctW(0.88f, safeMetrics.scaledDp(340f, 280f, 380f), safeMetrics.scaledDp(860f, 680f, 960f)).coerceAtMost((safeMetrics.viewportWidth - safeMetrics.padH).coerceAtLeast(safeMetrics.scaledDp(300f, 260f, 340f))))
                     .height(safeMetrics.dialogMaxHeight)
-                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.glassHairline)
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(safeMetrics.dialogInnerPad),
-                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
+                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapLg)
             ) {
                 // Header: Title, Total Active Filters badge, Update All & Close buttons
                 Row(
@@ -251,9 +251,8 @@ fun ShreeShieldSettingsDialog(
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(safeTokens.radiusLg))
-                                .background(Color(0x2E000000))
-                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusLg))
-                                .padding(safeMetrics.gapMd),
+                                .background(Color.White.copy(alpha = 0.03f)),
+                            contentPadding = PaddingValues(safeMetrics.gapMd),
                             verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                         ) {
                             items(shieldState.lists.size, key = { idx -> shieldState.lists[idx].id }) { idx ->
@@ -296,10 +295,9 @@ fun ShreeShieldSettingsDialog(
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(safeTokens.radiusLg))
-                                .background(Color(0x2E000000))
-                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusLg))
+                                .background(Color.White.copy(alpha = 0.03f))
                                 .padding(safeMetrics.dialogInnerPad),
-                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
+                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapLg)
                         ) {
                             Text(
                                 text = "Subscribe to Any Open-Source Hosts or Adblock List URL",
@@ -368,10 +366,9 @@ fun ShreeShieldSettingsDialog(
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(safeTokens.radiusLg))
-                                .background(Color(0x2E000000))
-                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusLg))
+                                .background(Color.White.copy(alpha = 0.03f))
                                 .padding(safeMetrics.dialogInnerPad),
-                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
+                            verticalArrangement = Arrangement.spacedBy(safeMetrics.gapLg)
                         ) {
                             Text(
                                 text = "Manual Block or Allowlist Rules",
@@ -444,9 +441,8 @@ fun ShreeShieldSettingsDialog(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(safeTokens.radiusMd))
-                                                .background(Color(0x33000000))
-                                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusMd))
-                                                .padding(horizontal = safeMetrics.gapMd, vertical = safeMetrics.gapSm),
+                                                .background(Color.White.copy(alpha = 0.04f))
+                                                .padding(horizontal = safeMetrics.gapLg, vertical = safeMetrics.gapMd),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {

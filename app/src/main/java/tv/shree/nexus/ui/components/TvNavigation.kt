@@ -267,10 +267,9 @@ fun LeanbackRemoteHintsBar(
     Row(
         modifier = modifier
             .tvSkipFocus()
-            .clip(RoundedCornerShape(tokens.radiusMd))
-            .background(Color(0xB8071112))
-            .border(metrics.hairlineWidth, Color.White.copy(alpha = 0.14f), RoundedCornerShape(tokens.radiusMd))
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+            .clip(RoundedCornerShape(tokens.radiusPill))
+            .background(palette.cardSurfaceBase.copy(alpha = 0.80f))
+            .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {

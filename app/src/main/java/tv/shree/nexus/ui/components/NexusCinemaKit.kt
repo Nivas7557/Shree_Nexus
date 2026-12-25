@@ -490,8 +490,14 @@ fun CinemaShimmerGrid(
 fun Modifier.cinemaDialogSurface(
     palette: NexusPalette,
     cornerRadius: Dp,
-    borderColor: Color = palette.accent.copy(alpha = 0.32f)
+    borderColor: Color = palette.glassHairline
 ): Modifier = this
     .clip(RoundedCornerShape(cornerRadius))
     .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-    .border(1.0f.let { Dp(it) }, borderColor, RoundedCornerShape(cornerRadius))
+    .then(
+        if (borderColor.alpha > 0.01f) {
+            Modifier.border(0.75.dp, borderColor.copy(alpha = borderColor.alpha.coerceAtMost(0.28f)), RoundedCornerShape(cornerRadius))
+        } else {
+            Modifier
+        }
+    )

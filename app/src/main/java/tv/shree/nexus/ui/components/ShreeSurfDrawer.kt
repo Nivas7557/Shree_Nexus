@@ -73,11 +73,17 @@ fun StreamRadarDockHandle(
             .tvDpadIsolate()
             .padding(end = metrics.gapXs)
             .clip(dockShape)
-            .background(palette.cardSurfaceBase.copy(alpha = if (streamCount > 0) 0.96f else 0.88f))
-            .border(
-                width = if (streamCount > 0) metrics.scaledDp(1.3f, 1f, 1.7f) else metrics.hairlineWidth,
-                color = if (streamCount > 0) palette.accent else palette.glassHairline,
-                shape = dockShape
+            .background(palette.cardSurfaceBase.copy(alpha = if (streamCount > 0) 0.94f else 0.84f))
+            .then(
+                if (streamCount > 0) {
+                    Modifier.border(
+                        width = metrics.hairlineWidth * 1.2f,
+                        color = palette.accent.copy(alpha = 0.55f),
+                        shape = dockShape
+                    )
+                } else {
+                    Modifier
+                }
             )
             .padding(metrics.gapXs),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
@@ -258,10 +264,10 @@ fun ShreeSurfDrawerDialog(
                     .fillMaxHeight()
                     .width(safeMetrics.drawerWidthWide)
                     .padding(safeMetrics.gapSm)
-                    .cinemaDialogSurface(palette = palette, cornerRadius = safeMetrics.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = safeMetrics.radiusXl, borderColor = palette.glassHairline)
                     .tvModalSurface(onDismiss = onClose)
-                    .padding(safeMetrics.gapMd),
-                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
+                    .padding(safeMetrics.gapLg),
+                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
             ) {
                 val activeBodyTopTarget = when (activeTab) {
                     RightPanelTab.STREAM_RADAR -> rescanFocus
@@ -383,8 +389,7 @@ fun ShreeSurfDrawerDialog(
                                     .weight(1f)
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(safeTokens.radiusLg))
-                                    .background(Color(0x2E000000))
-                                    .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusLg))
+                                    .background(Color.White.copy(alpha = 0.035f))
                                     .padding(safeMetrics.dialogInnerPad),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -414,17 +419,17 @@ fun ShreeSurfDrawerDialog(
                                     .weight(1f)
                                     .fillMaxWidth()
                                     .tvDpadScrollContainer(radarListState, isVertical = true),
-                                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
+                                contentPadding = PaddingValues(vertical = safeMetrics.gapXs, horizontal = safeMetrics.gapXs),
+                                verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
                             ) {
                                 itemsIndexed(detectedMediaList, key = { idx, item -> "radar_${item.url}_$idx" }) { idx, media ->
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(safeTokens.radiusMd))
-                                            .background(Color(0x3D000000))
-                                            .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(safeTokens.radiusMd))
-                                            .padding(safeMetrics.gapMd),
-                                        verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
+                                            .clip(RoundedCornerShape(safeTokens.radiusLg))
+                                            .background(Color.White.copy(alpha = 0.042f))
+                                            .padding(safeMetrics.gapLg),
+                                        verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -684,8 +689,8 @@ private fun DrawerToggleRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .tvGlassFocusable(palette = palette, isSelected = checked, cornerRadius = tokens.radiusMd, onClick = onClick)
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            .tvGlassFocusable(palette = palette, isSelected = checked, cornerRadius = tokens.radiusLg, borderlessWhenIdle = true, onClick = onClick)
+            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

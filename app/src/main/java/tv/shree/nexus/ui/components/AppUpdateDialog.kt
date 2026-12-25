@@ -86,12 +86,12 @@ fun AppUpdateDialog(
                 modifier = Modifier
                     .width(safeMetrics.dialogWidthWide.coerceAtMost(safeMetrics.pctW(0.74f, 340.dp, 640.dp)))
                     .heightIn(max = safeMetrics.dialogMaxHeight)
-                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.52f))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.glassHairline)
                     .tvModalSurface(onDismiss = {
                         if (updateState !is AppUpdateUiState.Downloading) onDismiss()
                     })
                     .padding(safeMetrics.dialogInnerPad),
-                verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceLg)
             ) {
                 // Header with App Update badge + Version comparison pill
                 Row(
@@ -150,10 +150,9 @@ fun AppUpdateDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(tokens.radiusMd))
-                            .background(Color(0x28FFFFFF))
-                            .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
-                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                            .clip(RoundedCornerShape(tokens.radiusLg))
+                            .background(Color.White.copy(alpha = 0.045f))
+                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceMd),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -191,11 +190,10 @@ fun AppUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(tokens.radiusMd))
-                                .background(Color(0x28000000))
-                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
-                                .padding(tokens.spaceMd),
-                            verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
+                                .clip(RoundedCornerShape(tokens.radiusLg))
+                                .background(Color.White.copy(alpha = 0.04f))
+                                .padding(tokens.spaceLg),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -234,11 +232,10 @@ fun AppUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(tokens.radiusMd))
-                                .background(Color(0x30FBBF24))
-                                .border(safeMetrics.hairlineWidth, Color(0x88FBBF24), RoundedCornerShape(tokens.radiusMd))
-                                .padding(tokens.spaceMd),
-                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
+                                .clip(RoundedCornerShape(tokens.radiusLg))
+                                .background(Color(0x22EAB308))
+                                .padding(tokens.spaceLg),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
                         ) {
                             Text(
                                 text = "One-Time Unknown App Permission Needed",
@@ -258,11 +255,10 @@ fun AppUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(tokens.radiusMd))
-                                .background(palette.accent.copy(alpha = 0.14f))
-                                .border(safeMetrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(tokens.radiusMd))
-                                .padding(tokens.spaceMd),
-                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.6f)
+                                .clip(RoundedCornerShape(tokens.radiusLg))
+                                .background(palette.accent.copy(alpha = 0.11f))
+                                .padding(tokens.spaceLg),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                         ) {
                             Text(
                                 text = "Verified APK Ready",
@@ -297,12 +293,11 @@ fun AppUpdateDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = safeMetrics.pctH(0.14f, 64.dp, 96.dp), max = safeMetrics.pctH(0.34f, 120.dp, 210.dp))
-                                .clip(RoundedCornerShape(tokens.radiusMd))
-                                .background(Color(0x26000000))
-                                .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
+                                .clip(RoundedCornerShape(tokens.radiusLg))
+                                .background(Color.White.copy(alpha = 0.035f))
                                 .verticalScroll(rememberScrollState())
-                                .padding(tokens.spaceMd),
-                            verticalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.6f)
+                                .padding(tokens.spaceLg),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
                         ) {
                             Text(
                                 text = "WHAT'S NEW IN ${activeRelease?.tagName.orEmpty()}",
@@ -424,9 +419,9 @@ private fun UpdateModalActionButton(
                 palette = palette,
                 isSelected = isPrimary,
                 cornerRadius = tokens.radiusMd,
+                borderlessWhenIdle = !isPrimary,
                 onClick = onClick
             )
-            .background(if (isPrimary) palette.accent.copy(alpha = 0.22f) else Color.Transparent)
             .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm),
         contentAlignment = Alignment.Center
     ) {

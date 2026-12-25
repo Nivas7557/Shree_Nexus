@@ -423,8 +423,7 @@ fun TvGlassTextField(
                             horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs * 0.7f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(tokens.radiusSm))
-                                .background(palette.accent.copy(alpha = 0.18f))
-                                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(tokens.radiusSm))
+                                .background(palette.accent.copy(alpha = 0.16f))
                                 .padding(horizontal = tokens.spaceXs, vertical = tokens.spaceXs * 0.35f)
                         ) {
                             Box(
@@ -544,16 +543,12 @@ fun TvGlassTextField(
                     .tvGlassFocusable(
                         palette = palette,
                         isSelected = showQrRemoteDialog,
-                        cornerRadius = tokens.radiusSm
+                        cornerRadius = tokens.radiusSm,
+                        borderlessWhenIdle = true
                     ) {
                         showQrRemoteDialog = true
                     }
-                    .background(palette.accent.copy(alpha = 0.14f), RoundedCornerShape(tokens.radiusSm))
-                    .border(
-                        metrics.hairlineWidth,
-                        palette.accent.copy(alpha = 0.36f),
-                        RoundedCornerShape(tokens.radiusSm)
-                    )
+                    .background(palette.accent.copy(alpha = 0.12f), RoundedCornerShape(tokens.radiusSm))
                     .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs * 0.85f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)

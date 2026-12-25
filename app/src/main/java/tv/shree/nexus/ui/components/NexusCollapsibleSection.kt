@@ -38,12 +38,9 @@ fun NexusCollapsibleSection(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(metrics.radiusMd))
-            .background(if (expanded) Color(0x30000000) else Color(0x1E000000))
-            .border(
-                width = metrics.hairlineWidth,
-                color = if (expanded) palette.accent.copy(alpha = 0.45f) else palette.glassHairline,
-                shape = RoundedCornerShape(metrics.radiusMd)
+            .clip(RoundedCornerShape(metrics.radiusLg))
+            .background(
+                if (expanded) Color.White.copy(alpha = 0.048f) else Color.White.copy(alpha = 0.025f)
             )
     ) {
         Row(
@@ -52,11 +49,11 @@ fun NexusCollapsibleSection(
                 .tvGlassFocusable(
                     palette = palette,
                     isSelected = expanded,
-                    cornerRadius = metrics.radiusMd,
+                    cornerRadius = metrics.radiusLg,
                     borderlessWhenIdle = true,
                     onClick = onToggle
                 )
-                .padding(horizontal = metrics.gapMd, vertical = metrics.gapMd),
+                .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
@@ -78,9 +75,9 @@ fun NexusCollapsibleSection(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(tokens.radiusSm))
-                        .background(if (expanded) palette.accent.copy(alpha = 0.16f) else Color(0x28FFFFFF))
-                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f, 1.5f, 3f))
+                        .clip(RoundedCornerShape(tokens.radiusPill))
+                        .background(if (expanded) palette.accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.07f))
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f, 2f, 4f))
                 )
             }
             Text(
@@ -99,10 +96,19 @@ fun NexusCollapsibleSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = metrics.gapMd, end = metrics.gapMd, top = metrics.scaledDp(2f, 1.5f, 3f), bottom = metrics.gapMd),
-                verticalArrangement = Arrangement.spacedBy(metrics.gapSm),
-                content = content
-            )
+                    .padding(horizontal = metrics.gapLg)
+                    .padding(top = metrics.gapXs, bottom = metrics.gapLg),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(metrics.hairlineWidth)
+                        .background(Color.White.copy(alpha = 0.07f))
+                )
+                Spacer(Modifier.height(metrics.gapXs * 0.5f))
+                content()
+            }
         }
     }
 }

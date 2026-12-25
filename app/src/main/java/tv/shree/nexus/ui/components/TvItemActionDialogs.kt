@@ -182,10 +182,10 @@ fun TvRenameItemDialog(
                 modifier = Modifier
                     .width(safeMetrics.dialogWidthMedium)
                     .heightIn(max = safeMetrics.dialogMaxHeight)
-                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.accent.copy(alpha = 0.55f))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.glassHairline)
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(safeMetrics.dialogInnerPad),
-                verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceLg)
             ) {
                 Text(title, color = palette.textPrimary, fontSize = safeMetrics.titleSp, fontWeight = FontWeight.Bold)
                 Text(
@@ -213,14 +213,14 @@ fun TvRenameItemDialog(
                 ) {
                     Box(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) { onDismiss() }
-                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm)
+                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm, borderlessWhenIdle = true) { onDismiss() }
+                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm)
                     ) {
                         Text("Cancel", color = palette.textSecondary, fontSize = safeMetrics.labelSp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusSm) {
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusSm, borderlessWhenIdle = true) {
                                 val clean = nameDraft.trim()
                                 if (clean.isNotEmpty()) onConfirmRename(clean)
                             }
@@ -272,17 +272,16 @@ fun TvItemInfoDialog(
                     .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(safeMetrics.dialogInnerPad),
-                verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
             ) {
                 Text(title, color = palette.accent, fontSize = safeMetrics.headingSp, fontWeight = FontWeight.Bold)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(tokens.radiusMd))
-                        .background(Color(0x45000000))
-                        .border(safeMetrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
-                        .padding(tokens.spaceMd),
-                    verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
+                        .clip(RoundedCornerShape(tokens.radiusLg))
+                        .background(Color.White.copy(alpha = 0.04f))
+                        .padding(tokens.spaceLg),
+                    verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
                 ) {
                     infoRows.forEach { (label, value) ->
                         Row(
@@ -365,10 +364,10 @@ fun TvConfirmDeleteDialog(
                 modifier = Modifier
                     .width(safeMetrics.dialogWidthCompact)
                     .heightIn(max = safeMetrics.dialogMaxHeight)
-                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.danger.copy(alpha = 0.55f))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl, borderColor = palette.danger.copy(alpha = 0.30f))
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(safeMetrics.dialogInnerPad),
-                verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
+                verticalArrangement = Arrangement.spacedBy(tokens.spaceLg)
             ) {
                 Text(title, color = palette.danger, fontSize = safeMetrics.headingSp, fontWeight = FontWeight.Bold)
                 Text(message, color = palette.textPrimary, fontSize = safeMetrics.labelSp)
@@ -379,14 +378,14 @@ fun TvConfirmDeleteDialog(
                     Box(
                         modifier = Modifier
                             .focusRequester(cancelFocus)
-                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm) { onDismiss() }
-                            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm)
+                            .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm, borderlessWhenIdle = true) { onDismiss() }
+                            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm)
                     ) {
                         Text("Cancel", color = palette.textSecondary, fontSize = safeMetrics.labelSp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(
                         modifier = Modifier
-                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusSm) {
+                            .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusSm, borderlessWhenIdle = true) {
                                 onConfirmDelete()
                             }
                             .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceSm)

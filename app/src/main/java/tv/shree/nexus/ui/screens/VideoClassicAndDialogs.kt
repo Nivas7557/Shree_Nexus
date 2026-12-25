@@ -613,10 +613,9 @@ private fun ClassicSavedStreamsContent(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(metrics.gapSm)
-                                        .clip(RoundedCornerShape(metrics.radiusSm))
-                                        .background(Color(0xCC000000))
-                                        .border(metrics.hairlineWidth, palette.accent, RoundedCornerShape(metrics.radiusSm))
-                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                        .clip(RoundedCornerShape(metrics.radiusPill))
+                                        .background(palette.cardSurfaceBase.copy(alpha = 0.88f))
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
                                 ) {
                                     Text(
                                         text = "OFFLINE • ${offlineRec.remainingLabel()}",
@@ -632,10 +631,9 @@ private fun ClassicSavedStreamsContent(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(metrics.gapSm)
-                                        .clip(RoundedCornerShape(metrics.radiusSm))
-                                        .background(Color(0xCC000000))
-                                        .border(metrics.hairlineWidth, Color(0xFFFFB74D), RoundedCornerShape(metrics.radiusSm))
-                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                        .clip(RoundedCornerShape(metrics.radiusPill))
+                                        .background(palette.cardSurfaceBase.copy(alpha = 0.88f))
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
                                 ) {
                                     Text("EXPIRED", color = Color(0xFFFFB74D), fontSize = metrics.microSp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
@@ -902,10 +900,9 @@ private fun ClassicWatchHistoryContent(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(metrics.gapSm)
-                                        .clip(RoundedCornerShape(metrics.radiusSm))
-                                        .background(Color(0xCC000000))
-                                        .border(metrics.hairlineWidth, Color(0xFFFFB74D), RoundedCornerShape(metrics.radiusSm))
-                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
+                                        .clip(RoundedCornerShape(metrics.radiusPill))
+                                        .background(palette.cardSurfaceBase.copy(alpha = 0.88f))
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
                                 ) {
                                     Text("EXPIRED", color = Color(0xFFFFB74D), fontSize = metrics.microSp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }

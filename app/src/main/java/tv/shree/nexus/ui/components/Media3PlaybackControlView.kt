@@ -260,10 +260,9 @@ fun Media3PlaybackControlView(
                 } else {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(tokens.radiusSm))
-                            .background(Color(0x38FF5E6C))
-                            .border(metrics.hairlineWidth, Color(0x88FF5E6C), RoundedCornerShape(tokens.radiusSm))
-                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                            .clip(RoundedCornerShape(tokens.radiusPill))
+                            .background(Color(0x30D96B78))
+                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
@@ -411,10 +410,9 @@ fun Media3SeekBar(
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(pillOffsetX, 0) }
-                        .clip(RoundedCornerShape(tokens.radiusSm))
-                        .background(Color(0xEE081317))
-                        .border(metrics.hairlineWidth, palette.accent, RoundedCornerShape(tokens.radiusSm))
-                        .padding(horizontal = metrics.gapSm, vertical = tokens.spaceXs * 0.5f)
+                        .clip(RoundedCornerShape(tokens.radiusPill))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.94f))
+                        .padding(horizontal = metrics.gapMd, vertical = tokens.spaceXs * 0.6f)
                 ) {
                     Text(
                         text = previewLabel,

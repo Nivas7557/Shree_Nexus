@@ -88,9 +88,8 @@ fun PluginRepositoryListSection(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(tokens.radiusLg))
-            .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
-            .border(metrics.hairlineWidth, palette.glossyBorderBrush(focused = false, selected = false), RoundedCornerShape(tokens.radiusLg))
-            .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceMd),
+            .background(Color.White.copy(alpha = 0.032f))
+            .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceMd),
         verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
     ) {
         // Section header with live .dex extension status and primary Sync/Update trigger
@@ -372,7 +371,7 @@ private fun PluginRepositoryListCard(
     val borderWidth = when {
         isFocused -> tokens.focusBorderWidth
         isHovered -> tokens.focusBorderWidth * 0.85f
-        else -> metrics.hairlineWidth
+        else -> 0.dp
     }
     val accentBarHeight by animateDpAsState(
         targetValue = when {
@@ -446,10 +445,16 @@ private fun PluginRepositoryListCard(
                     brush = palette.glossyCardBrush(focused = isHighlighted, selected = isActive),
                     shape = cardShape
                 )
-                .border(
-                    width = borderWidth,
-                    brush = palette.glossyBorderBrush(focused = isHighlighted, selected = isActive),
-                    shape = cardShape
+                .then(
+                    if (borderWidth > 0.dp) {
+                        Modifier.border(
+                            width = borderWidth,
+                            brush = palette.glossyBorderBrush(focused = isHighlighted, selected = isActive),
+                            shape = cardShape
+                        )
+                    } else {
+                        Modifier
+                    }
                 )
                 .hoverable(interactionSource = hoverSource)
                 .tvInteractive(
@@ -479,14 +484,9 @@ private fun PluginRepositoryListCard(
                     .size(metrics.badgeSquareSize)
                     .clip(RoundedCornerShape(tokens.radiusMd))
                     .background(
-                        if (isHighlighted) palette.accent.copy(alpha = 0.28f)
-                        else if (isActive) palette.accent.copy(alpha = 0.16f)
-                        else Color(0x1EFFFFFF)
-                    )
-                    .border(
-                        width = metrics.hairlineWidth,
-                        color = if (isHighlighted || isActive) palette.accent.copy(alpha = 0.5f) else Color(0x26FFFFFF),
-                        shape = RoundedCornerShape(tokens.radiusMd)
+                        if (isHighlighted) palette.accent.copy(alpha = 0.24f)
+                        else if (isActive) palette.accent.copy(alpha = 0.14f)
+                        else Color.White.copy(alpha = 0.055f)
                     ),
                 contentAlignment = Alignment.Center
             ) {

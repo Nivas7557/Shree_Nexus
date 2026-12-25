@@ -2015,7 +2015,7 @@ private fun AddQuickSiteDialog(
                         .width(metrics.dialogWidthMedium)
                         .clip(RoundedCornerShape(tokens.radiusXl))
                         .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                        .border(metrics.hairlineWidth * 1.2f, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
+                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusXl))
                         .tvModalSurface(onDismiss = onDismiss)
                         .padding(metrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
@@ -2284,10 +2284,9 @@ private fun BoxScope.BrowserViewportBanners(
         if (req != null) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(tokens.radiusMd))
+                    .clip(RoundedCornerShape(tokens.radiusLg))
                     .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.72f), RoundedCornerShape(tokens.radiusMd))
-                    .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                    .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceMd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
             ) {
@@ -2331,10 +2330,9 @@ private fun BoxScope.BrowserViewportBanners(
     ) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(tokens.radiusLg))
+                .clip(RoundedCornerShape(tokens.radiusXl))
                 .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                .border(tokens.focusBorderWidth, palette.accent.copy(alpha = 0.72f), RoundedCornerShape(tokens.radiusLg))
-                .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceMd),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
@@ -2418,10 +2416,9 @@ private fun BoxScope.BrowserRootOverlays(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = metrics.padV, start = metrics.padH, end = metrics.padH)
-                .clip(RoundedCornerShape(tokens.radiusLg))
+                .clip(RoundedCornerShape(tokens.radiusXl))
                 .background(palette.glossyCardBrush(true, false))
-                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.7f), RoundedCornerShape(tokens.radiusLg))
-                .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceMd),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
@@ -2472,10 +2469,9 @@ private fun BoxScope.BrowserRootOverlays(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = metrics.padV, start = metrics.padH, end = metrics.padH)
-                .clip(RoundedCornerShape(tokens.radiusLg))
-                .background(Color(0xEE071512))
-                .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusLg))
-                .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceSm),
+                .clip(RoundedCornerShape(tokens.radiusXl))
+                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceMd),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(tokens.spaceMd)
         ) {
@@ -2576,9 +2572,8 @@ private fun BoxScope.BrowserRootOverlays(
                         modifier = Modifier
                             .nexusDialogSafePadding()
                             .width(ctxMetrics.dialogWidthCompact)
-                            .clip(RoundedCornerShape(ctxTokens.radiusLg))
+                            .clip(RoundedCornerShape(ctxTokens.radiusXl))
                             .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .border(ctxMetrics.hairlineWidth, palette.accent.copy(alpha = 0.5f), RoundedCornerShape(ctxTokens.radiusLg))
                             .tvModalSurface(onDismiss = { session.contextMenuTarget = null })
                             .padding(ctxMetrics.dialogInnerPad),
                         verticalArrangement = Arrangement.spacedBy(ctxTokens.spaceSm)

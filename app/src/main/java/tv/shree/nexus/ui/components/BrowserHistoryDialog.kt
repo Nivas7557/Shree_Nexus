@@ -202,10 +202,9 @@ fun BrowserHistoryDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(tokens.radiusMd))
-                    .background(Color(0x38000000))
-                    .border(safeMetrics.hairlineWidth, palette.glossyBorderBrush(false, false), RoundedCornerShape(tokens.radiusMd))
-                    .padding(horizontal = tokens.spaceMd, vertical = tokens.spaceXs),
+                    .clip(RoundedCornerShape(tokens.radiusLg))
+                    .background(Color.White.copy(alpha = 0.045f))
+                    .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceXs),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
             ) {
@@ -274,6 +273,7 @@ fun BrowserHistoryDialog(
                         .fillMaxWidth()
                         .weight(1f)
                         .tvDpadScrollContainer(historyListState, isVertical = true),
+                    contentPadding = PaddingValues(vertical = safeMetrics.gapXs, horizontal = safeMetrics.gapXs),
                     verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                 ) {
                     itemsIndexed(filtered, key = { idx, item -> "hist_${item.id.ifBlank { item.url }}_${item.timestamp}_$idx" }) { _, item ->
@@ -312,29 +312,27 @@ private fun HistoryRowItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(tokens.radiusMd))
-            .background(Color(0x28000000))
-            .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusMd))
-            .padding(horizontal = tokens.spaceXs, vertical = tokens.spaceXs),
+            .clip(RoundedCornerShape(tokens.radiusLg))
+            .background(Color.White.copy(alpha = 0.032f))
+            .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceXs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
-                .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusSm, borderlessWhenIdle = true) {
+                .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd, borderlessWhenIdle = true) {
                     onOpen()
                 }
-                .padding(horizontal = tokens.spaceXs, vertical = tokens.spaceXs),
+                .padding(horizontal = tokens.spaceSm, vertical = tokens.spaceSm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
+            horizontalArrangement = Arrangement.spacedBy(tokens.spaceMd)
         ) {
             Box(
                 modifier = Modifier
                     .size(metrics.badgeSquareSize)
                     .clip(CircleShape)
-                    .background(palette.accent.copy(alpha = 0.18f))
-                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.35f), CircleShape),
+                    .background(palette.accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(

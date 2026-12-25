@@ -331,8 +331,8 @@ private fun RemoteKeyAccordionRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(metrics.radiusMd))
-            .background(Color(0x14FFFFFF))
+            .clip(RoundedCornerShape(metrics.radiusLg))
+            .background(if (isExpanded) Color.White.copy(alpha = 0.042f) else Color.White.copy(alpha = 0.02f))
     ) {
         Row(
             modifier = Modifier
@@ -342,11 +342,11 @@ private fun RemoteKeyAccordionRow(
                 .settingsInteractiveSurface(
                     palette = palette,
                     isSelected = isExpanded,
-                    cornerRadius = metrics.radiusMd,
-                    idleFill = Color(0x12FFFFFF),
+                    cornerRadius = metrics.radiusLg,
+                    idleFill = Color.Transparent,
                     onClick = onToggleExpand
                 )
-                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -412,8 +412,8 @@ private fun RemoteKeyAccordionRow(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0x24000000))
-                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
+                    .padding(horizontal = metrics.gapLg)
+                    .padding(top = metrics.gapXs, bottom = metrics.gapLg)
             ) {
                 optionsContent()
             }

@@ -716,9 +716,8 @@ fun LiveTvFullscreenControlsOverlay(
                     .width(metrics.scaledDp(228f))
                     .clip(RoundedCornerShape(tokens.radiusLg))
                     .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                    .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusLg))
                     .tvModalSurface(onDismiss = onDismissSleepMenu, lockFocusExit = true)
-                    .padding(tokens.spaceSm),
+                    .padding(tokens.spaceMd),
                 verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
             ) {
                 Text(

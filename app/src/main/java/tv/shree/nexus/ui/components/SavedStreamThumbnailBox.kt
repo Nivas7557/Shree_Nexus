@@ -62,12 +62,11 @@ fun SavedStreamThumbnailBox(
             .background(
                 Brush.linearGradient(
                     listOf(
-                        accentTint.copy(alpha = 0.22f),
-                        palette.cardSurfaceBase.copy(alpha = 0.92f)
+                        accentTint.copy(alpha = 0.18f),
+                        palette.cardSurfaceBase.copy(alpha = 0.88f)
                     )
                 )
-            )
-            .border(metrics.hairlineWidth, accentTint.copy(alpha = 0.34f), shape),
+            ),
         contentAlignment = Alignment.Center
     ) {
         val bmp = thumbBitmap

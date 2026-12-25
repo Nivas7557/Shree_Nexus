@@ -20,10 +20,10 @@ enum class NavDestination(val title: String, val iconType: String) {
     SETTINGS("Settings", "SETTINGS")
 }
 
-// Surface backdrop mode: rich multi-hue aurora gradients vs calm monochrome solid glass
+// Surface backdrop mode: gentle layered nature-mist gradients vs calm matte solid glass
 enum class ThemeSurfaceStyle(val id: String, val label: String, val subtitle: String) {
-    AURORA_GRADIENT("aurora_gradient", "Gradient Aura", "Layered glossy gradients with soft ambient depth"),
-    SOLID_GLASS("solid_glass", "Pure Solid Glass", "Calm matte obsidian glass for low eye strain");
+    AURORA_GRADIENT("aurora_gradient", "Soft Horizon", "Calm layered twilight wash with gentle atmospheric depth"),
+    SOLID_GLASS("solid_glass", "Matte Stillness", "Quiet low-glare monochrome glass for restful viewing");
 
     companion object {
         fun fromId(id: String?): ThemeSurfaceStyle = entries.find { it.id == id } ?: AURORA_GRADIENT
@@ -38,7 +38,7 @@ enum class VideoSubSection(val label: String, val iconType: String) {
     CAST_URL("Cast & Stream", "CAST")
 }
 
-// Low-strain glossy multi-gradient & solid glass theme presets selectable dynamically in Settings
+// Peaceful, low-saturation nature-inspired dark cinema themes selectable dynamically in Settings
 enum class NexusThemePreset(
     val id: String,
     val label: String,
@@ -51,109 +51,109 @@ enum class NexusThemePreset(
     val accentHex: Long,
     val secondaryHex: Long
 ) {
-    // Rich rainforest emerald with crisp cyan-mint highlights
+    // Deep spruce charcoal with soft sage-eucalyptus highlights
     EMERALD_GARDEN(
         id = "emerald_garden",
-        label = "Emerald Botanical",
-        bgTopHex = 0xFF072F24,
-        bgMidHex = 0xFF0B2732,
-        bgBottomHex = 0xFF040F0D,
-        solidBgHex = 0xFF0B1C18,
-        glowHex = 0xFF14D992,
-        tertiaryGlowHex = 0xFF0EB7C9,
-        accentHex = 0xFF34F5A4,
-        secondaryHex = 0xFF5CE8DF
+        label = "Misty Pine",
+        bgTopHex = 0xFF0F1715,
+        bgMidHex = 0xFF111A1B,
+        bgBottomHex = 0xFF090E0D,
+        solidBgHex = 0xFF0E1513,
+        glowHex = 0xFF5A9B82,
+        tertiaryGlowHex = 0xFF54898E,
+        accentHex = 0xFF8EC4A8,
+        secondaryHex = 0xFF9CBFC0
     ),
-    // Electric northern lights aurora fading from arctic teal into indigo night
+    // Quiet fjord slate with soft glacier-sage mist
     NORTHERN_AURORA(
         id = "northern_aurora",
-        label = "Northern Aurora",
-        bgTopHex = 0xFF062A2D,
-        bgMidHex = 0xFF121C44,
-        bgBottomHex = 0xFF06091A,
-        solidBgHex = 0xFF0C1726,
-        glowHex = 0xFF22E5B4,
-        tertiaryGlowHex = 0xFF6366F1,
-        accentHex = 0xFF42F7C5,
-        secondaryHex = 0xFF7CB7FF
+        label = "Nordic Mist",
+        bgTopHex = 0xFF10171D,
+        bgMidHex = 0xFF131A26,
+        bgBottomHex = 0xFF090D12,
+        solidBgHex = 0xFF10161D,
+        glowHex = 0xFF5A948D,
+        tertiaryGlowHex = 0xFF607EA8,
+        accentHex = 0xFF8BC2B8,
+        secondaryHex = 0xFF9EB8D6
     ),
-    // Deep sapphire ocean glass paired with luminous aqua accents
+    // Still coastal dusk with muted seafoam-blue
     OCEAN_GLASS(
         id = "ocean_glass",
-        label = "Oceanic Lagoon",
-        bgTopHex = 0xFF051E3B,
-        bgMidHex = 0xFF073147,
-        bgBottomHex = 0xFF030B17,
-        solidBgHex = 0xFF08192A,
-        glowHex = 0xFF1DA8FF,
-        tertiaryGlowHex = 0xFF14D6C1,
-        accentHex = 0xFF4AD2FF,
-        secondaryHex = 0xFF67F3DF
+        label = "Calm Cove",
+        bgTopHex = 0xFF0D1821,
+        bgMidHex = 0xFF102029,
+        bgBottomHex = 0xFF080E14,
+        solidBgHex = 0xFF0D171F,
+        glowHex = 0xFF4F8FA8,
+        tertiaryGlowHex = 0xFF5A9D9C,
+        accentHex = 0xFF82B9CC,
+        secondaryHex = 0xFFA6C8CF
     ),
-    // Royal amethyst dusk with sky-cyan contrast highlights
+    // Soft evening twilight with dusty lavender and serene periwinkle
     AURORA_SLATE(
         id = "aurora_slate",
-        label = "Velvet Dusk",
-        bgTopHex = 0xFF1D133B,
-        bgMidHex = 0xFF271747,
-        bgBottomHex = 0xFF080917,
-        solidBgHex = 0xFF141126,
-        glowHex = 0xFF9353FF,
-        tertiaryGlowHex = 0xFF3B82F6,
-        accentHex = 0xFFB89CFF,
-        secondaryHex = 0xFF56CCFF
+        label = "Lavender Dusk",
+        bgTopHex = 0xFF171421,
+        bgMidHex = 0xFF1B1829,
+        bgBottomHex = 0xFF0C0A12,
+        solidBgHex = 0xFF14121D,
+        glowHex = 0xFF7E70A8,
+        tertiaryGlowHex = 0xFF647EA3,
+        accentHex = 0xFFB4A7D6,
+        secondaryHex = 0xFF9CB2CF
     ),
-    // Warm amber sunset blending into deep terracotta plum
+    // Warm hearth and desert dusk with gentle honey-sand
     TWILIGHT_AMBER(
         id = "twilight_amber",
-        label = "Terracotta Sunset",
-        bgTopHex = 0xFF2F170F,
-        bgMidHex = 0xFF2E1222,
-        bgBottomHex = 0xFF10080A,
-        solidBgHex = 0xFF1D110E,
-        glowHex = 0xFFFF8A33,
-        tertiaryGlowHex = 0xFFE04875,
-        accentHex = 0xFFFFA55E,
-        secondaryHex = 0xFFFFD873
+        label = "Warm Cedar",
+        bgTopHex = 0xFF1C1512,
+        bgMidHex = 0xFF1D1619,
+        bgBottomHex = 0xFF0E0A09,
+        solidBgHex = 0xFF171210,
+        glowHex = 0xFFA87C5C,
+        tertiaryGlowHex = 0xFF9E7268,
+        accentHex = 0xFFD8B08C,
+        secondaryHex = 0xFFDEC9A4
     ),
-    // Luminous rose quartz mist layered over velvet berry twilight
+    // Soft dawn taupe with dusty terracotta-rose and peach cream
     ROSE_MIST(
         id = "rose_mist",
-        label = "Rose Quartz Mist",
-        bgTopHex = 0xFF2E1123,
-        bgMidHex = 0xFF201533,
-        bgBottomHex = 0xFF0C0812,
-        solidBgHex = 0xFF1A0F18,
-        glowHex = 0xFFF45BA4,
-        tertiaryGlowHex = 0xFFA855F7,
-        accentHex = 0xFFFF85C2,
-        secondaryHex = 0xFFFFDAB3
+        label = "Clay Blossom",
+        bgTopHex = 0xFF1B1417,
+        bgMidHex = 0xFF18141E,
+        bgBottomHex = 0xFF0D0A0C,
+        solidBgHex = 0xFF161114,
+        glowHex = 0xFF9E6E7A,
+        tertiaryGlowHex = 0xFF8C708A,
+        accentHex = 0xFFD1A0AA,
+        secondaryHex = 0xFFDFC2B8
     ),
-    // Crisp botanical sage moss warmed by lime-mint foliage glow
+    // Quiet bamboo garden with lichen-sage and warm stone mist
     BOTANICAL_JADE(
         id = "botanical_jade",
-        label = "Sage Garden",
-        bgTopHex = 0xFF0E2916,
-        bgMidHex = 0xFF162C1E,
-        bgBottomHex = 0xFF050E08,
-        solidBgHex = 0xFF0F1D14,
-        glowHex = 0xFF4CE886,
-        tertiaryGlowHex = 0xFFA3E635,
-        accentHex = 0xFF74F7A4,
-        secondaryHex = 0xFFCFF876
+        label = "Moss Hollow",
+        bgTopHex = 0xFF121912,
+        bgMidHex = 0xFF151D17,
+        bgBottomHex = 0xFF0A0E0A,
+        solidBgHex = 0xFF111712,
+        glowHex = 0xFF6D946C,
+        tertiaryGlowHex = 0xFF88946D,
+        accentHex = 0xFF9EC29B,
+        secondaryHex = 0xFFC2C9A8
     ),
-    // Refined obsidian graphite accented by warm champagne gold
+    // Rain-washed river slate with soft champagne-sand and muted pewter
     OBSIDIAN_PLATINUM(
         id = "obsidian_platinum",
-        label = "Obsidian Platinum",
-        bgTopHex = 0xFF161B24,
-        bgMidHex = 0xFF12161E,
-        bgBottomHex = 0xFF07090D,
-        solidBgHex = 0xFF101319,
-        glowHex = 0xFFE2E8F0,
-        tertiaryGlowHex = 0xFFFACC15,
-        accentHex = 0xFFF7DA88,
-        secondaryHex = 0xFFAAB8CA
+        label = "River Stone",
+        bgTopHex = 0xFF15181C,
+        bgMidHex = 0xFF13161A,
+        bgBottomHex = 0xFF0B0D10,
+        solidBgHex = 0xFF121418,
+        glowHex = 0xFF9EA8B3,
+        tertiaryGlowHex = 0xFFA8987A,
+        accentHex = 0xFFD4C3A3,
+        secondaryHex = 0xFFAEB7BF
     );
 
     companion object {
