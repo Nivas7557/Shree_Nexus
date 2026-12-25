@@ -370,6 +370,10 @@ object AppUpdaterEngine {
         }
     }
 
+    private var cachedRelease: ReleaseUpdateInfo? = null
+    private var cachedReleaseTime = 0L
+    private const val RELEASE_CACHE_TTL_MS = 30L * 60L * 1000L // 30 minutes
+
     // Fetch latest release metadata from GitHub Releases REST API (zero auth required for public repos)
     // - includeBeta == false: queries releases list and picks newest non-draft Stable release with valid APK
     // - includeBeta == true: queries releases list and picks newest non-draft Stable or Beta release with valid APK
@@ -377,6 +381,9 @@ object AppUpdaterEngine {
         repoSlug: String,
         includeBeta: Boolean
     ): Result<ReleaseUpdateInfo> {
+        if (cachedRelease != null && (System.currentTimeMillis() - cachedReleaseTime) < RELEASE_CACHE_TTL_MS) {
+            return Result.success(cachedRelease!!)
+        }
         return runCatching {
             val apiUrl = "https://api.github.com/repos/$repoSlug/releases?per_page=15"
             val conn = NexusHttpUtils.openRedirectSafeConnection(
@@ -396,9 +403,15 @@ object AppUpdaterEngine {
                     error("No GitHub Releases published yet for $shownRepo")
                 }
                 if (code == 403 || code == 429) {
-                    error("GitHub API rate limit reached. Try again later")
+                    if (cachedRelease != null) {
+                        return@runCatching cachedRelease!!
+                    }
+                    error("GitHub API rate limit reached (60 req/hr per IP). Please wait a few minutes or use Custom release source.")
                 }
                 if (code !in 200..299) {
+                    if (cachedRelease != null) {
+                        return@runCatching cachedRelease!!
+                    }
                     error("GitHub Releases returned HTTP $code")
                 }
                 val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -409,7 +422,11 @@ object AppUpdaterEngine {
                     val isPre = entry.optBoolean("prerelease", false)
                     if (!includeBeta && isPre) continue
                     val parsed = parseReleaseJson(entry)
-                    if (parsed != null) return@runCatching parsed
+                    if (parsed != null) {
+                        cachedRelease = parsed
+                        cachedReleaseTime = System.currentTimeMillis()
+                        return@runCatching parsed
+                    }
                 }
                 error(if (includeBeta) "No Stable or Beta APK releases found for $shownRepo" else "No Stable APK releases found for $shownRepo")
             } finally {
