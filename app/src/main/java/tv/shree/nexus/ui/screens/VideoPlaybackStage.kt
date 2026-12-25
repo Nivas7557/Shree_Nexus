@@ -809,6 +809,20 @@ internal fun ActiveVideoPlaybackStage(
                                     )
                                 }
                             }
+                        } else if (deadNow) {
+                            val fallbackOrigin = activeSession.originPageUrl.ifBlank { "https://web.telegram.org/k/" }
+                            Toast.makeText(context, "Session closed — re-capturing from source...", Toast.LENGTH_SHORT).show()
+                            exoPlayer.stop()
+                            onRequestRecapture(
+                                PendingRecaptureRequest(
+                                    oldUri = canonicalStreamUrl ?: activeSession.uri,
+                                    title = activeSession.title,
+                                    format = activeSession.format,
+                                    originPageUrl = fallbackOrigin,
+                                    telegramSourceUrl = activeSession.telegramSourceUrl,
+                                    resumePositionMs = livePositionRef.longValue.coerceAtLeast(activeSession.resumePositionMs)
+                                )
+                            )
                         } else {
                             liveRetryJob?.cancel()
                             liveRetryJob = null

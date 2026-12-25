@@ -1066,7 +1066,7 @@ object MediaSnifferEngine {
 
                         var targetLen = Math.max(1, (end - start + 1));
                         var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-                        var timer = ctrl ? setTimeout(function() { try { ctrl.abort(); } catch (ae) {} }, 14000) : null;
+                        var timer = ctrl ? setTimeout(function() { try { ctrl.abort(); } catch (ae) {} }, 25000) : null;
                         var fetchOpts = { headers: { 'Range': 'bytes=' + start + '-' + end }, cache: 'no-store' };
                         if (ctrl) fetchOpts.signal = ctrl.signal;
 

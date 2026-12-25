@@ -27,6 +27,13 @@ enum class MemoryPressureTier {
     CRITICAL
 }
 
+// Physical device RAM profile so 1 GB, 2 GB, and 3+ GB TVs tune player buffers safely
+enum class DeviceRamTier {
+    ULTRA_LEAN_1GB,
+    CONSTRAINED_2GB,
+    STANDARD
+}
+
 // Callback interface for screens and engines subscribing to OS or watchdog low-memory warnings
 fun interface MemoryWarningListener {
     fun onMemoryPressure(tier: MemoryPressureTier, availRamMb: Long, reason: String)
@@ -108,6 +115,22 @@ object MemoryGuardEngine {
             }
         }
     }
+
+    fun detectDeviceRamTier(context: Context): DeviceRamTier {
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        val hasMemInfo = runCatching { am?.getMemoryInfo(memInfo) }.isSuccess && am != null
+        val totalMb = if (hasMemInfo) memInfo.totalMem / (1024L * 1024L) else 0L
+        val memClassMb = am?.memoryClass ?: 192
+        return when {
+            (totalMb in 1L..1_350L) || memClassMb <= 128 -> DeviceRamTier.ULTRA_LEAN_1GB
+            (am?.isLowRamDevice == true) || (totalMb in 1_351L..LOW_RAM_TV_THRESHOLD_MB) || memClassMb <= 256 ->
+                DeviceRamTier.CONSTRAINED_2GB
+            else -> DeviceRamTier.STANDARD
+        }
+    }
+
+    fun isUnderMemoryPressure(): Boolean = _status.value.tier >= MemoryPressureTier.LOW
 
     // Subscribe a component or screen to low-memory warning notifications
     fun addListener(listener: MemoryWarningListener) {

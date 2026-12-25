@@ -76,6 +76,7 @@ import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.engine.OnlineSubtitleCandidate
 import tv.shree.nexus.engine.OnlineSubtitleEngine
 import tv.shree.nexus.engine.StreamDownloadManager
+import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.engine.TimedSubtitleCue
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
@@ -587,6 +588,7 @@ fun ShreePlaybackOverlay(
             }
             PlayerRemoteAction.SEEK_BACK -> {
                 runCatching {
+                    TelegramStreamProxy.notifySeekActivity()
                     val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
                     player.seekTo(target)
                     hudToast = "-${latestSettings.seekStepSec}s  •  ${formatTime(target)}"
@@ -595,6 +597,7 @@ fun ShreePlaybackOverlay(
             }
             PlayerRemoteAction.SEEK_FORWARD -> {
                 runCatching {
+                    TelegramStreamProxy.notifySeekActivity()
                     val durMs = runCatching { player.duration.coerceAtLeast(1L) }.getOrDefault(duration)
                     val target = (player.currentPosition + seekStepMs).coerceAtMost(durMs)
                     player.seekTo(target)
@@ -742,6 +745,7 @@ fun ShreePlaybackOverlay(
                     },
                     onDragEnd = {
                         if (isValidSeek && kotlin.math.abs(previewTargetMs - startPosMs) >= 1_000L) {
+                            TelegramStreamProxy.notifySeekActivity()
                             runCatching { player.seekTo(previewTargetMs) }
                         }
                     }
@@ -765,6 +769,7 @@ fun ShreePlaybackOverlay(
                         when {
                             tapOffset.x < w * 0.35f -> {
                                 runCatching {
+                                    TelegramStreamProxy.notifySeekActivity()
                                     val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
                                     player.seekTo(target)
                                     hudToast = "⏪ -${latestSettings.seekStepSec}s  •  ${formatTime(target)}"
@@ -772,6 +777,7 @@ fun ShreePlaybackOverlay(
                             }
                             tapOffset.x > w * 0.65f -> {
                                 runCatching {
+                                    TelegramStreamProxy.notifySeekActivity()
                                     val target = (player.currentPosition + seekStepMs).coerceAtMost(durMs)
                                     player.seekTo(target)
                                     hudToast = "⏩ +${latestSettings.seekStepSec}s  •  ${formatTime(target)}"
@@ -992,8 +998,12 @@ fun ShreePlaybackOverlay(
                             seekBarFocusRequester = seekBarRequester,
                             downFocusRequester = playPauseRequester,
                             modifier = Modifier.fillMaxWidth(),
-                            onSeekTo = { target -> player.seekTo(target) },
+                            onSeekTo = { target ->
+                                TelegramStreamProxy.notifySeekActivity()
+                                player.seekTo(target)
+                            },
                             onSeekRelative = { delta ->
+                                TelegramStreamProxy.notifySeekActivity()
                                 val target = (player.currentPosition + delta).coerceIn(0L, duration)
                                 player.seekTo(target)
                                 val sec = (delta / 1000L).toInt()
@@ -1551,10 +1561,12 @@ fun ShreePlaybackOverlay(
                                             modifier = Modifier.weight(1f),
                                             onSeekTo = { target ->
                                                 touchOsd()
+                                                TelegramStreamProxy.notifySeekActivity()
                                                 player.seekTo(target)
                                             },
                                             onSeekRelative = { delta ->
                                                 touchOsd()
+                                                TelegramStreamProxy.notifySeekActivity()
                                                 val target = (player.currentPosition + delta).coerceIn(0L, duration)
                                                 player.seekTo(target)
                                                 val sec = (delta / 1000L).toInt()

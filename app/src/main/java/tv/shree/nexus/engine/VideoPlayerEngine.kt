@@ -255,72 +255,93 @@ object VideoPlayerEngine {
         isTelegramLiveProxy: Boolean
     ): DefaultLoadControl {
         val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val isConstrained = am?.isLowRamDevice == true || (am?.memoryClass ?: 192) <= 256
+        val ramTier = MemoryGuardEngine.detectDeviceRamTier(appCtx)
+        val isUltraLean = ramTier == DeviceRamTier.ULTRA_LEAN_1GB
+        val isConstrained = ramTier != DeviceRamTier.STANDARD
 
         val builder = DefaultLoadControl.Builder()
             .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
 
         if (isLocalPlayback) {
             builder.setBufferDurationsMs(
-                if (isConstrained) 10_000 else DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                if (isConstrained) 30_000 else DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+                when (ramTier) {
+                    DeviceRamTier.ULTRA_LEAN_1GB -> 8_000
+                    DeviceRamTier.CONSTRAINED_2GB -> 10_000
+                    DeviceRamTier.STANDARD -> DefaultLoadControl.DEFAULT_MIN_BUFFER_MS
+                },
+                when (ramTier) {
+                    DeviceRamTier.ULTRA_LEAN_1GB -> 20_000
+                    DeviceRamTier.CONSTRAINED_2GB -> 30_000
+                    DeviceRamTier.STANDARD -> DefaultLoadControl.DEFAULT_MAX_BUFFER_MS
+                },
                 500,
                 1_000
             )
-            // Keep a short rolling RAM back-buffer for instant backward skips on local files too
-            builder.setBackBuffer(if (isConstrained) 20_000 else 30_000, /* retainBackBufferFromKeyframe = */ true)
+            // Keep rolling RAM back-buffer scaled safely by device RAM tier for instant rewind
+            builder.setBackBuffer(
+                when (ramTier) {
+                    DeviceRamTier.ULTRA_LEAN_1GB -> 20_000
+                    DeviceRamTier.CONSTRAINED_2GB -> 45_000
+                    DeviceRamTier.STANDARD -> 60_000
+                },
+                /* retainBackBufferFromKeyframe = */ true
+            )
             builder.setPrioritizeTimeOverSizeThresholds(true)
             return builder.build()
         }
 
-        // Honor 2s/5s/7s/10s (and higher) min buffer selections while preventing invalid ExoPlayer bounds
-        val minBufMs = if (isTelegramLiveProxy) {
-            (settings.minBufferSec.coerceIn(2, 25)) * 1000
-        } else {
-            (settings.minBufferSec.coerceIn(2, if (isConstrained) 45 else 120)) * 1000
+        // Honor user latency picks cleanly while bounding 1 GB TVs against LMKD heap exhaustion
+        val minBufMs = when {
+            isUltraLean -> (settings.minBufferSec.coerceIn(2, 12)) * 1000
+            isTelegramLiveProxy -> (settings.minBufferSec.coerceIn(2, 25)) * 1000
+            else -> (settings.minBufferSec.coerceIn(2, if (isConstrained) 45 else 120)) * 1000
         }
-        val maxBufMs = if (isTelegramLiveProxy) {
-            (settings.maxBufferSec.coerceIn(15, 60) * 1000).coerceAtLeast(minBufMs + 10_000)
-        } else {
-            (settings.maxBufferSec.coerceIn(20, if (isConstrained) 90 else 300) * 1000).coerceAtLeast(minBufMs + 15_000)
+        val maxBufMs = when {
+            isUltraLean -> (settings.maxBufferSec.coerceIn(12, 30) * 1000).coerceAtLeast(minBufMs + 8_000)
+            isTelegramLiveProxy -> (settings.maxBufferSec.coerceIn(20, 60) * 1000).coerceAtLeast(minBufMs + 10_000)
+            else -> (settings.maxBufferSec.coerceIn(20, if (isConstrained) 90 else 300) * 1000).coerceAtLeast(minBufMs + 15_000)
         }
         // Minimize initial streaming latency while never exceeding minBufMs
-        val startBufMs = if (isTelegramLiveProxy) {
+        val startBufMs = if (isTelegramLiveProxy || isUltraLean) {
             settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(2_000))
         } else {
             settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(2_500))
         }
         // Cushion low-bandwidth stalls safely while guaranteeing startBufMs <= rebufMs <= minBufMs
-        val rebufMs = if (isTelegramLiveProxy) {
+        val rebufMs = if (isTelegramLiveProxy || isUltraLean) {
             settings.rebufferMs.coerceIn(startBufMs, minBufMs.coerceAtMost(3_500))
         } else {
             val rebufFloor = 2_000.coerceAtMost(minBufMs).coerceAtLeast(startBufMs)
             settings.rebufferMs.coerceIn(rebufFloor, minBufMs)
         }
 
-        // Rolling RAM-only back-buffer (0s at fresh start, grows up to 60s as playback advances, never writes to disk).
-        // Keeps already-buffered forward segments intact when seeking back (e.g., -10s from 15:40 -> 15:30).
-        val backBufferMs = when {
-            isConstrained -> 45_000
-            isTelegramLiveProxy -> 30_000
-            else -> 60_000
+        // Adaptive rolling RAM back-buffer (20s on 1GB TV + disk ring fallback, 60s on 2GB TV, 90s on 3GB+)
+        val backBufferMs = when (ramTier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> 20_000
+            DeviceRamTier.CONSTRAINED_2GB -> 60_000
+            DeviceRamTier.STANDARD -> 90_000
         }
 
         builder
             .setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)
             .setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ true)
 
-        // Size memory cap generously enough to hold both 60s back-buffer and forward buffer without OOM on low-RAM TVs
-        val ramSafeCapMb = if (isConstrained) 32 else 96
+        // Size memory cap cleanly from RAM tier & VM memoryClass so playback stays smooth without OOM
+        val memClassMb = (am?.memoryClass ?: 192).coerceAtLeast(128)
+        val ramSafeCapMb = when (ramTier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> 24
+            DeviceRamTier.CONSTRAINED_2GB -> if (memClassMb >= 256) 52 else 40
+            DeviceRamTier.STANDARD -> 112
+        }
         val effectiveCapMb = when {
-            isTelegramLiveProxy -> if (isConstrained) 16 else 24
             settings.bufferSizeMb > 0 -> settings.bufferSizeMb.coerceAtMost(ramSafeCapMb)
             isConstrained -> ramSafeCapMb
             else -> 0
         }
         if (effectiveCapMb > 0) {
             builder.setTargetBufferBytes(effectiveCapMb * 1024 * 1024)
-            builder.setPrioritizeTimeOverSizeThresholds(false)
+            // Prioritize time thresholds in Auto mode so backBufferMs + minBufMs never starve early
+            builder.setPrioritizeTimeOverSizeThresholds(settings.bufferSizeMb <= 0)
         } else {
             builder.setPrioritizeTimeOverSizeThresholds(true)
         }

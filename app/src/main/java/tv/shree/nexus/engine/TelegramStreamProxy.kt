@@ -57,17 +57,67 @@ object TelegramStreamProxy {
         @Volatile var isPullStarted: Boolean = false,
         @Volatile var isFinished: Boolean = false,
         @Volatile var isFailed: Boolean = false,
-        @Volatile var lastAccessMs: Long = System.currentTimeMillis()
+        @Volatile var lastAccessMs: Long = System.currentTimeMillis(),
+        val maxCachedBlocks: Int = 32,
+        val ringFile: File? = null,
+        val ringMaxSlots: Int = 0
     ) {
         val writeLock = Any()
-        // 16 x 512 KB (8 MB max) verified-complete block cache
+        // Verified-complete 512 KB block LRU cache (supports instant zero-fetch rewind)
         val blockCacheLock = Any()
-        val blockCache = object : LinkedHashMap<Long, ByteArray>(20, 0.75f, true) {
+        val blockCache = object : LinkedHashMap<Long, ByteArray>(maxCachedBlocks + 8, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean {
-                return size > 16
+                return size > maxCachedBlocks
             }
         }
         internal val inFlightBlocks = ConcurrentHashMap<Long, CompletableDeferred<RangeChunkResult?>>()
+
+        private val ringLock = Any()
+        @Volatile private var ringClosed = false
+        private var ringRaf: RandomAccessFile? = null
+        private val ringSlotBlocks: LongArray? =
+            if (ringFile != null && ringMaxSlots > 0) LongArray(ringMaxSlots) { -1L } else null
+
+        fun readRingBlock(blockIdx: Long): ByteArray? {
+            val file = ringFile ?: return null
+            val slots = ringSlotBlocks ?: return null
+            if (ringClosed || ringMaxSlots <= 0) return null
+            val slot = (blockIdx % ringMaxSlots.toLong()).toInt()
+            if (slot < 0 || slot >= slots.size) return null
+            synchronized(ringLock) {
+                if (ringClosed || slots[slot] != blockIdx) return null
+                return runCatching {
+                    val raf = ringRaf ?: if (file.exists()) RandomAccessFile(file, "rw").also { ringRaf = it } else return@runCatching null
+                    val offset = slot.toLong() * RANGE_CHUNK_BYTES
+                    if (raf.length() < offset + RANGE_CHUNK_BYTES) return@runCatching null
+                    val buf = ByteArray(RANGE_CHUNK_BYTES.toInt())
+                    raf.seek(offset)
+                    raf.readFully(buf)
+                    buf
+                }.getOrNull()
+            }
+        }
+
+        fun writeRingBlock(blockIdx: Long, data: ByteArray) {
+            val file = ringFile ?: return
+            val slots = ringSlotBlocks ?: return
+            if (ringClosed || ringMaxSlots <= 0 || data.size != RANGE_CHUNK_BYTES.toInt()) return
+            val slot = (blockIdx % ringMaxSlots.toLong()).toInt()
+            if (slot < 0 || slot >= slots.size) return
+            synchronized(ringLock) {
+                if (ringClosed) return
+                slots[slot] = -1L
+                val written = runCatching {
+                    val raf = ringRaf ?: RandomAccessFile(file, "rw").also { ringRaf = it }
+                    raf.seek(slot.toLong() * RANGE_CHUNK_BYTES)
+                    raf.write(data)
+                    true
+                }.getOrDefault(false)
+                if (written) {
+                    slots[slot] = blockIdx
+                }
+            }
+        }
 
         fun releaseResources(deleteTempFile: Boolean) {
             synchronized(blockCacheLock) {
@@ -75,6 +125,12 @@ object TelegramStreamProxy {
             }
             inFlightBlocks.values.forEach { it.complete(null) }
             inFlightBlocks.clear()
+            synchronized(ringLock) {
+                ringClosed = true
+                ringSlotBlocks?.fill(-1L)
+                runCatching { ringRaf?.close() }
+                ringRaf = null
+            }
             synchronized(writeLock) {
                 runCatching { cacheOutput?.flush() }
                 runCatching { cacheOutput?.close() }
@@ -82,6 +138,7 @@ object TelegramStreamProxy {
             }
             if (deleteTempFile) {
                 runCatching { cacheFile?.delete() }
+                runCatching { ringFile?.delete() }
             }
         }
     }
@@ -96,13 +153,15 @@ object TelegramStreamProxy {
     )
 
     private const val RANGE_CHUNK_BYTES = 524_288L // 512 KB aligned to Telegram MTProto block size
-    private const val REQUEST_TIMEOUT_MS = 16_000L
+    private const val REQUEST_TIMEOUT_MS = 28_000L
     private const val PROGRESSIVE_WAIT_TIMEOUT_MS = 45_000L
     private const val PROGRESSIVE_IDLE_TIMEOUT_MS = 90_000L
     private const val MAX_CACHED_ENTRIES = 2
     private const val MAX_SUBCHUNK_FILL_PASSES = 6
-    private const val MAX_SUBCHUNK_RETRIES = 2
     private const val LIVE_ENTRY_PROTECT_WINDOW_MS = 10L * 60_000L // 10 min pause/re-open protection for live WebView entries
+    private const val RING_BUFFER_SLOTS = 96 // 96 x 512 KB = 48 MB capped circular rewind cache on disk
+    private const val MIN_FREE_BYTES_FOR_RING = 384L * 1024L * 1024L
+    private const val SEEK_PREFETCH_COOLDOWN_MS = 900L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val clientPool = Executors.newFixedThreadPool(12) { r ->
@@ -115,8 +174,19 @@ object TelegramStreamProxy {
     private val progressiveWriterPool = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ShreeTgProgWriter").apply { isDaemon = true }
     }
+    // Dedicated low-priority ring-buffer disk writer running after ExoPlayer already receives bytes
+    private val ringWriterPool = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ShreeTgRingWriter").apply { isDaemon = true }
+    }
     // Precompiled RFC-7233 HTTP Range header matcher
     private val rangeHeaderRegex = Regex("bytes=(\\d*)-(\\d*)")
+
+    @Volatile
+    private var lastUserSeekMs: Long = 0L
+
+    fun notifySeekActivity() {
+        lastUserSeekMs = System.currentTimeMillis()
+    }
 
     private val entries = ConcurrentHashMap<String, StreamEntry>()
     private val urlToId = ConcurrentHashMap<String, String>()
@@ -275,10 +345,13 @@ object TelegramStreamProxy {
 
     fun getProtectedCacheFilePaths(activeUrls: Set<String> = emptySet()): Set<String> {
         val activeIds = activeUrls.mapNotNull { extractStreamIdFromProxyUrl(it) }.toSet()
-        return entries.values
-            .filter { it.id in activeIds }
-            .mapNotNull { it.cacheFile?.absolutePath }
-            .toSet()
+        val activeEntries = entries.values.filter { it.id in activeIds }
+        return buildSet {
+            activeEntries.forEach { entry ->
+                entry.cacheFile?.absolutePath?.let { add(it) }
+                entry.ringFile?.absolutePath?.let { add(it) }
+            }
+        }
     }
 
     fun cleanupIdleCache(context: Context, activeUrls: Set<String> = emptySet()) {
@@ -296,6 +369,7 @@ object TelegramStreamProxy {
                 iterator.remove()
             } else {
                 entry.cacheFile?.absolutePath?.let { liveProtectedPaths.add(it) }
+                entry.ringFile?.absolutePath?.let { liveProtectedPaths.add(it) }
             }
         }
         val protectedPaths = getProtectedCacheFilePaths(activeUrls) + liveProtectedPaths
@@ -359,23 +433,37 @@ object TelegramStreamProxy {
         if (existingEntry == null || existingEntry.webViewRef.get() == null) {
             // Release any open FileOutputStream and temp file on the stale entry before replacing it
             existingEntry?.releaseResources(deleteTempFile = true)
+            val cacheDir = File(context.applicationContext.cacheDir, "tg_live_cache").apply { mkdirs() }
             val cacheFile = if (isProgressive) {
                 entries.values.filter { it.isProgressiveDownload && it.id != id }.forEach { oldProg ->
                     oldProg.releaseResources(deleteTempFile = true)
                     entries.remove(oldProg.id)
                     urlToId.remove(oldProg.sourceUrl)
                 }
-                val dir = File(context.applicationContext.cacheDir, "tg_live_cache").apply { mkdirs() }
-                dir.listFiles()?.forEach { old ->
-                    if (entries.values.none { it.cacheFile?.absolutePath == old.absolutePath }) {
+                cacheDir.listFiles()?.forEach { old ->
+                    if (entries.values.none { it.cacheFile?.absolutePath == old.absolutePath || it.ringFile?.absolutePath == old.absolutePath }) {
                         runCatching { old.delete() }
                     }
                 }
-                File(dir, "$id.bin").also { runCatching { if (it.exists()) it.delete() } }
+                File(cacheDir, "$id.bin").also { runCatching { if (it.exists()) it.delete() } }
             } else {
                 null
             }
 
+            val ramTier = MemoryGuardEngine.detectDeviceRamTier(context)
+            val blockSlots = when (ramTier) {
+                DeviceRamTier.ULTRA_LEAN_1GB -> 8
+                DeviceRamTier.CONSTRAINED_2GB -> 32
+                DeviceRamTier.STANDARD -> 64
+            }
+            val useDiskRing = !isProgressive &&
+                ramTier != DeviceRamTier.STANDARD &&
+                runCatching { cacheDir.usableSpace >= MIN_FREE_BYTES_FOR_RING }.getOrDefault(false)
+            val ringFile = if (useDiskRing) {
+                File(cacheDir, "tg_ring_$id.bin").also { runCatching { if (it.exists()) it.delete() } }
+            } else {
+                null
+            }
             entries[id] = StreamEntry(
                 id = id,
                 sourceUrl = sourceUrl,
@@ -385,7 +473,10 @@ object TelegramStreamProxy {
                 isProgressiveDownload = isProgressive,
                 webViewRef = WeakReference(webView),
                 cacheFile = cacheFile,
-                cacheOutput = cacheFile?.let { runCatching { FileOutputStream(it) }.getOrNull() }
+                cacheOutput = cacheFile?.let { runCatching { FileOutputStream(it) }.getOrNull() },
+                maxCachedBlocks = blockSlots,
+                ringFile = ringFile,
+                ringMaxSlots = if (ringFile != null) RING_BUFFER_SLOTS else 0
             )
             evictExcessEntries(protectedId = id)
         }
@@ -828,11 +919,6 @@ object TelegramStreamProxy {
         }.onFailure { return }
 
         var cursor = reqStart + firstSliceLen.toLong()
-        val firstExpectedNextBlock = firstBlockStart + RANGE_CHUNK_BYTES
-        if (cursor < firstExpectedNextBlock && cursor <= finalEnd && totalSize > 0L && cursor < totalSize) {
-            runCatching { output.flush() }
-            return
-        }
         scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
 
         // Stream subsequent verified blocks cleanly until EOF or client closes socket on seek
@@ -855,10 +941,6 @@ object TelegramStreamProxy {
 
             entry.lastAccessMs = System.currentTimeMillis()
             cursor += writeLen.toLong()
-            val expectedNextBlockStart = blockStart + RANGE_CHUNK_BYTES
-            if (cursor < expectedNextBlockStart && cursor <= finalEnd && entry.knownSize > 0L && cursor < entry.knownSize) {
-                break
-            }
             if (cursor <= finalEnd) {
                 scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
             }
@@ -867,18 +949,21 @@ object TelegramStreamProxy {
     }
 
     private fun scheduleReadAhead(entry: StreamEntry, wv: WebView, nextBlockIdx: Long) {
-        // Prefetch up to 2 aligned blocks ahead (1 MB) inside the existing LRU cache
-        val targets = longArrayOf(nextBlockIdx, nextBlockIdx + 1L)
-        for (targetIdx in targets) {
-            val targetStart = targetIdx * RANGE_CHUNK_BYTES
-            if (entry.knownSize > 0L && targetStart >= entry.knownSize) continue
-            val alreadyCached = synchronized(entry.blockCacheLock) { entry.blockCache.containsKey(targetIdx) }
-            if (alreadyCached || entry.inFlightBlocks.containsKey(targetIdx)) continue
-            runCatching {
-                prefetchPool.execute {
-                    if (entries[entry.id] === entry && entry.webViewRef.get() === wv) {
-                        fetchVerifiedAlignedBlock(entry, wv, targetIdx)
-                    }
+        val now = System.currentTimeMillis()
+        // Smart prefetch throttling: pause speculative prefetch briefly during rapid seeks or ultra-lean RAM pressure
+        if ((now - lastUserSeekMs) < SEEK_PREFETCH_COOLDOWN_MS) return
+        if (entry.maxCachedBlocks <= 12 && MemoryGuardEngine.isUnderMemoryPressure()) return
+
+        val nextStart = nextBlockIdx * RANGE_CHUNK_BYTES
+        if (entry.knownSize > 0L && nextStart >= entry.knownSize) return
+        val alreadyCached = synchronized(entry.blockCacheLock) { entry.blockCache.containsKey(nextBlockIdx) }
+        if (alreadyCached || entry.inFlightBlocks.containsKey(nextBlockIdx)) return
+        runCatching {
+            prefetchPool.execute {
+                if (entries[entry.id] === entry && entry.webViewRef.get() === wv &&
+                    (System.currentTimeMillis() - lastUserSeekMs) >= SEEK_PREFETCH_COOLDOWN_MS
+                ) {
+                    fetchVerifiedAlignedBlock(entry, wv, nextBlockIdx)
                 }
             }
         }
@@ -902,6 +987,20 @@ object TelegramStreamProxy {
                 totalSize = entry.knownSize,
                 rangeStart = blockStart,
                 rangeEnd = blockStart + cached.size - 1L,
+                contentType = entry.mimeType
+            )
+        }
+        val ringHit = entry.readRingBlock(blockIdx)
+        if (ringHit != null) {
+            synchronized(entry.blockCacheLock) {
+                entry.blockCache[blockIdx] = ringHit
+            }
+            return RangeChunkResult(
+                statusCode = 206,
+                bytes = ringHit,
+                totalSize = entry.knownSize,
+                rangeStart = blockStart,
+                rangeEnd = blockStart + ringHit.size - 1L,
                 contentType = entry.mimeType
             )
         }
@@ -948,24 +1047,7 @@ object TelegramStreamProxy {
                 }
                 if (currentEnd < nextReqStart) break
 
-                var part: RangeChunkResult? = null
-                var attempt = 0
-                while (attempt <= MAX_SUBCHUNK_RETRIES) {
-                    if (entries[entry.id] !== entry || entry.webViewRef.get() == null) break
-                    val candidate = fetchSingleRangeFromWebView(wv, entry.sourceUrl, nextReqStart, currentEnd)
-                    val isValidOffset = candidate != null &&
-                        candidate.bytes.isNotEmpty() &&
-                        (candidate.statusCode in 200..299 || candidate.statusCode == 206) &&
-                        candidate.rangeStart == nextReqStart
-                    if (isValidOffset) {
-                        part = candidate
-                        break
-                    }
-                    attempt++
-                    if (attempt <= MAX_SUBCHUNK_RETRIES && entry.webViewRef.get() != null) {
-                        runCatching { Thread.sleep(150L * attempt) }
-                    }
-                }
+                val part = fetchSingleRangeFromWebView(wv, entry.sourceUrl, nextReqStart, currentEnd)
                 if (part == null || part.bytes.isEmpty()) break
                 if (part.statusCode !in 200..299 && part.statusCode != 206) break
                 // Reject any misaligned payload so byte-0 or wrong-offset chunks NEVER enter the stream!
@@ -1002,7 +1084,7 @@ object TelegramStreamProxy {
             val isCompleteBlock = fullBytes.size >= expectedLen ||
                 (discoveredTotal > 0L && blockStart + fullBytes.size >= discoveredTotal)
 
-            // Only store verified-complete blocks in the LRU cache
+            // Only store verified-complete blocks in RAM LRU cache & optional 48 MB circular disk ring
             if (isCompleteBlock) {
                 synchronized(entry.blockCacheLock) {
                     entry.blockCache[blockIdx] = fullBytes
@@ -1018,6 +1100,11 @@ object TelegramStreamProxy {
                 contentType = discoveredType
             )
             myDeferred.complete(verified)
+            if (isCompleteBlock && entry.ringFile != null && fullBytes.size == RANGE_CHUNK_BYTES.toInt()) {
+                runCatching {
+                    ringWriterPool.execute { entry.writeRingBlock(blockIdx, fullBytes) }
+                }
+            }
             return verified
         } catch (ce: kotlinx.coroutines.CancellationException) {
             myDeferred.complete(null)
