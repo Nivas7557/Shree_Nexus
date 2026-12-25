@@ -138,19 +138,14 @@ private enum class SettingsCategory(
         description = "Glossy surface style, color palette, UI icons & Live TV layout",
         iconKey = "SETTINGS"
     ),
-    TV_CONTROLS(
-        title = "TV & Navigation",
-        description = "Android TV Leanback UI, D-Pad navigation & sidebar width",
-        iconKey = "LIVE_TV"
-    ),
-    REMOTE_PIP(
-        title = "Remote & PiP",
-        description = "Customize Live TV / Media3 D-Pad keys, Android PiP & Mini Pop-Up",
+    TV_NAVIGATION(
+        title = "TV & Remote",
+        description = "Android TV Leanback UI, D-Pad navigation, remote shortcuts & PiP",
         iconKey = "REMOTE"
     ),
     VIDEO_AI(
-        title = "Video & AI+",
-        description = "Cinema player, GPU GLSL AI+ enhance & default stream quality",
+        title = "Video & Playback",
+        description = "Cinema player, buffer tuning, AI enhance & cloud transcoder",
         iconKey = "VIDEO"
     ),
     YOURTUBE(
@@ -165,13 +160,8 @@ private enum class SettingsCategory(
     ),
     SHREE_VPN(
         title = "ShreeVPN",
-        description = "Optional proxy tunnel (OFF by default), countries & WebRTC guard",
+        description = "Optional proxy tunnel, country relays & WebRTC guard",
         iconKey = "VPN"
-    ),
-    BETA_LABS(
-        title = "Beta Labs",
-        description = "Optional cloud transcoder relay (OFF by default)",
-        iconKey = "SPARKLE"
     ),
     UPDATES_SYNC(
         title = "Updates & Sync",
@@ -180,7 +170,7 @@ private enum class SettingsCategory(
     ),
     DIAGNOSTICS(
         title = "Diagnostics",
-        description = "Offline crash reports, OS exit logger & Wi-Fi QR transfer",
+        description = "System memory, storage usage, offline crash logs & reset",
         iconKey = "INFO"
     )
 }
@@ -403,8 +393,7 @@ fun SettingsScreen(
                     val isSelected = selectedCategory == category
                     val badgeText = when (category) {
                         SettingsCategory.APPEARANCE -> settings.theme.label.substringBefore(" ")
-                        SettingsCategory.TV_CONTROLS -> settings.tvUiMode.label.substringBefore(" ")
-                        SettingsCategory.REMOTE_PIP -> if (settings.videoMiniPopupEnabled) "PiP + Mini" else if (settings.pipAutoEnterOnHome) "PiP Auto" else "Keys"
+                        SettingsCategory.TV_NAVIGATION -> settings.tvUiMode.label.substringBefore(" ")
                         SettingsCategory.VIDEO_AI -> settings.effectiveAiEnhanceMode.shortLabel
                         SettingsCategory.YOURTUBE -> if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
                         SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
@@ -413,7 +402,6 @@ fun SettingsScreen(
                             isSystemVpnActive -> "SYS"
                             else -> "OFF"
                         }
-                        SettingsCategory.BETA_LABS -> if (settings.transcoderEnabled) "Active" else "Off"
                         SettingsCategory.UPDATES_SYNC -> if (settings.joinBetaUpdates) "Beta" else "Stable"
                         SettingsCategory.DIAGNOSTICS -> if (crashLogCount > 0) "$crashLogCount" else "Clean"
                     }
@@ -1178,7 +1166,7 @@ fun SettingsScreen(
                             }
                         }
 
-                        SettingsCategory.TV_CONTROLS -> {
+                        SettingsCategory.TV_NAVIGATION -> {
                             SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("LEANBACK INTERFACE MODE", palette)
                                 Row(
@@ -1275,6 +1263,14 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+
+                            Spacer(Modifier.height(metrics.gapMd))
+
+                            RemoteAndPipSettingsPane(
+                                settings = settings,
+                                palette = palette,
+                                onUpdateSettings = onUpdateSettings
+                            )
                         }
 
                         SettingsCategory.VIDEO_AI -> {
@@ -1510,6 +1506,135 @@ fun SettingsScreen(
                                     checked = settings.liveTvAutoSkipDead,
                                     palette = palette
                                 ) { onUpdateSettings(settings.copy(liveTvAutoSkipDead = it)) }
+                            }
+
+                            Spacer(Modifier.height(metrics.gapMd))
+
+                            SettingsGlassCard(palette = palette) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "LIVE CLOUD TRANSCODER RELAY",
+                                            color = if (settings.transcoderEnabled) palette.accent else palette.textSecondary,
+                                            fontSize = metrics.labelSp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = metrics.scaledSp(0.7f, min = 0.4f, max = 1.1f)
+                                        )
+                                        Text(
+                                            text = if (settings.transcoderEnabled) "ACTIVE" else "OFF",
+                                            color = if (settings.transcoderEnabled) Color.Black else palette.textMuted,
+                                            fontSize = metrics.microSp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(metrics.radiusSm * 0.7f))
+                                                .background(if (settings.transcoderEnabled) palette.accent else Color(0x33FFFFFF))
+                                                .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs * 0.5f)
+                                        )
+                                    }
+                                    Text(
+                                        text = "HF Space / VPS Compatible",
+                                        color = palette.textMuted,
+                                        fontSize = metrics.captionSp
+                                    )
+                                }
+
+                                GlassToggleRow(
+                                    label = "Enable Custom Quality Cloud Transcoder",
+                                    subtitle = if (settings.transcoderEnabled) {
+                                        "When Quality is set to 1080p/720p/540p/480p/360p, streams route via your personal relay server"
+                                    } else {
+                                        "OFF by default — zero impact on normal streaming, Live TV, or downloads"
+                                    },
+                                    checked = settings.transcoderEnabled,
+                                    palette = palette
+                                ) { enabled ->
+                                    onUpdateSettings(settings.copy(transcoderEnabled = enabled))
+                                }
+
+                                AnimatedVisibility(visible = settings.transcoderEnabled) {
+                                    var showToken by remember { mutableStateOf(false) }
+                                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                                            Text(
+                                                text = "Personal Transcoder Server URL (Hugging Face Private Space or Oracle VPS)",
+                                                color = palette.textSecondary,
+                                                fontSize = metrics.labelSp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            TvGlassTextField(
+                                                value = settings.transcoderServerUrl,
+                                                onValueChange = { raw ->
+                                                    onUpdateSettings(settings.copy(transcoderServerUrl = raw.trim()))
+                                                },
+                                                placeholder = "https://your-name-shree-transcoder.hf.space",
+                                                palette = palette,
+                                                fontSize = metrics.bodySp,
+                                                cornerRadius = metrics.radiusMd,
+                                                backgroundColor = Color(0x55000000),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Private Access / HF Token (Optional)",
+                                                    color = palette.textSecondary,
+                                                    fontSize = metrics.labelSp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                                GlassOptionPill(if (showToken) "Hide" else "Show", showToken, palette) {
+                                                    showToken = !showToken
+                                                }
+                                            }
+                                            TvGlassTextField(
+                                                value = settings.transcoderAccessToken,
+                                                onValueChange = { raw ->
+                                                    onUpdateSettings(settings.copy(transcoderAccessToken = raw.trim()))
+                                                },
+                                                placeholder = "hf_xxxxxxxxxxxx or custom ACCESS_TOKEN (leave blank if open)",
+                                                palette = palette,
+                                                fontSize = metrics.bodySp,
+                                                cornerRadius = metrics.radiusMd,
+                                                backgroundColor = Color(0x55000000),
+                                                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Tip: Leave Quality on 'Auto' for direct original playback; pick 720p/540p/480p in Player to transcode live.",
+                                                color = palette.textMuted,
+                                                fontSize = metrics.captionSp,
+                                                modifier = Modifier.weight(1f).padding(end = metrics.gapSm)
+                                            )
+                                            GlassOptionPill("Clear Fields", false, palette) {
+                                                onUpdateSettings(
+                                                    settings.copy(
+                                                        transcoderServerUrl = "",
+                                                        transcoderAccessToken = ""
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -2064,134 +2189,7 @@ fun SettingsScreen(
                             }
                         }
 
-                        SettingsCategory.BETA_LABS -> {
-                            SettingsGlassCard(palette = palette) {
-                                Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "LIVE CLOUD TRANSCODER RELAY",
-                                                color = if (settings.transcoderEnabled) palette.accent else palette.textSecondary,
-                                                fontSize = metrics.labelSp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = metrics.scaledSp(0.7f, min = 0.4f, max = 1.1f)
-                                            )
-                                            Text(
-                                                text = if (settings.transcoderEnabled) "ACTIVE" else "OFF",
-                                                color = if (settings.transcoderEnabled) Color.Black else palette.textMuted,
-                                                fontSize = metrics.microSp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(metrics.radiusSm * 0.7f))
-                                                    .background(if (settings.transcoderEnabled) palette.accent else Color(0x33FFFFFF))
-                                                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs * 0.5f)
-                                            )
-                                        }
-                                        Text(
-                                            text = "HF Space / VPS Compatible",
-                                            color = palette.textMuted,
-                                            fontSize = metrics.captionSp
-                                        )
-                                    }
 
-                                    GlassToggleRow(
-                                        label = "Enable Custom Quality Cloud Transcoder",
-                                        subtitle = if (settings.transcoderEnabled) {
-                                            "When Quality is set to 1080p/720p/540p/480p/360p, streams route via your personal relay server"
-                                        } else {
-                                            "OFF by default — zero impact on normal streaming, Live TV, or downloads"
-                                        },
-                                        checked = settings.transcoderEnabled,
-                                        palette = palette
-                                    ) { enabled ->
-                                        onUpdateSettings(settings.copy(transcoderEnabled = enabled))
-                                    }
-
-                                    AnimatedVisibility(visible = settings.transcoderEnabled) {
-                                        var showToken by remember { mutableStateOf(false) }
-                                        Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
-                                                Text(
-                                                    text = "Personal Transcoder Server URL (Hugging Face Private Space or Oracle VPS)",
-                                                    color = palette.textSecondary,
-                                                    fontSize = metrics.labelSp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                                TvGlassTextField(
-                                                    value = settings.transcoderServerUrl,
-                                                    onValueChange = { raw ->
-                                                        onUpdateSettings(settings.copy(transcoderServerUrl = raw.trim()))
-                                                    },
-                                                    placeholder = "https://your-name-shree-transcoder.hf.space",
-                                                    palette = palette,
-                                                    fontSize = metrics.bodySp,
-                                                    cornerRadius = metrics.radiusMd,
-                                                    backgroundColor = Color(0x55000000),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                            }
-
-                                            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = "Private Access / HF Token (Optional)",
-                                                        color = palette.textSecondary,
-                                                        fontSize = metrics.labelSp,
-                                                        fontWeight = FontWeight.Medium
-                                                    )
-                                                    GlassOptionPill(if (showToken) "Hide" else "Show", showToken, palette) {
-                                                        showToken = !showToken
-                                                    }
-                                                }
-                                                TvGlassTextField(
-                                                    value = settings.transcoderAccessToken,
-                                                    onValueChange = { raw ->
-                                                        onUpdateSettings(settings.copy(transcoderAccessToken = raw.trim()))
-                                                    },
-                                                    placeholder = "hf_xxxxxxxxxxxx or custom ACCESS_TOKEN (leave blank if open)",
-                                                    palette = palette,
-                                                    fontSize = metrics.bodySp,
-                                                    cornerRadius = metrics.radiusMd,
-                                                    backgroundColor = Color(0x55000000),
-                                                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                            }
-
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "Tip: Leave Quality on 'Auto' for direct original playback; pick 720p/540p/480p in Player to transcode live.",
-                                                    color = palette.textMuted,
-                                                    fontSize = metrics.captionSp,
-                                                    modifier = Modifier.weight(1f).padding(end = metrics.gapSm)
-                                                )
-                                                GlassOptionPill("Clear Fields", false, palette) {
-                                                    onUpdateSettings(
-                                                        settings.copy(
-                                                            transcoderServerUrl = "",
-                                                            transcoderAccessToken = ""
-                                                        )
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        }
 
                         SettingsCategory.UPDATES_SYNC -> {
                             SettingsGlassCard(palette = palette) {
@@ -2592,13 +2590,7 @@ fun SettingsScreen(
                                 }
                             }
 
-                            SettingsCategory.REMOTE_PIP -> {
-                                RemoteAndPipSettingsPane(
-                                    settings = settings,
-                                    palette = palette,
-                                    onUpdateSettings = onUpdateSettings
-                                )
-                            }
+
                     }
                 }
             }

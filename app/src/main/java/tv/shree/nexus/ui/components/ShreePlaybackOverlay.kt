@@ -1251,15 +1251,6 @@ fun ShreePlaybackOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                     ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(metrics.playerControlSize)
-                                    .focusProperties { down = playPauseRequester }
-                                    .cinemaCircleFocusable(palette.accent) { onBackToLibrary() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                VectorIcon("BACK", Color.White, Modifier.size(metrics.iconMd))
-                            }
                             Text(
                                 text = title,
                                 color = Color.White,
@@ -1312,85 +1303,23 @@ fun ShreePlaybackOverlay(
                         enabled = isFullscreen && showCenterTransport && !showVpnSheet,
                         keys = arrayOf(isFullscreen, osdVisible, isLocked, panelMode, showVpnSheet)
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(metrics.scaledDp(if (isLeanbackMode) 42f else 34f))
+                    Box(
+                        contentAlignment = Alignment.Center
                     ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
-                                    CircleIconControl(
-                                        icon = "REWIND_10",
-                                        accentColor = palette.accent,
-                                        isActive = false,
-                                        sizeDp = if (isLeanbackMode) 56 else 48,
-                                        modifier = Modifier
-                                            .focusRequester(rewindRequester)
-                                            .focusProperties {
-                                                down = seekBarRequester
-                                                right = playPauseRequester
-                                            }
-                                    ) {
-                                        touchOsd()
-                                        val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
-                                        player.seekTo(target)
-                                        hudToast = "-${settings.seekStepSec}s  •  ${formatTime(target)}"
-                                    }
-                                    Text(
-                                        text = "-${settings.seekStepSec}s",
-                                        color = Color(0xCCFFFFFF),
-                                        fontSize = metrics.captionSp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                        HeroPlayPauseButton(
+                            isPlaying = isPlaying,
+                            isBuffering = isBuffering,
+                            accentColor = palette.accent,
+                            sizeDp = if (isLeanbackMode) 64 else 56,
+                            modifier = Modifier
+                                .focusRequester(playPauseRequester)
+                                .focusProperties {
+                                    down = seekBarRequester
                                 }
-
-                                HeroPlayPauseButton(
-                                    isPlaying = isPlaying,
-                                    isBuffering = isBuffering,
-                                    accentColor = palette.accent,
-                                    sizeDp = if (isLeanbackMode) 74 else 64,
-                                    modifier = Modifier
-                                        .padding(bottom = metrics.gapLg)
-                                        .focusRequester(playPauseRequester)
-                                        .focusProperties {
-                                            down = seekBarRequester
-                                            left = rewindRequester
-                                            right = forwardRequester
-                                        }
-                                ) {
-                                    touchOsd()
-                                    if (player.isPlaying) player.pause() else player.play()
-                                }
-
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
-                                    CircleIconControl(
-                                        icon = "FORWARD_10",
-                                        accentColor = palette.accent,
-                                        isActive = false,
-                                        sizeDp = if (isLeanbackMode) 56 else 48,
-                                        modifier = Modifier
-                                            .focusRequester(forwardRequester)
-                                            .focusProperties {
-                                                down = seekBarRequester
-                                                left = playPauseRequester
-                                            }
-                                    ) {
-                                        touchOsd()
-                                        val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
-                                        player.seekTo(target)
-                                        hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
-                                    }
-                                    Text(
-                                        text = "+${settings.seekStepSec}s",
-                                        color = Color(0xCCFFFFFF),
-                                        fontSize = metrics.captionSp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                        ) {
+                            touchOsd()
+                            if (player.isPlaying) player.pause() else player.play()
+                        }
                     }
                 }
 
@@ -1757,32 +1686,8 @@ fun ShreePlaybackOverlay(
                                         ) {
                                             toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
                                         }
-
-                                        CinemaActionPill(
-                                            icon = "EXIT_FULLSCREEN",
-                                            label = "Exit",
-                                            accentColor = palette.accent,
-                                            isActive = false
-                                        ) {
-                                            activeToolsSubPanel = ToolsSubPanel.NONE
-                                            panelMode = OverlayPanelMode.NONE
-                                            onToggleFullscreen()
-                                        }
                                     } else {
-                                        // 1. Lock
-                                        CinemaActionPill(
-                                            icon = "LOCK",
-                                            label = "Lock",
-                                            accentColor = palette.accent,
-                                            isActive = false
-                                        ) {
-                                            isLocked = true
-                                            activeToolsSubPanel = ToolsSubPanel.NONE
-                                            panelMode = OverlayPanelMode.NONE
-                                            touchOsd()
-                                        }
-
-                                        // 2. Quick Tools (rolls up Speed, Aspect, Brightness, Player Settings, Stop Playback cleanly)
+                                        // 1. Quick Tools (rolls up Speed, Aspect, Brightness cleanly)
                                         val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
                                         CinemaActionPill(
                                             icon = "SLIDERS",
@@ -1923,16 +1828,17 @@ fun ShreePlaybackOverlay(
                                             toggleAnchoredPanel(OverlayPanelMode.SUBTITLE, "subtitle", subtitlePillRequester)
                                         }
 
-                                        // 10. Exit Fullscreen
+                                        // 10. Player Settings
                                         CinemaActionPill(
-                                            icon = "EXIT_FULLSCREEN",
-                                            label = "Exit",
+                                            icon = "GEAR",
+                                            label = "Settings",
                                             accentColor = palette.accent,
-                                            isActive = false
+                                            isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
+                                            modifier = Modifier
+                                                .focusRequester(playerSettingsPillRequester)
+                                                .popoverAnchorTarget(anchorRegistry, "player_settings")
                                         ) {
-                                            activeToolsSubPanel = ToolsSubPanel.NONE
-                                            panelMode = OverlayPanelMode.NONE
-                                            onToggleFullscreen()
+                                            toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
                                         }
                                     }
                                 }
@@ -3275,8 +3181,8 @@ private fun ColumnScope.PlayerSettingsContent(
             .verticalScroll(settingsScrollState),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
-        // 1. Buffer Profile Presets
-        SettingSectionLabel("Buffer Preset (Stream Stability)", palette)
+        // 1. Buffer Profile Presets (Single-tap tuning: sets min, max, start, rebuffer, memory all at once)
+        SettingSectionLabel("Stream Buffer Profile", palette)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
             BufferProfile.entries.forEach { preset ->
                 val active = settings.minBufferSec == preset.minBufferSec &&
@@ -3301,60 +3207,12 @@ private fun ColumnScope.PlayerSettingsContent(
             }
         }
 
-        // 2. Min Buffer Duration
-        SettingSectionLabel("Min Buffer Time (${settings.minBufferSec}s)  •  15–45s Retain", palette)
+        // 2. Audio Boost
+        SettingSectionLabel("Audio Boost (${if (settings.audioBoostDb > 0) "+${settings.audioBoostDb} dB" else "Off"})", palette)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-            listOf(2, 5, 7, 10).forEach { sec ->
-                OptionChip("${sec}s", settings.minBufferSec == sec, palette, Modifier.weight(1f)) {
-                    val safeMax = settings.maxBufferSec.coerceAtLeast((sec + 20).coerceAtLeast(30))
-                    val maxThresholdMs = sec * 1000
-                    val safeStart = settings.startBufferMs.coerceAtMost(maxThresholdMs)
-                    val safeRebuf = settings.rebufferMs.coerceIn(safeStart, maxThresholdMs)
-                    onUpdateSettings(
-                        settings.copy(
-                            minBufferSec = sec,
-                            maxBufferSec = safeMax,
-                            startBufferMs = safeStart,
-                            rebufferMs = safeRebuf
-                        )
-                    )
-                }
-            }
-        }
-
-        // 3. Max Buffer Duration
-        SettingSectionLabel("Max Buffer Time (${settings.maxBufferSec}s)", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-            listOf(30, 60, 120, 240).forEach { sec ->
-                OptionChip("${sec}s", settings.maxBufferSec == sec, palette, Modifier.weight(1f)) {
-                    val safeMin = settings.minBufferSec.coerceAtMost(sec - 5).coerceAtLeast(2)
-                    onUpdateSettings(settings.copy(minBufferSec = safeMin, maxBufferSec = sec))
-                }
-            }
-        }
-
-        // 4. Target Buffer Memory Size
-        val sizeLabel = if (settings.bufferSizeMb <= 0) "Auto" else "${settings.bufferSizeMb} MB"
-        SettingSectionLabel("Buffer Memory Size ($sizeLabel)", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-            listOf(0 to "Auto", 64 to "64 MB", 128 to "128 MB", 256 to "256 MB").forEach { (mb, label) ->
-                OptionChip(label, settings.bufferSizeMb == mb, palette, Modifier.weight(1f)) {
-                    onUpdateSettings(settings.copy(bufferSizeMb = mb))
-                }
-            }
-        }
-
-        // 5. Playback Start / Rebuffer Threshold
-        SettingSectionLabel("Start / Rebuffer Threshold", palette)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-            listOf(
-                Triple(800, 1500, "0.8s"),
-                Triple(1200, 2200, "1.2s"),
-                Triple(2500, 4000, "2.5s"),
-                Triple(4000, 6000, "4.0s")
-            ).forEach { (startMs, rebufMs, label) ->
-                OptionChip(label, settings.startBufferMs == startMs, palette, Modifier.weight(1f)) {
-                    onUpdateSettings(settings.copy(startBufferMs = startMs, rebufferMs = rebufMs))
+            listOf(0 to "Off", 3 to "+3 dB", 6 to "+6 dB").forEach { (db, label) ->
+                OptionChip(label, settings.audioBoostDb == db, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(audioBoostDb = db))
                 }
             }
         }
@@ -3916,18 +3774,23 @@ private fun HeroPlayPauseButton(
     isPlaying: Boolean,
     isBuffering: Boolean,
     accentColor: Color,
-    sizeDp: Int = 52,
+    sizeDp: Int = 54,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
-    val buttonSize = metrics.scaledDp(sizeDp.toFloat())
+    val buttonWidth = metrics.scaledDp(sizeDp * 1.45f)
+    val buttonHeight = metrics.scaledDp(sizeDp * 0.95f)
     val iconSize = metrics.scaledDp(sizeDp * 0.44f)
+    val buttonShape = RoundedCornerShape(metrics.radiusLg)
     Box(
         modifier = modifier
-            .size(buttonSize)
-            .cinemaCircleFocusable(accentColor, isActive = true, onClick = onClick)
-            .border(metrics.scaledDp(1.8f), Color.White.copy(alpha = 0.92f), CircleShape),
+            .width(buttonWidth)
+            .height(buttonHeight)
+            .clip(buttonShape)
+            .background(Color(0x9906100F))
+            .border(metrics.scaledDp(1.5f), accentColor.copy(alpha = 0.75f), buttonShape)
+            .cinemaCircleFocusable(accentColor, isActive = true, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         if (isBuffering) {
