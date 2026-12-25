@@ -1325,32 +1325,6 @@ fun YourTubeScreen(
     }
 }
 
-/**
- * Backward compatibility alias for any existing call site that still calls YouTubeScreen
- */
-@Composable
-fun YouTubeScreen(
-    isScreenActive: Boolean,
-    settings: NexusSettingsState,
-    palette: NexusPalette,
-    store: NexusStore,
-    recentMediaRepo: RecentMediaRepository? = null,
-    onUpdateSettings: (NexusSettingsState) -> Unit,
-    onPlaySession: (ActiveMediaSession) -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    YourTubeScreen(
-        isScreenActive = isScreenActive,
-        settings = settings,
-        palette = palette,
-        store = store,
-        recentMediaRepo = recentMediaRepo,
-        onUpdateSettings = onUpdateSettings,
-        onPlaySession = onPlaySession,
-        onOpenSettings = onOpenSettings
-    )
-}
-
 // Shimmer skeleton grid shown while feed or search is fetching
 @Composable
 private fun YourTubeShimmerLoadingGrid(

@@ -147,11 +147,22 @@ android {
     }
 
     packaging {
+        // Compress native .so libraries (e.g. libffmpegJNI.so) inside the APK (~1.36 MB savings across arm64/armeabi-v7a)
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += setOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "/META-INF/DEPENDENCIES",
-                "META-INF/*.kotlin_module"
+                "/META-INF/LICENSE*",
+                "/META-INF/NOTICE*",
+                "/META-INF/*.version",
+                "/META-INF/CHANGES",
+                "/META-INF/README.md",
+                "META-INF/*.kotlin_module",
+                "kotlin-tooling-metadata.json",
+                "DebugProbesKt.bin"
             )
         }
     }

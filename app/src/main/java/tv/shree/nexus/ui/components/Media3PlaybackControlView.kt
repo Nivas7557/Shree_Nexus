@@ -3,7 +3,6 @@ package tv.shree.nexus.ui.components
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.media.audiofx.LoudnessEnhancer
 import android.view.Window
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
@@ -76,31 +75,6 @@ fun KeepScreenOnEffect(keepOn: Boolean) {
         }
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
-}
-
-/**
- * Native Android Dialogue / Voice Clarity Boost powered by [LoudnessEnhancer].
- * Zero external audio libraries, safely guarded for TVs/emulators where audiofx is unsupported.
- */
-@Composable
-fun DialogueBoostEffect(audioSessionId: Int, enabled: Boolean) {
-    DisposableEffect(audioSessionId, enabled) {
-        var enhancer: LoudnessEnhancer? = null
-        if (enabled && audioSessionId > 0) {
-            runCatching {
-                enhancer = LoudnessEnhancer(audioSessionId).apply {
-                    setTargetGain(700) // +7.0 dB clean vocal clarity lift
-                    this.enabled = true
-                }
-            }
-        }
-        onDispose {
-            runCatching {
-                enhancer?.enabled = false
-                enhancer?.release()
-            }
         }
     }
 }

@@ -1,6 +1,4 @@
--optimizationpasses 5
 -dontusemixedcaseclassnames
--dontskipnonpubliclibraryclasses
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
@@ -15,9 +13,8 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Keep AndroidX WebKit ProxyController & DocumentStartScript boundary interfaces in release builds
--keep class androidx.webkit.** { *; }
--keep class org.chromium.support_lib_boundary.** { *; }
+# Note: androidx.webkit:webkit ships its own minimal consumer proguard.txt rules for
+# org.chromium.support_lib_boundary.*, WebViewClientCompat, and ProcessGlobalConfig.
 
 # Preserve source file names and line numbers so offline crash logs show exact stack locations in release APKs
 -keepattributes SourceFile,LineNumberTable
