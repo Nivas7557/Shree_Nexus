@@ -271,10 +271,27 @@ fun LiveTvScreen(
     var isMuted by remember { mutableStateOf(false) }
     // Tracks the active source-loading job so rapid playlist switching cancels stale network fetches.
     var loadSourceJob by remember { mutableStateOf<Job?>(null) }
+    // Track Activity foreground lifecycle so Live TV stops all MediaCodec/AudioTrack/EPG Binder activity when cached
+    val liveLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var isAppInForeground by remember {
+        mutableStateOf(liveLifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+    }
+    DisposableEffect(liveLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> isAppInForeground = true
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> isAppInForeground = false
+                else -> Unit
+            }
+        }
+        liveLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { liveLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Periodic 30-second clock tick so live EPG "NOW / NEXT" progress bars advance accurately while watching.
     var epgClockTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(isScreenActive) {
-        if (!isScreenActive) return@LaunchedEffect
+    LaunchedEffect(isScreenActive, isAppInForeground) {
+        if (!isScreenActive || !isAppInForeground) return@LaunchedEffect
         while (true) {
             delay(30_000L)
             epgClockTick = System.currentTimeMillis()
@@ -695,8 +712,8 @@ fun LiveTvScreen(
         }
     }
 
-    // Whether Live TV video should actively stream right now (respects tab visibility + Mini-Preview setting)
-    val shouldPlayLive = isScreenActive && (isFullscreen || settings.liveTvMiniPreviewEnabled)
+    // Whether Live TV video should actively stream right now (respects tab visibility, OS foreground/PiP & Mini-Preview setting)
+    val shouldPlayLive = isScreenActive && (isAppInForeground || isOsPipMode) && (isFullscreen || settings.liveTvMiniPreviewEnabled)
     val hasActiveChannel = activeChannel != null
     val shouldAcquireLivePlayer = hasActiveChannel && shouldPlayLive
 
@@ -733,7 +750,7 @@ fun LiveTvScreen(
         livePlayerState = acquired
         onDispose {
             if (livePlayerState === acquired) livePlayerState = null
-            ExoPlayerPool.releaseOrParkLivePlayer(acquired, keepWarm = true)
+            ExoPlayerPool.releaseOrParkLivePlayer(acquired, keepWarm = isAppInForeground)
         }
     }
     val livePlayer: ExoPlayer? = livePlayerState

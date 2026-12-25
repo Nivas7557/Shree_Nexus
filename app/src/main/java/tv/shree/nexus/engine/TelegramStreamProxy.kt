@@ -96,12 +96,12 @@ object TelegramStreamProxy {
     )
 
     private const val RANGE_CHUNK_BYTES = 524_288L // 512 KB aligned to Telegram MTProto block size
-    private const val REQUEST_TIMEOUT_MS = 28_000L
+    private const val REQUEST_TIMEOUT_MS = 16_000L
     private const val PROGRESSIVE_WAIT_TIMEOUT_MS = 45_000L
     private const val PROGRESSIVE_IDLE_TIMEOUT_MS = 90_000L
     private const val MAX_CACHED_ENTRIES = 2
     private const val MAX_SUBCHUNK_FILL_PASSES = 6
-    private const val MAX_SUBCHUNK_RETRIES = 3
+    private const val MAX_SUBCHUNK_RETRIES = 2
     private const val LIVE_ENTRY_PROTECT_WINDOW_MS = 10L * 60_000L // 10 min pause/re-open protection for live WebView entries
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -828,6 +828,11 @@ object TelegramStreamProxy {
         }.onFailure { return }
 
         var cursor = reqStart + firstSliceLen.toLong()
+        val firstExpectedNextBlock = firstBlockStart + RANGE_CHUNK_BYTES
+        if (cursor < firstExpectedNextBlock && cursor <= finalEnd && totalSize > 0L && cursor < totalSize) {
+            runCatching { output.flush() }
+            return
+        }
         scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
 
         // Stream subsequent verified blocks cleanly until EOF or client closes socket on seek
@@ -850,6 +855,10 @@ object TelegramStreamProxy {
 
             entry.lastAccessMs = System.currentTimeMillis()
             cursor += writeLen.toLong()
+            val expectedNextBlockStart = blockStart + RANGE_CHUNK_BYTES
+            if (cursor < expectedNextBlockStart && cursor <= finalEnd && entry.knownSize > 0L && cursor < entry.knownSize) {
+                break
+            }
             if (cursor <= finalEnd) {
                 scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
             }
@@ -858,14 +867,18 @@ object TelegramStreamProxy {
     }
 
     private fun scheduleReadAhead(entry: StreamEntry, wv: WebView, nextBlockIdx: Long) {
-        val nextStart = nextBlockIdx * RANGE_CHUNK_BYTES
-        if (entry.knownSize > 0L && nextStart >= entry.knownSize) return
-        val alreadyCached = synchronized(entry.blockCacheLock) { entry.blockCache.containsKey(nextBlockIdx) }
-        if (alreadyCached || entry.inFlightBlocks.containsKey(nextBlockIdx)) return
-        runCatching {
-            prefetchPool.execute {
-                if (entries[entry.id] === entry && entry.webViewRef.get() === wv) {
-                    fetchVerifiedAlignedBlock(entry, wv, nextBlockIdx)
+        // Prefetch up to 2 aligned blocks ahead (1 MB) inside the existing LRU cache
+        val targets = longArrayOf(nextBlockIdx, nextBlockIdx + 1L)
+        for (targetIdx in targets) {
+            val targetStart = targetIdx * RANGE_CHUNK_BYTES
+            if (entry.knownSize > 0L && targetStart >= entry.knownSize) continue
+            val alreadyCached = synchronized(entry.blockCacheLock) { entry.blockCache.containsKey(targetIdx) }
+            if (alreadyCached || entry.inFlightBlocks.containsKey(targetIdx)) continue
+            runCatching {
+                prefetchPool.execute {
+                    if (entries[entry.id] === entry && entry.webViewRef.get() === wv) {
+                        fetchVerifiedAlignedBlock(entry, wv, targetIdx)
+                    }
                 }
             }
         }

@@ -72,6 +72,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tv.shree.nexus.engine.ActiveDownloadProgress
 import tv.shree.nexus.engine.AudioAiEngine
 import tv.shree.nexus.engine.AudioEnhancerEffect
@@ -186,18 +187,21 @@ internal fun ActiveVideoPlaybackStage(
         settings.transcoderServerUrl.startsWith("http", ignoreCase = true) &&
         settings.streamQualityCap != StreamQualityCap.AUTO
 
+    var rehydratedStreamUri by remember(activeSession.uri) { mutableStateOf<String?>(null) }
+    val baseStreamUri = rehydratedStreamUri ?: activeSession.uri
+
     val effectiveStreamUri = remember(
-        activeSession.uri,
+        baseStreamUri,
         useCloudTranscoder,
         settings.transcoderServerUrl,
         settings.streamQualityCapId
     ) {
         if (!useCloudTranscoder) {
-            activeSession.uri
+            baseStreamUri
         } else {
             val base = settings.transcoderServerUrl.trim().trimEnd('/')
-            val encodedSrc = runCatching { URLEncoder.encode(activeSession.uri, "UTF-8") }
-                .getOrDefault(activeSession.uri)
+            val encodedSrc = runCatching { URLEncoder.encode(baseStreamUri, "UTF-8") }
+                .getOrDefault(baseStreamUri)
             "$base/stream?url=$encodedSrc&q=${settings.streamQualityCap.id}"
         }
     }
@@ -232,7 +236,7 @@ internal fun ActiveVideoPlaybackStage(
     var playbackErrorMessage by remember(playerConfigKey) {
         mutableStateOf(
             if (isDeadLocalProxy) {
-                "Local Telegram proxy expired because ShreeSurf was closed. Use Auto Re-Capture to refresh and resume."
+                "Local Telegram proxy expired because ShreeSurf was closed. Tap Retry or Re-Capture from Source."
             } else {
                 null
             }
@@ -395,6 +399,34 @@ internal fun ActiveVideoPlaybackStage(
         AudioAiEngine.setContextHint(activeSession.playerFlavor, activeSession.title)
     }
 
+    // Pause MediaCodec/AudioTrack Binder IPC cleanly when app moves to background (CACHED) outside OS PiP mode
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var pausedByLifecycle by remember(exoPlayer) { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner, exoPlayer, isOsPipMode) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    if (!isOsPipMode) {
+                        val wasPlaying = runCatching { exoPlayer.playWhenReady }.getOrDefault(false)
+                        if (wasPlaying) {
+                            pausedByLifecycle = true
+                            runCatching { exoPlayer.playWhenReady = false }
+                        }
+                    }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    if (pausedByLifecycle) {
+                        pausedByLifecycle = false
+                        runCatching { exoPlayer.playWhenReady = true }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     KeepScreenOnEffect(keepOn = videoIsPlaying)
     AudioEnhancerEffect(
         audioSessionId = videoAudioSessionId,
@@ -468,7 +500,7 @@ internal fun ActiveVideoPlaybackStage(
                         delay(650L * attempt)
                         if (TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)) {
                             exoPlayer.stop()
-                            playbackErrorMessage = "Telegram stream session expired or closed. Tap Auto Re-Capture to refresh."
+                            playbackErrorMessage = "Telegram stream session expired or closed. Tap Retry or Re-Capture from Source."
                             return@launch
                         }
                         runCatching {
@@ -517,8 +549,8 @@ internal fun ActiveVideoPlaybackStage(
                 val detail = error.cause?.message?.take(72) ?: error.errorCodeName
                 playbackErrorMessage = when {
                     isOfflineLocalFile -> "Could not decode or read this local file ($detail)."
-                    isTelegramLiveProxy && deadProxyNow -> "Telegram stream session expired or closed. Tap Auto Re-Capture to refresh."
-                    isTelegramLiveProxy -> "Telegram chunk timed out or stalled ($detail). Tap Retry or Auto Re-Capture to continue."
+                    isTelegramLiveProxy && deadProxyNow -> "Telegram stream session expired or closed. Tap Retry or Re-Capture from Source."
+                    isTelegramLiveProxy -> "Telegram chunk timed out or stalled ($detail). Tap Retry or Re-Capture from Source."
                     diag != null && diag.kind != BrowserVpnManager.StreamFailureKind.NONE -> diag.detail
                     else -> "Stream link expired or failed to load ($detail)."
                 }
@@ -744,11 +776,52 @@ internal fun ActiveVideoPlaybackStage(
                     settings = settings,
                     palette = palette,
                     onRetry = {
-                        playbackErrorMessage = null
-                        playerFailureDiagnostic = null
-                        liveAutoRetries = 0
-                        exoPlayer.prepare()
-                        exoPlayer.playWhenReady = true
+                        val deadNow = isTelegramLiveProxy && TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
+                        if (deadNow && activeSession.telegramSourceUrl.isNotBlank()) {
+                            scope.launch {
+                                val recovered = withContext(Dispatchers.IO) {
+                                    TelegramStreamProxy.rehydrateTelegramUrl(
+                                        context = context,
+                                        telegramSourceUrl = activeSession.telegramSourceUrl,
+                                        fileName = activeSession.title,
+                                        originPageUrl = activeSession.originPageUrl
+                                    )
+                                }
+                                if (recovered != null && recovered.url.isNotBlank()) {
+                                    playbackErrorMessage = null
+                                    playerFailureDiagnostic = null
+                                    liveAutoRetries = 0
+                                    rehydratedStreamUri = recovered.url
+                                    Toast.makeText(context, "Stream session restored — resuming...", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val fallbackOrigin = activeSession.originPageUrl.ifBlank { "https://web.telegram.org/k/" }
+                                    Toast.makeText(context, "Session closed — re-capturing from source...", Toast.LENGTH_SHORT).show()
+                                    exoPlayer.stop()
+                                    onRequestRecapture(
+                                        PendingRecaptureRequest(
+                                            oldUri = canonicalStreamUrl ?: activeSession.uri,
+                                            title = activeSession.title,
+                                            format = activeSession.format,
+                                            originPageUrl = fallbackOrigin,
+                                            telegramSourceUrl = activeSession.telegramSourceUrl,
+                                            resumePositionMs = livePositionRef.longValue.coerceAtLeast(activeSession.resumePositionMs)
+                                        )
+                                    )
+                                }
+                            }
+                        } else {
+                            liveRetryJob?.cancel()
+                            liveRetryJob = null
+                            playbackErrorMessage = null
+                            playerFailureDiagnostic = null
+                            liveAutoRetries = 0
+                            val resumePos = runCatching { exoPlayer.currentPosition }
+                                .getOrDefault(0L)
+                                .coerceAtLeast(livePositionRef.longValue)
+                            exoPlayer.prepare()
+                            if (!isTelegramProgressiveOnly && resumePos > 3000L) exoPlayer.seekTo(resumePos)
+                            exoPlayer.playWhenReady = true
+                        }
                     },
                     onClearError = {
                         playbackErrorMessage = null
@@ -903,9 +976,9 @@ private fun VideoPlaybackErrorDialog(
         ""
     }
     val errorPrimaryFocus = remember { FocusRequester() }
-    val focusRecapture = recaptureOrigin.isNotBlank()
-    val focusRetry = !focusRecapture && !isDeadLocalProxy
-    val focusBack = !focusRecapture && isDeadLocalProxy
+    val focusRetry = true
+    val focusRecapture = false
+    val focusBack = false
 
     BackHandler(enabled = isScreenActive && !showVpnSheet) { onExit() }
     TvModalFocusAnchor(
@@ -975,6 +1048,19 @@ private fun VideoPlaybackErrorDialog(
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    modifier = Modifier
+                        .then(if (focusRetry) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
+                        .tvGlassFocusable(palette = palette, isSelected = focusRetry, cornerRadius = metrics.radiusMd) {
+                            onRetry()
+                        }
+                        .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                ) {
+                    VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
+                    Text("Retry", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                }
                 if (recaptureOrigin.isNotBlank()) {
                     Row(
                         modifier = Modifier
@@ -996,22 +1082,7 @@ private fun VideoPlaybackErrorDialog(
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
                         VectorIcon("REFRESH", palette.accent, Modifier.size(metrics.iconSm))
-                        Text("Auto Re-Capture", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
-                    }
-                }
-                if (!isDeadLocalProxy) {
-                    Row(
-                        modifier = Modifier
-                            .then(if (focusRetry) Modifier.focusRequester(errorPrimaryFocus) else Modifier)
-                            .tvGlassFocusable(palette = palette, isSelected = focusRetry, cornerRadius = metrics.radiusMd) {
-                                onRetry()
-                            }
-                            .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                    ) {
-                        VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
-                        Text("Retry", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                        Text("Re-Capture from Source", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Row(

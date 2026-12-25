@@ -313,7 +313,7 @@ object VideoPlayerEngine {
         // Size memory cap generously enough to hold both 60s back-buffer and forward buffer without OOM on low-RAM TVs
         val ramSafeCapMb = if (isConstrained) 32 else 96
         val effectiveCapMb = when {
-            isTelegramLiveProxy -> 24
+            isTelegramLiveProxy -> if (isConstrained) 16 else 24
             settings.bufferSizeMb > 0 -> settings.bufferSizeMb.coerceAtMost(ramSafeCapMb)
             isConstrained -> ramSafeCapMb
             else -> 0

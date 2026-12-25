@@ -180,6 +180,7 @@ class MainActivity : ComponentActivity() {
     private var pipHeight: Int = 9
     private var pipIsPlaying: Boolean = false
     private var pipAutoEnterEnabled: Boolean = false
+    private var lastPipSignature: String = ""
 
     // Runtime permission launcher for BLUETOOTH_CONNECT on Android 12+ (API 31+)
     private val bluetoothConnectPermissionLauncher = registerForActivityResult(
@@ -373,6 +374,14 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshOsPipParams() {
         if (!supportsSystemPip()) return
+        val hasPlayer = activePipPlayer != null
+        val sig = "$hasPlayer|$pipWidth|$pipHeight|$pipIsPlaying|$pipAutoEnterEnabled"
+        if (sig == lastPipSignature) return
+        if (lastPipSignature.isEmpty() && !hasPlayer) {
+            lastPipSignature = sig
+            return
+        }
+        lastPipSignature = sig
         runCatching { setPictureInPictureParams(buildPipParams()) }
     }
 

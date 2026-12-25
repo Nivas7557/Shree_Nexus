@@ -62,74 +62,104 @@ data class LiveNetworkSnapshot(
     val hasSystemVpn: Boolean = false
 )
 
-// Query Android ConnectivityManager for current network transport and validated internet status
+// Convert already-delivered NetworkCapabilities into a snapshot without making extra ConnectivityManager Binder IPC calls
+private fun snapshotFromCapabilities(caps: NetworkCapabilities?): LiveNetworkSnapshot {
+    if (caps == null) {
+        return LiveNetworkSnapshot(isConnected = false, isValidated = false, transportLabel = "Offline")
+    }
+    val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    val isValidated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    } else {
+        hasInternet
+    }
+    val hasVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    val transport = when {
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile"
+        hasVpn -> "VPN"
+        hasInternet -> "Online"
+        else -> "Offline"
+    }
+    return LiveNetworkSnapshot(
+        isConnected = hasInternet,
+        isValidated = isValidated,
+        transportLabel = if (hasInternet) transport else "Offline",
+        hasSystemVpn = hasVpn
+    )
+}
+
+// Query Android ConnectivityManager once on start/resume for current network transport and validated internet status
 private fun readCurrentNetworkSnapshot(context: Context): LiveNetworkSnapshot {
     return runCatching {
         val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return LiveNetworkSnapshot(isConnected = false, isValidated = false, transportLabel = "Offline")
         val activeNetwork = cm.activeNetwork
             ?: return LiveNetworkSnapshot(isConnected = false, isValidated = false, transportLabel = "Offline")
-        val caps = cm.getNetworkCapabilities(activeNetwork)
-            ?: return LiveNetworkSnapshot(isConnected = false, isValidated = false, transportLabel = "Offline")
-        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        val isValidated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        } else {
-            hasInternet
-        }
-        val hasVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        val transport = when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile"
-            hasVpn -> "VPN"
-            hasInternet -> "Online"
-            else -> "Offline"
-        }
-        LiveNetworkSnapshot(
-            isConnected = hasInternet,
-            isValidated = isValidated,
-            transportLabel = if (hasInternet) transport else "Offline",
-            hasSystemVpn = hasVpn
-        )
+        snapshotFromCapabilities(cm.getNetworkCapabilities(activeNetwork))
     }.getOrElse {
         LiveNetworkSnapshot(isConnected = true, isValidated = true, transportLabel = "Online")
     }
 }
 
-// Observe live Android network transport & connectivity changes via ConnectivityManager.NetworkCallback
+// Observe live Android network transport strictly while started/foregrounded to eliminate cached-state Binder IPC traffic
 @Composable
 fun rememberLiveNetworkSnapshot(): State<LiveNetworkSnapshot> {
     val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val state = remember { mutableStateOf(readCurrentNetworkSnapshot(context)) }
 
-    DisposableEffect(context) {
+    DisposableEffect(context, lifecycleOwner) {
         val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         if (cm == null) {
             onDispose { }
         } else {
+            var registered = false
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    state.value = readCurrentNetworkSnapshot(context)
+                    val next = readCurrentNetworkSnapshot(context)
+                    if (next != state.value) state.value = next
                 }
 
                 override fun onLost(network: Network) {
-                    state.value = readCurrentNetworkSnapshot(context)
+                    val next = LiveNetworkSnapshot(isConnected = false, isValidated = false, transportLabel = "Offline")
+                    if (next != state.value) state.value = next
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    state.value = readCurrentNetworkSnapshot(context)
+                    val next = snapshotFromCapabilities(networkCapabilities)
+                    if (next != state.value) state.value = next
                 }
             }
-            val registered = runCatching {
-                cm.registerDefaultNetworkCallback(callback)
-                true
-            }.getOrDefault(false)
-            state.value = readCurrentNetworkSnapshot(context)
-            onDispose {
-                if (registered) {
-                    runCatching { cm.unregisterNetworkCallback(callback) }
+            fun registerIfNeeded() {
+                if (registered) return
+                registered = runCatching {
+                    cm.registerDefaultNetworkCallback(callback)
+                    true
+                }.getOrDefault(false)
+                val next = readCurrentNetworkSnapshot(context)
+                if (next != state.value) state.value = next
+            }
+            fun unregisterIfNeeded() {
+                if (!registered) return
+                registered = false
+                runCatching { cm.unregisterNetworkCallback(callback) }
+            }
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                when (event) {
+                    androidx.lifecycle.Lifecycle.Event.ON_START -> registerIfNeeded()
+                    androidx.lifecycle.Lifecycle.Event.ON_STOP -> unregisterIfNeeded()
+                    else -> Unit
                 }
+            }
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                registerIfNeeded()
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                unregisterIfNeeded()
             }
         }
     }
