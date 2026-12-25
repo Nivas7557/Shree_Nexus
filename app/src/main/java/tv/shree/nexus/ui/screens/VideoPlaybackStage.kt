@@ -339,10 +339,21 @@ internal fun ActiveVideoPlaybackStage(
         }
     }
 
-    DisposableEffect(activeSession.uri) {
+    DisposableEffect(effectiveStreamUri, isTelegramLiveProxy) {
+        if (isTelegramLiveProxy) {
+            TelegramStreamProxy.setActivePlaybackUrl(effectiveStreamUri)
+        }
+        onDispose {
+            if (isTelegramLiveProxy) {
+                TelegramStreamProxy.clearActivePlaybackUrl(effectiveStreamUri)
+            }
+        }
+    }
+
+    DisposableEffect(activeSession.uri, effectiveStreamUri) {
         onDispose {
             val appCtx = context.applicationContext
-            val activeUrls = downloadManager.activeTasks.value.keys + activeSession.uri
+            val activeUrls = downloadManager.activeTasks.value.keys + activeSession.uri + effectiveStreamUri
             scope.launch(Dispatchers.IO) {
                 downloadManager.purgeExpiredDownloads()
                 TelegramStreamProxy.cleanupIdleCache(appCtx, activeUrls)
@@ -490,6 +501,34 @@ internal fun ActiveVideoPlaybackStage(
 
             override fun onPlayerError(error: PlaybackException) {
                 val deadProxyNow = TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
+                if (isTelegramLiveProxy && deadProxyNow && activeSession.telegramSourceUrl.isNotBlank() && liveAutoRetries < 2) {
+                    liveAutoRetries++
+                    val resumePos = runCatching { exoPlayer.currentPosition }
+                        .getOrDefault(0L)
+                        .coerceAtLeast(livePositionRef.longValue)
+                    if (resumePos > 0L) livePositionRef.longValue = resumePos
+                    liveRetryJob?.cancel()
+                    liveRetryJob = scope.launch {
+                        val recovered = withContext(Dispatchers.IO) {
+                            TelegramStreamProxy.rehydrateTelegramUrl(
+                                context = context,
+                                telegramSourceUrl = activeSession.telegramSourceUrl,
+                                fileName = activeSession.title,
+                                originPageUrl = activeSession.originPageUrl
+                            )
+                        }
+                        if (recovered != null && recovered.url.isNotBlank()) {
+                            playbackErrorMessage = null
+                            playerFailureDiagnostic = null
+                            liveAutoRetries = 0
+                            rehydratedStreamUri = recovered.url
+                        } else {
+                            exoPlayer.stop()
+                            playbackErrorMessage = "Telegram stream session expired or closed. Tap Retry or Re-Capture from Source."
+                        }
+                    }
+                    return
+                }
                 if (isTelegramLiveProxy && !deadProxyNow && liveAutoRetries < 3) {
                     val attempt = ++liveAutoRetries
                     val resumePos = runCatching { exoPlayer.currentPosition }
@@ -499,8 +538,27 @@ internal fun ActiveVideoPlaybackStage(
                     liveRetryJob = scope.launch {
                         delay(650L * attempt)
                         if (TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)) {
-                            exoPlayer.stop()
-                            playbackErrorMessage = "Telegram stream session expired or closed. Tap Retry or Re-Capture from Source."
+                            val recovered = if (activeSession.telegramSourceUrl.isNotBlank()) {
+                                withContext(Dispatchers.IO) {
+                                    TelegramStreamProxy.rehydrateTelegramUrl(
+                                        context = context,
+                                        telegramSourceUrl = activeSession.telegramSourceUrl,
+                                        fileName = activeSession.title,
+                                        originPageUrl = activeSession.originPageUrl
+                                    )
+                                }
+                            } else {
+                                null
+                            }
+                            if (recovered != null && recovered.url.isNotBlank()) {
+                                playbackErrorMessage = null
+                                playerFailureDiagnostic = null
+                                liveAutoRetries = 0
+                                rehydratedStreamUri = recovered.url
+                            } else {
+                                exoPlayer.stop()
+                                playbackErrorMessage = "Telegram stream session expired or closed. Tap Retry or Re-Capture from Source."
+                            }
                             return@launch
                         }
                         runCatching {

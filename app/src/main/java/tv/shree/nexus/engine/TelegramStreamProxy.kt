@@ -27,6 +27,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Rebuilt Local 127.0.0.1 HTTP/1.1 Byte-Exact Streaming Engine for Telegram Web K.
@@ -50,15 +51,17 @@ object TelegramStreamProxy {
         val mimeType: String,
         @Volatile var knownSize: Long,
         val isProgressiveDownload: Boolean,
-        val webViewRef: WeakReference<WebView>,
+        @Volatile var webViewRef: WeakReference<WebView>,
         val cacheFile: File? = null,
         @Volatile var cacheOutput: FileOutputStream? = null,
         @Volatile var bytesWritten: Long = 0L,
         @Volatile var isPullStarted: Boolean = false,
         @Volatile var isFinished: Boolean = false,
         @Volatile var isFailed: Boolean = false,
-        @Volatile var lastAccessMs: Long = System.currentTimeMillis()
+        @Volatile var lastAccessMs: Long = System.currentTimeMillis(),
+        @Volatile var webViewAlive: Boolean = true
     ) {
+        val activeConnections = AtomicInteger(0)
         val writeLock = Any()
         // 16 x 512 KB (8 MB max) verified-complete block cache
         val blockCacheLock = Any()
@@ -122,6 +125,9 @@ object TelegramStreamProxy {
     private val activeWebViews = ConcurrentHashMap<Int, WeakReference<WebView>>()
 
     @Volatile
+    private var activePlaybackStreamId: String? = null
+
+    @Volatile
     private var serverSocket: ServerSocket? = null
 
     @Volatile
@@ -148,11 +154,23 @@ object TelegramStreamProxy {
         }.getOrDefault(0)
     }
 
+    fun setActivePlaybackUrl(url: String?) {
+        activePlaybackStreamId = url?.let { extractStreamIdFromProxyUrl(it) }
+        activePlaybackStreamId?.let { id -> entries[id]?.lastAccessMs = System.currentTimeMillis() }
+    }
+
+    fun clearActivePlaybackUrl(url: String) {
+        val id = extractStreamIdFromProxyUrl(url) ?: return
+        if (activePlaybackStreamId == id) {
+            activePlaybackStreamId = null
+        }
+    }
+
     fun isKeepAliveWebView(webView: WebView?): Boolean {
         if (webView == null || entries.isEmpty()) return false
         val id = System.identityHashCode(webView)
         if (!activeWebViews.containsKey(id)) return false
-        return entries.values.any { it.webViewRef.get() === webView }
+        return entries.values.any { it.webViewAlive && it.webViewRef.get() === webView }
     }
 
     fun hasAnyActiveWebView(): Boolean = entries.isNotEmpty()
@@ -189,7 +207,7 @@ object TelegramStreamProxy {
         if (urlPort != activePort) return true
         val id = extractStreamIdFromProxyUrl(url) ?: return true
         val entry = entries[id] ?: return true
-        return entry.webViewRef.get() == null
+        return !entry.webViewAlive || entry.webViewRef.get() == null
     }
 
     fun findLiveTelegramWebView(): WebView? {
@@ -207,6 +225,27 @@ object TelegramStreamProxy {
 
     fun trackLiveTelegramWebView(webView: WebView) {
         activeWebViews[System.identityHashCode(webView)] = WeakReference(webView)
+    }
+
+    fun unregisterWebView(webView: WebView) {
+        activeWebViews.remove(System.identityHashCode(webView))
+        entries.values.forEach { entry ->
+            if (entry.webViewRef.get() === webView) {
+                entry.webViewAlive = false
+            }
+        }
+    }
+
+    fun rebindToLiveWebView(liveWebView: WebView) {
+        activeWebViews[System.identityHashCode(liveWebView)] = WeakReference(liveWebView)
+        val now = System.currentTimeMillis()
+        entries.values.forEach { entry ->
+            if (!entry.webViewAlive || entry.webViewRef.get() == null) {
+                entry.webViewRef = WeakReference(liveWebView)
+                entry.webViewAlive = true
+                entry.lastAccessMs = now
+            }
+        }
     }
 
     fun rehydrateTelegramUrl(
@@ -258,8 +297,9 @@ object TelegramStreamProxy {
 
     private fun evictExcessEntries(protectedId: String? = null) {
         if (entries.size <= MAX_CACHED_ENTRIES) return
+        val activeId = activePlaybackStreamId
         val removable = entries.values
-            .filter { it.id != protectedId }
+            .filter { it.id != protectedId && it.id != activeId && it.activeConnections.get() <= 0 }
             .sortedBy { it.lastAccessMs }
         var toDrop = entries.size - MAX_CACHED_ENTRIES
         for (old in removable) {
@@ -273,18 +313,20 @@ object TelegramStreamProxy {
 
     fun getProtectedCacheFilePaths(activeUrls: Set<String> = emptySet()): Set<String> {
         val activeIds = activeUrls.mapNotNull { extractStreamIdFromProxyUrl(it) }.toSet()
+        val playingId = activePlaybackStreamId
         return entries.values
-            .filter { it.id in activeIds }
+            .filter { it.id in activeIds || it.id == playingId || it.activeConnections.get() > 0 }
             .mapNotNull { it.cacheFile?.absolutePath }
             .toSet()
     }
 
     fun cleanupIdleCache(context: Context, activeUrls: Set<String> = emptySet()) {
         val activeIds = activeUrls.mapNotNull { extractStreamIdFromProxyUrl(it) }.toSet()
+        val playingId = activePlaybackStreamId
         val iterator = entries.entries.iterator()
         while (iterator.hasNext()) {
             val (id, entry) = iterator.next()
-            if (id !in activeIds) {
+            if (id !in activeIds && id != playingId && entry.activeConnections.get() <= 0) {
                 entry.releaseResources(deleteTempFile = true)
                 urlToId.remove(entry.sourceUrl)
                 iterator.remove()
@@ -301,17 +343,19 @@ object TelegramStreamProxy {
         }
     }
 
-    // Clear in-memory 512 KB range block caches under TV memory pressure without interrupting active playback
+    // Clear in-memory 512 KB range block caches under TV memory pressure without ever evicting the active stream
     fun trimBlockCaches(evictIdleEntries: Boolean = false) {
         val now = System.currentTimeMillis()
+        val protectedId = activePlaybackStreamId
         val iterator = entries.entries.iterator()
         while (iterator.hasNext()) {
-            val (_, entry) = iterator.next()
+            val (id, entry) = iterator.next()
             synchronized(entry.blockCacheLock) {
                 entry.blockCache.clear()
             }
-            val isStaleIdle = evictIdleEntries &&
-                (entry.webViewRef.get() == null || (now - entry.lastAccessMs) > PROGRESSIVE_IDLE_TIMEOUT_MS)
+            val isProtected = id == protectedId || entry.activeConnections.get() > 0
+            val isStaleIdle = evictIdleEntries && !isProtected &&
+                (!entry.webViewAlive || entry.webViewRef.get() == null || (now - entry.lastAccessMs) > PROGRESSIVE_IDLE_TIMEOUT_MS)
             if (isStaleIdle) {
                 entry.releaseResources(deleteTempFile = true)
                 urlToId.remove(entry.sourceUrl)
@@ -348,7 +392,7 @@ object TelegramStreamProxy {
         }
 
         val existingEntry = entries[id]
-        if (existingEntry == null || existingEntry.webViewRef.get() == null) {
+        if (existingEntry == null || !existingEntry.webViewAlive || existingEntry.webViewRef.get() == null) {
             // Release any open FileOutputStream and temp file on the stale entry before replacing it
             existingEntry?.releaseResources(deleteTempFile = true)
             val cacheFile = if (isProgressive) {
@@ -585,10 +629,16 @@ object TelegramStreamProxy {
         entry.lastAccessMs = System.currentTimeMillis()
 
         val isPlayerClient = headers["x-shree-player"] == "1"
-        if (entry.isProgressiveDownload) {
-            serveProgressiveStream(entry, method, headers["range"], isPlayerClient, output)
-        } else {
-            serveOnDemandRangeStream(entry, method, headers["range"], output)
+        entry.activeConnections.incrementAndGet()
+        try {
+            if (entry.isProgressiveDownload) {
+                serveProgressiveStream(entry, method, headers["range"], isPlayerClient, output)
+            } else {
+                serveOnDemandRangeStream(entry, method, headers["range"], output)
+            }
+        } finally {
+            entry.activeConnections.decrementAndGet()
+            entry.lastAccessMs = System.currentTimeMillis()
         }
     }
 
@@ -717,6 +767,7 @@ object TelegramStreamProxy {
                                 output.flush()
                             }.onFailure { return }
                             cursor += read.toLong()
+                            entry.lastAccessMs = System.currentTimeMillis()
                         }
                     } else if (entry.isFinished) {
                         break
@@ -740,7 +791,7 @@ object TelegramStreamProxy {
         rangeHeader: String?,
         output: OutputStream
     ) {
-        val wv = entry.webViewRef.get() ?: run {
+        val wv = entry.webViewRef.get()?.takeIf { entry.webViewAlive } ?: run {
             writeSimpleResponse(output, 503, "Telegram tab closed")
             return
         }
@@ -840,6 +891,7 @@ object TelegramStreamProxy {
             }.onFailure { return }
 
             cursor += writeLen.toLong()
+            entry.lastAccessMs = System.currentTimeMillis()
             if (cursor <= finalEnd) {
                 scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
             }

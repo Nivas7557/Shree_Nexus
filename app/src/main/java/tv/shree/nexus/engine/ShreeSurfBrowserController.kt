@@ -1262,6 +1262,7 @@ class ShreeSurfSession(
                         val reloadUrl = tabs.find { it.id == tabId }?.url
                         initiatedLoadUrls.remove(tabId)
                         tabWebViews.remove(tabId)?.let { deadWv ->
+                            TelegramStreamProxy.unregisterWebView(deadWv)
                             (deadWv.parent as? ViewGroup)?.removeView(deadWv)
                             runCatching { deadWv.destroy() }
                         }
@@ -1449,6 +1450,9 @@ class ShreeSurfSession(
                             }
                         }
                         view?.evaluateJavascript(MediaSnifferEngine.getZeroAutoplayAndSnifferJs(), null)
+                        if (host.equals("web.telegram.org", ignoreCase = true) && view != null) {
+                            TelegramStreamProxy.rebindToLiveWebView(view)
+                        }
                     }
                 }
             }
@@ -1466,6 +1470,7 @@ class ShreeSurfSession(
         initiatedLoadUrls.remove(tabId)
         tabDocStartHandlers.remove(tabId)?.forEach { runCatching { it.remove() } }
         tabWebViews.remove(tabId)?.let { oldWv ->
+            TelegramStreamProxy.unregisterWebView(oldWv)
             (oldWv.parent as? ViewGroup)?.removeView(oldWv)
             runCatching {
                 oldWv.stopLoading()
@@ -1721,6 +1726,7 @@ class ShreeSurfSession(
         tabDocStartHandlers.values.forEach { list -> list.forEach { runCatching { it.remove() } } }
         tabDocStartHandlers.clear()
         tabWebViews.values.forEach { wv ->
+            TelegramStreamProxy.unregisterWebView(wv)
             (wv.parent as? ViewGroup)?.removeView(wv)
             runCatching {
                 wv.stopLoading()
