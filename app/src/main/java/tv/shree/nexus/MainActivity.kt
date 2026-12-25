@@ -568,10 +568,11 @@ fun ShreeNexusApp(
     // Release idle hidden WebView renderer when OS or LMKD watchdog reports memory pressure while another tab is active,
     // except while an active Telegram proxy stream or download depends on that live WebView session.
     LaunchedEffect(memoryTrimEpoch) {
-        val activeStreamProtected = (latestActiveSession?.uri?.let {
-            TelegramStreamProxy.isLocalTelegramProxyUrl(it) && !TelegramStreamProxy.isDeadLocalProxyUrl(it)
-        } == true) || latestActiveDownloads.keys.any {
-            TelegramStreamProxy.isLocalTelegramProxyUrl(it) && !TelegramStreamProxy.isDeadLocalProxyUrl(it)
+        val activeStreamProtected = (latestActiveSession?.uri?.let { uri ->
+            TelegramStreamProxy.isLocalTelegramProxyUrl(uri) &&
+                (latestDestination == NavDestination.VIDEO || !TelegramStreamProxy.isDeadLocalProxyUrl(uri))
+        } == true) || latestActiveDownloads.keys.any { uri ->
+            TelegramStreamProxy.isLocalTelegramProxyUrl(uri) && !TelegramStreamProxy.isDeadLocalProxyUrl(uri)
         }
         if (memoryTrimEpoch > 0 && hasMountedBrowser && currentDestination != NavDestination.BROWSER && !activeStreamProtected) {
             hasMountedBrowser = false
@@ -598,10 +599,11 @@ fun ShreeNexusApp(
                     CrashLogger.recordEvent("LIFECYCLE", "ON_STOP")
                     MemoryGuardEngine.stopAutoMonitor()
                     MemoryGuardEngine.handleUiHidden(context)
-                    val activeStreamProtected = (latestActiveSession?.uri?.let {
-                        TelegramStreamProxy.isLocalTelegramProxyUrl(it) && !TelegramStreamProxy.isDeadLocalProxyUrl(it)
-                    } == true) || latestActiveDownloads.keys.any {
-                        TelegramStreamProxy.isLocalTelegramProxyUrl(it) && !TelegramStreamProxy.isDeadLocalProxyUrl(it)
+                    val activeStreamProtected = (latestActiveSession?.uri?.let { uri ->
+                        TelegramStreamProxy.isLocalTelegramProxyUrl(uri) &&
+                            (latestDestination == NavDestination.VIDEO || !TelegramStreamProxy.isDeadLocalProxyUrl(uri))
+                    } == true) || latestActiveDownloads.keys.any { uri ->
+                        TelegramStreamProxy.isLocalTelegramProxyUrl(uri) && !TelegramStreamProxy.isDeadLocalProxyUrl(uri)
                     }
                     if (latestDestination != NavDestination.BROWSER && latestHasMountedBrowser && !activeStreamProtected) {
                         hasMountedBrowser = false

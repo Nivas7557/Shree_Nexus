@@ -95,17 +95,13 @@ object ExoPlayerPool {
         liveHeadersRef.set(headers.toMap())
     }
 
-    /** Compute a safe RAM-aware buffer cap based on Android TV device memory class and timeshift setting. */
+    /** Compute a safe RAM-aware buffer cap based on Android TV device RAM tier and timeshift setting. */
     fun computeLiveBufferCapBytes(context: Context, timeshiftMinutes: Int): Int {
-        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val isLowRam = am?.isLowRamDevice == true
-        val memClassMb = am?.memoryClass ?: 192
-        val constrainedDevice = isLowRam || memClassMb <= 192
-        return when {
-            constrainedDevice && timeshiftMinutes <= 0 -> 12 * 1024 * 1024
-            constrainedDevice -> 18 * 1024 * 1024
-            timeshiftMinutes <= 0 -> 20 * 1024 * 1024
-            else -> 32 * 1024 * 1024
+        val ramTier = MemoryGuardEngine.detectDeviceRamTier(context)
+        return when (ramTier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> if (timeshiftMinutes <= 0) 10 * 1024 * 1024 else 14 * 1024 * 1024
+            DeviceRamTier.CONSTRAINED_2GB -> if (timeshiftMinutes <= 0) 12 * 1024 * 1024 else 18 * 1024 * 1024
+            DeviceRamTier.STANDARD -> if (timeshiftMinutes <= 0) 20 * 1024 * 1024 else 32 * 1024 * 1024
         }
     }
 
@@ -287,6 +283,7 @@ object ExoPlayerPool {
         val liveMaxMs = config.maxBufferMs.coerceAtLeast(liveMinMs + 5_000)
         val liveStartMs = config.startBufferMs.coerceIn(500, liveMinMs)
         val liveRebufMs = config.rebufferMs.coerceIn(liveStartMs, liveMinMs)
+        val isUltraLean = MemoryGuardEngine.detectDeviceRamTier(appContext) == DeviceRamTier.ULTRA_LEAN_1GB
         val loadControl = DefaultLoadControl.Builder()
             .setAllocator(allocator)
             .setBufferDurationsMs(
@@ -296,7 +293,7 @@ object ExoPlayerPool {
                 liveRebufMs
             )
             .setTargetBufferBytes(targetBufferBytes)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setPrioritizeTimeOverSizeThresholds(!isUltraLean)
             .setBackBuffer(backBufferMs, backBufferMs > 0)
             .build()
 

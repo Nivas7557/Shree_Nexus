@@ -105,12 +105,20 @@ object MemoryGuardEngine {
         )
         if (!initialized) {
             initialized = true
-            if (detectedLowRamTv) {
-                VideoThumbCache.configureForLowRam(true)
-                YourTubeHubEngine.configureForLowRam(true)
+            val ramTier = detectDeviceRamTier(appCtx)
+            if (ramTier == DeviceRamTier.ULTRA_LEAN_1GB) {
+                VideoThumbCache.configureForTier(ramTier)
+                YourTubeHubEngine.configureForTier(ramTier)
                 CrashLogger.recordEvent(
                     "MEMORY",
-                    "Low-RAM TV profile active (total=${snapshot.totalRamMb}MB, avail=${snapshot.availRamMb}MB)"
+                    "Ultra-Lean 1GB TV profile active (total=${snapshot.totalRamMb}MB, avail=${snapshot.availRamMb}MB)"
+                )
+            } else if (detectedLowRamTv) {
+                VideoThumbCache.configureForTier(ramTier)
+                YourTubeHubEngine.configureForTier(ramTier)
+                CrashLogger.recordEvent(
+                    "MEMORY",
+                    "Constrained TV profile active (total=${snapshot.totalRamMb}MB, avail=${snapshot.availRamMb}MB)"
                 )
             }
         }
@@ -123,7 +131,8 @@ object MemoryGuardEngine {
         val totalMb = if (hasMemInfo) memInfo.totalMem / (1024L * 1024L) else 0L
         val memClassMb = am?.memoryClass ?: 192
         return when {
-            (totalMb in 1L..1_350L) || memClassMb <= 128 -> DeviceRamTier.ULTRA_LEAN_1GB
+            (totalMb in 1L..1_350L) || memClassMb <= 128 || (am?.isLowRamDevice == true && (totalMb == 0L || totalMb <= 1_650L)) ->
+                DeviceRamTier.ULTRA_LEAN_1GB
             (am?.isLowRamDevice == true) || (totalMb in 1_351L..LOW_RAM_TV_THRESHOLD_MB) || memClassMb <= 256 ->
                 DeviceRamTier.CONSTRAINED_2GB
             else -> DeviceRamTier.STANDARD
@@ -215,15 +224,26 @@ object MemoryGuardEngine {
         val availPct = if (snap.totalRamMb > 0L) (snap.availRamMb * 100f / snap.totalRamMb) else 100f
         val heapPct = if (snap.heapMaxMb > 0L) (snap.heapUsedMb * 100f / snap.heapMaxMb) else 0f
 
-        val criticalThresholdMb = if (snap.isLowRamDevice) 150L else 120L
-        val lowThresholdMb = if (snap.isLowRamDevice) 240L else 190L
+        val ramTier = detectDeviceRamTier(appCtx)
+        val criticalThresholdMb = when (ramTier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> 75L
+            DeviceRamTier.CONSTRAINED_2GB -> 120L
+            DeviceRamTier.STANDARD -> 120L
+        }
+        val lowThresholdMb = when (ramTier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> 120L
+            DeviceRamTier.CONSTRAINED_2GB -> 190L
+            DeviceRamTier.STANDARD -> 190L
+        }
+        val criticalAvailPct = if (ramTier == DeviceRamTier.ULTRA_LEAN_1GB) 7f else 8f
+        val lowAvailPct = if (ramTier == DeviceRamTier.ULTRA_LEAN_1GB) 11f else 13f
 
         val detectedTier = when {
-            snap.systemLowMemory || snap.availRamMb <= criticalThresholdMb || availPct <= 9f || heapPct >= 86f ->
+            snap.systemLowMemory || snap.availRamMb <= criticalThresholdMb || availPct <= criticalAvailPct || heapPct >= 88f ->
                 MemoryPressureTier.CRITICAL
-            snap.availRamMb <= lowThresholdMb || availPct <= 14f || heapPct >= 76f ->
+            snap.availRamMb <= lowThresholdMb || availPct <= lowAvailPct || heapPct >= 78f ->
                 MemoryPressureTier.LOW
-            heapPct >= 66f ->
+            heapPct >= 68f ->
                 MemoryPressureTier.MODERATE
             else ->
                 MemoryPressureTier.NORMAL
@@ -250,7 +270,7 @@ object MemoryGuardEngine {
             tier = detectedTier,
             reason = "LMKD_WATCHDOG(avail=${snap.availRamMb}MB,heap=${heapPct.toInt()}%)",
             keepActiveLiveChannels = true,
-            showUserWarning = detectedTier == MemoryPressureTier.CRITICAL
+            showUserWarning = detectedTier == MemoryPressureTier.CRITICAL && (snap.systemLowMemory || heapPct >= 88f)
         )
     }
 

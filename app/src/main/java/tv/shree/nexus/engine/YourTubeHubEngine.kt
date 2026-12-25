@@ -38,7 +38,16 @@ object YourTubeHubEngine {
     // Deduplicates concurrent network fetches for the same thumbnail URL during rapid grid scrolling
     private val inFlightThumbs = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
 
-    // Resize thumbnail cache conservatively on low-RAM Android TV boxes (4 MB vs 8 MB)
+    // Resize thumbnail cache strictly by device RAM tier (2 MB on 1 GB TV, 4 MB on 2 GB, 8 MB on Standard)
+    fun configureForTier(tier: DeviceRamTier) {
+        val kb = when (tier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> 2 * 1024
+            DeviceRamTier.CONSTRAINED_2GB -> 4 * 1024
+            DeviceRamTier.STANDARD -> 8 * 1024
+        }
+        thumbCache.resize(kb)
+    }
+
     fun configureForLowRam(isLowRam: Boolean) {
         thumbCache.resize(if (isLowRam) 4 * 1024 else 8 * 1024)
     }

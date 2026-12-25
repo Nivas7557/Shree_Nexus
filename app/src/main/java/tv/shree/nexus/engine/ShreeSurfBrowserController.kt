@@ -908,6 +908,9 @@ class ShreeSurfSession(
             }
 
             setInitialScale(0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
             resumeTimers()
             syncDocumentStartScripts(tabId, this)
 
@@ -1265,6 +1268,7 @@ class ShreeSurfSession(
                         tabDocStartHandlers.remove(tabId)?.forEach { runCatching { it.remove() } }
                         if (!reloadUrl.isNullOrBlank() && reloadUrl != BrowserTab.START_PAGE_URL) {
                             navigateInTab(tabId, reloadUrl)
+                            getOrCreateWebView(tabId, context)
                         }
                     }
                     return true

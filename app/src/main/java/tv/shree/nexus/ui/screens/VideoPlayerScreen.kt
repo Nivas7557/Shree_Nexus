@@ -103,7 +103,16 @@ internal object VideoThumbCache {
     fun formatModifiedDate(epochMs: Long): String =
         infoDateFormatter.get()?.format(Date(epochMs)).orEmpty()
 
-    // Cap local video thumbnail cache tighter on low-RAM Android TV boxes (12 vs 24 bitmaps)
+    // Cap local video thumbnail cache strictly by device RAM tier (6 on 1 GB TV, 12 on 2 GB TV, 24 on Standard)
+    fun configureForTier(tier: tv.shree.nexus.engine.DeviceRamTier) {
+        val target = when (tier) {
+            tv.shree.nexus.engine.DeviceRamTier.ULTRA_LEAN_1GB -> 6
+            tv.shree.nexus.engine.DeviceRamTier.CONSTRAINED_2GB -> 12
+            tv.shree.nexus.engine.DeviceRamTier.STANDARD -> 24
+        }
+        cache.resize(target)
+    }
+
     fun configureForLowRam(isLowRam: Boolean) {
         cache.resize(if (isLowRam) 12 else 24)
     }

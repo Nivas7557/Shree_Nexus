@@ -265,73 +265,73 @@ object VideoPlayerEngine {
         if (isLocalPlayback) {
             builder.setBufferDurationsMs(
                 when (ramTier) {
-                    DeviceRamTier.ULTRA_LEAN_1GB -> 8_000
-                    DeviceRamTier.CONSTRAINED_2GB -> 10_000
+                    DeviceRamTier.ULTRA_LEAN_1GB -> 5_000
+                    DeviceRamTier.CONSTRAINED_2GB -> 8_000
                     DeviceRamTier.STANDARD -> DefaultLoadControl.DEFAULT_MIN_BUFFER_MS
                 },
                 when (ramTier) {
-                    DeviceRamTier.ULTRA_LEAN_1GB -> 20_000
-                    DeviceRamTier.CONSTRAINED_2GB -> 30_000
+                    DeviceRamTier.ULTRA_LEAN_1GB -> 12_000
+                    DeviceRamTier.CONSTRAINED_2GB -> 24_000
                     DeviceRamTier.STANDARD -> DefaultLoadControl.DEFAULT_MAX_BUFFER_MS
                 },
                 500,
                 1_000
             )
-            // Keep rolling RAM back-buffer scaled safely by device RAM tier for instant rewind
             builder.setBackBuffer(
                 when (ramTier) {
-                    DeviceRamTier.ULTRA_LEAN_1GB -> 20_000
-                    DeviceRamTier.CONSTRAINED_2GB -> 45_000
-                    DeviceRamTier.STANDARD -> 60_000
+                    DeviceRamTier.ULTRA_LEAN_1GB -> 15_000
+                    DeviceRamTier.CONSTRAINED_2GB -> 30_000
+                    DeviceRamTier.STANDARD -> 45_000
                 },
                 /* retainBackBufferFromKeyframe = */ true
             )
-            builder.setPrioritizeTimeOverSizeThresholds(true)
+            if (isUltraLean) {
+                builder.setTargetBufferBytes(20 * 1024 * 1024)
+            }
+            builder.setPrioritizeTimeOverSizeThresholds(!isUltraLean)
             return builder.build()
         }
 
-        // Honor user latency picks cleanly while bounding 1 GB TVs against LMKD heap exhaustion
-        val minBufMs = when {
-            isUltraLean -> (settings.minBufferSec.coerceIn(2, 12)) * 1000
-            isTelegramLiveProxy -> (settings.minBufferSec.coerceIn(2, 25)) * 1000
-            else -> (settings.minBufferSec.coerceIn(2, if (isConstrained) 45 else 120)) * 1000
+        // Honor configured advance buffer up to 120s (2 min) while targetBufferBytes enforces RAM safety on 1-2 GB TVs
+        val minBufMs = when (ramTier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> (settings.minBufferSec.coerceIn(2, 8)) * 1000
+            DeviceRamTier.CONSTRAINED_2GB -> (settings.minBufferSec.coerceIn(2, 15)) * 1000
+            DeviceRamTier.STANDARD -> (settings.minBufferSec.coerceIn(2, 120)) * 1000
         }
-        val maxBufMs = when {
-            isUltraLean -> (settings.maxBufferSec.coerceIn(12, 30) * 1000).coerceAtLeast(minBufMs + 8_000)
-            isTelegramLiveProxy -> (settings.maxBufferSec.coerceIn(20, 60) * 1000).coerceAtLeast(minBufMs + 10_000)
-            else -> (settings.maxBufferSec.coerceIn(20, if (isConstrained) 90 else 300) * 1000).coerceAtLeast(minBufMs + 15_000)
+        val maxBufMs = when (ramTier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> (settings.maxBufferSec.coerceIn(15, 120) * 1000).coerceAtLeast(minBufMs + 8_000)
+            DeviceRamTier.CONSTRAINED_2GB -> (settings.maxBufferSec.coerceIn(15, 120) * 1000).coerceAtLeast(minBufMs + 10_000)
+            DeviceRamTier.STANDARD -> (settings.maxBufferSec.coerceIn(20, 300) * 1000).coerceAtLeast(minBufMs + 15_000)
         }
-        // Minimize initial streaming latency while never exceeding minBufMs
+        // Minimize startup/seek resume delay without exceeding minBufMs
         val startBufMs = if (isTelegramLiveProxy || isUltraLean) {
-            settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(2_000))
+            settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(1_500))
         } else {
             settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(2_500))
         }
-        // Cushion low-bandwidth stalls safely while guaranteeing startBufMs <= rebufMs <= minBufMs
         val rebufMs = if (isTelegramLiveProxy || isUltraLean) {
-            settings.rebufferMs.coerceIn(startBufMs, minBufMs.coerceAtMost(3_500))
+            settings.rebufferMs.coerceIn(startBufMs, minBufMs.coerceAtMost(2_500))
         } else {
             val rebufFloor = 2_000.coerceAtMost(minBufMs).coerceAtLeast(startBufMs)
             settings.rebufferMs.coerceIn(rebufFloor, minBufMs)
         }
 
-        // Adaptive rolling RAM back-buffer (20s on 1GB TV + disk ring fallback, 60s on 2GB TV, 90s on 3GB+)
+        // Retain only already-played continuous window (15s on 1GB TV, 30s on 2GB, 45s on 3GB+) — zero backward network prefetch
         val backBufferMs = when (ramTier) {
-            DeviceRamTier.ULTRA_LEAN_1GB -> 20_000
-            DeviceRamTier.CONSTRAINED_2GB -> 60_000
-            DeviceRamTier.STANDARD -> 90_000
+            DeviceRamTier.ULTRA_LEAN_1GB -> 15_000
+            DeviceRamTier.CONSTRAINED_2GB -> 30_000
+            DeviceRamTier.STANDARD -> 45_000
         }
 
         builder
             .setBufferDurationsMs(minBufMs, maxBufMs, startBufMs, rebufMs)
             .setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ true)
 
-        // Size memory cap cleanly from RAM tier & VM memoryClass so playback stays smooth without OOM
-        val memClassMb = (am?.memoryClass ?: 192).coerceAtLeast(128)
+        val memClassMb = (am?.memoryClass ?: 192).coerceAtLeast(96)
         val ramSafeCapMb = when (ramTier) {
-            DeviceRamTier.ULTRA_LEAN_1GB -> 24
-            DeviceRamTier.CONSTRAINED_2GB -> if (memClassMb >= 256) 52 else 40
-            DeviceRamTier.STANDARD -> 112
+            DeviceRamTier.ULTRA_LEAN_1GB -> if (isTelegramLiveProxy) 16 else 20
+            DeviceRamTier.CONSTRAINED_2GB -> if (isTelegramLiveProxy) 28 else if (memClassMb >= 256) 36 else 28
+            DeviceRamTier.STANDARD -> 96
         }
         val effectiveCapMb = when {
             settings.bufferSizeMb > 0 -> settings.bufferSizeMb.coerceAtMost(ramSafeCapMb)
@@ -340,8 +340,8 @@ object VideoPlayerEngine {
         }
         if (effectiveCapMb > 0) {
             builder.setTargetBufferBytes(effectiveCapMb * 1024 * 1024)
-            // Prioritize time thresholds in Auto mode so backBufferMs + minBufMs never starve early
-            builder.setPrioritizeTimeOverSizeThresholds(settings.bufferSizeMb <= 0)
+            // Enforce hard byte ceiling on 1-2 GB TVs so 120s forward + 15-30s retention never blows out JVM heap
+            builder.setPrioritizeTimeOverSizeThresholds(!isConstrained && settings.bufferSizeMb <= 0)
         } else {
             builder.setPrioritizeTimeOverSizeThresholds(true)
         }
