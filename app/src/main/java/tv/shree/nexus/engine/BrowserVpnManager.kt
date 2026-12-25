@@ -382,14 +382,15 @@ object BrowserVpnManager {
     }
 
     // Builds a Media3 HttpDataSource honoring active in-app proxy routing when ShreeVPN is ON,
-    // or stock DefaultHttpDataSource when direct or using Device System VPN.
+    // or stock DefaultHttpDataSource when direct, explicitly bypassed (e.g. IP-signed YourTube/local proxy), or using Device System VPN.
     @OptIn(UnstableApi::class)
     fun createMedia3HttpDataSource(
         headers: Map<String, String>,
         connectTimeoutMs: Int = 12_000,
-        readTimeoutMs: Int = 20_000
+        readTimeoutMs: Int = 20_000,
+        bypassProxy: Boolean = false
     ): HttpDataSource {
-        val proxy = activeJavaProxy
+        val proxy = if (bypassProxy) null else activeJavaProxy
         if (proxy == null) {
             return DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
@@ -404,6 +405,35 @@ object BrowserVpnManager {
             connectTimeoutMs = connectTimeoutMs,
             readTimeoutMs = readTimeoutMs
         )
+    }
+
+    private val connectStatusCodeRegex = Regex("connect:\\s*(\\d{3})", RegexOption.IGNORE_CASE)
+
+    internal fun extractConnectStatusCode(message: String?): Int? {
+        if (message.isNullOrBlank()) return null
+        return connectStatusCodeRegex.find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    internal fun isProxyTunnelException(error: Throwable): Boolean {
+        var cursor: Throwable? = error
+        var depth = 0
+        while (cursor != null && depth < 8) {
+            val msg = cursor.message.orEmpty().lowercase()
+            if (msg.contains("connect:") ||
+                msg.contains("proxy") ||
+                msg.contains("tunnel") ||
+                cursor is ConnectException ||
+                cursor is SocketTimeoutException ||
+                cursor is UnknownHostException ||
+                cursor is java.net.NoRouteToHostException ||
+                cursor is java.net.SocketException
+            ) {
+                return true
+            }
+            cursor = cursor.cause
+            depth++
+        }
+        return false
     }
 
     // Queries public relay pools globally (plus target country boost) using 2-stage TCP pre-filter + real HTTPS TLS ping probe
@@ -1037,8 +1067,21 @@ object BrowserVpnManager {
 
         var cursor: Throwable? = error.cause
         var depth = 0
+        var hasConnectTunnelFailure = false
         while (cursor != null && depth < 8) {
-            cursor.message?.let { messages += it }
+            val msg = cursor.message
+            if (msg != null) {
+                messages += msg
+                if (httpCode == null) {
+                    val connectCode = extractConnectStatusCode(msg)
+                    if (connectCode != null) {
+                        httpCode = connectCode
+                        hasConnectTunnelFailure = true
+                    }
+                } else if (msg.contains("CONNECT:", ignoreCase = true)) {
+                    hasConnectTunnelFailure = true
+                }
+            }
             if (cursor is HttpDataSource.InvalidResponseCodeException && httpCode == null) {
                 httpCode = cursor.responseCode
             }
@@ -1060,14 +1103,27 @@ object BrowserVpnManager {
             combinedText.contains("not available in") ||
             combinedText.contains("forbidden")
 
-        val isProxyTunnelError = vpnEnabled && (
-            httpCode == 407 ||
+        val isProxyTunnelError = (vpnEnabled || hasConnectTunnelFailure) && (
+            hasConnectTunnelFailure ||
+                combinedText.contains("connect:") ||
+                httpCode == 407 ||
                 httpCode == 502 ||
                 httpCode == 504 ||
                 combinedText.contains("proxy") ||
                 combinedText.contains("tunnel") ||
                 (hasTimeoutOrConnectFailure && activeNode != null)
             )
+
+        if (isProxyTunnelError) {
+            val nodeTag = activeNode?.let { "${it.flag} ${it.countryName}" } ?: "active relay"
+            return StreamFailureDiagnostic(
+                kind = StreamFailureKind.PROXY_OR_TUNNEL_ERROR,
+                httpStatusCode = httpCode,
+                headline = "VPN Relay Stalled (${httpCode?.let { "HTTP $it" } ?: "Tunnel"})",
+                detail = "The $nodeTag proxy could not complete the stream tunnel. Switch relay or go Direct.",
+                shouldOfferVpnBypass = true
+            )
+        }
 
         if (httpCode == 451 || httpCode == 403 || (httpCode == 401 && hasGeoKeywords) || hasGeoKeywords) {
             val codeTag = httpCode?.let { "HTTP $it" } ?: "Region Lock"
@@ -1081,17 +1137,6 @@ object BrowserVpnManager {
                 } else {
                     "This stream rejected your region/IP ($codeTag). Enable ShreeVPN Pro to route via another country."
                 },
-                shouldOfferVpnBypass = true
-            )
-        }
-
-        if (isProxyTunnelError) {
-            val nodeTag = activeNode?.let { "${it.flag} ${it.countryName}" } ?: "active relay"
-            return StreamFailureDiagnostic(
-                kind = StreamFailureKind.PROXY_OR_TUNNEL_ERROR,
-                httpStatusCode = httpCode,
-                headline = "VPN Relay Stalled (${httpCode?.let { "HTTP $it" } ?: "Tunnel"})",
-                detail = "The $nodeTag proxy could not complete the stream tunnel. Switch relay or go Direct.",
                 shouldOfferVpnBypass = true
             )
         }
@@ -1475,60 +1520,90 @@ object BrowserVpnManager {
             return bytesToRead
         }
 
+        @Volatile private var sessionBypassProxy = false
+
+        private fun openSingleAttempt(urlObj: URL, targetProxy: Proxy, dataSpec: DataSpec): HttpURLConnection {
+            val conn = (urlObj.openConnection(targetProxy) as HttpURLConnection).apply {
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = false
+                useCaches = false
+                requestMethod = dataSpec.httpMethodString
+                customHeaders.forEach { (k, v) ->
+                    if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
+                }
+                dataSpec.httpRequestHeaders.forEach { (k, v) ->
+                    if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
+                }
+                if (dataSpec.position > 0L || dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    val rangeHeader = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                        "bytes=${dataSpec.position}-${dataSpec.position + dataSpec.length - 1L}"
+                    } else {
+                        "bytes=${dataSpec.position}-"
+                    }
+                    setRequestProperty("Range", rangeHeader)
+                }
+                val body = dataSpec.httpBody
+                if (body != null) {
+                    doOutput = true
+                    setFixedLengthStreamingMode(body.size)
+                    outputStream.use { it.write(body) }
+                }
+            }
+            return conn
+        }
+
         private fun openFollowingRedirects(dataSpec: DataSpec): HttpURLConnection {
             var currentUrl = dataSpec.uri.toString()
             var redirects = 0
             while (true) {
                 val urlObj = URL(currentUrl)
-                val targetProxy = if (isLocalOrLanHost(urlObj.host.orEmpty().lowercase())) {
+                val host = urlObj.host.orEmpty().lowercase()
+                val targetProxy = if (sessionBypassProxy || isLocalOrLanHost(host)) {
                     Proxy.NO_PROXY
                 } else {
                     proxy
                 }
-                val conn = (urlObj.openConnection(targetProxy) as HttpURLConnection).apply {
-                    connectTimeout = connectTimeoutMs
-                    readTimeout = readTimeoutMs
-                    instanceFollowRedirects = false
-                    useCaches = false
-                    requestMethod = dataSpec.httpMethodString
-                    customHeaders.forEach { (k, v) ->
-                        if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
+                var attemptConn: HttpURLConnection? = null
+                val (activeConn, code) = try {
+                    val c = openSingleAttempt(urlObj, targetProxy, dataSpec)
+                    attemptConn = c
+                    val respCode = c.responseCode
+                    if (targetProxy != Proxy.NO_PROXY && (respCode == 407 || respCode == 502 || respCode == 504)) {
+                        runCatching { c.disconnect() }
+                        sessionBypassProxy = true
+                        val directConn = openSingleAttempt(urlObj, Proxy.NO_PROXY, dataSpec)
+                        attemptConn = directConn
+                        directConn to directConn.responseCode
+                    } else {
+                        c to respCode
                     }
-                    dataSpec.httpRequestHeaders.forEach { (k, v) ->
-                        if (k.isNotBlank() && v.isNotBlank()) setRequestProperty(k, v)
-                    }
-                    if (dataSpec.position > 0L || dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                        val rangeHeader = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                            "bytes=${dataSpec.position}-${dataSpec.position + dataSpec.length - 1L}"
-                        } else {
-                            "bytes=${dataSpec.position}-"
-                        }
-                        setRequestProperty("Range", rangeHeader)
-                    }
-                    val body = dataSpec.httpBody
-                    if (body != null) {
-                        doOutput = true
-                        setFixedLengthStreamingMode(body.size)
-                        outputStream.use { it.write(body) }
+                } catch (e: IOException) {
+                    runCatching { attemptConn?.disconnect() }
+                    if (targetProxy != Proxy.NO_PROXY && isProxyTunnelException(e)) {
+                        sessionBypassProxy = true
+                        val directConn = openSingleAttempt(urlObj, Proxy.NO_PROXY, dataSpec)
+                        directConn to directConn.responseCode
+                    } else {
+                        throw e
                     }
                 }
-                val code = conn.responseCode
                 val isRedirect = code == HttpURLConnection.HTTP_MOVED_PERM ||
                     code == HttpURLConnection.HTTP_MOVED_TEMP ||
                     code == HttpURLConnection.HTTP_SEE_OTHER ||
                     code == 307 ||
                     code == 308
                 if (isRedirect && redirects < 6) {
-                    val location = conn.getHeaderField("Location")?.trim()
+                    val location = activeConn.getHeaderField("Location")?.trim()
                     if (!location.isNullOrBlank()) {
                         val resolved = URL(urlObj, location).toString()
-                        conn.disconnect()
+                        activeConn.disconnect()
                         currentUrl = resolved
                         redirects++
                         continue
                     }
                 }
-                return conn
+                return activeConn
             }
         }
 

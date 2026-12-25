@@ -32,37 +32,62 @@ object NexusHttpUtils {
         while (true) {
             val activeProxy = BrowserVpnManager.currentJavaProxyForUrl(currentUrl)
             val urlObj = URL(currentUrl)
-            val rawConn = if (activeProxy != null) urlObj.openConnection(activeProxy) else urlObj.openConnection()
-            val conn = (rawConn as HttpURLConnection).apply {
-                this.requestMethod = requestMethod
-                connectTimeout = connectTimeoutMs
-                readTimeout = readTimeoutMs
-                instanceFollowRedirects = false
-                useCaches = false
-                headers.forEach { (k, v) ->
-                    if (k.isNotBlank() && v.isNotBlank()) {
-                        setRequestProperty(k, v)
+            fun buildConn(proxy: java.net.Proxy?): HttpURLConnection {
+                val rawConn = if (proxy != null) urlObj.openConnection(proxy) else urlObj.openConnection(java.net.Proxy.NO_PROXY)
+                return (rawConn as HttpURLConnection).apply {
+                    this.requestMethod = requestMethod
+                    connectTimeout = connectTimeoutMs
+                    readTimeout = readTimeoutMs
+                    instanceFollowRedirects = false
+                    useCaches = false
+                    headers.forEach { (k, v) ->
+                        if (k.isNotBlank() && v.isNotBlank()) {
+                            setRequestProperty(k, v)
+                        }
                     }
                 }
             }
-            onConnectionOpened?.invoke(conn)
-            val code = conn.responseCode
+            var attemptConn: HttpURLConnection? = null
+            val (activeConn, code) = try {
+                val c = buildConn(activeProxy)
+                attemptConn = c
+                onConnectionOpened?.invoke(c)
+                val respCode = c.responseCode
+                if (activeProxy != null && (respCode == 407 || respCode == 502 || respCode == 504)) {
+                    runCatching { c.disconnect() }
+                    val directConn = buildConn(null)
+                    attemptConn = directConn
+                    onConnectionOpened?.invoke(directConn)
+                    directConn to directConn.responseCode
+                } else {
+                    c to respCode
+                }
+            } catch (e: IOException) {
+                runCatching { attemptConn?.disconnect() }
+                if (activeProxy != null && BrowserVpnManager.isProxyTunnelException(e)) {
+                    val directConn = buildConn(null)
+                    onConnectionOpened?.invoke(directConn)
+                    directConn to directConn.responseCode
+                } else {
+                    throw e
+                }
+            }
             val isRedirect = code == HttpURLConnection.HTTP_MOVED_PERM ||
                 code == HttpURLConnection.HTTP_MOVED_TEMP ||
                 code == HttpURLConnection.HTTP_SEE_OTHER ||
                 code == 307 ||
                 code == 308
             if (isRedirect && redirects < maxRedirects) {
-                val location = conn.getHeaderField("Location")?.trim()
+                val location = activeConn.getHeaderField("Location")?.trim()
                 if (!location.isNullOrBlank()) {
                     val resolved = URL(URL(currentUrl), location).toString()
-                    conn.disconnect()
+                    activeConn.disconnect()
                     currentUrl = resolved
                     redirects++
                     continue
                 }
             }
-            return conn
+            return activeConn
         }
     }
 

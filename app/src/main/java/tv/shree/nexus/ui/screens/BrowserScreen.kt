@@ -11,9 +11,17 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -34,7 +42,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +57,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -58,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
@@ -1119,23 +1130,166 @@ private fun BrowserDesktopHeader(
             }
         }
 
-        // Bottom Hairline or Dynamic Page Progress Indicator
-        if (isLoadingPage) {
-            LinearProgressIndicator(
-                progress = { session.pageProgress / 100f },
-                color = palette.accent,
-                trackColor = palette.glassHairline,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(metrics.progressBarHeight)
+        // Bottom hairline divider overlaid by a zero-layout-shift smooth loading bar
+        BrowserLoadingProgressBar(
+            isLoading = isLoadingPage,
+            rawProgress = session.pageProgress,
+            palette = palette,
+            height = metrics.progressBarHeight,
+            hairlineHeight = metrics.hairlineWidth
+        )
+    }
+}
+
+/**
+ * Smooth, zero-layout-shift browser loading bar replacing Material 3's stepped LinearProgressIndicator.
+ * Uses Animatable to glide monotonically across WebView progress ticks, renders a live shimmer sweep
+ * across both the active track and filled bar so stalled sites stay visibly alive, and fades out cleanly
+ * at 100% without shifting the WebView vertically.
+ */
+@Composable
+private fun BrowserLoadingProgressBar(
+    isLoading: Boolean,
+    rawProgress: Int,
+    palette: NexusPalette,
+    height: Dp,
+    hairlineHeight: Dp
+) {
+    val progressAnim = remember { Animatable(0f) }
+    val alphaAnim = remember { Animatable(0f) }
+    var wasLoading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isLoading, rawProgress) {
+        if (isLoading) {
+            val normalized = (rawProgress / 100f).coerceIn(0.08f, 0.96f)
+            if (!wasLoading) {
+                wasLoading = true
+                // Start cleanly from the left edge on every fresh navigation (never rewind from 1f)
+                progressAnim.snapTo(0.02f)
+                alphaAnim.animateTo(1f, tween(durationMillis = 120, easing = FastOutSlowInEasing))
+                progressAnim.animateTo(normalized, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+            } else {
+                if (alphaAnim.value < 0.99f) {
+                    alphaAnim.animateTo(1f, tween(durationMillis = 100, easing = FastOutSlowInEasing))
+                }
+                if (normalized > progressAnim.value) {
+                    progressAnim.animateTo(normalized, tween(durationMillis = 280, easing = FastOutSlowInEasing))
+                }
+            }
+        } else if (wasLoading) {
+            wasLoading = false
+            progressAnim.animateTo(1f, tween(durationMillis = 190, easing = FastOutSlowInEasing))
+            delay(80L)
+            alphaAnim.animateTo(0f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
+            progressAnim.snapTo(0f)
+        }
+    }
+
+    val currentProgress = progressAnim.value
+    val currentAlpha = alphaAnim.value
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height),
+        contentAlignment = Alignment.BottomStart
+    ) {
+        // Resting hairline divider underneath so toolbar height never jumps
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(hairlineHeight)
+                .background(palette.glassHairline)
+        )
+
+        if (currentAlpha > 0.01f && currentProgress > 0.005f) {
+            val shimmerTransition = rememberInfiniteTransition(label = "browser_load_shimmer")
+            val sweepFraction by shimmerTransition.animateFloat(
+                initialValue = -0.25f,
+                targetValue = 1.25f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1250, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "browser_load_sweep"
             )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(metrics.hairlineWidth)
-                    .background(palette.glassHairline)
-            )
+            val trackTint = palette.accent.copy(alpha = 0.14f * currentAlpha)
+            val trackPulse = palette.focusHaloPrimary.copy(alpha = 0.24f * currentAlpha)
+            val fillStart = palette.secondary.copy(alpha = currentAlpha)
+            val fillEnd = palette.accent.copy(alpha = currentAlpha)
+            val fillSheen = Color.White.copy(alpha = 0.55f * currentAlpha)
+            val tipGlow = palette.focusHaloPrimary.copy(alpha = 0.94f * currentAlpha)
+
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val fillW = (w * currentProgress.coerceIn(0f, 1f)).coerceAtLeast(h)
+                val radius = CornerRadius(h / 2f, h / 2f)
+
+                // Soft full-width active track
+                drawRect(color = trackTint, size = size)
+
+                // Subtle full-track traveling pulse so DNS/TLS waits still read as actively loading
+                val trackWaveW = (w * 0.22f).coerceAtLeast(72f)
+                val trackWaveCenter = w * sweepFraction
+                val trackWaveStart = (trackWaveCenter - trackWaveW * 0.5f).coerceAtLeast(0f)
+                val trackWaveEnd = (trackWaveCenter + trackWaveW * 0.5f).coerceAtMost(w)
+                if (trackWaveEnd > trackWaveStart) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, trackPulse, Color.Transparent),
+                            startX = trackWaveStart,
+                            endX = trackWaveEnd
+                        ),
+                        topLeft = Offset(trackWaveStart, 0f),
+                        size = Size(trackWaveEnd - trackWaveStart, h)
+                    )
+                }
+
+                // Gradient progress fill with rounded leading edge
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(fillStart, fillEnd),
+                        startX = 0f,
+                        endX = fillW
+                    ),
+                    size = Size(fillW, h),
+                    cornerRadius = radius
+                )
+
+                // Crisp white light sheen traveling across the loaded portion
+                val sheenW = (w * 0.16f).coerceAtLeast(48f)
+                val sheenCenter = fillW * sweepFraction
+                val sheenStart = (sheenCenter - sheenW * 0.5f).coerceAtLeast(0f)
+                val sheenEnd = (sheenCenter + sheenW * 0.5f).coerceAtMost(fillW)
+                if (sheenEnd > sheenStart) {
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, fillSheen, Color.Transparent),
+                            startX = sheenStart,
+                            endX = sheenEnd
+                        ),
+                        topLeft = Offset(sheenStart, 0f),
+                        size = Size(sheenEnd - sheenStart, h),
+                        cornerRadius = radius
+                    )
+                }
+
+                // Luminous leading spark tip marking current load frontier
+                val tipW = (h * 4.5f).coerceAtMost(fillW)
+                if (tipW > 1f) {
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, tipGlow),
+                            startX = fillW - tipW,
+                            endX = fillW
+                        ),
+                        topLeft = Offset(fillW - tipW, 0f),
+                        size = Size(tipW, h),
+                        cornerRadius = radius
+                    )
+                }
+            }
         }
     }
 }

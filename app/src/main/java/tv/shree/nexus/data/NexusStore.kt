@@ -82,12 +82,12 @@ class NexusStore(context: Context) {
 
     // Load all user preferences (layout, theme, shield, AI+ enhance, UA mode, and ExoPlayer tuning) with safe defaults
     fun loadSettings(): NexusSettingsState {
-        // One-time safe migration: clear stale auto-enabled proxy VPN flags from older builds so direct browsing works immediately
-        if (!prefs.getBoolean("browser_vpn_v3_migrated", false)) {
+        // One-time safe migration: ensure ShreeVPN defaults to OFF on existing installs (users can enable manually in Settings > ShreeVPN)
+        if (!prefs.getBoolean("browser_vpn_v4_default_off", false)) {
             prefs.edit()
                 .putBoolean("browser_vpn_enabled", false)
                 .putBoolean("browser_vpn_auto_bookmarks", false)
-                .putBoolean("browser_vpn_v3_migrated", true)
+                .putBoolean("browser_vpn_v4_default_off", true)
                 .apply()
         }
         // One-time safe migration: align AI Video Enhance with compiled defaults on legacy builds lacking explicit key

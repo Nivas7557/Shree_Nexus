@@ -213,7 +213,7 @@ internal fun ActiveVideoPlaybackStage(
         TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
     }
 
-    val activeTunnelRevision = if (isNetworkStream && !isTelegramLiveProxy) vpnTunnelRevision else 0L
+    val activeTunnelRevision = if (isNetworkStream && !isTelegramLiveProxy && !activeSession.isYourTube) vpnTunnelRevision else 0L
     val activeTranscoderToken = if (useCloudTranscoder) settings.transcoderAccessToken else ""
     val playerConfigKey = remember(
         effectiveStreamUri,
@@ -918,7 +918,7 @@ private fun VideoPlaybackErrorDialog(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(50f)
-            .background(Color(0xD8050A10))
+            .background(palette.solidBg.copy(alpha = 0.84f))
             .tvScrimDismiss { },
         contentAlignment = Alignment.Center
     ) {
@@ -1069,6 +1069,25 @@ private fun VideoPlaybackErrorDialog(
                             fontSize = metrics.bodySp,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                    if (settings.browserVpnEnabled) {
+                        Row(
+                            modifier = Modifier
+                                .testTag("player_error_go_direct_btn")
+                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusMd) {
+                                    val updated = settings.copy(browserVpnEnabled = false)
+                                    onUpdateSettings(updated)
+                                    BrowserVpnManager.syncWebViewProxy(enabled = false, mode = updated.browserVpnMode)
+                                    onClearError()
+                                    onRetry()
+                                }
+                                .padding(horizontal = metrics.padH, vertical = metrics.gapMd),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                        ) {
+                            VectorIcon("CLOSE", palette.textPrimary, Modifier.size(metrics.iconSm))
+                            Text("Go Direct", color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     Row(
                         modifier = Modifier

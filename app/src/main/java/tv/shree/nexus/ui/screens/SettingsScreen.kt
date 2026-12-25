@@ -68,6 +68,7 @@ import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.AppUpdateUiState
 import tv.shree.nexus.engine.AppUpdaterEngine
 import tv.shree.nexus.engine.BackgroundSyncEngine
+import tv.shree.nexus.engine.BrowserVpnManager
 import tv.shree.nexus.engine.CrashLogger
 import tv.shree.nexus.engine.SmartTubeBridge
 import tv.shree.nexus.engine.StorageHygieneEngine
@@ -78,6 +79,7 @@ import tv.shree.nexus.engine.YourTubePluginLoader
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.BrowserNavMode
+import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.DISPLAY_SCALE_STEP
 import tv.shree.nexus.model.DisplayScalePreset
 import tv.shree.nexus.model.LiveTvUiMode
@@ -106,6 +108,7 @@ import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.NexusWindowClass
 import tv.shree.nexus.ui.components.PluginRepositoryListSection
+import tv.shree.nexus.ui.components.SharedShreeVpnDialog
 import tv.shree.nexus.ui.components.TvDpadDirection
 import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
@@ -160,6 +163,11 @@ private enum class SettingsCategory(
         description = "ShreeSurf search, tab cap, cursor, ShreeShield & cache hygiene",
         iconKey = "BROWSER"
     ),
+    SHREE_VPN(
+        title = "ShreeVPN",
+        description = "Optional proxy tunnel (OFF by default), countries & WebRTC guard",
+        iconKey = "VPN"
+    ),
     BETA_LABS(
         title = "Beta Labs",
         description = "Optional cloud transcoder relay (OFF by default)",
@@ -201,6 +209,11 @@ fun SettingsScreen(
     var crashLogCount by remember { mutableIntStateOf(0) }
     var showCrashLogsDialog by remember { mutableStateOf(false) }
     var showResetDefaultsDialog by remember { mutableStateOf(false) }
+    var showVpnDialog by remember { mutableStateOf(false) }
+    val activeVpnNode by BrowserVpnManager.activeNodeFlow.collectAsStateWithLifecycle()
+    val vpnStatusText by BrowserVpnManager.statusTextFlow.collectAsStateWithLifecycle()
+    val isPingingVpn by BrowserVpnManager.isPingingFlow.collectAsStateWithLifecycle()
+    val isSystemVpnActive by BrowserVpnManager.isSystemVpnFlow.collectAsStateWithLifecycle()
     var lastApkCheckMs by remember { mutableLongStateOf(store.getLastApkCheckAtMs()) }
     val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
     val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
@@ -240,7 +253,7 @@ fun SettingsScreen(
         }
     }
 
-    BackHandler(enabled = isScreenActive && isRightDetailFocused && !showCrashLogsDialog && !showResetDefaultsDialog) {
+    BackHandler(enabled = isScreenActive && isRightDetailFocused && !showCrashLogsDialog && !showResetDefaultsDialog && !showVpnDialog) {
         runCatching { categoryFocusRequesters[selectedCategory]?.requestFocus() }
     }
 
@@ -395,6 +408,11 @@ fun SettingsScreen(
                         SettingsCategory.VIDEO_AI -> settings.effectiveAiEnhanceMode.shortLabel
                         SettingsCategory.YOURTUBE -> if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
                         SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
+                        SettingsCategory.SHREE_VPN -> when {
+                            settings.browserVpnEnabled -> "ON"
+                            isSystemVpnActive -> "SYS"
+                            else -> "OFF"
+                        }
                         SettingsCategory.BETA_LABS -> if (settings.transcoderEnabled) "Active" else "Off"
                         SettingsCategory.UPDATES_SYNC -> if (settings.joinBetaUpdates) "Beta" else "Stable"
                         SettingsCategory.DIAGNOSTICS -> if (crashLogCount > 0) "$crashLogCount" else "Clean"
@@ -1888,6 +1906,164 @@ fun SettingsScreen(
                                 }
                         }
 
+                        SettingsCategory.SHREE_VPN -> {
+                            SettingsGlassCard(palette = palette) {
+                                val vpnSummary = when {
+                                    isSystemVpnActive && !settings.browserVpnEnabled -> "Device System VPN active"
+                                    settings.browserVpnEnabled && activeVpnNode != null -> {
+                                        val n = activeVpnNode!!
+                                        "Active: ${n.flag} ${n.countryName} (${n.pingMs}ms)"
+                                    }
+                                    settings.browserVpnEnabled -> vpnStatusText.ifBlank { "${settings.browserVpnMode.label} active" }
+                                    else -> "Direct connection (OFF by default — fastest streaming)"
+                                }
+
+                                GlassToggleRow(
+                                    label = "Enable ShreeVPN Proxy Tunnel",
+                                    subtitle = vpnSummary,
+                                    checked = settings.browserVpnEnabled,
+                                    palette = palette
+                                ) { enabled ->
+                                    val updated = settings.copy(browserVpnEnabled = enabled)
+                                    onUpdateSettings(updated)
+                                    if (!enabled) {
+                                        BrowserVpnManager.syncWebViewProxy(enabled = false, mode = updated.browserVpnMode)
+                                        Toast.makeText(context, "ShreeVPN OFF (Direct connection)", Toast.LENGTH_SHORT).show()
+                                    } else if (updated.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+                                        BrowserVpnManager.refreshNodesAndConnect(
+                                            context = context,
+                                            settings = updated,
+                                            autoConnectIfEnabled = true
+                                        )
+                                    } else {
+                                        BrowserVpnManager.syncTunnelFromSettings(context, updated)
+                                    }
+                                }
+
+                                SettingsSubLabel("ROUTING MODE", palette)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    BrowserVpnMode.entries.forEach { mode ->
+                                        GlassOptionPill(
+                                            label = mode.label,
+                                            isSelected = settings.browserVpnMode == mode,
+                                            palette = palette
+                                        ) {
+                                            val updated = settings.copy(browserVpnModeId = mode.id)
+                                            onUpdateSettings(updated)
+                                            if (updated.browserVpnEnabled) {
+                                                BrowserVpnManager.syncTunnelFromSettings(context, updated)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (settings.browserVpnMode == BrowserVpnMode.AUTO_COUNTRY) {
+                                    SettingsSubLabel("PREFERRED REGION", palette)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        GlassOptionPill(
+                                            label = "Auto (Fastest)",
+                                            isSelected = settings.browserVpnCountryCode.equals("AUTO", ignoreCase = true),
+                                            palette = palette
+                                        ) {
+                                            val updated = settings.copy(browserVpnCountryCode = "AUTO")
+                                            onUpdateSettings(updated)
+                                            if (updated.browserVpnEnabled) {
+                                                BrowserVpnManager.refreshNodesAndConnect(context, updated, autoConnectIfEnabled = true)
+                                            }
+                                        }
+                                        BrowserVpnManager.supportedCountries.forEach { spec ->
+                                            GlassOptionPill(
+                                                label = "${spec.flag} ${spec.code}",
+                                                isSelected = settings.browserVpnCountryCode.equals(spec.code, ignoreCase = true),
+                                                palette = palette
+                                            ) {
+                                                val updated = settings.copy(browserVpnCountryCode = spec.code)
+                                                onUpdateSettings(updated)
+                                                if (updated.browserVpnEnabled) {
+                                                    BrowserVpnManager.refreshNodesAndConnect(context, updated, autoConnectIfEnabled = true)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                    GlassToggleRow(
+                                        label = "WebRTC Leak Guard",
+                                        subtitle = "Prevents webpages from revealing your local IP while ShreeVPN is enabled",
+                                        checked = settings.browserVpnBlockWebRtc,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(browserVpnBlockWebRtc = it)) }
+
+                                    GlassToggleRow(
+                                        label = "Auto-Enable VPN for Bookmarks",
+                                        subtitle = "Automatically turns ShreeVPN ON when opening any bookmark (OFF keeps direct speed)",
+                                        checked = settings.browserVpnAutoBookmarks,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(browserVpnAutoBookmarks = it)) }
+
+                                    GlassToggleRow(
+                                        label = "Auto-Ping Relays on Open",
+                                        subtitle = "Measures live ping automatically when opening the full VPN panel",
+                                        checked = settings.browserVpnAutoPingOnOpen,
+                                        palette = palette
+                                    ) { onUpdateSettings(settings.copy(browserVpnAutoPingOnOpen = it)) }
+                                }
+
+                                SettingsSubLabel("ACTIONS & ADVANCED", palette)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    GlassOptionPill(
+                                        label = "Open Full VPN Panel",
+                                        isSelected = true,
+                                        palette = palette,
+                                        modifier = Modifier.testTag("settings_open_vpn_panel_btn")
+                                    ) {
+                                        showVpnDialog = true
+                                    }
+                                    GlassOptionPill(
+                                        label = if (isPingingVpn) "Pinging Relays..." else "Refresh Relays",
+                                        isSelected = false,
+                                        palette = palette
+                                    ) {
+                                        BrowserVpnManager.refreshNodesAndConnect(
+                                            context = context,
+                                            settings = settings,
+                                            autoConnectIfEnabled = settings.browserVpnEnabled
+                                        )
+                                        Toast.makeText(context, "Probing live relays...", Toast.LENGTH_SHORT).show()
+                                    }
+                                    if (settings.browserVpnEnabled) {
+                                        GlassOptionPill(
+                                            label = "Go Direct (Turn OFF)",
+                                            isSelected = false,
+                                            palette = palette
+                                        ) {
+                                            val updated = settings.copy(browserVpnEnabled = false)
+                                            onUpdateSettings(updated)
+                                            BrowserVpnManager.syncWebViewProxy(enabled = false, mode = updated.browserVpnMode)
+                                            Toast.makeText(context, "ShreeVPN disabled — using direct internet", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    GlassOptionPill(
+                                        label = "Device VPN Settings",
+                                        isSelected = false,
+                                        palette = palette
+                                    ) {
+                                        BrowserVpnManager.openSystemVpnSettings(context)
+                                    }
+                                }
+                            }
+                        }
+
                         SettingsCategory.BETA_LABS -> {
                             SettingsGlassCard(palette = palette) {
                                 Row(
@@ -2514,6 +2690,17 @@ fun SettingsScreen(
                 }
             },
             onDismiss = { showCrashLogsDialog = false }
+        )
+    }
+
+    if (showVpnDialog) {
+        SharedShreeVpnDialog(
+            settings = settings,
+            palette = palette,
+            showSiteRulesTab = false,
+            contextSubtitle = "Global ShreeVPN Proxy & System Tunnel",
+            onUpdateSettings = onUpdateSettings,
+            onClose = { showVpnDialog = false }
         )
     }
 }

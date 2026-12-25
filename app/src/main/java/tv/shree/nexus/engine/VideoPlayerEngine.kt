@@ -95,7 +95,8 @@ object VideoPlayerEngine {
             BrowserVpnManager.createMedia3HttpDataSource(
                 headers = headers,
                 connectTimeoutMs = connectTimeout,
-                readTimeoutMs = readTimeout
+                readTimeoutMs = readTimeout,
+                bypassProxy = isTelegramLiveProxy || session.isYourTube
             )
         }
         val dataSourceFactory = DefaultDataSource.Factory(appCtx, httpFactory)
