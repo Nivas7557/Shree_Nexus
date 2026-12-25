@@ -74,16 +74,8 @@ fun ChannelMonogramBadge(
         }
     }
     val gradientColors = remember(channelName) {
-        val swatches = listOf(
-            listOf(Color(0xFF00C9A7), Color(0xFF0081CF)),
-            listOf(Color(0xFF845EC2), Color(0xFFD65DB1)),
-            listOf(Color(0xFFFF6F91), Color(0xFFFF9671)),
-            listOf(Color(0xFF2C73D2), Color(0xFF008F7A)),
-            listOf(Color(0xFF00B4D8), Color(0xFF7209B7)),
-            listOf(Color(0xFFF59E0B), Color(0xFFEF4444)),
-            listOf(Color(0xFF10B981), Color(0xFF3B82F6))
-        )
-        swatches[(channelName.hashCode() and 0x7FFFFFFF) % swatches.size]
+        val pair = resolveJewelSwatch(channelName)
+        listOf(pair.first, pair.second)
     }
     // Borderless jewel-tone monogram badge with active halo fill when tuned
     Box(
@@ -680,6 +672,7 @@ fun LiveTvCinemaStageLayout(
                         val isDead = item.streamUrl in deadChannelUrls
                         val (itemNow, _) = resolveNowNext(item)
 
+                        val ambientGlow = LocalAmbientGlow.current
                         Column(
                             modifier = Modifier
                                 .width(metrics.liveChannelCardWidth)
@@ -688,7 +681,10 @@ fun LiveTvCinemaStageLayout(
                                     palette = palette,
                                     isSelected = isCurrent,
                                     cornerRadius = metrics.radiusLg,
-                                    onLongClick = { onToggleFavorite(item) }
+                                    onLongClick = { onToggleFavorite(item) },
+                                    onFocusStateChanged = { focused ->
+                                        if (focused) ambientGlow?.publish(resolveJewelSwatch(item.name).first)
+                                    }
                                 ) {
                                     onSelectChannel(item, isCurrent)
                                 }

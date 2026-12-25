@@ -63,9 +63,11 @@ import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
+import tv.shree.nexus.ui.components.LocalAmbientGlow
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusDisplayFont
 import tv.shree.nexus.ui.components.NexusPalette
+import tv.shree.nexus.ui.components.resolveJewelSwatch
 import tv.shree.nexus.ui.components.SavedStreamThumbnailBox
 import tv.shree.nexus.ui.components.SharedShreeVpnDialog
 import tv.shree.nexus.ui.components.ShreeVpnTriggerPill
@@ -567,6 +569,7 @@ private fun ClassicSavedStreamsContent(
                         .padding(metrics.gapSm),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
+                    val ambientGlow = LocalAmbientGlow.current
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -575,6 +578,9 @@ private fun ClassicSavedStreamsContent(
                                 cornerRadius = metrics.radiusMd,
                                 borderlessWhenIdle = true,
                                 onLongClick = { onOpenSavedStreamMenu(stream) },
+                                onFocusStateChanged = { focused ->
+                                    if (focused) ambientGlow?.publish(resolveJewelSwatch(stream.title).first)
+                                },
                                 onClick = {
                                     val playUri = offlineRec?.let { Uri.fromFile(File(it.localFilePath)).toString() } ?: stream.url
                                     onPlaySession(

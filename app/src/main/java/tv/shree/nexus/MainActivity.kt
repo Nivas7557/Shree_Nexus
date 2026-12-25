@@ -31,6 +31,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -653,9 +654,26 @@ fun ShreeNexusApp(
         }
     }
 
-    // Resolve palette dynamically from both Theme Preset and Surface Style (Multi-Tone Aurora vs Pure Solid Glass)
-    val palette = remember(settings.themePresetId, settings.themeSurfaceStyleId) {
-        settings.theme.toPalette(settings.surfaceStyle)
+    // Resolve palette dynamically from Theme Preset, Surface Style, Vibrance Mode, and OLED Pure Black Mode
+    val palette = remember(
+        settings.themePresetId,
+        settings.themeSurfaceStyleId,
+        settings.themeVibranceModeId,
+        settings.oledBlackMode
+    ) {
+        settings.theme.toPalette(
+            surfaceStyle = settings.surfaceStyle,
+            vibranceMode = settings.vibranceMode,
+            oledBlackMode = settings.oledBlackMode
+        )
+    }
+    val ambientGlow = remember { tv.shree.nexus.ui.components.AmbientGlowController(settings.dynamicAmbientTint) }
+    ambientGlow.enabled = settings.dynamicAmbientTint
+    LaunchedEffect(settings.dynamicAmbientTint, currentDestination) {
+        if (!settings.dynamicAmbientTint) ambientGlow.clear()
+        else if (currentDestination == NavDestination.SETTINGS || currentDestination == NavDestination.BROWSER) {
+            ambientGlow.clear()
+        }
     }
 
     // Storage permission state is initialized above so ON_RESUME refreshes All Files Access immediately
@@ -894,6 +912,7 @@ fun ShreeNexusApp(
     CompositionLocalProvider(
         LocalTextStyle provides NexusDefaultTextStyle,
         LocalUiIconStyle provides settings.uiIconStyle,
+        tv.shree.nexus.ui.components.LocalAmbientGlow provides ambientGlow,
         LocalTvDpadDirector provides dpadDirector,
         LocalTvWorkspaceFocusGate provides workspaceFocusGate,
         LocalWorkspaceEntryNonce provides workspaceEntryNonce,
@@ -2132,35 +2151,39 @@ private fun FeelGoodAuroraVectorBackground(
                         close()
                     }
 
-                    // Volumetric radial aurora blooms anchored off-center so glass surfaces refract luminous color
+                    val v = palette.vibranceMultiplier
+                    val oledDamp = if (palette.oledBlackMode) 0.72f else 1.0f
+                    val glowScale = v * oledDamp
+
+                    // Volumetric jewel-tone radial aurora blooms anchored off-center for crisp TV cinema depth
                     val primaryOrbCenter = Offset(w * 0.78f, h * 0.16f)
-                    val primaryOrbRadius = maxOf(w, h) * 0.52f
+                    val primaryOrbRadius = maxOf(w, h) * 0.54f
                     val primaryOrbBrush = Brush.radialGradient(
                         colors = listOf(
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.05f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.06f else 0.02f),
+                            palette.glow.copy(alpha = (if (palette.isMultiGradient) 0.28f else 0.12f) * glowScale.coerceAtMost(1.4f)),
+                            palette.accent.copy(alpha = (if (palette.isMultiGradient) 0.14f else 0.05f) * glowScale.coerceAtMost(1.4f)),
                             Color.Transparent
                         ),
                         center = primaryOrbCenter,
                         radius = primaryOrbRadius
                     )
                     val secondaryOrbCenter = Offset(w * 0.18f, h * 0.82f)
-                    val secondaryOrbRadius = maxOf(w, h) * 0.48f
+                    val secondaryOrbRadius = maxOf(w, h) * 0.50f
                     val secondaryOrbBrush = Brush.radialGradient(
                         colors = listOf(
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.12f else 0.04f),
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.05f else 0.015f),
+                            palette.tertiaryGlow.copy(alpha = (if (palette.isMultiGradient) 0.24f else 0.09f) * glowScale.coerceAtMost(1.4f)),
+                            palette.secondary.copy(alpha = (if (palette.isMultiGradient) 0.11f else 0.04f) * glowScale.coerceAtMost(1.4f)),
                             Color.Transparent
                         ),
                         center = secondaryOrbCenter,
                         radius = secondaryOrbRadius
                     )
 
-                    // Gentle atmospheric mist fills giving each natural theme serene depth
+                    // Rich layered silk aurora fills giving every theme unmistakable personality
                     val upperFillBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.10f else 0.03f),
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.06f else 0.015f),
+                            palette.glow.copy(alpha = (if (palette.isMultiGradient) 0.18f else 0.05f) * glowScale.coerceAtMost(1.4f)),
+                            palette.tertiaryGlow.copy(alpha = (if (palette.isMultiGradient) 0.11f else 0.03f) * glowScale.coerceAtMost(1.4f)),
                             Color.Transparent
                         ),
                         start = Offset(0f, 0f),
@@ -2168,8 +2191,8 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val midFillBrush = Brush.verticalGradient(
                         colors = listOf(
-                            palette.tertiaryGlow.copy(alpha = if (palette.isMultiGradient) 0.09f else 0.025f),
-                            palette.glow.copy(alpha = if (palette.isMultiGradient) 0.045f else 0.012f),
+                            palette.tertiaryGlow.copy(alpha = (if (palette.isMultiGradient) 0.15f else 0.04f) * glowScale.coerceAtMost(1.4f)),
+                            palette.glow.copy(alpha = (if (palette.isMultiGradient) 0.08f else 0.02f) * glowScale.coerceAtMost(1.4f)),
                             Color.Transparent
                         ),
                         startY = h * 0.45f,
@@ -2177,8 +2200,8 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val lowerFillBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.075f else 0.02f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.04f else 0.01f),
+                            palette.secondary.copy(alpha = (if (palette.isMultiGradient) 0.14f else 0.04f) * glowScale.coerceAtMost(1.4f)),
+                            palette.accent.copy(alpha = (if (palette.isMultiGradient) 0.08f else 0.02f) * glowScale.coerceAtMost(1.4f)),
                             Color.Transparent
                         ),
                         start = Offset(w * 0.1f, h * 0.70f),
@@ -2186,7 +2209,7 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val prismBrush = Brush.linearGradient(
                         colors = listOf(
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.045f else 0.015f),
+                            palette.accent.copy(alpha = (if (palette.isMultiGradient) 0.09f else 0.03f) * glowScale.coerceAtMost(1.4f)),
                             Color.Transparent
                         ),
                         start = Offset(w * 0.72f, 0f),
@@ -2195,39 +2218,67 @@ private fun FeelGoodAuroraVectorBackground(
                     val contourBrushA = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.13f else 0.045f),
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.09f else 0.03f),
+                            palette.accent.copy(alpha = (if (palette.isMultiGradient) 0.24f else 0.08f) * v.coerceAtMost(1.4f)),
+                            palette.secondary.copy(alpha = (if (palette.isMultiGradient) 0.17f else 0.05f) * v.coerceAtMost(1.4f)),
                             Color.Transparent
                         )
                     )
                     val contourBrushB = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            palette.secondary.copy(alpha = if (palette.isMultiGradient) 0.11f else 0.035f),
-                            palette.accent.copy(alpha = if (palette.isMultiGradient) 0.14f else 0.04f),
+                            palette.secondary.copy(alpha = (if (palette.isMultiGradient) 0.20f else 0.07f) * v.coerceAtMost(1.4f)),
+                            palette.accent.copy(alpha = (if (palette.isMultiGradient) 0.26f else 0.08f) * v.coerceAtMost(1.4f)),
                             Color.Transparent
                         )
                     )
-                    val ribbonStroke = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
-                    val fineStroke = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round)
+                    val ribbonStroke = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                    val fineStroke = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Round)
 
                     onDrawBehind {
-                        // Volumetric ambient light orbs for organic cinema theater depth
                         drawCircle(brush = primaryOrbBrush, radius = primaryOrbRadius, center = primaryOrbCenter)
                         drawCircle(brush = secondaryOrbBrush, radius = secondaryOrbRadius, center = secondaryOrbCenter)
-                        // Soft architectural prism light veil
                         drawPath(prismBeam, brush = prismBrush)
-                        // Layered feel-good aurora silk wave planes
                         drawPath(upperWaveFill, brush = upperFillBrush)
                         drawPath(midWaveFill, brush = midFillBrush)
                         drawPath(lowerWaveFill, brush = lowerFillBrush)
-                        // Fine glowing vector contour threads along the wave ridges
                         drawPath(upperWaveRibbon, brush = contourBrushA, style = fineStroke)
                         drawPath(midWaveRibbon, brush = contourBrushB, style = ribbonStroke)
                         drawPath(lowerWaveRibbon, brush = contourBrushA, style = fineStroke)
                     }
                 }
         )
+
+        // Smooth dynamic ambient color bloom reacting to focused Live TV / Video / YourTube cards
+        val ambientController = tv.shree.nexus.ui.components.LocalAmbientGlow.current
+        val targetAmbientColor = ambientController?.tintColor ?: Color.Transparent
+        val smoothAmbientColor by animateColorAsState(
+            targetValue = targetAmbientColor,
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+            label = "dynamicAmbientColor"
+        )
+        if (smoothAmbientColor.alpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
+                        val alphaScale = (0.20f * palette.vibranceMultiplier).coerceAtMost(0.30f)
+                        val bloom = Brush.radialGradient(
+                            colors = listOf(
+                                smoothAmbientColor.copy(alpha = alphaScale),
+                                smoothAmbientColor.copy(alpha = alphaScale * 0.42f),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.58f, h * 0.36f),
+                            radius = maxOf(w, h) * 0.62f
+                        )
+                        onDrawBehind {
+                            drawRect(brush = bloom)
+                        }
+                    }
+            )
+        }
 
         // Animated twin-edge calligraphic "S" rim shimmer (auto-unmounted during fullscreen video & live webpages)
         if (showAmbientMonogram) {

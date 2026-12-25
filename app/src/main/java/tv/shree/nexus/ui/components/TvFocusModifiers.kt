@@ -319,25 +319,26 @@ fun Modifier.tvGlassFocusable(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                // Balanced dual-tone Android TV focus halo kept crisp inside standard item gutters (no edge clipping)
+                // Vibrant dual-tone Android TV focus halo scaled dynamically by theme vibrance mode
+                val v = palette.vibranceMultiplier
                 val baseCr = resolvedCornerRadius.toPx()
-                val spreadOuter = (tokens.focusHaloWidth * 2.15f).toPx()
+                val spreadOuter = (tokens.focusHaloWidth * 2.25f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloSecondary.copy(alpha = 0.08f * glowAlpha),
+                    color = palette.focusHaloSecondary.copy(alpha = (0.14f * v * glowAlpha).coerceAtMost(0.32f)),
                     topLeft = Offset(-spreadOuter, -spreadOuter),
                     size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                 )
-                val spreadMid = (tokens.focusHaloWidth * 1.25f).toPx()
+                val spreadMid = (tokens.focusHaloWidth * 1.30f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.14f * glowAlpha),
+                    color = palette.accent.copy(alpha = (0.24f * v * glowAlpha).coerceAtMost(0.46f)),
                     topLeft = Offset(-spreadMid, -spreadMid),
                     size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
                 )
-                val spreadInner = (tokens.focusHaloWidth * 0.55f).toPx()
+                val spreadInner = (tokens.focusHaloWidth * 0.58f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloPrimary.copy(alpha = 0.21f * glowAlpha),
+                    color = palette.focusHaloPrimary.copy(alpha = (0.34f * v * glowAlpha).coerceAtMost(0.60f)),
                     topLeft = Offset(-spreadInner, -spreadInner),
                     size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
@@ -351,13 +352,13 @@ fun Modifier.tvGlassFocusable(
                 brush = palette.glossyCardBrush(focused = isHighlighted, selected = isSelected),
                 shape = shape
             )
-            // Draw soft top highlight so matte-organic cards catch ambient light gently
+            // Draw crisp top specular highlight so focused jewel cards catch studio light
             .drawBehind {
                 val baseCr = resolvedCornerRadius.toPx()
                 val sheenAlpha = when {
-                    isHighlighted -> 0.13f
-                    isSelected -> 0.08f
-                    else -> 0.04f
+                    isHighlighted -> (0.22f * palette.vibranceMultiplier).coerceAtMost(0.32f)
+                    isSelected -> 0.11f
+                    else -> 0.045f
                 }
                 val sheenH = (size.height * 0.30f).coerceAtMost(24.dp.toPx())
                 drawRoundRect(
@@ -475,13 +476,13 @@ fun Modifier.cinemaCircleFocusable(
         .drawBehind {
             if (glowAlpha > 0.01f) {
                 // Crisp multi-ring radial glow halo sized to stay cleanly within OSD bar gutters
-                val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 2.25f).toPx()
+                val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 2.35f).toPx()
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.30f * glowAlpha),
-                            accentColor.copy(alpha = 0.38f * glowAlpha),
-                            accentColor.copy(alpha = 0.14f * glowAlpha),
+                            Color.White.copy(alpha = 0.36f * glowAlpha),
+                            accentColor.copy(alpha = 0.46f * glowAlpha),
+                            accentColor.copy(alpha = 0.18f * glowAlpha),
                             Color.Transparent
                         ),
                         radius = outerRadius

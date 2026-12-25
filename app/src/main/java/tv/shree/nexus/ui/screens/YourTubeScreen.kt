@@ -1414,11 +1414,23 @@ private fun YourTubeVideoCard(
     onLongClick: (() -> Unit)? = null
 ) {
     val metrics = LocalNexusMetrics.current
+    val ambientGlow = tv.shree.nexus.ui.components.LocalAmbientGlow.current
     var thumb by remember(video.videoId) { mutableStateOf<Bitmap?>(null) }
+    var dominantTint by remember(video.videoId) { mutableStateOf<Color?>(null) }
     var isFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(video.thumbnailUrl) {
-        thumb = YourTubeHubEngine.loadThumbnailBitmap(video.thumbnailUrl)
+        val loaded = YourTubeHubEngine.loadThumbnailBitmap(video.thumbnailUrl)
+        thumb = loaded
+        dominantTint = tv.shree.nexus.ui.components.extractVibrantBitmapColor(loaded)
+            ?: tv.shree.nexus.ui.components.resolveJewelSwatch(video.channelName.ifBlank { video.title }).first
+    }
+    LaunchedEffect(isFocused, dominantTint) {
+        if (isFocused) {
+            ambientGlow?.publish(
+                dominantTint ?: tv.shree.nexus.ui.components.resolveJewelSwatch(video.channelName.ifBlank { video.title }).first
+            )
+        }
     }
 
     Column(

@@ -88,12 +88,12 @@ fun NexusSidebar(
     BoxWithConstraints(
         modifier = modifier
             .tvDpadIsolate()
-            // Seamless frosted gradient rail melting into the atmospheric canvas instead of a heavy flat dark strip
+            // Deep frosted rail melting cleanly into the atmospheric canvas (pure black in OLED mode)
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        palette.solidBg.copy(alpha = 0.68f),
-                        palette.bgMid.copy(alpha = 0.36f),
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.90f) else palette.solidBg.copy(alpha = 0.78f),
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.56f) else palette.bgMid.copy(alpha = 0.42f),
                         Color.Transparent
                     )
                 )
@@ -337,6 +337,23 @@ private fun SidebarNavItem(
                 onFocusStateChanged = { isFocused = it },
                 onClick = { onEnterWorkspace() }
             )
+            // Crisp horizontal light wash fading gently across the active or focused navigation row
+            .then(
+                if (!compactRail && (isSelected || isFocused)) {
+                    Modifier.background(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                palette.accent.copy(alpha = if (isFocused) 0.28f else 0.16f),
+                                palette.secondary.copy(alpha = if (isFocused) 0.12f else 0.05f),
+                                Color.Transparent
+                            )
+                        ),
+                        shape = RoundedCornerShape(tokens.radiusLg)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = padH),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (compactRail) Arrangement.Center else Arrangement.spacedBy(itemSpacing)
@@ -344,17 +361,17 @@ private fun SidebarNavItem(
         if (!compactRail && (isSelected || isFocused)) {
             Box(
                 modifier = Modifier
-                    .width(if (isFocused) metrics.scaledDp(3.5f, 2.5f, 4.5f) else metrics.scaledDp(3f, 2f, 4f))
+                    .width(if (isFocused) metrics.scaledDp(4f, 3f, 5f) else metrics.scaledDp(3.2f, 2.5f, 4f))
                     .height(indicatorHeight)
-                    .clip(RoundedCornerShape(tokens.radiusPill))
                     .background(
-                        Brush.verticalGradient(
+                        brush = Brush.verticalGradient(
                             if (isFocused) {
-                                listOf(Color.White, palette.accent, Color.White)
+                                listOf(Color.White, palette.accent, palette.secondary)
                             } else {
-                                listOf(palette.accent.copy(alpha = 0.85f), palette.secondary.copy(alpha = 0.65f))
+                                listOf(palette.accent, palette.secondary.copy(alpha = 0.85f))
                             }
-                        )
+                        ),
+                        shape = RoundedCornerShape(tokens.radiusPill)
                     )
             )
         }
@@ -385,7 +402,7 @@ private fun SidebarNavItem(
                 color = when {
                     isFocused -> Color.White
                     isSelected -> palette.accent
-                    else -> palette.textPrimary.copy(alpha = 0.88f)
+                    else -> palette.textPrimary.copy(alpha = 0.92f)
                 },
                 fontFamily = NexusDisplayFont,
                 fontSize = labelSp,

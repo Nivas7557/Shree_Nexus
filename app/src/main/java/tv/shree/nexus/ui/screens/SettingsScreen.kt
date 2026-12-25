@@ -90,6 +90,7 @@ import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.SmartTubeChannel
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
+import tv.shree.nexus.model.ThemeVibranceMode
 import tv.shree.nexus.model.TvUiMode
 import tv.shree.nexus.model.UiIconStyle
 import tv.shree.nexus.model.YourTubeMode
@@ -676,6 +677,79 @@ fun SettingsScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            // 2b. Vibrance Intensity, True OLED Pure Black & Dynamic Ambient Focus Glow
+                            SettingsGlassCard(palette = palette) {
+                                SettingsSubLabel("VIBRANCE & DISPLAY", palette)
+                                val vibCols = if (metrics.isCompact) 1 else 3
+                                ThemeVibranceMode.entries.chunked(vibCols).forEach { rowModes ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        rowModes.forEach { mode ->
+                                            val isSelected = settings.vibranceMode == mode
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("theme_vibrance_${mode.id}")
+                                                    .settingsInteractiveSurface(
+                                                        palette = palette,
+                                                        isSelected = isSelected,
+                                                        cornerRadius = metrics.radiusLg,
+                                                        idleFill = Color(0x14FFFFFF)
+                                                    ) {
+                                                        onUpdateSettings(settings.copy(themeVibranceModeId = mode.id))
+                                                    }
+                                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                                                verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.45f)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = mode.label,
+                                                        color = if (isSelected) palette.accent else palette.textPrimary,
+                                                        fontSize = metrics.bodySp,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                                }
+                                                Text(
+                                                    text = mode.subtitle,
+                                                    color = palette.textMuted,
+                                                    fontSize = metrics.captionSp,
+                                                    lineHeight = metrics.scaledSp(13.5f),
+                                                    maxLines = 2
+                                                )
+                                            }
+                                        }
+                                        repeat(vibCols - rowModes.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                                GlassToggleRow(
+                                    label = "OLED Pure Black Mode",
+                                    subtitle = "True #000000 canvas so jewel accents & focused items pop dramatically on OLED/AMOLED TVs",
+                                    checked = settings.oledBlackMode,
+                                    palette = palette
+                                ) { enabled ->
+                                    onUpdateSettings(settings.copy(oledBlackMode = enabled))
+                                }
+                                GlassToggleRow(
+                                    label = "Dynamic Ambient Glow",
+                                    subtitle = "Subtly tint the backdrop with the color of whichever Live TV channel or video card is focused",
+                                    checked = settings.dynamicAmbientTint,
+                                    palette = palette
+                                ) { enabled ->
+                                    onUpdateSettings(settings.copy(dynamicAmbientTint = enabled))
                                 }
                             }
 
@@ -2548,25 +2622,26 @@ internal fun Modifier.settingsInteractiveSurface(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                // Soft restrained focus halo synced with TvFocusModifiers (prevents edge clipping)
+                // Vibrant dual-tone focus halo synced with TvFocusModifiers and theme vibrance mode
+                val v = palette.vibranceMultiplier
                 val baseCr = resolvedCorner.toPx()
-                val spreadOuter = (tokens.focusHaloWidth * 2.15f).toPx()
+                val spreadOuter = (tokens.focusHaloWidth * 2.25f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloSecondary.copy(alpha = 0.08f * glowAlpha),
+                    color = palette.focusHaloSecondary.copy(alpha = (0.14f * v * glowAlpha).coerceAtMost(0.32f)),
                     topLeft = Offset(-spreadOuter, -spreadOuter),
                     size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
                 )
-                val spreadMid = (tokens.focusHaloWidth * 1.25f).toPx()
+                val spreadMid = (tokens.focusHaloWidth * 1.30f).toPx()
                 drawRoundRect(
-                    color = palette.accent.copy(alpha = 0.14f * glowAlpha),
+                    color = palette.accent.copy(alpha = (0.24f * v * glowAlpha).coerceAtMost(0.46f)),
                     topLeft = Offset(-spreadMid, -spreadMid),
                     size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
                 )
-                val spreadInner = (tokens.focusHaloWidth * 0.55f).toPx()
+                val spreadInner = (tokens.focusHaloWidth * 0.58f).toPx()
                 drawRoundRect(
-                    color = palette.focusHaloPrimary.copy(alpha = 0.21f * glowAlpha),
+                    color = palette.focusHaloPrimary.copy(alpha = (0.34f * v * glowAlpha).coerceAtMost(0.60f)),
                     topLeft = Offset(-spreadInner, -spreadInner),
                     size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
                     cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
@@ -2574,14 +2649,14 @@ internal fun Modifier.settingsInteractiveSurface(
             }
         }
         .background(bgBrush, shape)
-        // Soft restrained top highlight matching core matte-organic tiles
+        // Crisp top specular highlight synced with vibrance mode
         .drawBehind {
             val baseCr = resolvedCorner.toPx()
             val sheenAlpha = when {
-                isFocused -> 0.12f
-                isHovered -> 0.08f
-                isSelected -> 0.06f
-                else -> 0.028f
+                isFocused -> (0.22f * palette.vibranceMultiplier).coerceAtMost(0.32f)
+                isHovered -> (0.14f * palette.vibranceMultiplier).coerceAtMost(0.24f)
+                isSelected -> 0.09f
+                else -> 0.035f
             }
             val sheenH = (size.height * 0.28f).coerceAtMost(20.dp.toPx())
             drawRoundRect(

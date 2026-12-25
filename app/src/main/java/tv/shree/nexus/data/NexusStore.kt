@@ -35,6 +35,7 @@ import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.SearchEnginePreset
 import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.ThemeSurfaceStyle
+import tv.shree.nexus.model.ThemeVibranceMode
 import tv.shree.nexus.model.TvUiMode
 import tv.shree.nexus.model.UiIconStyle
 import tv.shree.nexus.model.VideoSubSection
@@ -121,6 +122,10 @@ class NexusStore(context: Context) {
                 ?: CompiledSettingDefaults.themePresetId,
             themeSurfaceStyleId = prefs.getString("theme_surface_style", CompiledSettingDefaults.themeSurfaceStyleId)
                 ?: CompiledSettingDefaults.themeSurfaceStyleId,
+            themeVibranceModeId = prefs.getString("theme_vibrance_mode", ThemeVibranceMode.BALANCED.id)
+                ?: ThemeVibranceMode.BALANCED.id,
+            oledBlackMode = prefs.getBoolean("oled_black_mode", false),
+            dynamicAmbientTint = prefs.getBoolean("dynamic_ambient_tint", true),
             searchEngineId = prefs.getString("search_engine", CompiledSettingDefaults.searchEngineId)
                 ?: CompiledSettingDefaults.searchEngineId,
             shieldEnabled = prefs.getBoolean("shield_enabled", CompiledSettingDefaults.shieldEnabled),
@@ -322,6 +327,9 @@ class NexusStore(context: Context) {
                 .putBoolean("auto_hide_sidebar", state.autoHideSidebarInFullscreen)
                 .putString("theme_preset", state.themePresetId)
                 .putString("theme_surface_style", state.themeSurfaceStyleId)
+                .putString("theme_vibrance_mode", state.themeVibranceModeId)
+                .putBoolean("oled_black_mode", state.oledBlackMode)
+                .putBoolean("dynamic_ambient_tint", state.dynamicAmbientTint)
                 .putString("search_engine", state.searchEngineId)
                 .putBoolean("shield_enabled", state.shieldEnabled)
                 .putBoolean("aggressive_ad_block", state.aggressiveAdBlock)

@@ -20,13 +20,24 @@ enum class NavDestination(val title: String, val iconType: String) {
     SETTINGS("Settings", "SETTINGS")
 }
 
-// Surface backdrop mode: gentle layered nature-mist gradients vs calm matte solid glass
+// Surface backdrop mode: rich jewel aurora gradients vs deep obsidian glass
 enum class ThemeSurfaceStyle(val id: String, val label: String, val subtitle: String) {
-    AURORA_GRADIENT("aurora_gradient", "Soft Horizon", "Calm layered twilight wash with gentle atmospheric depth"),
-    SOLID_GLASS("solid_glass", "Matte Stillness", "Quiet low-glare monochrome glass for restful viewing");
+    AURORA_GRADIENT("aurora_gradient", "Jewel Aurora", "Rich layered atmospheric glow with vibrant depth"),
+    SOLID_GLASS("solid_glass", "Deep Glass", "Ultra-clean dark cinema surface with sharp accent pop");
 
     companion object {
         fun fromId(id: String?): ThemeSurfaceStyle = entries.find { it.id == id } ?: AURORA_GRADIENT
+    }
+}
+
+// Theme vibrance intensity selectable live in Settings -> Appearance
+enum class ThemeVibranceMode(val id: String, val label: String, val subtitle: String, val multiplier: Float) {
+    SOFT("soft", "Soft", "Subtle restful glow for dim rooms", 0.65f),
+    BALANCED("balanced", "Balanced", "Crisp cinema pop with comfortable contrast", 1.0f),
+    VIVID("vivid", "Vivid", "Bold jewel-tone radiance for bright TV impact", 1.38f);
+
+    companion object {
+        fun fromId(id: String?): ThemeVibranceMode = entries.find { it.id == id } ?: BALANCED
     }
 }
 
@@ -38,7 +49,7 @@ enum class VideoSubSection(val label: String, val iconType: String) {
     CAST_URL("Cast & Stream", "CAST")
 }
 
-// Peaceful, low-saturation nature-inspired dark cinema themes selectable dynamically in Settings
+// 8 distinct, vibrant jewel-tone dark cinema themes (60-30-10 rule: deep rich canvas + vivid glow + crisp accent)
 enum class NexusThemePreset(
     val id: String,
     val label: String,
@@ -51,109 +62,109 @@ enum class NexusThemePreset(
     val accentHex: Long,
     val secondaryHex: Long
 ) {
-    // Deep spruce charcoal with soft sage-eucalyptus highlights
+    // Rich forest black with vivid emerald jade and crisp mint
     EMERALD_GARDEN(
         id = "emerald_garden",
-        label = "Misty Pine",
-        bgTopHex = 0xFF0F1715,
-        bgMidHex = 0xFF111A1B,
-        bgBottomHex = 0xFF090E0D,
-        solidBgHex = 0xFF0E1513,
-        glowHex = 0xFF5A9B82,
-        tertiaryGlowHex = 0xFF54898E,
-        accentHex = 0xFF8EC4A8,
-        secondaryHex = 0xFF9CBFC0
+        label = "Emerald Pulse",
+        bgTopHex = 0xFF041C16,
+        bgMidHex = 0xFF05241E,
+        bgBottomHex = 0xFF020B09,
+        solidBgHex = 0xFF051310,
+        glowHex = 0xFF00C98D,
+        tertiaryGlowHex = 0xFF00A8B5,
+        accentHex = 0xFF00E5A0,
+        secondaryHex = 0xFF5FFFD1
     ),
-    // Quiet fjord slate with soft glacier-sage mist
+    // Arctic deep teal with bright turquoise and violet aurora ribbon
     NORTHERN_AURORA(
         id = "northern_aurora",
-        label = "Nordic Mist",
-        bgTopHex = 0xFF10171D,
-        bgMidHex = 0xFF131A26,
-        bgBottomHex = 0xFF090D12,
-        solidBgHex = 0xFF10161D,
-        glowHex = 0xFF5A948D,
-        tertiaryGlowHex = 0xFF607EA8,
-        accentHex = 0xFF8BC2B8,
-        secondaryHex = 0xFF9EB8D6
+        label = "Aurora Borealis",
+        bgTopHex = 0xFF041A24,
+        bgMidHex = 0xFF10132E,
+        bgBottomHex = 0xFF030810,
+        solidBgHex = 0xFF06111A,
+        glowHex = 0xFF00C9BD,
+        tertiaryGlowHex = 0xFF7B61FF,
+        accentHex = 0xFF19E6D6,
+        secondaryHex = 0xFFA495FF
     ),
-    // Still coastal dusk with muted seafoam-blue
+    // Deep midnight navy with electric sapphire blue and ice cyan
     OCEAN_GLASS(
         id = "ocean_glass",
-        label = "Calm Cove",
-        bgTopHex = 0xFF0D1821,
-        bgMidHex = 0xFF102029,
-        bgBottomHex = 0xFF080E14,
-        solidBgHex = 0xFF0D171F,
-        glowHex = 0xFF4F8FA8,
-        tertiaryGlowHex = 0xFF5A9D9C,
-        accentHex = 0xFF82B9CC,
-        secondaryHex = 0xFFA6C8CF
+        label = "Cobalt Horizon",
+        bgTopHex = 0xFF05142E,
+        bgMidHex = 0xFF062040,
+        bgBottomHex = 0xFF020814,
+        solidBgHex = 0xFF050E1E,
+        glowHex = 0xFF0088FF,
+        tertiaryGlowHex = 0xFF00C8FF,
+        accentHex = 0xFF38B6FF,
+        secondaryHex = 0xFF7BE8FF
     ),
-    // Soft evening twilight with dusty lavender and serene periwinkle
+    // Velvet indigo with rich royal amethyst and soft magenta glow
     AURORA_SLATE(
         id = "aurora_slate",
-        label = "Lavender Dusk",
-        bgTopHex = 0xFF171421,
-        bgMidHex = 0xFF1B1829,
-        bgBottomHex = 0xFF0C0A12,
-        solidBgHex = 0xFF14121D,
-        glowHex = 0xFF7E70A8,
-        tertiaryGlowHex = 0xFF647EA3,
-        accentHex = 0xFFB4A7D6,
-        secondaryHex = 0xFF9CB2CF
+        label = "Royal Amethyst",
+        bgTopHex = 0xFF140929,
+        bgMidHex = 0xFF1D0D36,
+        bgBottomHex = 0xFF080412,
+        solidBgHex = 0xFF0F081E,
+        glowHex = 0xFF9333EA,
+        tertiaryGlowHex = 0xFFE846B8,
+        accentHex = 0xFFB975FF,
+        secondaryHex = 0xFFFF82DF
     ),
-    // Warm hearth and desert dusk with gentle honey-sand
+    // Warm obsidian charcoal with vivid sunset tangerine and honey gold
     TWILIGHT_AMBER(
         id = "twilight_amber",
-        label = "Warm Cedar",
-        bgTopHex = 0xFF1C1512,
-        bgMidHex = 0xFF1D1619,
-        bgBottomHex = 0xFF0E0A09,
-        solidBgHex = 0xFF171210,
-        glowHex = 0xFFA87C5C,
-        tertiaryGlowHex = 0xFF9E7268,
-        accentHex = 0xFFD8B08C,
-        secondaryHex = 0xFFDEC9A4
+        label = "Sunset Ember",
+        bgTopHex = 0xFF211005,
+        bgMidHex = 0xFF29130D,
+        bgBottomHex = 0xFF0E0603,
+        solidBgHex = 0xFF170B05,
+        glowHex = 0xFFFF6B1A,
+        tertiaryGlowHex = 0xFFFFB020,
+        accentHex = 0xFFFF9240,
+        secondaryHex = 0xFFFFD166
     ),
-    // Soft dawn taupe with dusty terracotta-rose and peach cream
+    // Midnight plum with vivid rose-pink neon and electric peach
     ROSE_MIST(
         id = "rose_mist",
-        label = "Clay Blossom",
-        bgTopHex = 0xFF1B1417,
-        bgMidHex = 0xFF18141E,
-        bgBottomHex = 0xFF0D0A0C,
-        solidBgHex = 0xFF161114,
-        glowHex = 0xFF9E6E7A,
-        tertiaryGlowHex = 0xFF8C708A,
-        accentHex = 0xFFD1A0AA,
-        secondaryHex = 0xFFDFC2B8
+        label = "Rose Quartz Neon",
+        bgTopHex = 0xFF210918,
+        bgMidHex = 0xFF290B20,
+        bgBottomHex = 0xFF0E030A,
+        solidBgHex = 0xFF170712,
+        glowHex = 0xFFFF2E7A,
+        tertiaryGlowHex = 0xFFFF7A66,
+        accentHex = 0xFFFF5E9F,
+        secondaryHex = 0xFFFFA594
     ),
-    // Quiet bamboo garden with lichen-sage and warm stone mist
+    // Deep wine obsidian with rich cinema ruby crimson and warm coral
     BOTANICAL_JADE(
         id = "botanical_jade",
-        label = "Moss Hollow",
-        bgTopHex = 0xFF121912,
-        bgMidHex = 0xFF151D17,
-        bgBottomHex = 0xFF0A0E0A,
-        solidBgHex = 0xFF111712,
-        glowHex = 0xFF6D946C,
-        tertiaryGlowHex = 0xFF88946D,
-        accentHex = 0xFF9EC29B,
-        secondaryHex = 0xFFC2C9A8
+        label = "Cinema Ruby",
+        bgTopHex = 0xFF22070E,
+        bgMidHex = 0xFF2B0A14,
+        bgBottomHex = 0xFF0E0306,
+        solidBgHex = 0xFF18060B,
+        glowHex = 0xFFE11D48,
+        tertiaryGlowHex = 0xFFFF6A5B,
+        accentHex = 0xFFFF4D6D,
+        secondaryHex = 0xFFFF9B8A
     ),
-    // Rain-washed river slate with soft champagne-sand and muted pewter
+    // True deep obsidian black with royal champagne gold and warm platinum
     OBSIDIAN_PLATINUM(
         id = "obsidian_platinum",
-        label = "River Stone",
-        bgTopHex = 0xFF15181C,
-        bgMidHex = 0xFF13161A,
-        bgBottomHex = 0xFF0B0D10,
-        solidBgHex = 0xFF121418,
-        glowHex = 0xFF9EA8B3,
-        tertiaryGlowHex = 0xFFA8987A,
-        accentHex = 0xFFD4C3A3,
-        secondaryHex = 0xFFAEB7BF
+        label = "Obsidian Gold",
+        bgTopHex = 0xFF14110A,
+        bgMidHex = 0xFF0E0E12,
+        bgBottomHex = 0xFF040405,
+        solidBgHex = 0xFF070709,
+        glowHex = 0xFFD99A26,
+        tertiaryGlowHex = 0xFF8C9BB0,
+        accentHex = 0xFFF7C957,
+        secondaryHex = 0xFFE6EDF5
     );
 
     companion object {
@@ -820,6 +831,9 @@ data class NexusSettingsState(
     val autoHideSidebarInFullscreen: Boolean = CompiledSettingDefaults.autoHideSidebarInFullscreen,
     val themePresetId: String = CompiledSettingDefaults.themePresetId,
     val themeSurfaceStyleId: String = CompiledSettingDefaults.themeSurfaceStyleId,
+    val themeVibranceModeId: String = ThemeVibranceMode.BALANCED.id,
+    val oledBlackMode: Boolean = false,
+    val dynamicAmbientTint: Boolean = true,
     val searchEngineId: String = CompiledSettingDefaults.searchEngineId,
     val shieldEnabled: Boolean = CompiledSettingDefaults.shieldEnabled,
     val aggressiveAdBlock: Boolean = false,
@@ -959,6 +973,7 @@ data class NexusSettingsState(
 
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
+    val vibranceMode: ThemeVibranceMode get() = ThemeVibranceMode.fromId(themeVibranceModeId)
     val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
     val browserNavMode: BrowserNavMode get() = BrowserNavMode.fromId(browserNavModeId)
     val decoderPriority: DecoderPriority get() = DecoderPriority.fromId(decoderPriorityId)

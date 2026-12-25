@@ -73,7 +73,7 @@ fun CalligraphicSAmbientShimmer(
                     cubicTo(px(0.29f), py(0.95f), px(0.62f), py(0.96f), px(0.94f), py(0.84f))
                 }
 
-                val intensityScale = if (palette.isMultiGradient) 1.0f else 0.85f
+                val intensityScale = (if (palette.isMultiGradient) 1.15f else 0.90f) * palette.vibranceMultiplier.coerceIn(0.65f, 1.45f)
 
                 val outerBrush = Brush.linearGradient(
                     colors = listOf(
