@@ -408,7 +408,6 @@ fun Modifier.tvGlassFocusable(
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
     isActive: Boolean = false,
-    cornerRadius: Dp? = null,
     onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
@@ -419,9 +418,6 @@ fun Modifier.cinemaCircleFocusable(
     val hoverInteractionSource = remember { MutableInteractionSource() }
     val isHovered by hoverInteractionSource.collectIsHoveredAsState()
     val isHighlighted = isDpadFocused || isHovered
-    val targetShape = remember(cornerRadius) {
-        if (cornerRadius != null) RoundedCornerShape(cornerRadius) else CircleShape
-    }
 
     val scale by animateFloatAsState(
         targetValue = when {
@@ -474,48 +470,30 @@ fun Modifier.cinemaCircleFocusable(
             scaleX = scale
             scaleY = scale
             translationY = liftY
-            shape = targetShape
+            shape = CircleShape
             clip = false
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                if (cornerRadius != null) {
-                    val baseCr = cornerRadius.toPx()
-                    val spreadOuter = (tokens.focusHaloWidth * 2.1f).toPx()
-                    drawRoundRect(
-                        color = accentColor.copy(alpha = 0.22f * glowAlpha),
-                        topLeft = Offset(-spreadOuter, -spreadOuter),
-                        size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
-                        cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
-                    )
-                    val spreadInner = (tokens.focusHaloWidth * 0.9f).toPx()
-                    drawRoundRect(
-                        color = Color.White.copy(alpha = 0.28f * glowAlpha),
-                        topLeft = Offset(-spreadInner, -spreadInner),
-                        size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
-                        cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
-                    )
-                } else {
-                    // Crisp multi-ring radial glow halo sized to stay cleanly within OSD bar gutters
-                    val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 2.35f).toPx()
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.36f * glowAlpha),
-                                accentColor.copy(alpha = 0.46f * glowAlpha),
-                                accentColor.copy(alpha = 0.18f * glowAlpha),
-                                Color.Transparent
-                            ),
-                            radius = outerRadius
+                // Crisp multi-ring radial glow halo sized to stay cleanly within OSD bar gutters
+                val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 2.35f).toPx()
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.36f * glowAlpha),
+                            accentColor.copy(alpha = 0.46f * glowAlpha),
+                            accentColor.copy(alpha = 0.18f * glowAlpha),
+                            Color.Transparent
                         ),
                         radius = outerRadius
-                    )
-                }
+                    ),
+                    radius = outerRadius
+                )
             }
         }
-        .background(bgColor, targetShape)
+        .background(bgColor, CircleShape)
         .then(
-            if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, targetShape) else Modifier
+            if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, CircleShape) else Modifier
         )
         .hoverable(interactionSource = hoverInteractionSource)
         .tvInteractive(

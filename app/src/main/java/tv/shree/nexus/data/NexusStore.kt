@@ -155,7 +155,6 @@ class NexusStore(context: Context) {
                 ?: DecoderPriority.HW_FIRST.id,
             subtitleScale = prefs.getFloat("player_subtitle_scale", 1.05f).coerceIn(0.75f, 1.8f),
             autoResumeEnabled = prefs.getBoolean("player_auto_resume", true),
-            devDebugStatsOverlay = prefs.getBoolean("player_dev_debug_stats", false),
             fullscreenBrightness = prefs.getFloat("player_fullscreen_brightness", -1f),
             liveTvBufferProfileId = prefs.getString("livetv_buffer_profile", LiveTvBufferProfile.BALANCED.id)
                 ?: LiveTvBufferProfile.BALANCED.id,
@@ -356,7 +355,6 @@ class NexusStore(context: Context) {
                 .putString("player_decoder_priority", state.decoderPriorityId)
                 .putFloat("player_subtitle_scale", state.subtitleScale)
                 .putBoolean("player_auto_resume", state.autoResumeEnabled)
-                .putBoolean("player_dev_debug_stats", state.devDebugStatsOverlay)
                 .putFloat("player_fullscreen_brightness", state.fullscreenBrightness)
                 .putString("livetv_buffer_profile", state.liveTvBufferProfileId)
                 .putString("livetv_aspect_preset", state.liveTvAspectPresetId)

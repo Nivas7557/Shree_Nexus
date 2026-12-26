@@ -860,7 +860,6 @@ data class NexusSettingsState(
     val decoderPriorityId: String = DecoderPriority.HW_FIRST.id,
     val subtitleScale: Float = 1.05f,
     val autoResumeEnabled: Boolean = true,
-    val devDebugStatsOverlay: Boolean = false,
     val fullscreenBrightness: Float = -1f,
     // Live TV custom module settings (startup mode, timeshift buffer, decoder, aspect, reconnect, mini-preview, OSD & UA)
     val liveTvBufferProfileId: String = LiveTvBufferProfile.BALANCED.id,

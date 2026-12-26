@@ -57,7 +57,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -189,7 +188,6 @@ fun ShreePlaybackOverlay(
     onOpenVpn: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val focusManager = LocalFocusManager.current
     val metrics = LocalNexusMetrics.current
     val overlayScope = rememberCoroutineScope()
     val hostActivity = remember(context) { context.findHostActivity() }
@@ -236,6 +234,8 @@ fun ShreePlaybackOverlay(
     val bufferedPct = if (duration > 1L) ((bufferedPos.toFloat() / duration.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 0
     val seekBarRequester = remember { FocusRequester() }
     val playPauseRequester = remember { FocusRequester() }
+    val rewindRequester = remember { FocusRequester() }
+    val forwardRequester = remember { FocusRequester() }
     val overlayRootRequester = remember { FocusRequester() }
     val unlockRequester = remember { FocusRequester() }
 
@@ -310,12 +310,6 @@ fun ShreePlaybackOverlay(
         lastInteractionMs = System.currentTimeMillis()
     }
 
-    // Clear active child focus safely before hiding OSD so exiting animations never corrupt Compose's ActiveParent tree
-    fun hideOsdSafely() {
-        runCatching { focusManager.clearFocus(force = true) }
-        osdVisible = false
-    }
-
     // Open or toggle an anchored roll-up panel while recording its trigger button for anchor & focus return
     fun toggleAnchoredPanel(target: OverlayPanelMode, anchorKey: String, trigger: FocusRequester) {
         touchOsd()
@@ -364,7 +358,7 @@ fun ShreePlaybackOverlay(
 
     // Intercept hardware Back when fullscreen OSD is open to dismiss controls without exiting video
     BackHandler(enabled = isFullscreen && osdVisible && panelMode == OverlayPanelMode.NONE) {
-        hideOsdSafely()
+        osdVisible = false
     }
 
     // Return D-Pad focus smoothly back to the exact trigger pill that opened the submenu (fallback to Play/Pause)
@@ -454,7 +448,7 @@ fun ShreePlaybackOverlay(
         if (isFullscreen && osdVisible && isPlaying && panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
             delay(3800)
             if (System.currentTimeMillis() - lastInteractionMs >= 3700) {
-                hideOsdSafely()
+                osdVisible = false
             }
         }
     }
@@ -761,7 +755,7 @@ fun ShreePlaybackOverlay(
                             panelMode = OverlayPanelMode.NONE
                             touchOsd()
                         } else {
-                            if (osdVisible) hideOsdSafely() else touchOsd()
+                            if (osdVisible) osdVisible = false else touchOsd()
                         }
                     },
                     onDoubleTap = { tapOffset ->
@@ -840,11 +834,11 @@ fun ShreePlaybackOverlay(
                     when (event.key) {
                         Key.DirectionUp -> {
                             // Up slides the control menu down cleanly without trapping focus
-                            hideOsdSafely()
+                            osdVisible = false
                             true
                         }
                         Key.Back, Key.Escape -> {
-                            hideOsdSafely()
+                            osdVisible = false
                             true
                         }
                         else -> {
@@ -869,7 +863,7 @@ fun ShreePlaybackOverlay(
                 .fillMaxSize()
                 .focusRequester(overlayRootRequester)
                 .focusProperties { canFocus = overlayIdleFocus }
-                .focusable(enabled = overlayIdleFocus)
+                .then(if (overlayIdleFocus) Modifier.focusable() else Modifier)
         )
 
         // Floating Left Vertical Brightness Gesture HUD (Mobile Video Player style)
@@ -1216,16 +1210,21 @@ fun ShreePlaybackOverlay(
                     }
                 }
             }
-            // Keep the focusGroup container mounted stably across OSD hide animations to prevent ActiveParent crashes
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .tvFocusTrap(
-                        enabled = showUnlockedOsd && panelMode == OverlayPanelMode.NONE && !showVpnSheet,
-                        onDismiss = if (showUnlockedOsd && panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
-                            { hideOsdSafely() }
+                    .then(
+                        if (showUnlockedOsd) {
+                            Modifier.tvFocusTrap(
+                                enabled = panelMode == OverlayPanelMode.NONE && !showVpnSheet,
+                                onDismiss = if (panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
+                                    { osdVisible = false }
+                                } else {
+                                    null
+                                }
+                            )
                         } else {
-                            null
+                            Modifier
                         }
                     )
             ) {
@@ -1252,6 +1251,15 @@ fun ShreePlaybackOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                     ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(metrics.playerControlSize)
+                                    .focusProperties { down = playPauseRequester }
+                                    .cinemaCircleFocusable(palette.accent) { onBackToLibrary() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                VectorIcon("BACK", Color.White, Modifier.size(metrics.iconMd))
+                            }
                             Text(
                                 text = title,
                                 color = Color.White,
@@ -1304,23 +1312,85 @@ fun ShreePlaybackOverlay(
                         enabled = isFullscreen && showCenterTransport && !showVpnSheet,
                         keys = arrayOf(isFullscreen, osdVisible, isLocked, panelMode, showVpnSheet)
                     )
-                    Box(
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.scaledDp(if (isLeanbackMode) 42f else 34f))
                     ) {
-                        HeroPlayPauseButton(
-                            isPlaying = isPlaying,
-                            isBuffering = isBuffering,
-                            accentColor = palette.accent,
-                            sizeDp = if (isLeanbackMode) 64 else 56,
-                            modifier = Modifier
-                                .focusRequester(playPauseRequester)
-                                .focusProperties {
-                                    if (showUnlockedOsd) down = seekBarRequester
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    CircleIconControl(
+                                        icon = "REWIND_10",
+                                        accentColor = palette.accent,
+                                        isActive = false,
+                                        sizeDp = if (isLeanbackMode) 56 else 48,
+                                        modifier = Modifier
+                                            .focusRequester(rewindRequester)
+                                            .focusProperties {
+                                                down = seekBarRequester
+                                                right = playPauseRequester
+                                            }
+                                    ) {
+                                        touchOsd()
+                                        val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
+                                        player.seekTo(target)
+                                        hudToast = "-${settings.seekStepSec}s  •  ${formatTime(target)}"
+                                    }
+                                    Text(
+                                        text = "-${settings.seekStepSec}s",
+                                        color = Color(0xCCFFFFFF),
+                                        fontSize = metrics.captionSp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
-                        ) {
-                            touchOsd()
-                            if (player.isPlaying) player.pause() else player.play()
-                        }
+
+                                HeroPlayPauseButton(
+                                    isPlaying = isPlaying,
+                                    isBuffering = isBuffering,
+                                    accentColor = palette.accent,
+                                    sizeDp = if (isLeanbackMode) 74 else 64,
+                                    modifier = Modifier
+                                        .padding(bottom = metrics.gapLg)
+                                        .focusRequester(playPauseRequester)
+                                        .focusProperties {
+                                            down = seekBarRequester
+                                            left = rewindRequester
+                                            right = forwardRequester
+                                        }
+                                ) {
+                                    touchOsd()
+                                    if (player.isPlaying) player.pause() else player.play()
+                                }
+
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    CircleIconControl(
+                                        icon = "FORWARD_10",
+                                        accentColor = palette.accent,
+                                        isActive = false,
+                                        sizeDp = if (isLeanbackMode) 56 else 48,
+                                        modifier = Modifier
+                                            .focusRequester(forwardRequester)
+                                            .focusProperties {
+                                                down = seekBarRequester
+                                                left = playPauseRequester
+                                            }
+                                    ) {
+                                        touchOsd()
+                                        val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
+                                        player.seekTo(target)
+                                        hudToast = "+${settings.seekStepSec}s  •  ${formatTime(target)}"
+                                    }
+                                    Text(
+                                        text = "+${settings.seekStepSec}s",
+                                        color = Color(0xCCFFFFFF),
+                                        fontSize = metrics.captionSp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                     }
                 }
 
@@ -1479,8 +1549,7 @@ fun ShreePlaybackOverlay(
                                             palette = palette,
                                             stepSec = settings.seekStepSec,
                                             seekBarFocusRequester = seekBarRequester,
-                                            upFocusRequester = if (showCenterTransport) playPauseRequester else null,
-                                            downFocusRequester = null,
+                                            downFocusRequester = playPauseRequester,
                                             modifier = Modifier.weight(1f),
                                             onSeekTo = { target ->
                                                 touchOsd()
@@ -1688,15 +1757,40 @@ fun ShreePlaybackOverlay(
                                         ) {
                                             toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
                                         }
+
+                                        CinemaActionPill(
+                                            icon = "EXIT_FULLSCREEN",
+                                            label = "Exit",
+                                            accentColor = palette.accent,
+                                            isActive = false
+                                        ) {
+                                            activeToolsSubPanel = ToolsSubPanel.NONE
+                                            panelMode = OverlayPanelMode.NONE
+                                            onToggleFullscreen()
+                                        }
                                     } else {
-                                        // 1. Quick Tools (rolls up Speed, Aspect, Brightness cleanly)
+                                        // 1. Lock
+                                        CinemaActionPill(
+                                            icon = "LOCK",
+                                            label = "Lock",
+                                            accentColor = palette.accent,
+                                            isActive = false
+                                        ) {
+                                            isLocked = true
+                                            activeToolsSubPanel = ToolsSubPanel.NONE
+                                            panelMode = OverlayPanelMode.NONE
+                                            touchOsd()
+                                        }
+
+                                        // 2. Quick Tools (rolls up Speed, Aspect, Brightness, Player Settings, Stop Playback cleanly)
                                         val toolsLabel = if (speedLabel != "1.0x" && speedLabel != "1x") "Tools • $speedLabel" else "Tools"
                                         CinemaActionPill(
                                             icon = "SLIDERS",
                                             label = toolsLabel,
                                             accentColor = palette.accent,
                                             isActive = panelMode == OverlayPanelMode.MORE_TOOLS ||
-                                                panelMode == OverlayPanelMode.BRIGHTNESS,
+                                                panelMode == OverlayPanelMode.BRIGHTNESS ||
+                                                panelMode == OverlayPanelMode.PLAYER_SETTINGS,
                                             modifier = Modifier
                                                 .focusRequester(toolsPillRequester)
                                                 .popoverAnchorTarget(anchorRegistry, "tools")
@@ -1829,17 +1923,16 @@ fun ShreePlaybackOverlay(
                                             toggleAnchoredPanel(OverlayPanelMode.SUBTITLE, "subtitle", subtitlePillRequester)
                                         }
 
-                                        // 10. Player Settings
+                                        // 10. Exit Fullscreen
                                         CinemaActionPill(
-                                            icon = "GEAR",
-                                            label = "Settings",
+                                            icon = "EXIT_FULLSCREEN",
+                                            label = "Exit",
                                             accentColor = palette.accent,
-                                            isActive = panelMode == OverlayPanelMode.PLAYER_SETTINGS,
-                                            modifier = Modifier
-                                                .focusRequester(playerSettingsPillRequester)
-                                                .popoverAnchorTarget(anchorRegistry, "player_settings")
+                                            isActive = false
                                         ) {
-                                            toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "player_settings", playerSettingsPillRequester)
+                                            activeToolsSubPanel = ToolsSubPanel.NONE
+                                            panelMode = OverlayPanelMode.NONE
+                                            onToggleFullscreen()
                                         }
                                     }
                                 }
@@ -2183,7 +2276,18 @@ fun ShreePlaybackOverlay(
                     }
                 }
 
-                // 5. Stop Playback (unique action not on main cinema bar)
+                // 5. Player Settings (rolls up anchored cleanly above Tools pill)
+                QuickToolRow(
+                    icon = "GEAR",
+                    title = "Player Settings",
+                    value = "Open ›",
+                    accentColor = palette.accent,
+                    palette = palette
+                ) {
+                    toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "tools", toolsPillRequester)
+                }
+
+                // 6. Stop Playback (unique action not on main cinema bar)
                 QuickToolRow(
                     icon = "STOP",
                     title = "Stop Playback",
@@ -3125,9 +3229,9 @@ private fun BoxScope.PlayerSettingsDrawer(
         visible = visible,
         registry = anchorRegistry,
         anchorKey = anchorKey,
-        width = metrics.drawerWidthMedium.coerceAtLeast(metrics.scaledDp(360f)),
+        width = metrics.drawerWidthMedium,
         palette = palette,
-        defaultHorizontalBias = 0.86f,
+        defaultHorizontalBias = 0.84f,
         onDismiss = onClose
     ) {
         PlayerSettingsContent(
@@ -3141,7 +3245,7 @@ private fun BoxScope.PlayerSettingsDrawer(
     }
 }
 
-// Redesigned clean boxed In-Player Settings panel integrated smoothly above the bottom controls bar
+// Reusable In-Player Settings body shared by dedicated Settings gear popover & Tools cascading side-panel
 @Composable
 private fun ColumnScope.PlayerSettingsContent(
     settings: NexusSettingsState,
@@ -3163,538 +3267,228 @@ private fun ColumnScope.PlayerSettingsContent(
     )
 
     val settingsScrollState = rememberScrollState()
-    val activeProfile = BufferProfile.entries.firstOrNull {
-        settings.minBufferSec == it.minBufferSec &&
-            settings.maxBufferSec == it.maxBufferSec &&
-            settings.bufferSizeMb == it.bufferSizeMb
-    }
-    val bufferSummary = "${settings.minBufferSec}–${settings.maxBufferSec}s • 15–45s Retain"
-    val audioSeekSummary = buildString {
-        append(if (settings.audioBoostDb > 0) "+${settings.audioBoostDb} dB" else "Boost Off")
-        append(" • ")
-        append("${settings.seekStepSec}s")
-    }
-    val pipSummary = when {
-        settings.videoMiniPopupEnabled && settings.pipAutoEnterOnHome && supportsSystemPip -> "Pop-Up + PiP"
-        settings.videoMiniPopupEnabled -> "Pop-Up ON"
-        supportsSystemPip && settings.pipAutoEnterOnHome -> "Auto PiP"
-        else -> "OFF"
-    }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .weight(1f, fill = false)
             .tvDpadScrollContainer(settingsScrollState, isVertical = true)
             .verticalScroll(settingsScrollState),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
-        // Card 1: Stream Buffer & Video Decoder
-        PlayerSettingsBoxCard(
-            icon = "SLIDERS",
-            title = "Buffer & Decoder",
-            badge = bufferSummary,
-            palette = palette
-        ) {
-            BufferProfile.entries.chunked(2).forEach { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                ) {
-                    pair.forEach { preset ->
-                        val active = activeProfile == preset
-                        OptionChip(
-                            label = preset.label,
-                            isSelected = active,
-                            palette = palette,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("player_buffer_preset_${preset.id}")
-                        ) {
-                            onUpdateSettings(
-                                settings.copy(
-                                    minBufferSec = preset.minBufferSec,
-                                    maxBufferSec = preset.maxBufferSec,
-                                    startBufferMs = preset.startBufferMs,
-                                    rebufferMs = preset.rebufferMs,
-                                    bufferSizeMb = preset.bufferSizeMb
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-            Text(
-                text = when (activeProfile) {
-                    BufferProfile.LOW_LATENCY -> "Fastest start & seek response for strong links"
-                    BufferProfile.BALANCED -> "Smooth everyday streaming with safe TV RAM headroom"
-                    BufferProfile.CINEMA -> "Deep advance cache for 720p/1080p MKV & Telegram files"
-                    BufferProfile.ULTRA -> "Maximum forward cushion for unstable or distant streams"
-                    null -> "Custom buffer active (${settings.minBufferSec}s min / ${settings.maxBufferSec}s max)"
-                },
-                color = palette.textMuted,
-                fontSize = metrics.microSp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            // Full manual buffer control steppers so users can fine-tune every streaming parameter directly
-            var showCustomBuffers by remember { mutableStateOf(activeProfile == null) }
-            PlayerSettingsToggleRow(
-                title = "Manual Buffer Control",
-                subtitle = "${settings.minBufferSec}s min • ${settings.maxBufferSec}s max • ${settings.startBufferMs}ms start • ${if (settings.bufferSizeMb > 0) "${settings.bufferSizeMb}MB" else "Auto"}",
-                enabled = showCustomBuffers,
-                palette = palette,
-                modifier = Modifier.testTag("player_setting_manual_buffer_toggle")
-            ) {
-                showCustomBuffers = !showCustomBuffers
-            }
-            AnimatedVisibility(
-                visible = showCustomBuffers,
-                enter = expandVertically(tween(180)) + fadeIn(tween(140)),
-                exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                ) {
-                    PlayerBufferStepperRow(
-                        label = "Min Buffer",
-                        valueLabel = "${settings.minBufferSec}s",
-                        palette = palette,
-                        testTagPrefix = "player_min_buf",
-                        onMinus = {
-                            val next = (settings.minBufferSec - 1).coerceIn(2, 120)
-                            onUpdateSettings(settings.copy(minBufferSec = next))
-                        },
-                        onPlus = {
-                            val next = (settings.minBufferSec + 1).coerceIn(2, 120)
-                            val nextMax = settings.maxBufferSec.coerceAtLeast(next + 10).coerceAtMost(300)
-                            onUpdateSettings(settings.copy(minBufferSec = next, maxBufferSec = nextMax))
-                        }
-                    )
-                    PlayerBufferStepperRow(
-                        label = "Max Buffer",
-                        valueLabel = "${settings.maxBufferSec}s",
-                        palette = palette,
-                        testTagPrefix = "player_max_buf",
-                        onMinus = {
-                            val minAllowed = (settings.minBufferSec + 10).coerceAtLeast(15)
-                            val next = (settings.maxBufferSec - 5).coerceIn(minAllowed, 300)
-                            onUpdateSettings(settings.copy(maxBufferSec = next))
-                        },
-                        onPlus = {
-                            val next = (settings.maxBufferSec + 10).coerceIn(15, 300)
-                            onUpdateSettings(settings.copy(maxBufferSec = next))
-                        }
-                    )
-                    PlayerBufferStepperRow(
-                        label = "Start Buffer",
-                        valueLabel = "${settings.startBufferMs} ms",
-                        palette = palette,
-                        testTagPrefix = "player_start_buf",
-                        onMinus = {
-                            val next = (settings.startBufferMs - 200).coerceIn(500, 10_000)
-                            onUpdateSettings(settings.copy(startBufferMs = next))
-                        },
-                        onPlus = {
-                            val next = (settings.startBufferMs + 200).coerceIn(500, 10_000)
-                            onUpdateSettings(settings.copy(startBufferMs = next))
-                        }
-                    )
-                    PlayerBufferStepperRow(
-                        label = "Rebuffer",
-                        valueLabel = "${settings.rebufferMs} ms",
-                        palette = palette,
-                        testTagPrefix = "player_rebuf",
-                        onMinus = {
-                            val next = (settings.rebufferMs - 250).coerceIn(1_000, 15_000)
-                            onUpdateSettings(settings.copy(rebufferMs = next))
-                        },
-                        onPlus = {
-                            val next = (settings.rebufferMs + 250).coerceIn(1_000, 15_000)
-                            onUpdateSettings(settings.copy(rebufferMs = next))
-                        }
-                    )
-                    Text(
-                        text = "Buffer Size Cap",
-                        color = palette.textMuted,
-                        fontSize = metrics.microSp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    listOf(0, 24, 32, 48, 64, 96, 128, 256).chunked(4).forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                        ) {
-                            row.forEach { mb ->
-                                OptionChip(
-                                    label = if (mb == 0) "Auto" else "${mb}M",
-                                    isSelected = settings.bufferSizeMb == mb,
-                                    palette = palette,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("player_buf_size_${mb}")
-                                ) {
-                                    onUpdateSettings(settings.copy(bufferSizeMb = mb))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(metrics.hairlineWidth)
-                    .background(Color(0x1FFFFFFF))
-            )
-
-            Text(
-                text = "Decoder Mode",
-                color = palette.textSecondary,
-                fontSize = metrics.captionSp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-            ) {
-                DecoderPriority.entries.forEach { mode ->
-                    OptionChip(
-                        label = mode.label.substringBefore(" "),
-                        isSelected = settings.decoderPriority == mode,
-                        palette = palette,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("player_decoder_${mode.id}")
-                    ) {
-                        onUpdateSettings(settings.copy(decoderPriorityId = mode.id))
-                    }
-                }
-            }
-
-            PlayerSettingsToggleRow(
-                title = "Developer Stats Overlay",
-                subtitle = "Show resolution, dropped frames, bitrate, decoder & buffer health",
-                enabled = settings.devDebugStatsOverlay,
-                palette = palette,
-                modifier = Modifier.testTag("player_setting_dev_stats_toggle")
-            ) {
-                onUpdateSettings(settings.copy(devDebugStatsOverlay = !settings.devDebugStatsOverlay))
-            }
-        }
-
-        // Card 2: Audio Boost, Seek Step, Subtitle Size & Auto-Resume
-        PlayerSettingsBoxCard(
-            icon = "VOLUME",
-            title = "Playback & Audio",
-            badge = audioSeekSummary,
-            palette = palette
-        ) {
-            Text(
-                text = "Audio Boost",
-                color = palette.textSecondary,
-                fontSize = metrics.captionSp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-            ) {
-                listOf(0 to "Off", 3 to "+3 dB", 6 to "+6 dB").forEach { (db, label) ->
-                    OptionChip(
-                        label = label,
-                        isSelected = settings.audioBoostDb == db,
-                        palette = palette,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onUpdateSettings(settings.copy(audioBoostDb = db))
-                    }
-                }
-            }
-
-            Text(
-                text = "D-Pad Seek Step",
-                color = palette.textSecondary,
-                fontSize = metrics.captionSp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-            ) {
-                listOf(5, 10, 15, 30).forEach { sec ->
-                    OptionChip(
-                        label = "${sec}s",
-                        isSelected = settings.seekStepSec == sec,
-                        palette = palette,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onUpdateSettings(settings.copy(seekStepSec = sec))
-                    }
-                }
-            }
-
-            Text(
-                text = "Subtitle Size",
-                color = palette.textSecondary,
-                fontSize = metrics.captionSp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-            ) {
-                listOf(0.85f to "S", 1.05f to "M", 1.28f to "L", 1.50f to "XL").forEach { (scale, label) ->
-                    OptionChip(
-                        label = label,
-                        isSelected = kotlin.math.abs(settings.subtitleScale - scale) < 0.05f,
-                        palette = palette,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        onUpdateSettings(settings.copy(subtitleScale = scale))
-                    }
-                }
-            }
-
-            PlayerSettingsToggleRow(
-                title = "Auto-Resume Last Position",
-                subtitle = "Continue movies & videos where you left off",
-                enabled = settings.autoResumeEnabled,
-                palette = palette,
-                modifier = Modifier.testTag("player_setting_auto_resume_toggle")
-            ) {
-                onUpdateSettings(settings.copy(autoResumeEnabled = !settings.autoResumeEnabled))
-            }
-        }
-
-        // Card 3: Window & Picture-in-Picture
-        PlayerSettingsBoxCard(
-            icon = "PIP",
-            title = "Window & PiP",
-            badge = pipSummary,
-            palette = palette
-        ) {
-            PlayerSettingsToggleRow(
-                title = "In-App Mini Pop-Up",
-                subtitle = "Float video in a corner while browsing or switching channels",
-                enabled = settings.videoMiniPopupEnabled,
-                palette = palette,
-                modifier = Modifier.testTag("player_setting_mini_popup_toggle")
-            ) {
-                onUpdateSettings(settings.copy(videoMiniPopupEnabled = !settings.videoMiniPopupEnabled))
-            }
-            AnimatedVisibility(
-                visible = settings.videoMiniPopupEnabled,
-                enter = expandVertically(tween(180)) + fadeIn(tween(140)),
-                exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                ) {
-                    Text(
-                        text = "Corner Position",
-                        color = palette.textMuted,
-                        fontSize = metrics.microSp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    PipCorner.entries.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                        ) {
-                            pair.forEach { corner ->
-                                OptionChip(
-                                    label = corner.label,
-                                    isSelected = settings.pipCorner == corner,
-                                    palette = palette,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    onUpdateSettings(settings.copy(pipCornerId = corner.id))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (supportsSystemPip) {
-                PlayerSettingsToggleRow(
-                    title = "Auto Android PiP on Home",
-                    subtitle = "Shrinks playback into an OS floating window on Home press",
-                    enabled = settings.pipAutoEnterOnHome,
+        // 1. Buffer Profile Presets
+        SettingSectionLabel("Buffer Preset (Stream Stability)", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+            BufferProfile.entries.forEach { preset ->
+                val active = settings.minBufferSec == preset.minBufferSec &&
+                    settings.maxBufferSec == preset.maxBufferSec &&
+                    settings.bufferSizeMb == preset.bufferSizeMb
+                OptionChip(
+                    label = preset.label,
+                    isSelected = active,
                     palette = palette,
-                    modifier = Modifier.testTag("player_setting_auto_pip_home_toggle")
+                    modifier = Modifier.weight(1f)
                 ) {
-                    onUpdateSettings(settings.copy(pipAutoEnterOnHome = !settings.pipAutoEnterOnHome))
+                    onUpdateSettings(
+                        settings.copy(
+                            minBufferSec = preset.minBufferSec,
+                            maxBufferSec = preset.maxBufferSec,
+                            startBufferMs = preset.startBufferMs,
+                            rebufferMs = preset.rebufferMs,
+                            bufferSizeMb = preset.bufferSizeMb
+                        )
+                    )
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun PlayerSettingsBoxCard(
-    icon: String,
-    title: String,
-    badge: String,
-    palette: NexusPalette,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val metrics = LocalNexusMetrics.current
-    val shape = RoundedCornerShape(metrics.radiusMd)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Color(0x16FFFFFF))
-            .border(metrics.hairlineWidth, Color(0x28FFFFFF), shape)
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapXs + metrics.scaledDp(2f))
-    ) {
+        // 2. Min Buffer Duration
+        SettingSectionLabel("Min Buffer Time (${settings.minBufferSec}s)  •  15–45s Retain", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+            listOf(2, 5, 7, 10).forEach { sec ->
+                OptionChip("${sec}s", settings.minBufferSec == sec, palette, Modifier.weight(1f)) {
+                    val safeMax = settings.maxBufferSec.coerceAtLeast((sec + 20).coerceAtLeast(30))
+                    val maxThresholdMs = sec * 1000
+                    val safeStart = settings.startBufferMs.coerceAtMost(maxThresholdMs)
+                    val safeRebuf = settings.rebufferMs.coerceIn(safeStart, maxThresholdMs)
+                    onUpdateSettings(
+                        settings.copy(
+                            minBufferSec = sec,
+                            maxBufferSec = safeMax,
+                            startBufferMs = safeStart,
+                            rebufferMs = safeRebuf
+                        )
+                    )
+                }
+            }
+        }
+
+        // 3. Max Buffer Duration
+        SettingSectionLabel("Max Buffer Time (${settings.maxBufferSec}s)", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+            listOf(30, 60, 120, 240).forEach { sec ->
+                OptionChip("${sec}s", settings.maxBufferSec == sec, palette, Modifier.weight(1f)) {
+                    val safeMin = settings.minBufferSec.coerceAtMost(sec - 5).coerceAtLeast(2)
+                    onUpdateSettings(settings.copy(minBufferSec = safeMin, maxBufferSec = sec))
+                }
+            }
+        }
+
+        // 4. Target Buffer Memory Size
+        val sizeLabel = if (settings.bufferSizeMb <= 0) "Auto" else "${settings.bufferSizeMb} MB"
+        SettingSectionLabel("Buffer Memory Size ($sizeLabel)", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+            listOf(0 to "Auto", 64 to "64 MB", 128 to "128 MB", 256 to "256 MB").forEach { (mb, label) ->
+                OptionChip(label, settings.bufferSizeMb == mb, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(bufferSizeMb = mb))
+                }
+            }
+        }
+
+        // 5. Playback Start / Rebuffer Threshold
+        SettingSectionLabel("Start / Rebuffer Threshold", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+            listOf(
+                Triple(800, 1500, "0.8s"),
+                Triple(1200, 2200, "1.2s"),
+                Triple(2500, 4000, "2.5s"),
+                Triple(4000, 6000, "4.0s")
+            ).forEach { (startMs, rebufMs, label) ->
+                OptionChip(label, settings.startBufferMs == startMs, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(startBufferMs = startMs, rebufferMs = rebufMs))
+                }
+            }
+        }
+
+        // 6. Seek Step Interval
+        SettingSectionLabel("Seek Skip Step (${settings.seekStepSec}s)", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+            listOf(5, 10, 15, 30).forEach { sec ->
+                OptionChip("${sec}s", settings.seekStepSec == sec, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(seekStepSec = sec))
+                }
+            }
+        }
+
+        // 7. Decoder Priority
+        SettingSectionLabel("Video Decoder Mode", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+            DecoderPriority.entries.forEach { mode ->
+                OptionChip(mode.label.substringBefore(" "), settings.decoderPriority == mode, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(decoderPriorityId = mode.id))
+                }
+            }
+        }
+
+        // 8. Subtitle Size
+        SettingSectionLabel("Subtitle Text Size", palette)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+            listOf(0.85f to "Small", 1.05f to "Medium", 1.28f to "Large", 1.50f to "XL").forEach { (scale, label) ->
+                OptionChip(label, kotlin.math.abs(settings.subtitleScale - scale) < 0.05f, palette, Modifier.weight(1f)) {
+                    onUpdateSettings(settings.copy(subtitleScale = scale))
+                }
+            }
+        }
+
+        // 9. Auto-Resume Toggle
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvGlassFocusable(palette = palette, isSelected = settings.autoResumeEnabled, cornerRadius = metrics.radiusMd) {
+                    onUpdateSettings(settings.copy(autoResumeEnabled = !settings.autoResumeEnabled))
+                }
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-            ) {
-                VectorIcon(icon, palette.accent, Modifier.size(metrics.iconSm))
-                Text(
-                    text = title.uppercase(),
-                    color = Color.White,
-                    fontSize = metrics.captionSp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(metrics.radiusPill))
-                    .background(palette.accent.copy(alpha = 0.16f))
-                    .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.40f), RoundedCornerShape(metrics.radiusPill))
-                    .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
-            ) {
-                Text(
-                    text = badge,
-                    color = palette.accent,
-                    fontSize = metrics.microSp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-            }
-        }
-        content()
-    }
-}
-
-@Composable
-private fun PlayerSettingsToggleRow(
-    title: String,
-    subtitle: String,
-    enabled: Boolean,
-    palette: NexusPalette,
-    modifier: Modifier = Modifier,
-    onToggle: () -> Unit
-) {
-    val metrics = LocalNexusMetrics.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .tvGlassFocusable(
-                palette = palette,
-                isSelected = enabled,
-                cornerRadius = metrics.radiusSm,
-                borderlessWhenIdle = true,
-                onClick = onToggle
-            )
-            .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs + metrics.scaledDp(2f)),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = metrics.gapSm)) {
-            Text(title, color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = palette.textMuted, fontSize = metrics.microSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(metrics.radiusPill))
-                .background(if (enabled) palette.accent.copy(alpha = 0.24f) else Color(0x22FFFFFF))
-                .border(
-                    metrics.hairlineWidth,
-                    if (enabled) palette.accent.copy(alpha = 0.65f) else Color(0x33FFFFFF),
-                    RoundedCornerShape(metrics.radiusPill)
-                )
-                .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
-        ) {
+            Text("Auto-Resume Last Position", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
             Text(
-                text = if (enabled) "ON" else "OFF",
-                color = if (enabled) palette.accent else palette.textMuted,
-                fontSize = metrics.microSp,
-                fontWeight = FontWeight.ExtraBold
+                text = if (settings.autoResumeEnabled) "ON" else "OFF",
+                color = if (settings.autoResumeEnabled) palette.accent else palette.textMuted,
+                fontSize = metrics.labelSp,
+                fontWeight = FontWeight.Bold
             )
         }
-    }
-}
 
-@Composable
-private fun PlayerBufferStepperRow(
-    label: String,
-    valueLabel: String,
-    palette: NexusPalette,
-    testTagPrefix: String,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit
-) {
-    val metrics = LocalNexusMetrics.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            color = palette.textSecondary,
-            fontSize = metrics.captionSp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f)
-        )
+        // 10. Optional In-App Mini Pop-Up Player & Android System PiP Settings
+        SettingSectionLabel("Picture-in-Picture & Mini Pop-Up", palette)
         Row(
-            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("player_setting_mini_popup_toggle")
+                .tvGlassFocusable(palette = palette, isSelected = settings.videoMiniPopupEnabled, cornerRadius = metrics.radiusMd) {
+                    onUpdateSettings(settings.copy(videoMiniPopupEnabled = !settings.videoMiniPopupEnabled))
+                }
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(metrics.scaledDp(32f))
-                    .testTag("${testTagPrefix}_minus")
-                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { onMinus() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("−", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+            Column(modifier = Modifier.weight(1f).padding(end = metrics.gapSm)) {
+                Text("In-App Mini Pop-Up Player", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "Optional corner window to browse ShreeSurf or IPTV while watching",
+                    color = palette.textMuted,
+                    fontSize = metrics.microSp
+                )
             }
             Text(
-                text = valueLabel,
-                color = palette.accent,
-                fontSize = metrics.captionSp,
-                fontFamily = NexusMonoFont,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.widthIn(min = metrics.scaledDp(56f)),
-                maxLines = 1
+                text = if (settings.videoMiniPopupEnabled) "ON" else "OFF",
+                color = if (settings.videoMiniPopupEnabled) palette.accent else palette.textMuted,
+                fontSize = metrics.labelSp,
+                fontWeight = FontWeight.Bold
             )
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(metrics.scaledDp(32f))
-                    .testTag("${testTagPrefix}_plus")
-                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { onPlus() },
-                contentAlignment = Alignment.Center
+        }
+        AnimatedVisibility(
+            visible = settings.videoMiniPopupEnabled,
+            enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
             ) {
-                Text("+", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+                Text("Mini Pop-Up Corner", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.SemiBold)
+                PipCorner.entries.chunked(2).forEach { pair ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                        pair.forEach { corner ->
+                            OptionChip(
+                                label = corner.label,
+                                isSelected = settings.pipCorner == corner,
+                                palette = palette,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                onUpdateSettings(settings.copy(pipCornerId = corner.id))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (supportsSystemPip) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("player_setting_auto_pip_home_toggle")
+                    .tvGlassFocusable(palette = palette, isSelected = settings.pipAutoEnterOnHome, cornerRadius = metrics.radiusMd) {
+                        onUpdateSettings(settings.copy(pipAutoEnterOnHome = !settings.pipAutoEnterOnHome))
+                    }
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = metrics.gapSm)) {
+                    Text("Auto-Enter Android PiP on Home", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "Shrinks playback into an OS floating window on Home press",
+                        color = palette.textMuted,
+                        fontSize = metrics.microSp
+                    )
+                }
+                Text(
+                    text = if (settings.pipAutoEnterOnHome) "ON" else "OFF",
+                    color = if (settings.pipAutoEnterOnHome) palette.accent else palette.textMuted,
+                    fontSize = metrics.labelSp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -4122,26 +3916,18 @@ private fun HeroPlayPauseButton(
     isPlaying: Boolean,
     isBuffering: Boolean,
     accentColor: Color,
-    sizeDp: Int = 54,
+    sizeDp: Int = 52,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
-    val buttonWidth = metrics.scaledDp(sizeDp * 1.45f)
-    val buttonHeight = metrics.scaledDp(sizeDp * 0.95f)
+    val buttonSize = metrics.scaledDp(sizeDp.toFloat())
     val iconSize = metrics.scaledDp(sizeDp * 0.44f)
-    val buttonShape = RoundedCornerShape(metrics.radiusLg)
     Box(
         modifier = modifier
-            .width(buttonWidth)
-            .height(buttonHeight)
-            .cinemaCircleFocusable(
-                accentColor = accentColor,
-                isActive = true,
-                cornerRadius = metrics.radiusLg,
-                onClick = onClick
-            )
-            .border(metrics.scaledDp(1.5f), accentColor.copy(alpha = 0.70f), buttonShape),
+            .size(buttonSize)
+            .cinemaCircleFocusable(accentColor, isActive = true, onClick = onClick)
+            .border(metrics.scaledDp(1.8f), Color.White.copy(alpha = 0.92f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (isBuffering) {
