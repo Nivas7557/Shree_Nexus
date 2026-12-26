@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -188,6 +189,7 @@ fun ShreePlaybackOverlay(
     onOpenVpn: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val metrics = LocalNexusMetrics.current
     val overlayScope = rememberCoroutineScope()
     val hostActivity = remember(context) { context.findHostActivity() }
@@ -234,8 +236,6 @@ fun ShreePlaybackOverlay(
     val bufferedPct = if (duration > 1L) ((bufferedPos.toFloat() / duration.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 0
     val seekBarRequester = remember { FocusRequester() }
     val playPauseRequester = remember { FocusRequester() }
-    val rewindRequester = remember { FocusRequester() }
-    val forwardRequester = remember { FocusRequester() }
     val overlayRootRequester = remember { FocusRequester() }
     val unlockRequester = remember { FocusRequester() }
 
@@ -310,6 +310,12 @@ fun ShreePlaybackOverlay(
         lastInteractionMs = System.currentTimeMillis()
     }
 
+    // Clear active child focus safely before hiding OSD so exiting animations never corrupt Compose's ActiveParent tree
+    fun hideOsdSafely() {
+        runCatching { focusManager.clearFocus(force = true) }
+        osdVisible = false
+    }
+
     // Open or toggle an anchored roll-up panel while recording its trigger button for anchor & focus return
     fun toggleAnchoredPanel(target: OverlayPanelMode, anchorKey: String, trigger: FocusRequester) {
         touchOsd()
@@ -358,7 +364,7 @@ fun ShreePlaybackOverlay(
 
     // Intercept hardware Back when fullscreen OSD is open to dismiss controls without exiting video
     BackHandler(enabled = isFullscreen && osdVisible && panelMode == OverlayPanelMode.NONE) {
-        osdVisible = false
+        hideOsdSafely()
     }
 
     // Return D-Pad focus smoothly back to the exact trigger pill that opened the submenu (fallback to Play/Pause)
@@ -448,7 +454,7 @@ fun ShreePlaybackOverlay(
         if (isFullscreen && osdVisible && isPlaying && panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
             delay(3800)
             if (System.currentTimeMillis() - lastInteractionMs >= 3700) {
-                osdVisible = false
+                hideOsdSafely()
             }
         }
     }
@@ -755,7 +761,7 @@ fun ShreePlaybackOverlay(
                             panelMode = OverlayPanelMode.NONE
                             touchOsd()
                         } else {
-                            if (osdVisible) osdVisible = false else touchOsd()
+                            if (osdVisible) hideOsdSafely() else touchOsd()
                         }
                     },
                     onDoubleTap = { tapOffset ->
@@ -834,11 +840,11 @@ fun ShreePlaybackOverlay(
                     when (event.key) {
                         Key.DirectionUp -> {
                             // Up slides the control menu down cleanly without trapping focus
-                            osdVisible = false
+                            hideOsdSafely()
                             true
                         }
                         Key.Back, Key.Escape -> {
-                            osdVisible = false
+                            hideOsdSafely()
                             true
                         }
                         else -> {
@@ -863,7 +869,7 @@ fun ShreePlaybackOverlay(
                 .fillMaxSize()
                 .focusRequester(overlayRootRequester)
                 .focusProperties { canFocus = overlayIdleFocus }
-                .then(if (overlayIdleFocus) Modifier.focusable() else Modifier)
+                .focusable(enabled = overlayIdleFocus)
         )
 
         // Floating Left Vertical Brightness Gesture HUD (Mobile Video Player style)
@@ -1210,21 +1216,16 @@ fun ShreePlaybackOverlay(
                     }
                 }
             }
+            // Keep the focusGroup container mounted stably across OSD hide animations to prevent ActiveParent crashes
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        if (showUnlockedOsd) {
-                            Modifier.tvFocusTrap(
-                                enabled = panelMode == OverlayPanelMode.NONE && !showVpnSheet,
-                                onDismiss = if (panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
-                                    { osdVisible = false }
-                                } else {
-                                    null
-                                }
-                            )
+                    .tvFocusTrap(
+                        enabled = showUnlockedOsd && panelMode == OverlayPanelMode.NONE && !showVpnSheet,
+                        onDismiss = if (showUnlockedOsd && panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
+                            { hideOsdSafely() }
                         } else {
-                            Modifier
+                            null
                         }
                     )
             ) {
@@ -1314,7 +1315,7 @@ fun ShreePlaybackOverlay(
                             modifier = Modifier
                                 .focusRequester(playPauseRequester)
                                 .focusProperties {
-                                    down = seekBarRequester
+                                    if (showUnlockedOsd) down = seekBarRequester
                                 }
                         ) {
                             touchOsd()
@@ -1478,7 +1479,8 @@ fun ShreePlaybackOverlay(
                                             palette = palette,
                                             stepSec = settings.seekStepSec,
                                             seekBarFocusRequester = seekBarRequester,
-                                            downFocusRequester = playPauseRequester,
+                                            upFocusRequester = if (showCenterTransport) playPauseRequester else null,
+                                            downFocusRequester = null,
                                             modifier = Modifier.weight(1f),
                                             onSeekTo = { target ->
                                                 touchOsd()
@@ -3787,10 +3789,13 @@ private fun HeroPlayPauseButton(
         modifier = modifier
             .width(buttonWidth)
             .height(buttonHeight)
-            .clip(buttonShape)
-            .background(Color(0x9906100F))
-            .border(metrics.scaledDp(1.5f), accentColor.copy(alpha = 0.75f), buttonShape)
-            .cinemaCircleFocusable(accentColor, isActive = true, onClick = onClick),
+            .cinemaCircleFocusable(
+                accentColor = accentColor,
+                isActive = true,
+                cornerRadius = metrics.radiusLg,
+                onClick = onClick
+            )
+            .border(metrics.scaledDp(1.5f), accentColor.copy(alpha = 0.70f), buttonShape),
         contentAlignment = Alignment.Center
     ) {
         if (isBuffering) {

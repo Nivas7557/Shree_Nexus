@@ -109,7 +109,7 @@ object TelegramStreamProxy {
     private val clientPool = Executors.newFixedThreadPool(12) { r ->
         Thread(r, "ShreeTgStreamWorker").apply { isDaemon = true }
     }
-    private val prefetchPool = Executors.newSingleThreadExecutor { r ->
+    private val prefetchPool = Executors.newFixedThreadPool(2) { r ->
         Thread(r, "ShreeTgPrefetch").apply { isDaemon = true }
     }
     // Serial background writer so Base64 decoding + disk writes never block WebView's JavaBridge thread
@@ -343,17 +343,27 @@ object TelegramStreamProxy {
         }
     }
 
-    // Clear in-memory 512 KB range block caches under TV memory pressure without ever evicting the active stream
-    fun trimBlockCaches(evictIdleEntries: Boolean = false) {
+    // Clear in-memory 512 KB range block caches for idle streams under TV memory pressure while keeping the active stream warm for smooth playback
+    fun trimBlockCaches(evictIdleEntries: Boolean = false, preserveActiveStream: Boolean = true) {
         val now = System.currentTimeMillis()
         val protectedId = activePlaybackStreamId
         val iterator = entries.entries.iterator()
         while (iterator.hasNext()) {
             val (id, entry) = iterator.next()
-            synchronized(entry.blockCacheLock) {
-                entry.blockCache.clear()
-            }
             val isProtected = id == protectedId || entry.activeConnections.get() > 0
+            synchronized(entry.blockCacheLock) {
+                if (isProtected && preserveActiveStream) {
+                    if (evictIdleEntries) {
+                        // Under CRITICAL pressure, keep the 4 most recently accessed blocks (2 MB) so active playback never stalls
+                        while (entry.blockCache.size > 4) {
+                            val oldestKey = entry.blockCache.keys.firstOrNull() ?: break
+                            entry.blockCache.remove(oldestKey)
+                        }
+                    }
+                } else {
+                    entry.blockCache.clear()
+                }
+            }
             val isStaleIdle = evictIdleEntries && !isProtected &&
                 (!entry.webViewAlive || entry.webViewRef.get() == null || (now - entry.lastAccessMs) > PROGRESSIVE_IDLE_TIMEOUT_MS)
             if (isStaleIdle) {
@@ -870,7 +880,9 @@ object TelegramStreamProxy {
         }.onFailure { return }
 
         var cursor = reqStart + firstSliceLen.toLong()
-        scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
+        val initialNextBlock = cursor / RANGE_CHUNK_BYTES
+        scheduleReadAhead(entry, wv, initialNextBlock)
+        scheduleReadAhead(entry, wv, initialNextBlock + 1L)
 
         // Stream subsequent verified blocks cleanly until EOF or client closes socket on seek
         while (cursor <= finalEnd) {
@@ -893,7 +905,9 @@ object TelegramStreamProxy {
             cursor += writeLen.toLong()
             entry.lastAccessMs = System.currentTimeMillis()
             if (cursor <= finalEnd) {
-                scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
+                val nextBlock = cursor / RANGE_CHUNK_BYTES
+                scheduleReadAhead(entry, wv, nextBlock)
+                scheduleReadAhead(entry, wv, nextBlock + 1L)
             }
         }
         runCatching { output.flush() }
@@ -906,7 +920,7 @@ object TelegramStreamProxy {
         if (alreadyCached || entry.inFlightBlocks.containsKey(nextBlockIdx)) return
         runCatching {
             prefetchPool.execute {
-                if (entries[entry.id] === entry && entry.webViewRef.get() === wv) {
+                if (entries[entry.id] === entry && entry.webViewAlive && entry.webViewRef.get() === wv) {
                     fetchVerifiedAlignedBlock(entry, wv, nextBlockIdx)
                 }
             }

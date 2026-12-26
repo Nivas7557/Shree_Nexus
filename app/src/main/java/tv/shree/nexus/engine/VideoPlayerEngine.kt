@@ -286,7 +286,7 @@ object VideoPlayerEngine {
                 /* retainBackBufferFromKeyframe = */ true
             )
             if (isUltraLean) {
-                builder.setTargetBufferBytes(20 * 1024 * 1024)
+                builder.setTargetBufferBytes(24 * 1024 * 1024)
             }
             builder.setPrioritizeTimeOverSizeThresholds(!isUltraLean)
             return builder.build()
@@ -294,23 +294,23 @@ object VideoPlayerEngine {
 
         // Honor configured advance buffer up to 120s (2 min) while targetBufferBytes enforces RAM safety on 1-2 GB TVs
         val minBufMs = when (ramTier) {
-            DeviceRamTier.ULTRA_LEAN_1GB -> (settings.minBufferSec.coerceIn(2, 8)) * 1000
-            DeviceRamTier.CONSTRAINED_2GB -> (settings.minBufferSec.coerceIn(2, 15)) * 1000
+            DeviceRamTier.ULTRA_LEAN_1GB -> (settings.minBufferSec.coerceIn(4, 10)) * 1000
+            DeviceRamTier.CONSTRAINED_2GB -> (settings.minBufferSec.coerceIn(4, 18)) * 1000
             DeviceRamTier.STANDARD -> (settings.minBufferSec.coerceIn(2, 120)) * 1000
         }
         val maxBufMs = when (ramTier) {
-            DeviceRamTier.ULTRA_LEAN_1GB -> (settings.maxBufferSec.coerceIn(15, 120) * 1000).coerceAtLeast(minBufMs + 8_000)
-            DeviceRamTier.CONSTRAINED_2GB -> (settings.maxBufferSec.coerceIn(15, 120) * 1000).coerceAtLeast(minBufMs + 10_000)
+            DeviceRamTier.ULTRA_LEAN_1GB -> (settings.maxBufferSec.coerceIn(15, 120) * 1000).coerceAtLeast(minBufMs + 10_000)
+            DeviceRamTier.CONSTRAINED_2GB -> (settings.maxBufferSec.coerceIn(15, 120) * 1000).coerceAtLeast(minBufMs + 12_000)
             DeviceRamTier.STANDARD -> (settings.maxBufferSec.coerceIn(20, 300) * 1000).coerceAtLeast(minBufMs + 15_000)
         }
-        // Minimize startup/seek resume delay without exceeding minBufMs
+        // Minimize startup/seek resume delay while ensuring enough rebuffer cushion to avoid stutter loops
         val startBufMs = if (isTelegramLiveProxy || isUltraLean) {
-            settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(1_500))
+            settings.startBufferMs.coerceIn(1_000, minBufMs.coerceAtMost(1_800))
         } else {
             settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(2_500))
         }
         val rebufMs = if (isTelegramLiveProxy || isUltraLean) {
-            settings.rebufferMs.coerceIn(startBufMs, minBufMs.coerceAtMost(2_500))
+            settings.rebufferMs.coerceIn(startBufMs.coerceAtLeast(1_500), minBufMs.coerceAtMost(3_000))
         } else {
             val rebufFloor = 2_000.coerceAtMost(minBufMs).coerceAtLeast(startBufMs)
             settings.rebufferMs.coerceIn(rebufFloor, minBufMs)
@@ -329,8 +329,8 @@ object VideoPlayerEngine {
 
         val memClassMb = (am?.memoryClass ?: 192).coerceAtLeast(96)
         val ramSafeCapMb = when (ramTier) {
-            DeviceRamTier.ULTRA_LEAN_1GB -> if (isTelegramLiveProxy) 16 else 20
-            DeviceRamTier.CONSTRAINED_2GB -> if (isTelegramLiveProxy) 28 else if (memClassMb >= 256) 36 else 28
+            DeviceRamTier.ULTRA_LEAN_1GB -> 28
+            DeviceRamTier.CONSTRAINED_2GB -> if (memClassMb >= 256) 48 else 40
             DeviceRamTier.STANDARD -> 96
         }
         val effectiveCapMb = when {

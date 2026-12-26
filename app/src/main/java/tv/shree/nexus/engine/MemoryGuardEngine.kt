@@ -226,17 +226,17 @@ object MemoryGuardEngine {
 
         val ramTier = detectDeviceRamTier(appCtx)
         val criticalThresholdMb = when (ramTier) {
-            DeviceRamTier.ULTRA_LEAN_1GB -> 75L
+            DeviceRamTier.ULTRA_LEAN_1GB -> 64L
             DeviceRamTier.CONSTRAINED_2GB -> 120L
             DeviceRamTier.STANDARD -> 120L
         }
         val lowThresholdMb = when (ramTier) {
-            DeviceRamTier.ULTRA_LEAN_1GB -> 120L
+            DeviceRamTier.ULTRA_LEAN_1GB -> 96L
             DeviceRamTier.CONSTRAINED_2GB -> 190L
             DeviceRamTier.STANDARD -> 190L
         }
-        val criticalAvailPct = if (ramTier == DeviceRamTier.ULTRA_LEAN_1GB) 7f else 8f
-        val lowAvailPct = if (ramTier == DeviceRamTier.ULTRA_LEAN_1GB) 11f else 13f
+        val criticalAvailPct = if (ramTier == DeviceRamTier.ULTRA_LEAN_1GB) 6f else 8f
+        val lowAvailPct = if (ramTier == DeviceRamTier.ULTRA_LEAN_1GB) 9f else 13f
 
         val detectedTier = when {
             snap.systemLowMemory || snap.availRamMb <= criticalThresholdMb || availPct <= criticalAvailPct || heapPct >= 88f ->
@@ -303,15 +303,22 @@ object MemoryGuardEngine {
                     ExoPlayerPool.evictIdle()
                     VideoThumbCache.clear()
                     YourTubeHubEngine.clearThumbCache()
-                    TelegramStreamProxy.trimBlockCaches(evictIdleEntries = false)
+                    TelegramStreamProxy.trimBlockCaches(evictIdleEntries = false, preserveActiveStream = true)
                     WorkspaceSessionCache.evictOnLowMemory(keepActiveLiveChannels = keepActiveLiveChannels)
                     _trimEpoch.value = _trimEpoch.value + 1
                 }
                 MemoryPressureTier.CRITICAL -> {
+                    val rt = Runtime.getRuntime()
+                    val heapMax = rt.maxMemory().coerceAtLeast(1L)
+                    val heapUsed = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+                    val highHeapPressure = (heapUsed * 100f / heapMax) >= 75f
                     ExoPlayerPool.evictIdle()
                     VideoThumbCache.clear()
                     YourTubeHubEngine.clearThumbCache()
-                    TelegramStreamProxy.trimBlockCaches(evictIdleEntries = true)
+                    TelegramStreamProxy.trimBlockCaches(
+                        evictIdleEntries = true,
+                        preserveActiveStream = !highHeapPressure
+                    )
                     WorkspaceSessionCache.evictOnLowMemory(keepActiveLiveChannels = keepActiveLiveChannels)
                     _trimEpoch.value = _trimEpoch.value + 1
                     // Hint ART GC only on critical OOM / LMKD cliff so reclaimed bitmap buffers return promptly
