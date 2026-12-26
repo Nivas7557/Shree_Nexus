@@ -65,6 +65,7 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
@@ -83,6 +84,7 @@ import tv.shree.nexus.engine.StreamDownloadManager
 import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.engine.TimedSubtitleCue
 import tv.shree.nexus.engine.VideoPlayerEngine
+import tv.shree.nexus.engine.isSoftwareVideoDecoder
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.BrowserVpnMode
@@ -102,6 +104,7 @@ import tv.shree.nexus.ui.components.ShreePlaybackOverlay
 import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.VideoDebugStatsOverlay
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
@@ -270,6 +273,36 @@ internal fun ActiveVideoPlaybackStage(
     val builtSession = builtSessionHolder.session
     val exoPlayer = builtSession.player
     val sessionMediaSourceFactory = builtSession.mediaSourceFactory
+    val sessionHlsMediaSourceFactory = builtSession.hlsMediaSourceFactory
+    val sessionBandwidthMeter = builtSession.bandwidthMeter
+    val sessionIsHlsStream = builtSession.isHlsStream
+    var sessionVideoDecoderName by remember(exoPlayer) { mutableStateOf("") }
+    var sessionVideoDecoderIsSw by remember(exoPlayer) { mutableStateOf(false) }
+    var sessionDroppedFrames by remember(exoPlayer) { mutableIntStateOf(0) }
+
+    DisposableEffect(exoPlayer) {
+        val analyticsListener = object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long
+            ) {
+                sessionVideoDecoderName = decoderName
+                sessionVideoDecoderIsSw = isSoftwareVideoDecoder(decoderName)
+            }
+
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime,
+                droppedFrames: Int,
+                elapsedMs: Long
+            ) {
+                sessionDroppedFrames += droppedFrames
+            }
+        }
+        exoPlayer.addAnalyticsListener(analyticsListener)
+        onDispose { runCatching { exoPlayer.removeAnalyticsListener(analyticsListener) } }
+    }
 
     var activeQualityVariant by remember(activeSession.uri) {
         mutableStateOf(
@@ -284,6 +317,7 @@ internal fun ActiveVideoPlaybackStage(
         livePositionRef.longValue = VideoPlayerEngine.switchQualityVariant(
             player = exoPlayer,
             mediaSourceFactory = sessionMediaSourceFactory,
+            hlsMediaSourceFactory = sessionHlsMediaSourceFactory,
             variant = variant
         )
     }
@@ -704,6 +738,25 @@ internal fun ActiveVideoPlaybackStage(
                 enhancedLabel = settings.effectiveAiEnhanceMode.shortLabel.uppercase(),
                 palette = palette,
                 modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
+
+        if (settings.devDebugStatsOverlay && !isOsPipMode && !isMiniPopupMode) {
+            VideoDebugStatsOverlay(
+                player = exoPlayer,
+                bandwidthMeter = sessionBandwidthMeter,
+                isHlsStream = sessionIsHlsStream,
+                decoderLabelOverride = sessionVideoDecoderName,
+                isSoftwareDecoderOverride = sessionVideoDecoderIsSw,
+                initialDroppedFrames = sessionDroppedFrames,
+                palette = palette,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .zIndex(30f)
+                    .padding(
+                        top = LocalNexusMetrics.current.scaledDp(if (isFullscreen) 56f else 14f),
+                        end = LocalNexusMetrics.current.padH
+                    )
             )
         }
 

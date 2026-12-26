@@ -3238,6 +3238,112 @@ private fun ColumnScope.PlayerSettingsContent(
                 overflow = TextOverflow.Ellipsis
             )
 
+            // Full manual buffer control steppers so users can fine-tune every streaming parameter directly
+            var showCustomBuffers by remember { mutableStateOf(activeProfile == null) }
+            PlayerSettingsToggleRow(
+                title = "Manual Buffer Control",
+                subtitle = "${settings.minBufferSec}s min • ${settings.maxBufferSec}s max • ${settings.startBufferMs}ms start • ${if (settings.bufferSizeMb > 0) "${settings.bufferSizeMb}MB" else "Auto"}",
+                enabled = showCustomBuffers,
+                palette = palette,
+                modifier = Modifier.testTag("player_setting_manual_buffer_toggle")
+            ) {
+                showCustomBuffers = !showCustomBuffers
+            }
+            AnimatedVisibility(
+                visible = showCustomBuffers,
+                enter = expandVertically(tween(180)) + fadeIn(tween(140)),
+                exit = shrinkVertically(tween(140)) + fadeOut(tween(100))
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                ) {
+                    PlayerBufferStepperRow(
+                        label = "Min Buffer",
+                        valueLabel = "${settings.minBufferSec}s",
+                        palette = palette,
+                        testTagPrefix = "player_min_buf",
+                        onMinus = {
+                            val next = (settings.minBufferSec - 1).coerceIn(2, 120)
+                            onUpdateSettings(settings.copy(minBufferSec = next))
+                        },
+                        onPlus = {
+                            val next = (settings.minBufferSec + 1).coerceIn(2, 120)
+                            val nextMax = settings.maxBufferSec.coerceAtLeast(next + 10).coerceAtMost(300)
+                            onUpdateSettings(settings.copy(minBufferSec = next, maxBufferSec = nextMax))
+                        }
+                    )
+                    PlayerBufferStepperRow(
+                        label = "Max Buffer",
+                        valueLabel = "${settings.maxBufferSec}s",
+                        palette = palette,
+                        testTagPrefix = "player_max_buf",
+                        onMinus = {
+                            val minAllowed = (settings.minBufferSec + 10).coerceAtLeast(15)
+                            val next = (settings.maxBufferSec - 5).coerceIn(minAllowed, 300)
+                            onUpdateSettings(settings.copy(maxBufferSec = next))
+                        },
+                        onPlus = {
+                            val next = (settings.maxBufferSec + 10).coerceIn(15, 300)
+                            onUpdateSettings(settings.copy(maxBufferSec = next))
+                        }
+                    )
+                    PlayerBufferStepperRow(
+                        label = "Start Buffer",
+                        valueLabel = "${settings.startBufferMs} ms",
+                        palette = palette,
+                        testTagPrefix = "player_start_buf",
+                        onMinus = {
+                            val next = (settings.startBufferMs - 200).coerceIn(500, 10_000)
+                            onUpdateSettings(settings.copy(startBufferMs = next))
+                        },
+                        onPlus = {
+                            val next = (settings.startBufferMs + 200).coerceIn(500, 10_000)
+                            onUpdateSettings(settings.copy(startBufferMs = next))
+                        }
+                    )
+                    PlayerBufferStepperRow(
+                        label = "Rebuffer",
+                        valueLabel = "${settings.rebufferMs} ms",
+                        palette = palette,
+                        testTagPrefix = "player_rebuf",
+                        onMinus = {
+                            val next = (settings.rebufferMs - 250).coerceIn(1_000, 15_000)
+                            onUpdateSettings(settings.copy(rebufferMs = next))
+                        },
+                        onPlus = {
+                            val next = (settings.rebufferMs + 250).coerceIn(1_000, 15_000)
+                            onUpdateSettings(settings.copy(rebufferMs = next))
+                        }
+                    )
+                    Text(
+                        text = "Buffer Size Cap",
+                        color = palette.textMuted,
+                        fontSize = metrics.microSp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    listOf(0, 24, 32, 48, 64, 96, 128, 256).chunked(4).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                        ) {
+                            row.forEach { mb ->
+                                OptionChip(
+                                    label = if (mb == 0) "Auto" else "${mb}M",
+                                    isSelected = settings.bufferSizeMb == mb,
+                                    palette = palette,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("player_buf_size_${mb}")
+                                ) {
+                                    onUpdateSettings(settings.copy(bufferSizeMb = mb))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3267,6 +3373,16 @@ private fun ColumnScope.PlayerSettingsContent(
                         onUpdateSettings(settings.copy(decoderPriorityId = mode.id))
                     }
                 }
+            }
+
+            PlayerSettingsToggleRow(
+                title = "Developer Stats Overlay",
+                subtitle = "Show resolution, dropped frames, bitrate, decoder & buffer health",
+                enabled = settings.devDebugStatsOverlay,
+                palette = palette,
+                modifier = Modifier.testTag("player_setting_dev_stats_toggle")
+            ) {
+                onUpdateSettings(settings.copy(devDebugStatsOverlay = !settings.devDebugStatsOverlay))
             }
         }
 
@@ -3521,6 +3637,65 @@ private fun PlayerSettingsToggleRow(
                 fontSize = metrics.microSp,
                 fontWeight = FontWeight.ExtraBold
             )
+        }
+    }
+}
+
+@Composable
+private fun PlayerBufferStepperRow(
+    label: String,
+    valueLabel: String,
+    palette: NexusPalette,
+    testTagPrefix: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = palette.textSecondary,
+            fontSize = metrics.captionSp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(metrics.scaledDp(32f))
+                    .testTag("${testTagPrefix}_minus")
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { onMinus() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("−", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = valueLabel,
+                color = palette.accent,
+                fontSize = metrics.captionSp,
+                fontFamily = NexusMonoFont,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.widthIn(min = metrics.scaledDp(56f)),
+                maxLines = 1
+            )
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .size(metrics.scaledDp(32f))
+                    .testTag("${testTagPrefix}_plus")
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) { onPlus() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

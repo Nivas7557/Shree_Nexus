@@ -268,6 +268,8 @@ object ExoPlayerPool {
             }
         }.apply {
             setEnableDecoderFallback(true)
+            setAllowedVideoJoiningTimeMs(5_000L)
+            setMediaCodecSelector(buildTvMediaCodecSelector(config.decoderPriority))
             // Keep HW MediaCodec first while allowing FFmpeg audio fallback for DD+ 5.1 / AC3 / DTS Live streams
             val extMode = when (config.decoderPriority) {
                 DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
@@ -283,7 +285,9 @@ object ExoPlayerPool {
         val liveMaxMs = config.maxBufferMs.coerceAtLeast(liveMinMs + 5_000)
         val liveStartMs = config.startBufferMs.coerceIn(500, liveMinMs)
         val liveRebufMs = config.rebufferMs.coerceIn(liveStartMs, liveMinMs)
-        val isUltraLean = MemoryGuardEngine.detectDeviceRamTier(appContext) == DeviceRamTier.ULTRA_LEAN_1GB
+        val ramTier = MemoryGuardEngine.detectDeviceRamTier(appContext)
+        val isUltraLean = ramTier == DeviceRamTier.ULTRA_LEAN_1GB
+        val trackSelector = buildTvTrackSelector(appContext, ramTier)
         val loadControl = DefaultLoadControl.Builder()
             .setAllocator(allocator)
             .setBufferDurationsMs(
@@ -310,6 +314,7 @@ object ExoPlayerPool {
 
         return ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setLivePlaybackSpeedControl(steadyLiveSpeedControl)
             .setAudioAttributes(audioAttrs, true)
