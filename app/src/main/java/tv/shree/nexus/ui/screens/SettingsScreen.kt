@@ -398,13 +398,20 @@ fun SettingsScreen(
                         SettingsCategory.YOURTUBE -> if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
                         SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
                         SettingsCategory.SHREE_VPN -> when {
-                            settings.browserVpnEnabled -> "ON"
-                            isSystemVpnActive -> "SYS"
+                            settings.browserVpnEnabled -> "ACTIVE"
+                            isSystemVpnActive -> "SYS VPN"
                             else -> "OFF"
                         }
-                        SettingsCategory.UPDATES_SYNC -> if (settings.joinBetaUpdates) "Beta" else "Stable"
+                        SettingsCategory.UPDATES_SYNC -> when (appUpdateState) {
+                            is AppUpdateUiState.UpdateAvailable -> "UPDATE!"
+                            is AppUpdateUiState.ReadyToInstall -> "INSTALL!"
+                            is AppUpdateUiState.Downloading -> "GETTING"
+                            else -> if (settings.joinBetaUpdates) "Beta" else "Stable"
+                        }
                         SettingsCategory.DIAGNOSTICS -> if (crashLogCount > 0) "$crashLogCount" else "Clean"
                     }
+                    val hasActionHighlight = (category == SettingsCategory.SHREE_VPN && (settings.browserVpnEnabled || isSystemVpnActive)) ||
+                        (category == SettingsCategory.UPDATES_SYNC && (appUpdateState is AppUpdateUiState.UpdateAvailable || appUpdateState is AppUpdateUiState.ReadyToInstall))
 
                     var isItemFocused by remember { mutableStateOf(false) }
                     Row(
@@ -469,12 +476,25 @@ fun SettingsScreen(
                             )
                             Text(
                                 text = badgeText,
-                                color = if (isItemFocused) Color.White.copy(alpha = 0.90f) else if (isSelected) palette.accent.copy(alpha = 0.88f) else palette.textMuted,
+                                color = when {
+                                    isItemFocused -> Color.White.copy(alpha = 0.90f)
+                                    hasActionHighlight -> palette.accent
+                                    isSelected -> palette.accent.copy(alpha = 0.88f)
+                                    else -> palette.textMuted
+                                },
                                 fontFamily = NexusMonoFont,
                                 fontSize = metrics.captionSp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = if (hasActionHighlight) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (hasActionHighlight) {
+                            Box(
+                                modifier = Modifier
+                                    .size(metrics.scaledDp(7f, min = 6f, max = 9f))
+                                    .clip(CircleShape)
+                                    .background(if (category == SettingsCategory.UPDATES_SYNC) Color(0xFFFBBF24) else palette.accent)
                             )
                         }
                     }
@@ -2192,23 +2212,7 @@ fun SettingsScreen(
 
 
                         SettingsCategory.UPDATES_SYNC -> {
-                            SettingsGlassCard(palette = palette) {
-                                // Join Beta Toggle right before Check Update (Stable only when OFF, Stable + Beta when ON)
-                                GlassToggleRow(
-                                    label = "Join Beta Program",
-                                    subtitle = if (settings.joinBetaUpdates) {
-                                        "Beta channel ON — Check Update fetches both Beta pre-releases and Stable APK builds"
-                                    } else {
-                                        "Stable only — Check Update ignores Beta builds until enabled"
-                                    },
-                                    checked = settings.joinBetaUpdates,
-                                    palette = palette
-                                ) { enabled ->
-                                    onUpdateSettings(settings.copy(joinBetaUpdates = enabled))
-                                }
-                            }
-
-                            // Card A: In-App GitHub Releases Updater
+                            // Unified Card A: In-App GitHub Releases Updater + Beta Channel Switch
                             SettingsGlassCard(palette = palette) {
                                     val badgeText = when (val st = appUpdateState) {
                                         is AppUpdateUiState.Checking -> "CHECKING..."
@@ -2329,6 +2333,19 @@ fun SettingsScreen(
                                             color = Color(0xFFFCA5A5),
                                             fontSize = metrics.labelSp
                                         )
+                                    }
+
+                                    GlassToggleRow(
+                                        label = "Join Beta Program",
+                                        subtitle = if (settings.joinBetaUpdates) {
+                                            "Beta channel ON — Check Update fetches both Beta pre-releases and Stable APK builds"
+                                        } else {
+                                            "Stable only — Check Update ignores Beta builds until enabled"
+                                        },
+                                        checked = settings.joinBetaUpdates,
+                                        palette = palette
+                                    ) { enabled ->
+                                        onUpdateSettings(settings.copy(joinBetaUpdates = enabled))
                                     }
 
                                     GlassToggleRow(

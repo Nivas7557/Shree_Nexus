@@ -931,12 +931,12 @@ object MediaSnifferEngine {
                 }
 
                 function bytesToBase64(uint8) {
-                    var bin = '';
-                    var chunk = 8192;
+                    var parts = [];
+                    var chunk = 32768;
                     for (var i = 0; i < uint8.length; i += chunk) {
-                        bin += String.fromCharCode.apply(null, uint8.subarray(i, Math.min(i + chunk, uint8.length)));
+                        parts.push(String.fromCharCode.apply(null, uint8.subarray(i, Math.min(i + chunk, uint8.length))));
                     }
-                    return btoa(bin);
+                    return btoa(parts.join(''));
                 }
 
                 // 1A. Progressive Stream Pump for fallback one-shot /k/d/<id> ServiceWorker downloads (AbortController-backed so idle pulls stop immediately!)
@@ -1114,19 +1114,24 @@ object MediaSnifferEngine {
                                     return;
                                 }
                                 var outLen = Math.min(got - skipBytes, targetLen);
-                                var out = new Uint8Array(outLen);
-                                var streamPos = 0;
-                                var outPos = 0;
-                                for (var i = 0; i < parts.length && outPos < outLen; i++) {
-                                    var p = parts[i];
-                                    var pEnd = streamPos + p.length;
-                                    if (pEnd > skipBytes) {
-                                        var localStart = Math.max(0, skipBytes - streamPos);
-                                        var copyCount = Math.min(p.length - localStart, outLen - outPos);
-                                        out.set(p.subarray(localStart, localStart + copyCount), outPos);
-                                        outPos += copyCount;
+                                var out;
+                                if (skipBytes === 0 && parts.length === 1 && parts[0].length === outLen) {
+                                    out = parts[0];
+                                } else {
+                                    out = new Uint8Array(outLen);
+                                    var streamPos = 0;
+                                    var outPos = 0;
+                                    for (var i = 0; i < parts.length && outPos < outLen; i++) {
+                                        var p = parts[i];
+                                        var pEnd = streamPos + p.length;
+                                        if (pEnd > skipBytes) {
+                                            var localStart = Math.max(0, skipBytes - streamPos);
+                                            var copyCount = Math.min(p.length - localStart, outLen - outPos);
+                                            out.set(p.subarray(localStart, localStart + copyCount), outPos);
+                                            outPos += copyCount;
+                                        }
+                                        streamPos = pEnd;
                                     }
-                                    streamPos = pEnd;
                                 }
                                 sendBridgeBytes(206, total, start, start + out.length - 1, ct, out);
                             }

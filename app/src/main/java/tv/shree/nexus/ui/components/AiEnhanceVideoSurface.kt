@@ -181,8 +181,14 @@ class AiEnhanceVideoView @JvmOverloads constructor(
     @Volatile
     private var videoH: Int = 720
 
+    @Volatile
+    private var glFallbackForcedOff: Boolean = false
+
+    private fun shouldUseDirectSurface(): Boolean =
+        currentMode == AiEnhanceMode.OFF || glFallbackForcedOff
+
     init {
-        if (initialMode == AiEnhanceMode.OFF) {
+        if (shouldUseDirectSurface()) {
             mountDirectSurfaceView()
         } else {
             mountGlShaderView()
@@ -190,9 +196,10 @@ class AiEnhanceVideoView @JvmOverloads constructor(
     }
 
     fun attachPlayer(player: ExoPlayer?) {
+        val useDirect = shouldUseDirectSurface()
         val alreadyBound = boundPlayer === player && (
-            (currentMode == AiEnhanceMode.OFF && directSurfaceView != null) ||
-                (currentMode != AiEnhanceMode.OFF && glShaderView != null)
+            (useDirect && directSurfaceView != null) ||
+                (!useDirect && glShaderView != null)
             )
         if (alreadyBound) return
 
@@ -204,7 +211,7 @@ class AiEnhanceVideoView @JvmOverloads constructor(
                 directSurfaceView?.let { sv -> runCatching { previous.clearVideoSurfaceView(sv) } }
                 glShaderView?.detachPlayer(previous)
             }
-            if (currentMode == AiEnhanceMode.OFF) {
+            if (shouldUseDirectSurface()) {
                 val sv = mountDirectSurfaceView()
                 if (player != null) {
                     runCatching { player.setVideoSurfaceView(sv) }
@@ -232,13 +239,14 @@ class AiEnhanceVideoView @JvmOverloads constructor(
 
     fun setEnhanceMode(mode: AiEnhanceMode) {
         if (currentMode == mode) return
-        val wasOff = currentMode == AiEnhanceMode.OFF
-        val isNowOff = mode == AiEnhanceMode.OFF
+        val wasDirect = shouldUseDirectSurface()
         currentMode = mode
+        glFallbackForcedOff = false
+        val isNowDirect = shouldUseDirectSurface()
 
-        if (wasOff != isNowOff) {
+        if (wasDirect != isNowDirect) {
             fun applySwitch() {
-                if (currentMode == AiEnhanceMode.OFF) {
+                if (shouldUseDirectSurface()) {
                     unmountGlShaderView()
                     val sv = mountDirectSurfaceView()
                     boundPlayer?.let { player -> runCatching { player.setVideoSurfaceView(sv) } }
@@ -257,8 +265,26 @@ class AiEnhanceVideoView @JvmOverloads constructor(
             } else {
                 post { applySwitch() }
             }
-        } else if (!isNowOff) {
+        } else if (!isNowDirect) {
             glShaderView?.setEnhanceMode(mode)
+        }
+    }
+
+    // Switch seamlessly to zero-copy hardware SurfaceView when OpenGL/TextureView stalls or fails on low-RAM TVs
+    private fun fallbackToHardwareSurfaceView() {
+        if (glFallbackForcedOff) return
+        glFallbackForcedOff = true
+        val applyFallback = {
+            if (glShaderView != null) {
+                unmountGlShaderView(syncRelease = true)
+            }
+            val sv = mountDirectSurfaceView()
+            boundPlayer?.let { player -> runCatching { player.setVideoSurfaceView(sv) } }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            applyFallback()
+        } else {
+            post { applyFallback() }
         }
     }
 
@@ -298,7 +324,7 @@ class AiEnhanceVideoView @JvmOverloads constructor(
     private fun mountGlShaderView(): GlAiTextureView {
         if (directSurfaceView != null) unmountDirectSurfaceView()
         glShaderView?.let { return it }
-        val gl = GlAiTextureView(context).apply {
+        val gl = GlAiTextureView(context, onFatalFallback = ::fallbackToHardwareSurfaceView).apply {
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
             setEnhanceMode(currentMode)
             setEnhanceStrength(currentStrength)
@@ -310,18 +336,21 @@ class AiEnhanceVideoView @JvmOverloads constructor(
         return gl
     }
 
-    private fun unmountGlShaderView() {
+    private fun unmountGlShaderView(syncRelease: Boolean = false) {
         val gl = glShaderView ?: return
         glShaderView = null
         boundPlayer?.let { gl.detachPlayer(it) }
-        gl.forceRelease()
+        gl.forceRelease(syncWait = syncRelease)
         removeView(gl)
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         directSurfaceView?.let { sv -> boundPlayer?.let { p -> runCatching { p.clearVideoSurfaceView(sv) } } }
-        glShaderView?.forceRelease()
+        glShaderView?.let { gl ->
+            boundPlayer?.let { gl.detachPlayer(it) }
+            gl.forceRelease(syncWait = false)
+        }
     }
 }
 
@@ -330,7 +359,10 @@ class AiEnhanceVideoView @JvmOverloads constructor(
  * Uses a fast 5-tap cross CAS + Filmic HDR fragment shader and drains all queued SurfaceTexture
  * frames atomically on every render tick so MediaCodec BufferQueues never stall or loop frames.
  */
-private class GlAiTextureView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
+private class GlAiTextureView(
+    context: Context,
+    private val onFatalFallback: () -> Unit
+) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private val renderLock = Any()
     private var renderThread: HandlerThread? = null
@@ -364,11 +396,17 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     private var uWarmthLoc = -1
 
     private var videoSurfaceTexture: SurfaceTexture? = null
+    @Volatile
     private var videoSurface: Surface? = null
     private var outputTextureRef: SurfaceTexture? = null
+    @Volatile
     private var fallbackDirectSurface: Surface? = null
+    @Volatile
     private var fallbackDirectMode = false
-    private var consecutiveSwapErrors = 0
+    private val hasReceivedFrame = AtomicBoolean(false)
+    private var consecutiveRenderErrors = 0
+    private var lastBufferW = 0
+    private var lastBufferH = 0
 
     private val texMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
     private val quadBuffer: FloatBuffer = ByteBuffer.allocateDirect(QUAD_COORDS.size * 4)
@@ -441,21 +479,32 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    /** Release renderer asynchronously so Compose disposal and fullscreen transitions never stall Main Thread. */
-    fun forceRelease() {
-        stopRenderer(syncWait = false)
+    /** Release renderer cleanly (bounded sync wait used when handing over directly to SurfaceView). */
+    fun forceRelease(syncWait: Boolean = false) {
+        stopRenderer(syncWait = syncWait, maxWaitMs = 90L)
     }
 
-    /** Synchronize video dimensions with the GL thread while clamping to a RAM/GPU-safe TV ceiling. */
+    /** Synchronize video dimensions with the GL thread while preserving aspect ratio within a safe TV ceiling. */
     fun updateVideoDimensions(width: Int, height: Int) {
         if (width > 0 && height > 0) {
-            val cappedW = width.coerceIn(320, maxSafeTexWidth)
-            val cappedH = height.coerceIn(180, maxSafeTexHeight)
+            val scale = minOf(
+                maxSafeTexWidth.toFloat() / width.toFloat(),
+                maxSafeTexHeight.toFloat() / height.toFloat(),
+                1f
+            )
+            val cappedW = (width * scale).toInt().coerceIn(320, maxSafeTexWidth)
+            val cappedH = (height * scale).toInt().coerceIn(180, maxSafeTexHeight)
             videoW = cappedW
             videoH = cappedH
-            renderHandler?.post {
-                runCatching { videoSurfaceTexture?.setDefaultBufferSize(cappedW, cappedH) }
-                drawFrame(forceRedraw = true)
+            if (cappedW != lastBufferW || cappedH != lastBufferH) {
+                lastBufferW = cappedW
+                lastBufferH = cappedH
+                renderHandler?.post {
+                    runCatching { videoSurfaceTexture?.setDefaultBufferSize(cappedW, cappedH) }
+                    if (hasReceivedFrame.get()) {
+                        drawFrame(forceRedraw = true)
+                    }
+                }
             }
         }
     }
@@ -486,7 +535,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     }
 
     private fun requestRedraw() {
-        if (!fallbackDirectMode && !released.get()) {
+        if (!fallbackDirectMode && !released.get() && hasReceivedFrame.get()) {
             renderHandler?.post { drawFrame(forceRedraw = true) }
         }
     }
@@ -516,11 +565,14 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
     /** Start dedicated EGL/GLES20 shader thread for the new TextureView SurfaceTexture. */
     private fun startRenderer(outputSurfaceTexture: SurfaceTexture) {
-        stopRenderer(syncWait = false)
+        stopRenderer(syncWait = true, maxWaitMs = 90L)
         released.set(false)
         pendingFrames.set(0)
         drawScheduled.set(false)
-        consecutiveSwapErrors = 0
+        hasReceivedFrame.set(false)
+        consecutiveRenderErrors = 0
+        lastBufferW = videoW
+        lastBufferH = videoH
 
         val thread = HandlerThread("NexusAiGlSurface").apply { start() }
         val handler = Handler(thread.looper)
@@ -545,30 +597,25 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                     }
                 }
             } else {
-                activateDirectFallback(outputSurfaceTexture)
+                triggerHardwareFallback(outputSurfaceTexture)
             }
         }
     }
 
-    /** Fall back to direct TextureView Surface if EGL/shader fails; bind direct surface on UI thread before releasing old GL surface. */
-    private fun activateDirectFallback(outputSurfaceTexture: SurfaceTexture) {
+    /** Promote playback directly back to zero-copy hardware SurfaceView when EGL/SurfaceTexture fails. */
+    private fun triggerHardwareFallback(outputSurfaceTexture: SurfaceTexture) {
+        if (fallbackDirectMode) return
         fallbackDirectMode = true
-        val direct = runCatching { Surface(outputSurfaceTexture) }.getOrNull()
-        if (direct == null) {
-            releaseGlPipeline()
-            return
-        }
-        fallbackDirectSurface = direct
-        val oldVideoSurface = videoSurface
-        videoSurface = null
+        released.set(true)
+        pendingFrames.set(0)
+        drawScheduled.set(false)
+        releaseGlPipeline()
+        // Notify parent AiEnhanceVideoView to replace TextureView with zero-copy hardware SurfaceView
         post {
-            if (!released.get() && fallbackDirectSurface === direct && direct.isValid) {
-                runCatching { boundPlayer?.setVideoSurface(direct) }
-            }
-            // Safe to release previous GL input surface only after player has switched to direct surface
-            runCatching { oldVideoSurface?.release() }
+            onFatalFallback()
         }
-        releaseGlPipeline(keepFallbackDirectSurface = true)
+        // Keep outputTextureRef untouched; TextureView destroys it cleanly upon removal
+        outputTextureRef = outputSurfaceTexture
     }
 
     /** Shut down the GL render thread and release GPU resources cleanly with optional bounded wait. */
@@ -706,31 +753,43 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }.getOrDefault(false)
     }
 
-    /** Drain pending decoded frames cleanly and execute a single fast 5-tap GPU enhancement draw pass. */
+    /** Drain every pending decoded frame without silently dropping BufferQueue counts and fall back cleanly on repeated GL errors. */
     private fun drawFrame(forceRedraw: Boolean) {
         if (released.get() || fallbackDirectMode) return
         val eglInst = egl ?: return
         val st = videoSurfaceTexture ?: return
         if (eglDisplay == EGL10.EGL_NO_DISPLAY || eglSurface == EGL10.EGL_NO_SURFACE || glProgram == 0) return
 
+        var shouldFallback = false
+        var outTexForFallback: SurfaceTexture? = null
+
         synchronized(renderLock) {
-            runCatching {
+            val result = runCatching {
                 if (eglInst.eglGetCurrentContext() != eglContext || eglInst.eglGetCurrentSurface(EGL10.EGL_DRAW) != eglSurface) {
                     if (!eglInst.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
-                        return
+                        consecutiveRenderErrors++
+                        if (consecutiveRenderErrors >= 3) {
+                            shouldFallback = true
+                            outTexForFallback = outputTextureRef
+                        }
+                        return@runCatching
                     }
                 }
 
-                // Drain queued frames up to latest decoded image so BufferQueue never backlogs or stutters
+                // Drain queued frames safely; if >12 accumulated during a GC stall, return the remainder so BufferQueue never deadlocks
                 val count = pendingFrames.getAndSet(0)
                 if (count > 0) {
-                    val drainSteps = count.coerceAtMost(4)
+                    val drainSteps = count.coerceAtMost(12)
                     for (i in 0 until drainSteps) {
                         st.updateTexImage()
                     }
+                    if (count > drainSteps) {
+                        pendingFrames.addAndGet(count - drainSteps)
+                    }
                     st.getTransformMatrix(texMatrix)
-                } else if (!forceRedraw) {
-                    return
+                    hasReceivedFrame.set(true)
+                } else if (!forceRedraw || !hasReceivedFrame.get()) {
+                    return@runCatching
                 }
 
                 GLES20.glViewport(0, 0, viewportW.coerceAtLeast(1), viewportH.coerceAtLeast(1))
@@ -738,7 +797,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
                 val posLoc = aPosLoc
                 val texLoc = aTexLoc
-                if (posLoc < 0 || texLoc < 0) return
+                if (posLoc < 0 || texLoc < 0) return@runCatching
 
                 quadBuffer.position(0)
                 GLES20.glEnableVertexAttribArray(posLoc)
@@ -779,20 +838,30 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
                 val swapped = eglInst.eglSwapBuffers(eglDisplay, eglSurface)
                 if (!swapped) {
-                    consecutiveSwapErrors++
-                    if (consecutiveSwapErrors >= 3) {
-                        val outTex = outputTextureRef
-                        if (outTex != null) {
-                            activateDirectFallback(outTex)
-                        }
+                    consecutiveRenderErrors++
+                    if (consecutiveRenderErrors >= 3) {
+                        shouldFallback = true
+                        outTexForFallback = outputTextureRef
                     }
                 } else {
-                    consecutiveSwapErrors = 0
+                    consecutiveRenderErrors = 0
+                }
+            }
+            if (result.isFailure) {
+                consecutiveRenderErrors++
+                if (consecutiveRenderErrors >= 3) {
+                    shouldFallback = true
+                    outTexForFallback = outputTextureRef
                 }
             }
         }
 
-        // Schedule follow-up draw pass only if another frame arrived during swap
+        if (shouldFallback && outTexForFallback != null) {
+            triggerHardwareFallback(outTexForFallback!!)
+            return
+        }
+
+        // Schedule follow-up draw pass immediately if more frames arrived or remained to drain
         if (!released.get() && !fallbackDirectMode && pendingFrames.get() > 0 && drawScheduled.compareAndSet(false, true)) {
             renderHandler?.post {
                 drawScheduled.set(false)

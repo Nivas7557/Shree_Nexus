@@ -305,9 +305,9 @@ object VideoPlayerEngine {
         }
         // Minimize startup/seek resume delay while ensuring enough rebuffer cushion to avoid stutter loops
         val startBufMs = if (isTelegramLiveProxy || isUltraLean) {
-            settings.startBufferMs.coerceIn(1_000, minBufMs.coerceAtMost(1_800))
+            settings.startBufferMs.coerceIn(900, minBufMs.coerceAtMost(1_500))
         } else {
-            settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(2_500))
+            settings.startBufferMs.coerceIn(800, minBufMs.coerceAtMost(2_200))
         }
         val rebufMs = if (isTelegramLiveProxy || isUltraLean) {
             settings.rebufferMs.coerceIn(startBufMs.coerceAtLeast(1_500), minBufMs.coerceAtMost(3_000))

@@ -460,8 +460,15 @@ internal fun ActiveVideoPlaybackStage(
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     videoWidthPx = videoSize.width
                     videoHeightPx = videoSize.height
-                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
-                    aspectFrameRef?.setAspectRatio(ratio)
+                    val par = if (videoSize.pixelWidthHeightRatio.isFinite() && videoSize.pixelWidthHeightRatio > 0f) {
+                        videoSize.pixelWidthHeightRatio
+                    } else {
+                        1f
+                    }
+                    val ratio = (videoSize.width.toFloat() * par) / videoSize.height.toFloat()
+                    if (ratio.isFinite() && ratio > 0f) {
+                        aspectFrameRef?.setAspectRatio(ratio)
+                    }
                     aiSurfaceRef?.updateVideoDimensions(videoSize.width, videoSize.height)
                 }
             }
@@ -642,11 +649,15 @@ internal fun ActiveVideoPlaybackStage(
             delayedEmbeddedCues.clear()
             return@LaunchedEffect
         }
+        var lastExternalCues: List<TimedSubtitleCue> = emptyList()
         while (true) {
             val pos = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
             if (externalSubtitleCues.isNotEmpty()) {
                 val active = OnlineSubtitleEngine.cuesAtPosition(externalSubtitleCues, pos, subtitleOffsetMs)
-                subtitleViewRef?.setCues(OnlineSubtitleEngine.toMedia3Cues(active))
+                if (active != lastExternalCues) {
+                    lastExternalCues = active
+                    subtitleViewRef?.setCues(OnlineSubtitleEngine.toMedia3Cues(active))
+                }
             } else if (subtitleOffsetMs > 0L) {
                 var latestDue: List<Cue>? = null
                 while (delayedEmbeddedCues.isNotEmpty() && delayedEmbeddedCues.first().first <= pos) {
