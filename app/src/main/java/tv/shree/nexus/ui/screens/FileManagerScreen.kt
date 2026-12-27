@@ -370,6 +370,9 @@ fun FileManagerScreen(
                 }
 
                 // Frosted pill switcher for connected internal & USB storage volumes
+                val stableStorageRoots = remember(storageRoots) {
+                    storageRoots.distinctBy { it.second.absolutePath }
+                }
                 LazyRow(
                     state = driveRowState,
                     modifier = Modifier
@@ -379,7 +382,7 @@ fun FileManagerScreen(
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(storageRoots, key = { idx, (_, f) -> "fm_drive_${f.absolutePath}_$idx" }) { _, (label, rootFile) ->
+                    itemsIndexed(stableStorageRoots, key = { _, (_, f) -> "fm_drive_${f.absolutePath}" }) { _, (label, rootFile) ->
                         val active = currentDir.absolutePath.startsWith(rootFile.absolutePath)
                         Row(
                             modifier = Modifier
@@ -594,6 +597,7 @@ fun FileManagerScreen(
                         )
                     }
                     else -> {
+                        val stableFiles = remember(files) { files.distinctBy { it.path } }
                         Crossfade(
                             targetState = isGridView,
                             animationSpec = tween(durationMillis = 150),
@@ -610,7 +614,7 @@ fun FileManagerScreen(
                                         .fillMaxSize()
                                         .tvDpadScrollContainer(fileGridState)
                                 ) {
-                                    itemsIndexed(files, key = { idx, entry -> "fm_grid_${entry.path}_$idx" }) { _, entry ->
+                                    itemsIndexed(stableFiles, key = { _, entry -> "fm_grid_${entry.path}" }) { _, entry ->
                                         CinemaFileGridCard(
                                             entry = entry,
                                             palette = palette,
@@ -629,7 +633,7 @@ fun FileManagerScreen(
                                         .fillMaxSize()
                                         .tvDpadScrollContainer(fileListState, isVertical = true)
                                 ) {
-                                    itemsIndexed(files, key = { idx, entry -> "fm_list_${entry.path}_$idx" }) { _, entry ->
+                                    itemsIndexed(stableFiles, key = { _, entry -> "fm_list_${entry.path}" }) { _, entry ->
                                         CinemaFileListRow(
                                             entry = entry,
                                             palette = palette,

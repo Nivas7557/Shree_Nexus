@@ -461,6 +461,7 @@ fun ShreeNexusApp(
     val latestDestination by rememberUpdatedState(currentDestination)
     val latestHasMountedBrowser by rememberUpdatedState(hasMountedBrowser)
     val latestActiveSession by rememberUpdatedState(activeSession)
+    val latestSavedStreams by rememberUpdatedState(savedStreams)
     val lifecycleOwner = LocalLifecycleOwner.current
     val appUpdateState by AppUpdaterEngine.state.collectAsStateWithLifecycle()
     val showAppUpdatePrompt by AppUpdaterEngine.showPromptModal.collectAsStateWithLifecycle()
@@ -469,6 +470,16 @@ fun ShreeNexusApp(
     val latestActiveDownloads by rememberUpdatedState(activeDownloadTasks)
     val isLiveTvStreaming by ExoPlayerPool.liveStreamActive.collectAsStateWithLifecycle()
     val contentSyncState by BackgroundSyncEngine.syncState.collectAsStateWithLifecycle()
+
+    // Sync background-saved Continue Watching progress into Compose UI once playback closes without 5s root recompositions
+    LaunchedEffect(activeSession == null) {
+        if (activeSession == null) {
+            val persisted = store.loadWatchHistory()
+            if (persisted != watchHistory) {
+                watchHistory = persisted
+            }
+        }
+    }
 
     LaunchedEffect(
         activeSession,
@@ -667,7 +678,7 @@ fun ShreeNexusApp(
                 val appCtx = context.applicationContext
                 // Never delete raw Chromium cache files if WebView ran in this process (prevents native SIGSEGV on exit)
                 val safeToPruneWebViewDisk = !StorageHygieneEngine.isWebViewProcessActive()
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                ShreeNexusApplication.appScope.launch {
                     StorageHygieneEngine.runSafeAutoHygiene(
                         context = appCtx,
                         store = store,
@@ -1309,7 +1320,7 @@ fun ShreeNexusApp(
                                         appScope.launch {
                                             val thumbPath = StreamThumbnailExtractor.captureAndSaveThumbnail(context, newStream)
                                             if (!thumbPath.isNullOrBlank()) {
-                                                val patched = savedStreams.map { item ->
+                                                val patched = latestSavedStreams.map { item ->
                                                     if (item.id == newStream.id) item.copy(thumbnailPath = thumbPath) else item
                                                 }
                                                 savedStreams = patched
@@ -1513,7 +1524,8 @@ fun ShreeNexusApp(
                                 } else {
                                     val isLocalUri = uri.startsWith("file://", ignoreCase = true) ||
                                         uri.startsWith("content://", ignoreCase = true)
-                                    val existing = watchHistory.find { it.uri == uri }
+                                    val currentHistory = store.loadWatchHistory()
+                                    val existing = currentHistory.find { it.uri == uri }
                                     val entry = WatchHistoryItem(
                                         uri = uri,
                                         title = title,
@@ -1525,9 +1537,11 @@ fun ShreeNexusApp(
                                         originPageUrl = if (isLocalUri) "" else originPageUrl.ifBlank { existing?.originPageUrl.orEmpty() },
                                         telegramSourceUrl = if (isLocalUri) "" else telegramSourceUrl.ifBlank { existing?.telegramSourceUrl.orEmpty() }
                                     )
-                                    val updated = (listOf(entry) + watchHistory.filterNot { it.uri == uri }).take(40)
-                                    watchHistory = updated
+                                    val updated = (listOf(entry) + currentHistory.filterNot { it.uri == uri }).take(40)
                                     store.saveWatchHistory(updated)
+                                    if (latestActiveSession == null) {
+                                        watchHistory = updated
+                                    }
                                 }
                             }
                         )

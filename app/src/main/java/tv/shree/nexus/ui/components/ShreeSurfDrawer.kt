@@ -413,6 +413,9 @@ fun ShreeSurfDrawerDialog(
                             }
                         } else {
                             val radarListState = rememberLazyListState()
+                            val stableDetectedMedia = remember(detectedMediaList) {
+                                detectedMediaList.distinctBy { it.url }
+                            }
                             LazyColumn(
                                 state = radarListState,
                                 modifier = Modifier
@@ -422,7 +425,7 @@ fun ShreeSurfDrawerDialog(
                                 contentPadding = PaddingValues(vertical = safeMetrics.gapXs, horizontal = safeMetrics.gapXs),
                                 verticalArrangement = Arrangement.spacedBy(safeMetrics.gapMd)
                             ) {
-                                itemsIndexed(detectedMediaList, key = { idx, item -> "radar_${item.url}_$idx" }) { idx, media ->
+                                itemsIndexed(stableDetectedMedia, key = { _, item -> "radar_${item.url}" }) { idx, media ->
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()

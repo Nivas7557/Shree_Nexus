@@ -401,6 +401,7 @@ private fun ClassicLocalVideosContent(
                 minCols = if (maxWidth < metrics.scaledDp(360f)) 1 else 2,
                 maxCols = 4
             )
+            val stableFolders = remember(folderKeyList) { folderKeyList.distinct() }
             LazyVerticalGrid(
                 state = classicFolderGridState,
                 columns = GridCells.Fixed(folderCols),
@@ -411,7 +412,7 @@ private fun ClassicLocalVideosContent(
                     .fillMaxSize()
                     .tvDpadScrollContainer(classicFolderGridState, isVertical = true)
             ) {
-                itemsIndexed(folderKeyList, key = { idx, folder -> "classic_folder_${folder}_$idx" }) { _, folder ->
+                itemsIndexed(stableFolders, key = { _, folder -> "classic_folder_$folder" }) { _, folder ->
                     val list = folderVideos[folder].orEmpty()
                     val firstVideo = list.firstOrNull()
                     Column(
@@ -473,6 +474,9 @@ private fun ClassicLocalVideosContent(
                 minCols = if (maxWidth < metrics.scaledDp(360f)) 1 else 2,
                 maxCols = 4
             )
+            val stableFolderVideos = remember(activeFolderList) {
+                activeFolderList.distinctBy { "${it.id}_${it.uri}" }
+            }
             LazyVerticalGrid(
                 state = classicVideoGridState,
                 columns = GridCells.Fixed(videoCols),
@@ -483,7 +487,7 @@ private fun ClassicLocalVideosContent(
                     .fillMaxSize()
                     .tvDpadScrollContainer(classicVideoGridState, isVertical = true)
             ) {
-                itemsIndexed(activeFolderList, key = { idx, video -> "local_${video.id}_$idx" }) { _, video ->
+                itemsIndexed(stableFolderVideos, key = { _, video -> "local_${video.id}_${video.uri}" }) { _, video ->
                     val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
                     VideoThumbnailCard(
                         video = video,
@@ -540,6 +544,9 @@ private fun ClassicSavedStreamsContent(
             minCols = if (maxWidth < metrics.scaledDp(360f)) 1 else 2,
             maxCols = 4
         )
+        val stableSavedStreams = remember(savedStreams) {
+            savedStreams.distinctBy { it.id.ifBlank { it.url } }
+        }
         LazyVerticalGrid(
             state = classicSavedGridState,
             columns = GridCells.Fixed(streamCols),
@@ -550,7 +557,7 @@ private fun ClassicSavedStreamsContent(
                 .fillMaxSize()
                 .tvDpadScrollContainer(classicSavedGridState, isVertical = true)
         ) {
-            itemsIndexed(savedStreams, key = { idx, stream -> "saved_${stream.id}_$idx" }) { _, stream ->
+            itemsIndexed(stableSavedStreams, key = { _, stream -> "saved_${stream.id.ifBlank { stream.url }}" }) { _, stream ->
                 val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                 val offlineRec = downloadManager.findOfflineRecord(stream.url)
                 val dlTask = activeDownloads[stream.url]
@@ -823,6 +830,7 @@ private fun ClassicWatchHistoryContent(
             minCols = if (maxWidth < metrics.scaledDp(360f)) 1 else 2,
             maxCols = 4
         )
+        val stableWatchHistory = remember(watchHistory) { watchHistory.distinctBy { it.uri } }
         LazyVerticalGrid(
             state = classicHistoryGridState,
             columns = GridCells.Fixed(histCols),
@@ -833,7 +841,7 @@ private fun ClassicWatchHistoryContent(
                 .fillMaxSize()
                 .tvDpadScrollContainer(classicHistoryGridState, isVertical = true)
         ) {
-            itemsIndexed(watchHistory, key = { idx, item -> "hist_${item.uri}_$idx" }) { _, item ->
+            itemsIndexed(stableWatchHistory, key = { _, item -> "hist_${item.uri}" }) { _, item ->
                 val progress = if (item.durationMs > 0L) (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 val isExpiredLocal = TelegramStreamProxy.isDeadLocalProxyUrl(item.uri)
                 val isHistNetwork = item.uri.startsWith("http", ignoreCase = true)

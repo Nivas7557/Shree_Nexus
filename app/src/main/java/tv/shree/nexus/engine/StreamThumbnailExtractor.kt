@@ -67,7 +67,7 @@ object StreamThumbnailExtractor {
     ): Bitmap? = withContext(Dispatchers.IO) {
         val existing = stream.thumbnailPath
         if (existing.isNotBlank()) {
-            bitmapCache.get(existing)?.let { return@withContext it }
+            bitmapCache.get(existing)?.takeUnless { it.isRecycled }?.let { return@withContext it }
             val file = File(existing)
             if (file.exists() && file.length() > 0L) {
                 val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
@@ -82,10 +82,20 @@ object StreamThumbnailExtractor {
         withContext(Dispatchers.Main) {
             onCapturedPath(capturedPath)
         }
-        bitmapCache.get(capturedPath)
+        bitmapCache.get(capturedPath)?.takeUnless { it.isRecycled }
             ?: runCatching { BitmapFactory.decodeFile(capturedPath) }.getOrNull()?.also {
                 bitmapCache.put(capturedPath, it)
             }
+    }
+
+    // Trim thumbnail LRU cache by half during moderate memory pressure.
+    fun trimHalf() {
+        bitmapCache.trimToSize(12)
+    }
+
+    // Evict all cached stream thumbnail bitmaps under low/critical memory pressure.
+    fun clearCache() {
+        bitmapCache.evictAll()
     }
 
     // Removes cached thumbnail file when a SavedStream is deleted.

@@ -222,8 +222,20 @@ fun LiveTvScreen(
         mutableStateOf(tv.shree.nexus.data.WorkspaceSessionCache.liveHasHandledStartupRestore)
     }
 
-    // Mirror lightweight Live TV UI state into WorkspaceSessionCache so switching away releases ExoPlayer RAM while returning is 0ms
-    SideEffect {
+    val latestSettings by rememberUpdatedState(settings)
+
+    // Mirror lightweight Live TV UI state into WorkspaceSessionCache only when values actually change
+    LaunchedEffect(
+        activeSourceId,
+        selectedCategory,
+        favoritesOnlyTab,
+        searchQuery,
+        activeChannel,
+        previousChannel,
+        hasHandledStartupRestore,
+        allChannels,
+        epgMap
+    ) {
         val cache = tv.shree.nexus.data.WorkspaceSessionCache
         cache.liveSourceId = activeSourceId
         cache.liveSelectedCategory = selectedCategory
@@ -355,14 +367,6 @@ fun LiveTvScreen(
         scope.launch {
             repo.recordLiveChannel(target, resolvedSrcName)
         }
-        onUpdateSettings(
-            settings.copy(
-                liveTvLastSourceId = target.sourceId.ifBlank { activeSourceId.orEmpty() },
-                liveTvLastChannelUrl = target.streamUrl,
-                liveTvLastChannelName = target.name,
-                liveTvLastCategory = selectedCategory
-            )
-        )
         if (enterFullscreen) {
             onToggleFullscreen(true)
         }
@@ -377,10 +381,41 @@ fun LiveTvScreen(
         }
     }
 
-    // Persist active category when user switches categories so next launch remembers it accurately
-    LaunchedEffect(selectedCategory) {
-        if (selectedCategory != settings.liveTvLastCategory && allChannels.isNotEmpty()) {
-            onUpdateSettings(settings.copy(liveTvLastCategory = selectedCategory))
+    // Debounce persisting last channel & category so rapid D-Pad zapping never triggers root recomposition storms
+    LaunchedEffect(activeChannel, selectedCategory, activeSourceId) {
+        val ch = activeChannel
+        if (ch == null && allChannels.isEmpty()) return@LaunchedEffect
+        val cur = latestSettings
+        val targetSourceId = ch?.sourceId?.ifBlank { activeSourceId.orEmpty() } ?: cur.liveTvLastSourceId
+        val targetUrl = ch?.streamUrl ?: cur.liveTvLastChannelUrl
+        val targetName = ch?.name ?: cur.liveTvLastChannelName
+        if (
+            targetSourceId == cur.liveTvLastSourceId &&
+            targetUrl == cur.liveTvLastChannelUrl &&
+            targetName == cur.liveTvLastChannelName &&
+            selectedCategory == cur.liveTvLastCategory
+        ) {
+            return@LaunchedEffect
+        }
+        delay(750L)
+        val fresh = latestSettings
+        val finalSourceId = ch?.sourceId?.ifBlank { activeSourceId.orEmpty() } ?: fresh.liveTvLastSourceId
+        val finalUrl = ch?.streamUrl ?: fresh.liveTvLastChannelUrl
+        val finalName = ch?.name ?: fresh.liveTvLastChannelName
+        if (
+            finalSourceId != fresh.liveTvLastSourceId ||
+            finalUrl != fresh.liveTvLastChannelUrl ||
+            finalName != fresh.liveTvLastChannelName ||
+            selectedCategory != fresh.liveTvLastCategory
+        ) {
+            onUpdateSettings(
+                fresh.copy(
+                    liveTvLastSourceId = finalSourceId,
+                    liveTvLastChannelUrl = finalUrl,
+                    liveTvLastChannelName = finalName,
+                    liveTvLastCategory = selectedCategory
+                )
+            )
         }
     }
 
@@ -1114,6 +1149,24 @@ fun LiveTvScreen(
         livePlayer?.let { StreamQualityController.applyQualityCap(it, settings.streamQualityCap) }
     }
 
+    // Single persistent GPU GLSL surface preserved across Fullscreen <-> Preview and UI Layout switches
+    val persistentVideoSurface = remember {
+        movableContentOf<LiveVideoSurfaceArgs> { args ->
+            LiveVideoSurface(
+                player = args.player,
+                resizeMode = args.resizeMode,
+                aiEnhanceMode = args.aiEnhanceMode,
+                aiEnhanceStrength = args.aiEnhanceStrength,
+                splitCompare = args.splitCompare,
+                onRefsReady = { af, glView ->
+                    aspectFrameRef = af
+                    aiSurfaceRef = glView
+                },
+                modifier = args.modifier
+            )
+        }
+    }
+
     // 1. FULLSCREEN LIVE TV CINEMA ZAPPING MODE
     val fullscreenChannel = activeChannel
     if (isFullscreen && fullscreenChannel != null) {
@@ -1299,17 +1352,15 @@ fun LiveTvScreen(
                     .then(if (fullscreenIdleFocus) Modifier.focusable() else Modifier)
             )
             if (livePlayer != null) {
-                LiveVideoSurface(
-                    player = livePlayer,
-                    resizeMode = resizeMode,
-                    aiEnhanceMode = settings.effectiveAiEnhanceMode,
-                    aiEnhanceStrength = settings.aiEnhanceStrength,
-                    splitCompare = splitCompareEnabled,
-                    onRefsReady = { af, glView ->
-                        aspectFrameRef = af
-                        aiSurfaceRef = glView
-                    },
-                    modifier = Modifier.fillMaxSize()
+                persistentVideoSurface(
+                    LiveVideoSurfaceArgs(
+                        player = livePlayer,
+                        resizeMode = resizeMode,
+                        aiEnhanceMode = settings.effectiveAiEnhanceMode,
+                        aiEnhanceStrength = settings.aiEnhanceStrength,
+                        splitCompare = splitCompareEnabled,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 )
             }
 
@@ -1689,17 +1740,15 @@ fun LiveTvScreen(
     // 2. MAIN LIVE TV WORKSPACE (Dispatches Cinema Stage / Ambient Curtain / Zen 2-Pane / Classic 3-Col)
     val sharedVideoSurface: @Composable (Modifier) -> Unit = { mod ->
         if (livePlayer != null) {
-            LiveVideoSurface(
-                player = livePlayer,
-                resizeMode = resizeMode,
-                aiEnhanceMode = settings.effectiveAiEnhanceMode,
-                aiEnhanceStrength = settings.aiEnhanceStrength,
-                splitCompare = false,
-                onRefsReady = { af, glView ->
-                    aspectFrameRef = af
-                    aiSurfaceRef = glView
-                },
-                modifier = mod
+            persistentVideoSurface(
+                LiveVideoSurfaceArgs(
+                    player = livePlayer,
+                    resizeMode = resizeMode,
+                    aiEnhanceMode = settings.effectiveAiEnhanceMode,
+                    aiEnhanceStrength = settings.aiEnhanceStrength,
+                    splitCompare = false,
+                    modifier = mod
+                )
             )
         }
     }
@@ -2114,12 +2163,18 @@ private fun LiveTvFullscreenChannelDrawer(
                             VectorIcon("CLOSE", Color.White, Modifier.size(drawerSafeMetrics.iconSm))
                         }
                     }
-                    if (recentChannels.isNotEmpty()) {
+                    val stableDrawerRecent = remember(recentChannels) {
+                        recentChannels.distinctBy { "${it.id}_${it.streamUrl}" }
+                    }
+                    val stableDrawerChannels = remember(filteredChannels) {
+                        filteredChannels.distinctBy { "${it.id}_${it.streamUrl}" }
+                    }
+                    if (stableDrawerRecent.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            itemsIndexed(recentChannels, key = { idx, rec -> "drawer_rec_${rec.id}_$idx" }) { _, rec ->
+                            itemsIndexed(stableDrawerRecent, key = { _, rec -> "drawer_rec_${rec.id}_${rec.streamUrl}" }) { _, rec ->
                                 val isCur = rec.id == activeChannel?.id
                                 Box(
                                     modifier = Modifier
@@ -2152,7 +2207,7 @@ private fun LiveTvFullscreenChannelDrawer(
                             },
                         verticalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm)
                     ) {
-                        itemsIndexed(filteredChannels, key = { idx, item -> "drawer_ch_${item.id}_$idx" }) { _, item ->
+                        itemsIndexed(stableDrawerChannels, key = { _, item -> "drawer_ch_${item.id}_${item.streamUrl}" }) { _, item ->
                             val isCurrent = item.id == activeChannel?.id
                             val itemFav = item.streamUrl in favorites
                             val (itemNow, _) = resolveNowNext(item)
@@ -2310,6 +2365,7 @@ private fun LiveTvClassicSplitWorkspace(
             Spacer(Modifier.width(metrics.gapXs))
 
             if (sources.size > 1) {
+                val stableClassicSources = remember(sources) { sources.distinctBy { it.id } }
                 LazyRow(
                     state = classicSourceRowState,
                     modifier = Modifier
@@ -2317,7 +2373,7 @@ private fun LiveTvClassicSplitWorkspace(
                         .tvDpadScrollContainer(classicSourceRowState, isVertical = false),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
-                    itemsIndexed(sources, key = { idx, src -> "classic_src_${src.id}_$idx" }) { _, src ->
+                    itemsIndexed(stableClassicSources, key = { _, src -> "classic_src_${src.id}" }) { _, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
@@ -2492,6 +2548,9 @@ private fun LiveTvClassicSplitWorkspace(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                    val stableClassicRecent = remember(recentChannels) {
+                        recentChannels.distinctBy { "${it.id}_${it.streamUrl}" }
+                    }
                     LazyRow(
                         state = classicRecentRowState,
                         modifier = Modifier
@@ -2499,7 +2558,7 @@ private fun LiveTvClassicSplitWorkspace(
                             .tvDpadScrollContainer(classicRecentRowState, isVertical = false),
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
-                        itemsIndexed(recentChannels, key = { idx, rec -> "recent_${rec.id}_$idx" }) { _, rec ->
+                        itemsIndexed(stableClassicRecent, key = { _, rec -> "recent_${rec.id}_${rec.streamUrl}" }) { _, rec ->
                             val isCur = activeChannel?.id == rec.id
                             Row(
                                 modifier = Modifier
@@ -2673,12 +2732,13 @@ private fun LiveTvClassicSplitWorkspace(
                         letterSpacing = metrics.scaledSp(1.2f),
                         modifier = Modifier.padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(2f))
                     )
+                    val stableClassicCategories = remember(categories) { categories.distinct() }
                     LazyColumn(
                         state = classicCatListState,
                         modifier = Modifier.tvDpadScrollContainer(classicCatListState, isVertical = true),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        itemsIndexed(categories, key = { idx, cat -> "classic_cat_${cat}_$idx" }) { _, cat ->
+                        itemsIndexed(stableClassicCategories, key = { _, cat -> "classic_cat_$cat" }) { _, cat ->
                             val isSelected = selectedCategory == cat
                             val count = when (cat) {
                                 "All" -> categoryCounts["all"] ?: 0
@@ -2766,12 +2826,15 @@ private fun LiveTvClassicSplitWorkspace(
                             )
                         }
                     } else {
+                        val stableClassicChannels = remember(filteredChannels) {
+                            filteredChannels.distinctBy { "${it.id}_${it.streamUrl}" }
+                        }
                         LazyColumn(
                             state = classicChListState,
                             modifier = Modifier.tvDpadScrollContainer(classicChListState, isVertical = true),
                             verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                         ) {
-                            itemsIndexed(filteredChannels, key = { idx, channel -> "classic_ch_${channel.id}_$idx" }) { _, channel ->
+                            itemsIndexed(stableClassicChannels, key = { _, channel -> "classic_ch_${channel.id}_${channel.streamUrl}" }) { _, channel ->
                                 val isCurrent = activeChannel?.id == channel.id
                                 val isFav = channel.streamUrl in favorites
                                 val (nowProg, _) = resolveNowNext(channel)
@@ -3315,6 +3378,15 @@ private fun LiveTvGeoBypassRecoveryCard(
         }
     }
 }
+
+private data class LiveVideoSurfaceArgs(
+    val player: ExoPlayer,
+    val resizeMode: Int,
+    val aiEnhanceMode: AiEnhanceMode,
+    val aiEnhanceStrength: Float,
+    val splitCompare: Boolean,
+    val modifier: Modifier
+)
 
 // Reusable GPU GLSL AI-Enhance ExoPlayer surface host for both Mini-Preview and Fullscreen Live TV
 @OptIn(UnstableApi::class)
@@ -4174,13 +4246,14 @@ private fun IptvSourcesManagerSheet(
                                 Text("Scan the Phone QR code or enter an M3U URL to load your channels.", color = palette.textMuted, fontSize = modalMetrics.labelSp)
                             }
                         } else {
+                            val stableSavedSources = remember(sources) { sources.distinctBy { it.id } }
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(max = modalMetrics.pctH(0.48f, min = modalMetrics.scaledDp(180f), max = modalMetrics.scaledDp(290f))),
                                 verticalArrangement = Arrangement.spacedBy(modalMetrics.gapSm)
                             ) {
-                                itemsIndexed(sources, key = { idx, src -> "saved_src_${src.id}_$idx" }) { idx, src ->
+                                itemsIndexed(stableSavedSources, key = { _, src -> "saved_src_${src.id}" }) { idx, src ->
                                     val isCurrentSource = src.id == activeSourceId
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),

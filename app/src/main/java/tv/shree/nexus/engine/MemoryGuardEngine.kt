@@ -296,12 +296,14 @@ object MemoryGuardEngine {
                 MemoryPressureTier.MODERATE -> {
                     ExoPlayerPool.evictIdle()
                     VideoThumbCache.trimHalf()
+                    StreamThumbnailExtractor.trimHalf()
                     YourTubeHubEngine.trimThumbCacheHalf()
                     WorkspaceSessionCache.pruneExpiredEpg()
                 }
                 MemoryPressureTier.LOW -> {
                     ExoPlayerPool.evictIdle()
                     VideoThumbCache.clear()
+                    StreamThumbnailExtractor.clearCache()
                     YourTubeHubEngine.clearThumbCache()
                     TelegramStreamProxy.trimBlockCaches(evictIdleEntries = false)
                     WorkspaceSessionCache.evictOnLowMemory(keepActiveLiveChannels = keepActiveLiveChannels)
@@ -310,12 +312,11 @@ object MemoryGuardEngine {
                 MemoryPressureTier.CRITICAL -> {
                     ExoPlayerPool.evictIdle()
                     VideoThumbCache.clear()
+                    StreamThumbnailExtractor.clearCache()
                     YourTubeHubEngine.clearThumbCache()
                     TelegramStreamProxy.trimBlockCaches(evictIdleEntries = true)
                     WorkspaceSessionCache.evictOnLowMemory(keepActiveLiveChannels = keepActiveLiveChannels)
                     _trimEpoch.value = _trimEpoch.value + 1
-                    // Hint ART GC only on critical OOM / LMKD cliff so reclaimed bitmap buffers return promptly
-                    Runtime.getRuntime().gc()
                 }
             }
         }

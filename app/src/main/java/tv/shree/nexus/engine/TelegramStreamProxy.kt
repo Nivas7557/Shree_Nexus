@@ -63,6 +63,7 @@ object TelegramStreamProxy {
     ) {
         val activeConnections = AtomicInteger(0)
         val writeLock = Any()
+        val progressLock = Object()
         // 16 x 512 KB (8 MB max) verified-complete block cache
         val blockCacheLock = Any()
         val blockCache = object : LinkedHashMap<Long, ByteArray>(20, 0.75f, true) {
@@ -71,6 +72,12 @@ object TelegramStreamProxy {
             }
         }
         internal val inFlightBlocks = ConcurrentHashMap<Long, CompletableDeferred<RangeChunkResult?>>()
+
+        fun notifyProgressWaiters() {
+            synchronized(progressLock) {
+                progressLock.notifyAll()
+            }
+        }
 
         fun releaseResources(deleteTempFile: Boolean) {
             synchronized(blockCacheLock) {
@@ -83,6 +90,7 @@ object TelegramStreamProxy {
                 runCatching { cacheOutput?.close() }
                 cacheOutput = null
             }
+            notifyProgressWaiters()
             if (deleteTempFile) {
                 runCatching { cacheFile?.delete() }
             }
@@ -460,6 +468,7 @@ object TelegramStreamProxy {
         val wv = entry.webViewRef.get() ?: run {
             entry.isFailed = true
             entry.isFinished = true
+            entry.notifyProgressWaiters()
             return
         }
         val js = "if (window.__shreeStartTgProgressive) { window.__shreeStartTgProgressive(${JSONObject.quote(entry.id)}, ${JSONObject.quote(entry.sourceUrl)}); }"
@@ -468,6 +477,7 @@ object TelegramStreamProxy {
                 .onFailure {
                     entry.isFailed = true
                     entry.isFinished = true
+                    entry.notifyProgressWaiters()
                 }
         }
     }
@@ -478,6 +488,7 @@ object TelegramStreamProxy {
         synchronized(entry.writeLock) {
             if (totalBytes > 0L) entry.knownSize = totalBytes
         }
+        entry.notifyProgressWaiters()
     }
 
     // Append a progressive Base64 chunk asynchronously off the WebView JavaBridge thread with throttled disk-space checks
@@ -501,6 +512,7 @@ object TelegramStreamProxy {
                         entry.isFinished = true
                         runCatching { out.close() }
                         entry.cacheOutput = null
+                        entry.notifyProgressWaiters()
                         return@synchronized
                     }
                 }
@@ -516,6 +528,7 @@ object TelegramStreamProxy {
                     entry.isFinished = true
                 }
             }
+            entry.notifyProgressWaiters()
         }
     }
 
@@ -538,6 +551,7 @@ object TelegramStreamProxy {
                     runCatching { entry.cacheFile?.delete() }
                 }
             }
+            entry.notifyProgressWaiters()
         }
     }
 
@@ -658,8 +672,17 @@ object TelegramStreamProxy {
         }
 
         val waitStart = System.currentTimeMillis()
-        while (entry.bytesWritten <= 0L && !entry.isFinished && (System.currentTimeMillis() - waitStart) < PROGRESSIVE_WAIT_TIMEOUT_MS) {
-            Thread.sleep(40)
+        synchronized(entry.progressLock) {
+            while (entry.bytesWritten <= 0L && !entry.isFinished) {
+                val remaining = PROGRESSIVE_WAIT_TIMEOUT_MS - (System.currentTimeMillis() - waitStart)
+                if (remaining <= 0L) break
+                try {
+                    entry.progressLock.wait(minOf(remaining, 250L))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
         }
         if (entry.isFailed && entry.bytesWritten <= 0L) {
             writeSimpleResponse(output, 502, "Telegram stream failed")
@@ -772,8 +795,13 @@ object TelegramStreamProxy {
                     } else if (entry.isFinished) {
                         break
                     } else {
-                        if (System.currentTimeMillis() - idleSince > PROGRESSIVE_IDLE_TIMEOUT_MS) break
-                        Thread.sleep(35)
+                        val elapsedIdle = System.currentTimeMillis() - idleSince
+                        if (elapsedIdle > PROGRESSIVE_IDLE_TIMEOUT_MS) break
+                        synchronized(entry.progressLock) {
+                            if (entry.bytesWritten <= cursor && !entry.isFinished) {
+                                runCatching { entry.progressLock.wait(250L) }.onFailure { return }
+                            }
+                        }
                     }
                 }
                 runCatching { output.flush() }

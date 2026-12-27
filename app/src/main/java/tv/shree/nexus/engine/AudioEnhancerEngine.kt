@@ -1,11 +1,10 @@
 package tv.shree.nexus.engine
 
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
@@ -19,7 +18,7 @@ import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.CentralPlayerFlavor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.Calendar
+import java.time.LocalTime
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -238,6 +237,8 @@ object AudioAiEngine {
         private var pendingCandidate: AudioEnhanceMode? = null
         private var pendingStreak: Int = 0
         private var lockedInitialWindow: Boolean = false
+        private var cachedHourOfDay: Int = 12
+        private var lastHourSampleElapsedMs: Long = -120_000L
 
         /** Configure PCM input/output format once without reconfiguring AudioTrack on preset changes. */
         override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
@@ -653,7 +654,12 @@ object AudioAiEngine {
             }
 
             val crestDb = (emaPeakDb - emaRmsDb).coerceIn(0f, 28f)
-            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (nowElapsed - lastHourSampleElapsedMs >= 60_000L) {
+                lastHourSampleElapsedMs = nowElapsed
+                cachedHourOfDay = runCatching { LocalTime.now().hour }.getOrDefault(12)
+            }
+            val hour = cachedHourOfDay
             val isLateNight = hour >= 22 || hour < 6
 
             val (detectedMode, sceneLabel) = when {
@@ -838,7 +844,6 @@ fun AudioEnhancerEffect(
 ) {
     val safeBoostDb = boostDb.coerceIn(0, AudioAiEngine.MAX_SAFE_BOOST_DB)
     val shouldEngageDsp = audioSessionId > 0 && (mode != AudioEnhanceMode.OFF || safeBoostDb > 0 || normalizeLoudness)
-    val aiTelemetry by AudioAiEngine.telemetry.collectAsStateWithLifecycle()
 
     LaunchedEffect(mode, shouldEngageDsp) {
         AudioAiEngine.setAutoAnalysisEnabled(shouldEngageDsp && mode == AudioEnhanceMode.AUTO)
@@ -848,7 +853,7 @@ fun AudioEnhancerEffect(
         AudioAiEngine.setLoudnessNormEnabled(audioSessionId > 0 && normalizeLoudness)
     }
 
-    LaunchedEffect(audioSessionId, mode, safeBoostDb, aiTelemetry.resolvedMode, aiTelemetry.headroomTrimDb) {
+    LaunchedEffect(audioSessionId, mode, safeBoostDb) {
         AudioAiEngine.updateUserDspConfig(
             mode = if (audioSessionId > 0) mode else AudioEnhanceMode.OFF,
             boostDb = if (audioSessionId > 0) safeBoostDb else 0

@@ -1,6 +1,9 @@
 package tv.shree.nexus
 
 import android.app.Application
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import tv.shree.nexus.engine.CrashLogger
 import tv.shree.nexus.engine.MemoryGuardEngine
 
@@ -11,6 +14,11 @@ import tv.shree.nexus.engine.MemoryGuardEngine
  * background sync jobs execute on low-RAM 2K Google TV boxes.
  */
 class ShreeNexusApplication : Application() {
+
+    companion object {
+        // Shared application-scoped IO dispatcher for non-blocking disposal and cleanup work
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
 
     override fun onCreate() {
         super.onCreate()

@@ -247,6 +247,7 @@ fun LiveTvCinemaStageLayout(
             }
 
             if (hasSources) {
+                val stableStageSources = remember(sources) { sources.distinctBy { it.id } }
                 LazyRow(
                     state = sourceRowState,
                     modifier = Modifier
@@ -254,7 +255,7 @@ fun LiveTvCinemaStageLayout(
                         .tvDpadScrollContainer(sourceRowState, isVertical = false),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
-                    itemsIndexed(sources, key = { idx, src -> "stage_src_${src.id}_$idx" }) { _, src ->
+                    itemsIndexed(stableStageSources, key = { _, src -> "stage_src_${src.id}" }) { _, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
@@ -657,6 +658,9 @@ fun LiveTvCinemaStageLayout(
                     )
                 }
             } else {
+                val stableDisplayChannels = remember(displayChannels) {
+                    displayChannels.distinctBy { "${it.id}_${it.streamUrl}" }
+                }
                 LazyRow(
                     state = ribbonRowState,
                     modifier = Modifier
@@ -666,7 +670,7 @@ fun LiveTvCinemaStageLayout(
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(displayChannels, key = { idx, item -> "ribbon_${item.id}_$idx" }) { _, item ->
+                    itemsIndexed(stableDisplayChannels, key = { _, item -> "ribbon_${item.id}_${item.streamUrl}" }) { _, item ->
                         val isCurrent = activeChannel?.id == item.id
                         val isFav = item.streamUrl in favorites
                         val isDead = item.streamUrl in deadChannelUrls
@@ -1126,6 +1130,14 @@ fun LiveTvAmbientCurtainLayout(
                     }
                 }
 
+                val stableCurtainCategories = remember(categories) { categories.distinct() }
+                val stableCurtainRecent = remember(recentChannels) {
+                    recentChannels.distinctBy { "${it.id}_${it.streamUrl}" }
+                }
+                val stableCurtainChannels = remember(filteredChannels) {
+                    filteredChannels.distinctBy { "${it.id}_${it.streamUrl}" }
+                }
+
                 // Floating Category Pills docked inside Curtain
                 LazyRow(
                     state = curtainCatRowState,
@@ -1134,7 +1146,7 @@ fun LiveTvAmbientCurtainLayout(
                         .tvDpadScrollContainer(curtainCatRowState, isVertical = false),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
-                    itemsIndexed(categories, key = { idx, cat -> "curtain_cat_${cat}_$idx" }) { _, cat ->
+                    itemsIndexed(stableCurtainCategories, key = { _, cat -> "curtain_cat_$cat" }) { _, cat ->
                         val isSel = (cat == "Favorites" && (favoritesOnlyTab || selectedCategory == "Favorites")) ||
                             (!favoritesOnlyTab && selectedCategory == cat)
                         CinemaFloatingTabPill(
@@ -1155,7 +1167,7 @@ fun LiveTvAmbientCurtainLayout(
                 }
 
                 // Compact Recent Strip inside Curtain
-                if (recentChannels.isNotEmpty()) {
+                if (stableCurtainRecent.isNotEmpty()) {
                     LazyRow(
                         state = curtainRecentRowState,
                         modifier = Modifier
@@ -1163,7 +1175,7 @@ fun LiveTvAmbientCurtainLayout(
                             .tvDpadScrollContainer(curtainRecentRowState, isVertical = false),
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        itemsIndexed(recentChannels, key = { idx, rec -> "curtain_rec_${rec.id}_$idx" }) { _, rec ->
+                        itemsIndexed(stableCurtainRecent, key = { _, rec -> "curtain_rec_${rec.id}_${rec.streamUrl}" }) { _, rec ->
                             val isCur = activeChannel?.id == rec.id
                             Box(
                                 modifier = Modifier
@@ -1193,7 +1205,7 @@ fun LiveTvAmbientCurtainLayout(
                         .tvDpadScrollContainer(curtainChannelListState, isVertical = true),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
-                    itemsIndexed(filteredChannels, key = { idx, item -> "curtain_ch_${item.id}_$idx" }) { _, item ->
+                    itemsIndexed(stableCurtainChannels, key = { _, item -> "curtain_ch_${item.id}_${item.streamUrl}" }) { _, item ->
                         val isCurrent = activeChannel?.id == item.id
                         val isFav = item.streamUrl in favorites
                         val isDead = item.streamUrl in deadChannelUrls
@@ -1523,6 +1535,7 @@ fun LiveTvZenTwoPaneLayout(
                 }
             }
             if (hasSources) {
+                val stableZenSources = remember(sources) { sources.distinctBy { it.id } }
                 LazyRow(
                     state = sourceRowState,
                     modifier = Modifier
@@ -1530,7 +1543,7 @@ fun LiveTvZenTwoPaneLayout(
                         .tvDpadScrollContainer(sourceRowState, isVertical = false),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                 ) {
-                    itemsIndexed(sources, key = { idx, src -> "zen_src_${src.id}_$idx" }) { _, src ->
+                    itemsIndexed(stableZenSources, key = { _, src -> "zen_src_${src.id}" }) { _, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
@@ -1594,6 +1607,7 @@ fun LiveTvZenTwoPaneLayout(
         }
 
         // Top Floating Category Pills with Luminous Underline Indicators
+        val stableZenCategories = remember(categories) { categories.distinct() }
         LazyRow(
             state = catRowState,
             modifier = Modifier
@@ -1602,7 +1616,7 @@ fun LiveTvZenTwoPaneLayout(
             horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            itemsIndexed(categories, key = { idx, cat -> "zen_cat_${cat}_$idx" }) { _, cat ->
+            itemsIndexed(stableZenCategories, key = { _, cat -> "zen_cat_$cat" }) { _, cat ->
                 val isSelected = (cat == "Favorites" && (favoritesOnlyTab || selectedCategory == "Favorites")) ||
                     (!favoritesOnlyTab && selectedCategory == cat)
                 val count = when (cat) {
@@ -1663,7 +1677,13 @@ fun LiveTvZenTwoPaneLayout(
                     ),
                 verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                if (recentTop5.isNotEmpty()) {
+                val stableZenRecent = remember(recentTop5) {
+                    recentTop5.distinctBy { "${it.id}_${it.streamUrl}" }
+                }
+                val stableZenChannels = remember(filteredChannels) {
+                    filteredChannels.distinctBy { "${it.id}_${it.streamUrl}" }
+                }
+                if (stableZenRecent.isNotEmpty()) {
                     LazyRow(
                         state = recentRowState,
                         modifier = Modifier
@@ -1671,7 +1691,7 @@ fun LiveTvZenTwoPaneLayout(
                             .tvDpadScrollContainer(recentRowState, isVertical = false),
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        itemsIndexed(recentTop5, key = { idx, rec -> "zen_rec_${rec.id}_$idx" }) { _, rec ->
+                        itemsIndexed(stableZenRecent, key = { _, rec -> "zen_rec_${rec.id}_${rec.streamUrl}" }) { _, rec ->
                             val isCur = activeChannel?.id == rec.id
                             Box(
                                 modifier = Modifier
@@ -1699,7 +1719,7 @@ fun LiveTvZenTwoPaneLayout(
                         .tvDpadScrollContainer(channelListState, isVertical = true),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
-                    itemsIndexed(filteredChannels, key = { idx, item -> "zen_ch_${item.id}_$idx" }) { _, item ->
+                    itemsIndexed(stableZenChannels, key = { _, item -> "zen_ch_${item.id}_${item.streamUrl}" }) { _, item ->
                         val isCurrent = activeChannel?.id == item.id
                         val isFav = item.streamUrl in favorites
                         val isDead = item.streamUrl in deadChannelUrls

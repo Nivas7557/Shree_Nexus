@@ -371,22 +371,28 @@ internal fun ActiveVideoPlaybackStage(
 
     val subtitleFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { pickedUri ->
         if (pickedUri != null) {
-            runCatching {
-                val bytes = context.contentResolver.openInputStream(pickedUri)?.use { it.readBytes() } ?: ByteArray(0)
-                val cues = OnlineSubtitleEngine.extractSubtitleFromBytes(bytes, pickedUri.lastPathSegment.orEmpty())
-                if (cues.isNotEmpty()) {
-                    externalSubtitleCues = cues
-                    externalSubtitleLabel = pickedUri.lastPathSegment?.substringAfterLast('/')?.take(32) ?: "Local Subtitle"
-                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                        .buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                        .build()
-                    Toast.makeText(context, "Loaded ${cues.size} subtitle lines", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "No readable .srt or .vtt cues in file", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val cuesResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bytes = context.contentResolver.openInputStream(pickedUri)?.use { it.readBytes() } ?: ByteArray(0)
+                        OnlineSubtitleEngine.extractSubtitleFromBytes(bytes, pickedUri.lastPathSegment.orEmpty())
+                    }
                 }
-            }.onFailure {
-                Toast.makeText(context, "Unable to read subtitle file", Toast.LENGTH_SHORT).show()
+                cuesResult.onSuccess { cues ->
+                    if (cues.isNotEmpty()) {
+                        externalSubtitleCues = cues
+                        externalSubtitleLabel = pickedUri.lastPathSegment?.substringAfterLast('/')?.take(32) ?: "Local Subtitle"
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            .build()
+                        Toast.makeText(context, "Loaded ${cues.size} subtitle lines", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "No readable .srt or .vtt cues in file", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure {
+                    Toast.makeText(context, "Unable to read subtitle file", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }

@@ -204,9 +204,11 @@ fun ShreeSurfPointerOverlay(
             isHoveringClickable = false
             return@LaunchedEffect
         }
-        snapshotFlow { cursorX to cursorY }
+        snapshotFlow { cursorX.toInt() to cursorY.toInt() }
             .distinctUntilChanged()
-            .collectLatest { (cx, cy) ->
+            .collectLatest { (vxInt, vyInt) ->
+                val cx = vxInt.toFloat()
+                val cy = vyInt.toFloat()
                 // Dispatch native mouse hover event immediately so CSS :hover states stay responsive
                 runCatching {
                     val now = SystemClock.uptimeMillis()

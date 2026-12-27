@@ -8,6 +8,7 @@ import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.view.Choreographer
 import android.view.Surface
 import android.view.SurfaceView
 import android.view.TextureView
@@ -23,10 +24,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLContext
@@ -335,9 +335,17 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     private val renderLock = Any()
     private var renderThread: HandlerThread? = null
     private var renderHandler: Handler? = null
+    @Volatile
+    private var glChoreographer: Choreographer? = null
     private val released = AtomicBoolean(false)
+    private val glPipelineActive = AtomicBoolean(false)
     private val pendingFrames = AtomicInteger(0)
     private val drawScheduled = AtomicBoolean(false)
+    private val pendingDestroySurfaceTexture = AtomicReference<SurfaceTexture?>(null)
+    private val vsyncFrameCallback = Choreographer.FrameCallback {
+        drawScheduled.set(false)
+        drawFrame(forceRedraw = false)
+    }
 
     private var egl: EGL10? = null
     private var eglDisplay: EGLDisplay = EGL10.EGL_NO_DISPLAY
@@ -443,7 +451,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
     /** Release renderer asynchronously so Compose disposal and fullscreen transitions never stall Main Thread. */
     fun forceRelease() {
-        stopRenderer(syncWait = false)
+        stopRendererAsync()
     }
 
     /** Synchronize video dimensions with the GL thread while clamping to a RAM/GPU-safe TV ceiling. */
@@ -485,6 +493,21 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
+    private fun scheduleDrawOnVsync() {
+        if (released.get() || fallbackDirectMode) return
+        if (drawScheduled.compareAndSet(false, true)) {
+            val choreo = glChoreographer
+            if (choreo != null) {
+                choreo.postFrameCallback(vsyncFrameCallback)
+            } else {
+                renderHandler?.post {
+                    drawScheduled.set(false)
+                    drawFrame(forceRedraw = false)
+                }
+            }
+        }
+    }
+
     private fun requestRedraw() {
         if (!fallbackDirectMode && !released.get()) {
             renderHandler?.post { drawFrame(forceRedraw = true) }
@@ -507,16 +530,28 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
-    // Android TextureView requires GL surface detach before returning true; cap wait tightly to prevent ANR jank
+    // Hand off SurfaceTexture ownership to the GL teardown thread so Main Thread never stalls on eglDestroySurface
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-        stopRenderer(syncWait = true, maxWaitMs = 90L)
         outputTextureRef = null
-        return true
+        stopRendererAsync()
+        if (!glPipelineActive.get()) {
+            pendingDestroySurfaceTexture.getAndSet(null)
+            return true
+        }
+        pendingDestroySurfaceTexture.set(surface)
+        if (!glPipelineActive.get()) {
+            val unclaimed = pendingDestroySurfaceTexture.getAndSet(null)
+            return unclaimed != null
+        }
+        return false
     }
 
     /** Start dedicated EGL/GLES20 shader thread for the new TextureView SurfaceTexture. */
     private fun startRenderer(outputSurfaceTexture: SurfaceTexture) {
-        stopRenderer(syncWait = false)
+        stopRendererAsync()
+        pendingDestroySurfaceTexture.getAndSet(null)?.let { stale ->
+            runCatching { stale.release() }
+        }
         released.set(false)
         pendingFrames.set(0)
         drawScheduled.set(false)
@@ -529,6 +564,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
         handler.post {
             if (released.get()) return@post
+            glChoreographer = runCatching { Choreographer.getInstance() }.getOrNull()
             val ok = initGlPipeline(outputSurfaceTexture)
             if (released.get()) {
                 releaseGlPipeline()
@@ -571,12 +607,14 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         releaseGlPipeline(keepFallbackDirectSurface = true)
     }
 
-    /** Shut down the GL render thread and release GPU resources cleanly with optional bounded wait. */
-    private fun stopRenderer(syncWait: Boolean, maxWaitMs: Long = 90L) {
+    /** Shut down the GL render thread and release GPU resources cleanly without blocking Main Thread. */
+    private fun stopRendererAsync() {
         val thread = renderThread ?: return
         val handler = renderHandler
+        val choreo = glChoreographer
         renderThread = null
         renderHandler = null
+        glChoreographer = null
         released.set(true)
         pendingFrames.set(0)
         drawScheduled.set(false)
@@ -589,22 +627,22 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
         if (handler != null) {
             handler.removeCallbacksAndMessages(null)
-            val latch = if (syncWait) CountDownLatch(1) else null
             val posted = handler.post {
                 try {
+                    runCatching { choreo?.removeFrameCallback(vsyncFrameCallback) }
                     releaseGlPipeline()
                 } finally {
-                    latch?.countDown()
                     thread.quitSafely()
                 }
             }
             if (!posted) {
-                latch?.countDown()
+                glPipelineActive.set(false)
+                pendingDestroySurfaceTexture.getAndSet(null)?.let { runCatching { it.release() } }
                 thread.quitSafely()
-            } else if (latch != null) {
-                runCatching { latch.await(maxWaitMs.coerceAtLeast(16L), TimeUnit.MILLISECONDS) }
             }
         } else {
+            glPipelineActive.set(false)
+            pendingDestroySurfaceTexture.getAndSet(null)?.let { runCatching { it.release() } }
             thread.quitSafely()
         }
     }
@@ -644,6 +682,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             val surf = eglInst.eglCreateWindowSurface(display, config, outputSurfaceTexture, null)
             if (surf == null || surf == EGL10.EGL_NO_SURFACE) return false
             eglSurface = surf
+            glPipelineActive.set(true)
 
             if (!eglInst.eglMakeCurrent(display, surf, surf, ctx)) return false
 
@@ -691,12 +730,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 setOnFrameAvailableListener({
                     if (!released.get()) {
                         pendingFrames.incrementAndGet()
-                        if (drawScheduled.compareAndSet(false, true)) {
-                            renderHandler?.post {
-                                drawScheduled.set(false)
-                                drawFrame(forceRedraw = false)
-                            }
-                        }
+                        scheduleDrawOnVsync()
                     }
                 }, renderHandler)
             }
@@ -724,7 +758,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 // Drain queued frames up to latest decoded image so BufferQueue never backlogs or stutters
                 val count = pendingFrames.getAndSet(0)
                 if (count > 0) {
-                    val drainSteps = count.coerceAtMost(4)
+                    val drainSteps = count.coerceAtMost(12)
                     for (i in 0 until drainSteps) {
                         st.updateTexImage()
                     }
@@ -792,50 +826,54 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             }
         }
 
-        // Schedule follow-up draw pass only if another frame arrived during swap
-        if (!released.get() && !fallbackDirectMode && pendingFrames.get() > 0 && drawScheduled.compareAndSet(false, true)) {
-            renderHandler?.post {
-                drawScheduled.set(false)
-                drawFrame(forceRedraw = false)
-            }
+        // Schedule follow-up VSync draw pass only if another frame arrived during swap
+        if (!released.get() && !fallbackDirectMode && pendingFrames.get() > 0) {
+            scheduleDrawOnVsync()
         }
     }
 
     /** Tear down GLSL program, OES texture, EGL context/surface, and terminate EGLDisplay cleanly. */
     private fun releaseGlPipeline(keepFallbackDirectSurface: Boolean = false) {
         synchronized(renderLock) {
-            runCatching {
-                videoSurface?.release()
-                videoSurface = null
-                videoSurfaceTexture?.setOnFrameAvailableListener(null)
-                videoSurfaceTexture?.release()
-                videoSurfaceTexture = null
-                if (!keepFallbackDirectSurface) {
-                    fallbackDirectSurface?.release()
-                    fallbackDirectSurface = null
-                }
+            try {
+                runCatching {
+                    videoSurface?.release()
+                    videoSurface = null
+                    videoSurfaceTexture?.setOnFrameAvailableListener(null)
+                    videoSurfaceTexture?.release()
+                    videoSurfaceTexture = null
+                    if (!keepFallbackDirectSurface) {
+                        fallbackDirectSurface?.release()
+                        fallbackDirectSurface = null
+                    }
 
-                if (oesTextureId != 0) {
-                    GLES20.glDeleteTextures(1, intArrayOf(oesTextureId), 0)
-                    oesTextureId = 0
+                    if (oesTextureId != 0) {
+                        GLES20.glDeleteTextures(1, intArrayOf(oesTextureId), 0)
+                        oesTextureId = 0
+                    }
+                    if (glProgram != 0) {
+                        GLES20.glDeleteProgram(glProgram)
+                        glProgram = 0
+                    }
+                    aPosLoc = -1
+                    aTexLoc = -1
+                    val eglInst = egl
+                    if (eglInst != null && eglDisplay != EGL10.EGL_NO_DISPLAY) {
+                        eglInst.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT)
+                        if (eglSurface != EGL10.EGL_NO_SURFACE) eglInst.eglDestroySurface(eglDisplay, eglSurface)
+                        if (eglContext != EGL10.EGL_NO_CONTEXT) eglInst.eglDestroyContext(eglDisplay, eglContext)
+                        eglInst.eglTerminate(eglDisplay)
+                    }
+                    eglSurface = EGL10.EGL_NO_SURFACE
+                    eglContext = EGL10.EGL_NO_CONTEXT
+                    eglDisplay = EGL10.EGL_NO_DISPLAY
+                    egl = null
                 }
-                if (glProgram != 0) {
-                    GLES20.glDeleteProgram(glProgram)
-                    glProgram = 0
+            } finally {
+                glPipelineActive.set(false)
+                pendingDestroySurfaceTexture.getAndSet(null)?.let { st ->
+                    runCatching { st.release() }
                 }
-                aPosLoc = -1
-                aTexLoc = -1
-                val eglInst = egl
-                if (eglInst != null && eglDisplay != EGL10.EGL_NO_DISPLAY) {
-                    eglInst.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT)
-                    if (eglSurface != EGL10.EGL_NO_SURFACE) eglInst.eglDestroySurface(eglDisplay, eglSurface)
-                    if (eglContext != EGL10.EGL_NO_CONTEXT) eglInst.eglDestroyContext(eglDisplay, eglContext)
-                    eglInst.eglTerminate(eglDisplay)
-                }
-                eglSurface = EGL10.EGL_NO_SURFACE
-                eglContext = EGL10.EGL_NO_CONTEXT
-                eglDisplay = EGL10.EGL_NO_DISPLAY
-                egl = null
             }
         }
     }

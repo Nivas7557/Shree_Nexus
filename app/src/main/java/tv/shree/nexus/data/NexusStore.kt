@@ -55,13 +55,66 @@ class NexusStore(context: Context) {
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences("shree_nexus_prefs_v2", Context.MODE_PRIVATE)
 
-    // Dedicated single-thread FIFO writer that serializes JSON encoding and SharedPreferences mutations off the UI thread
-    private val writeLock = Any()
-    private val ioWriter = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "NexusStore-IO").apply { isDaemon = true }
+    companion object {
+        // Shared single-thread FIFO writer across all NexusStore instances so helper callers never spawn extra IO threads
+        private val writeLock = Any()
+        private val cacheLock = Any()
+        private val ioWriter = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "NexusStore-IO").apply { isDaemon = true }
+        }
+
+        @Volatile private var cachedPrefsRef: SharedPreferences? = null
+        @Volatile private var cachedSettings: NexusSettingsState? = null
+        @Volatile private var cachedBlockedSelectorsByHost: Map<String, Set<String>>? = null
+        @Volatile private var cachedPausedShieldHosts: Set<String>? = null
+        @Volatile private var cachedBookmarks: List<BrowserBookmark>? = null
+        @Volatile private var cachedBrowserHistory: List<BrowserHistoryItem>? = null
+        @Volatile private var cachedSavedStreams: List<SavedStream>? = null
+        @Volatile private var cachedWatchHistory: List<WatchHistoryItem>? = null
+        @Volatile private var cachedDownloadedStreams: List<DownloadedStreamRecord>? = null
+        @Volatile private var cachedIptvSources: List<IptvPlaylistSource>? = null
+        @Volatile private var cachedLiveTvFavorites: Set<String>? = null
+        @Volatile private var cachedRecentLiveChannels: List<String>? = null
+        @Volatile private var cachedYouTubeChannels: List<tv.shree.nexus.model.YourTubeChannelPin>? = null
+        @Volatile private var cachedYourTubeSearches: List<String>? = null
+        @Volatile private var cachedYourTubeWatches: List<tv.shree.nexus.model.YourTubeVideoItem>? = null
+        @Volatile private var cachedTotalBlockedCount: Int? = null
+        @Volatile private var cachedTotalStreamsCaptured: Int? = null
+        @Volatile private var cachedLastVideoSubSection: VideoSubSection? = null
+
+        private fun ensureCacheForPrefs(prefs: SharedPreferences) {
+            if (cachedPrefsRef !== prefs) {
+                synchronized(cacheLock) {
+                    if (cachedPrefsRef !== prefs) {
+                        cachedPrefsRef = prefs
+                        cachedSettings = null
+                        cachedBlockedSelectorsByHost = null
+                        cachedPausedShieldHosts = null
+                        cachedBookmarks = null
+                        cachedBrowserHistory = null
+                        cachedSavedStreams = null
+                        cachedWatchHistory = null
+                        cachedDownloadedStreams = null
+                        cachedIptvSources = null
+                        cachedLiveTvFavorites = null
+                        cachedRecentLiveChannels = null
+                        cachedYouTubeChannels = null
+                        cachedYourTubeSearches = null
+                        cachedYourTubeWatches = null
+                        cachedTotalBlockedCount = null
+                        cachedTotalStreamsCaptured = null
+                        cachedLastVideoSubSection = null
+                    }
+                }
+            }
+        }
     }
 
-    // Queue a persistence block onto the serialized background writer without throwing on Main Thread
+    init {
+        ensureCacheForPrefs(prefs)
+    }
+
+    // Queue a persistence block onto the shared serialized background writer without blocking the caller thread
     private fun enqueueWrite(block: () -> Unit) {
         ioWriter.execute {
             synchronized(writeLock) {
@@ -74,32 +127,52 @@ class NexusStore(context: Context) {
         ioWriter.submit {}.get()
     }
 
-    @Volatile
-    private var cachedBlockedSelectorsByHost: Map<String, Set<String>>? = null
-
-    @Volatile
-    private var cachedPausedShieldHosts: Set<String>? = null
-
     // Load all user preferences (layout, theme, shield, AI+ enhance, UA mode, and ExoPlayer tuning) with safe defaults
     fun loadSettings(): NexusSettingsState {
+        ensureCacheForPrefs(prefs)
+        cachedSettings?.let { return it }
         // One-time safe migration: ensure ShreeVPN defaults to OFF on existing installs (users can enable manually in Settings > ShreeVPN)
-        if (!prefs.getBoolean("browser_vpn_v4_default_off", false)) {
-            prefs.edit()
-                .putBoolean("browser_vpn_enabled", false)
-                .putBoolean("browser_vpn_auto_bookmarks", false)
-                .putBoolean("browser_vpn_v4_default_off", true)
-                .apply()
-        }
-        // One-time safe migration: align AI Video Enhance with compiled defaults on legacy builds lacking explicit key
-        if (!prefs.getBoolean("ai_enhance_auto_v2_migrated", false)) {
+        val needsVpnReset = !prefs.getBoolean("browser_vpn_v4_default_off", false)
+        val needsAiMigration = !prefs.getBoolean("ai_enhance_auto_v2_migrated", false)
+        var migratedAiEnabled = false
+        var migratedAiMode: String? = null
+        if (needsAiMigration) {
             val prevEnabled = prefs.getBoolean("ai_enhance_enabled", false)
             val prevMode = prefs.getString("ai_enhance_mode", null)
-            val editor = prefs.edit().putBoolean("ai_enhance_auto_v2_migrated", true)
             if (!prevEnabled || prevMode.isNullOrBlank()) {
-                editor.putBoolean("ai_enhance_enabled", CompiledSettingDefaults.aiEnhanceEnabled)
-                editor.putString("ai_enhance_mode", CompiledSettingDefaults.aiEnhanceModeId)
+                migratedAiEnabled = CompiledSettingDefaults.aiEnhanceEnabled
+                migratedAiMode = CompiledSettingDefaults.aiEnhanceModeId
             }
-            editor.apply()
+        }
+        val needsPlayerDownMigration = !prefs.getBoolean("migrated_player_down_controls_v1", false)
+        val rawPlayerDown = prefs.getString("player_key_down", CompiledSettingDefaults.playerKeyDownId)
+            ?: CompiledSettingDefaults.playerKeyDownId
+        val resolvedPlayerDown = if (needsPlayerDownMigration && rawPlayerDown == "playback_tools") {
+            "show_controls"
+        } else {
+            rawPlayerDown
+        }
+        if (needsVpnReset || needsAiMigration || needsPlayerDownMigration) {
+            enqueueWrite {
+                val editor = prefs.edit()
+                if (needsVpnReset) {
+                    editor.putBoolean("browser_vpn_enabled", false)
+                        .putBoolean("browser_vpn_auto_bookmarks", false)
+                        .putBoolean("browser_vpn_v4_default_off", true)
+                }
+                if (needsAiMigration) {
+                    editor.putBoolean("ai_enhance_auto_v2_migrated", true)
+                    if (migratedAiMode != null) {
+                        editor.putBoolean("ai_enhance_enabled", migratedAiEnabled)
+                        editor.putString("ai_enhance_mode", migratedAiMode)
+                    }
+                }
+                if (needsPlayerDownMigration) {
+                    editor.putString("player_key_down", resolvedPlayerDown)
+                        .putBoolean("migrated_player_down_controls_v1", true)
+                }
+                editor.apply()
+            }
         }
         val savedDialogueBoost = prefs.getBoolean("dialogue_boost_enabled", CompiledSettingDefaults.dialogueBoostEnabled)
         val savedAudioEnhanceMode = prefs.getString("audio_enhance_mode", null)
@@ -135,9 +208,17 @@ class NexusStore(context: Context) {
             virtualCursorEnabled = resolvedVirtualCursor,
             browserNavModeId = resolvedBrowserNavMode,
             cursorSpeed = prefs.getFloat("cursor_speed", CompiledSettingDefaults.cursorSpeed).coerceIn(10f, 32f),
-            aiEnhanceEnabled = prefs.getBoolean("ai_enhance_enabled", CompiledSettingDefaults.aiEnhanceEnabled),
-            aiEnhanceModeId = prefs.getString("ai_enhance_mode", CompiledSettingDefaults.aiEnhanceModeId)
-                ?: CompiledSettingDefaults.aiEnhanceModeId,
+            aiEnhanceEnabled = if (needsAiMigration && migratedAiMode != null) {
+                migratedAiEnabled
+            } else {
+                prefs.getBoolean("ai_enhance_enabled", CompiledSettingDefaults.aiEnhanceEnabled)
+            },
+            aiEnhanceModeId = if (needsAiMigration && migratedAiMode != null) {
+                migratedAiMode
+            } else {
+                prefs.getString("ai_enhance_mode", CompiledSettingDefaults.aiEnhanceModeId)
+                    ?: CompiledSettingDefaults.aiEnhanceModeId
+            },
             aiEnhanceStrength = prefs.getFloat("ai_enhance_strength", 1.0f).coerceIn(0.55f, 1.25f),
             dialogueBoostEnabled = savedDialogueBoost,
             audioEnhanceModeId = savedAudioEnhanceMode,
@@ -185,13 +266,13 @@ class NexusStore(context: Context) {
             transcoderEnabled = prefs.getBoolean("exp_transcoder_enabled", CompiledSettingDefaults.transcoderEnabled),
             transcoderServerUrl = prefs.getString("exp_transcoder_url", "") ?: "",
             transcoderAccessToken = prefs.getString("exp_transcoder_token", "") ?: "",
-            browserVpnEnabled = prefs.getBoolean("browser_vpn_enabled", false),
+            browserVpnEnabled = if (needsVpnReset) false else prefs.getBoolean("browser_vpn_enabled", false),
             browserVpnModeId = prefs.getString("browser_vpn_mode", BrowserVpnMode.AUTO_COUNTRY.id)
                 ?: BrowserVpnMode.AUTO_COUNTRY.id,
             browserVpnCountryCode = prefs.getString("browser_vpn_country", "AUTO") ?: "AUTO",
             browserVpnProxyHost = prefs.getString("browser_vpn_proxy_host", "127.0.0.1") ?: "127.0.0.1",
             browserVpnProxyPort = prefs.getInt("browser_vpn_proxy_port", 8118).coerceIn(1, 65535),
-            browserVpnAutoBookmarks = prefs.getBoolean("browser_vpn_auto_bookmarks", false),
+            browserVpnAutoBookmarks = if (needsVpnReset) false else prefs.getBoolean("browser_vpn_auto_bookmarks", false),
             browserVpnBlockWebRtc = prefs.getBoolean("browser_vpn_block_webrtc", true),
             tvUiModeId = prefs.getString("tv_ui_mode", CompiledSettingDefaults.tvUiModeId)
                 ?: CompiledSettingDefaults.tvUiModeId,
@@ -271,18 +352,7 @@ class NexusStore(context: Context) {
                 ?: CompiledSettingDefaults.playerKeyRightId,
             playerKeyUpId = prefs.getString("player_key_up", CompiledSettingDefaults.playerKeyUpId)
                 ?: CompiledSettingDefaults.playerKeyUpId,
-            playerKeyDownId = run {
-                val migratedKey = "migrated_player_down_controls_v1"
-                val stored = prefs.getString("player_key_down", CompiledSettingDefaults.playerKeyDownId)
-                    ?: CompiledSettingDefaults.playerKeyDownId
-                if (!prefs.getBoolean(migratedKey, false)) {
-                    val migrated = if (stored == "playback_tools") "show_controls" else stored
-                    prefs.edit().putString("player_key_down", migrated).putBoolean(migratedKey, true).apply()
-                    migrated
-                } else {
-                    stored
-                }
-            },
+            playerKeyDownId = resolvedPlayerDown,
             playerKeyOkId = prefs.getString("player_key_ok", CompiledSettingDefaults.playerKeyOkId)
                 ?: CompiledSettingDefaults.playerKeyOkId,
             playerKeyMenuId = prefs.getString("player_key_menu", CompiledSettingDefaults.playerKeyMenuId)
@@ -293,7 +363,11 @@ class NexusStore(context: Context) {
                 ?: CompiledSettingDefaults.playerKeyRewindId,
             playerKeyFastForwardId = prefs.getString("player_key_ff", CompiledSettingDefaults.playerKeyFastForwardId)
                 ?: CompiledSettingDefaults.playerKeyFastForwardId
-        )
+        ).also { loaded ->
+            synchronized(cacheLock) {
+                if (cachedSettings == null) cachedSettings = loaded
+            }
+        }
     }
 
     /**
@@ -321,6 +395,7 @@ class NexusStore(context: Context) {
 
     // Persist updated user settings asynchronously on the background IO writer to keep UI transitions at 60fps
     fun saveSettings(state: NexusSettingsState) {
+        synchronized(cacheLock) { cachedSettings = state }
         enqueueWrite {
             prefs.edit()
                 .putFloat("sidebar_ratio", state.sidebarRatio)
@@ -445,24 +520,47 @@ class NexusStore(context: Context) {
     }
 
     // Read and increment lifetime ad/tracker block counter for the ShreeSurf stats dashboard
-    fun getTotalBlockedCount(): Int = prefs.getInt("lifetime_blocked_count", 0)
+    fun getTotalBlockedCount(): Int {
+        ensureCacheForPrefs(prefs)
+        return cachedTotalBlockedCount ?: synchronized(cacheLock) {
+            cachedTotalBlockedCount ?: prefs.getInt("lifetime_blocked_count", 0).also { cachedTotalBlockedCount = it }
+        }
+    }
+
     fun incrementTotalBlocked(delta: Int = 1): Int {
-        val next = getTotalBlockedCount() + delta
-        prefs.edit().putInt("lifetime_blocked_count", next).apply()
+        val next = synchronized(cacheLock) {
+            val base = cachedTotalBlockedCount ?: prefs.getInt("lifetime_blocked_count", 0)
+            (base + delta).also { cachedTotalBlockedCount = it }
+        }
+        enqueueWrite { prefs.edit().putInt("lifetime_blocked_count", next).apply() }
         return next
     }
 
     // Read and increment lifetime media stream capture counter for StreamRadar stats
-    fun getTotalStreamsCaptured(): Int = prefs.getInt("lifetime_streams_captured", 0)
+    fun getTotalStreamsCaptured(): Int {
+        ensureCacheForPrefs(prefs)
+        return cachedTotalStreamsCaptured ?: synchronized(cacheLock) {
+            cachedTotalStreamsCaptured ?: prefs.getInt("lifetime_streams_captured", 0).also {
+                cachedTotalStreamsCaptured = it
+            }
+        }
+    }
+
     fun incrementTotalStreamsCaptured(): Int {
-        val next = getTotalStreamsCaptured() + 1
-        prefs.edit().putInt("lifetime_streams_captured", next).apply()
+        val next = synchronized(cacheLock) {
+            val base = cachedTotalStreamsCaptured ?: prefs.getInt("lifetime_streams_captured", 0)
+            (base + 1).also { cachedTotalStreamsCaptured = it }
+        }
+        enqueueWrite { prefs.edit().putInt("lifetime_streams_captured", next).apply() }
         return next
     }
 
     // Load user-created Speed Dial bookmarks from JSON storage
     fun loadBookmarks(): List<BrowserBookmark> {
-        val raw = prefs.getString("browser_bookmarks_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedBookmarks?.let { return it }
+        val raw = prefs.getString("browser_bookmarks_json", null)
+            ?: return emptyList<BrowserBookmark>().also { cachedBookmarks = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -481,12 +579,15 @@ class NexusStore(context: Context) {
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedBookmarks == null) cachedBookmarks = loaded }
+        }
     }
 
     // Save up to 40 browser bookmarks as JSON on background IO thread (including per-bookmark VPN flag)
     fun saveBookmarks(bookmarks: List<BrowserBookmark>) {
         val snapshot = bookmarks.take(40)
+        synchronized(cacheLock) { cachedBookmarks = snapshot }
         enqueueWrite {
             val arr = JSONArray()
             snapshot.forEach { b ->
@@ -505,7 +606,10 @@ class NexusStore(context: Context) {
 
     // Load persisted browsing history (capped at 150 items to keep memory ultra-low)
     fun getBrowserHistory(): List<BrowserHistoryItem> {
-        val raw = prefs.getString("browser_history_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedBrowserHistory?.let { return it }
+        val raw = prefs.getString("browser_history_json", null)
+            ?: return emptyList<BrowserHistoryItem>().also { cachedBrowserHistory = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -524,7 +628,9 @@ class NexusStore(context: Context) {
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedBrowserHistory == null) cachedBrowserHistory = loaded }
+        }
     }
 
     // Internal helper that writes browser history JSON (must be called under writeLock)
@@ -546,31 +652,34 @@ class NexusStore(context: Context) {
     // Save browser history as JSON capped at 150 items on background IO thread
     fun saveBrowserHistory(history: List<BrowserHistoryItem>) {
         val snapshot = history.take(150)
+        synchronized(cacheLock) { cachedBrowserHistory = snapshot }
         enqueueWrite { writeBrowserHistoryLocked(snapshot) }
     }
 
-    // Add a single visited page to history atomically off the Main Thread (deduplicates recent visits)
+    // Add a single visited page to history atomically so immediate reads reflect the visit right away
     fun recordBrowserHistory(title: String, url: String) {
         if (url.isBlank() || url == BrowserTab.START_PAGE_URL || url == "about:blank") return
-        enqueueWrite {
+        val updatedSnapshot = synchronized(cacheLock) {
             val current = getBrowserHistory().toMutableList()
             current.removeAll { it.url.equals(url, ignoreCase = true) }
             val cleanTitle = title.ifBlank { runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault(url) }
             current.add(0, BrowserHistoryItem(title = cleanTitle.take(64), url = url))
-            writeBrowserHistoryLocked(current)
+            current.take(150).also { cachedBrowserHistory = it }
         }
+        enqueueWrite { writeBrowserHistoryLocked(updatedSnapshot) }
     }
 
-    // Delete a single history record atomically on the serialized IO writer
+    // Delete a single history record atomically on memory mirror + serialized IO writer
     fun deleteBrowserHistoryItem(id: String) {
-        enqueueWrite {
-            val filtered = getBrowserHistory().filterNot { it.id == id }
-            writeBrowserHistoryLocked(filtered)
+        val updatedSnapshot = synchronized(cacheLock) {
+            getBrowserHistory().filterNot { it.id == id }.also { cachedBrowserHistory = it }
         }
+        enqueueWrite { writeBrowserHistoryLocked(updatedSnapshot) }
     }
 
-    // Clear all browsing history on the serialized IO writer
+    // Clear all browsing history on memory mirror + serialized IO writer
     fun clearBrowserHistory() {
+        synchronized(cacheLock) { cachedBrowserHistory = emptyList() }
         enqueueWrite {
             prefs.edit().remove("browser_history_json").apply()
         }
@@ -578,7 +687,10 @@ class NexusStore(context: Context) {
 
     // Load saved browser streams (with their auth/referer headers, origin page, and thumbnail path)
     fun loadSavedStreams(): List<SavedStream> {
-        val raw = prefs.getString("saved_streams_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedSavedStreams?.let { return it }
+        val raw = prefs.getString("saved_streams_json", null)
+            ?: return emptyList<SavedStream>().also { cachedSavedStreams = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -599,12 +711,15 @@ class NexusStore(context: Context) {
                     )
                 }
             }.filter { it.url.isNotBlank() }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedSavedStreams == null) cachedSavedStreams = loaded }
+        }
     }
 
     // Persist up to 100 captured streams asynchronously along with HTTP headers, origin metadata, and thumbnail path
     fun saveSavedStreams(streams: List<SavedStream>) {
         val snapshot = streams.take(100)
+        synchronized(cacheLock) { cachedSavedStreams = snapshot }
         enqueueWrite {
             val arr = JSONArray()
             snapshot.forEach { s ->
@@ -638,7 +753,10 @@ class NexusStore(context: Context) {
 
     // Load recent playback history for the Continue Watching resume section (strictly excluding YourTube streams)
     fun loadWatchHistory(): List<WatchHistoryItem> {
-        val raw = prefs.getString("watch_history_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedWatchHistory?.let { return it }
+        val raw = prefs.getString("watch_history_json", null)
+            ?: return emptyList<WatchHistoryItem>().also { cachedWatchHistory = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -664,7 +782,9 @@ class NexusStore(context: Context) {
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedWatchHistory == null) cachedWatchHistory = loaded }
+        }
     }
 
     // Save up to 40 recently played media items asynchronously so periodic 5s video progress saves never stutter playback
@@ -672,6 +792,7 @@ class NexusStore(context: Context) {
         val snapshot = items
             .filterNot { isYourTubeMedia(it.uri, it.format, it.originPageUrl) }
             .take(40)
+        synchronized(cacheLock) { cachedWatchHistory = snapshot }
         enqueueWrite {
             val arr = JSONArray()
             snapshot.forEach { item ->
@@ -695,17 +816,25 @@ class NexusStore(context: Context) {
 
     // Remember last active Video Player library tab across module switches and app restarts
     fun loadLastVideoSubSection(): VideoSubSection {
+        ensureCacheForPrefs(prefs)
+        cachedLastVideoSubSection?.let { return it }
         val name = prefs.getString("last_video_sub_section", null)
-        return VideoSubSection.entries.firstOrNull { it.name == name } ?: VideoSubSection.LOCAL_VIDEOS
+        return (VideoSubSection.entries.firstOrNull { it.name == name } ?: VideoSubSection.LOCAL_VIDEOS).also {
+            cachedLastVideoSubSection = it
+        }
     }
 
     fun saveLastVideoSubSection(section: VideoSubSection) {
-        prefs.edit().putString("last_video_sub_section", section.name).apply()
+        cachedLastVideoSubSection = section
+        enqueueWrite { prefs.edit().putString("last_video_sub_section", section.name).apply() }
     }
 
     // Load offline downloaded stream records along with their validity & watch-count metadata
     fun loadDownloadedStreams(): List<DownloadedStreamRecord> {
-        val raw = prefs.getString("downloaded_streams_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedDownloadedStreams?.let { return it }
+        val raw = prefs.getString("downloaded_streams_json", null)
+            ?: return emptyList<DownloadedStreamRecord>().also { cachedDownloadedStreams = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -731,12 +860,15 @@ class NexusStore(context: Context) {
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedDownloadedStreams == null) cachedDownloadedStreams = loaded }
+        }
     }
 
     // Persist offline downloaded stream records asynchronously as JSON
     fun saveDownloadedStreams(records: List<DownloadedStreamRecord>) {
         val snapshot = records.take(100)
+        synchronized(cacheLock) { cachedDownloadedStreams = snapshot }
         enqueueWrite {
             val arr = JSONArray()
             snapshot.forEach { r ->
@@ -762,7 +894,10 @@ class NexusStore(context: Context) {
 
     // Load user-configured IPTV playlist sources (M3U URL, Local M3U file, Xtream Codes)
     fun loadIptvSources(): List<IptvPlaylistSource> {
-        val raw = prefs.getString("iptv_sources_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedIptvSources?.let { return it }
+        val raw = prefs.getString("iptv_sources_json", null)
+            ?: return emptyList<IptvPlaylistSource>().also { cachedIptvSources = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -787,12 +922,15 @@ class NexusStore(context: Context) {
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedIptvSources == null) cachedIptvSources = loaded }
+        }
     }
 
     // Persist user-configured IPTV playlist sources asynchronously as JSON
     fun saveIptvSources(sources: List<IptvPlaylistSource>) {
         val snapshot = sources.take(25)
+        synchronized(cacheLock) { cachedIptvSources = snapshot }
         enqueueWrite {
             val arr = JSONArray()
             snapshot.forEach { s ->
@@ -816,12 +954,19 @@ class NexusStore(context: Context) {
     }
 
     // Load & persist Live TV favorite channel stream URLs
-    fun loadLiveTvFavorites(): Set<String> =
-        prefs.getStringSet("live_tv_favorites", emptySet())?.toSet() ?: emptySet()
+    fun loadLiveTvFavorites(): Set<String> {
+        ensureCacheForPrefs(prefs)
+        return cachedLiveTvFavorites ?: synchronized(cacheLock) {
+            cachedLiveTvFavorites ?: (prefs.getStringSet("live_tv_favorites", emptySet())?.toSet() ?: emptySet()).also {
+                cachedLiveTvFavorites = it
+            }
+        }
+    }
 
     // Persist Live TV favorite channel stream URLs with a safe upper cap on the background IO writer
     fun saveLiveTvFavorites(favorites: Set<String>) {
         val snapshot = favorites.take(500).toSet()
+        synchronized(cacheLock) { cachedLiveTvFavorites = snapshot }
         enqueueWrite {
             prefs.edit().putStringSet("live_tv_favorites", snapshot).apply()
         }
@@ -998,11 +1143,12 @@ class NexusStore(context: Context) {
     // Retrieve custom CSS selectors blocked by the user for a specific website host
     fun getBlockedSelectors(host: String): Set<String> {
         if (host.isBlank()) return emptySet()
-        return prefs.getStringSet("blocked_css_${host.lowercase()}", emptySet()) ?: emptySet()
+        return getAllBlockedSelectorsByHost()[host.lowercase()] ?: emptySet()
     }
 
     // Return all persisted per-host custom blocked CSS selectors for pre-load DOCUMENT_START injection (cached in RAM)
     fun getAllBlockedSelectorsByHost(): Map<String, Set<String>> {
+        ensureCacheForPrefs(prefs)
         cachedBlockedSelectorsByHost?.let { return it }
         val result = mutableMapOf<String, Set<String>>()
         prefs.all.forEach { (key, value) ->
@@ -1014,27 +1160,49 @@ class NexusStore(context: Context) {
                 }
             }
         }
-        return result.toMap().also { cachedBlockedSelectorsByHost = it }
+        return result.toMap().also { loaded ->
+            synchronized(cacheLock) { if (cachedBlockedSelectorsByHost == null) cachedBlockedSelectorsByHost = loaded }
+        }
     }
 
     // Permanently save a picked CSS element selector to hide on future visits to this host (bounded to 40 hosts)
     fun addBlockedSelector(host: String, selector: String) {
         if (host.isBlank() || selector.isBlank()) return
-        val key = "blocked_css_${host.lowercase()}"
-        val current = prefs.getStringSet(key, emptySet())?.toMutableSet() ?: mutableSetOf()
-        if (current.size < 40) {
+        val cleanHost = host.lowercase()
+        val key = "blocked_css_$cleanHost"
+        val updatedSet: Set<String> = synchronized(cacheLock) {
+            val existingMap = getAllBlockedSelectorsByHost().toMutableMap()
+            val current = existingMap[cleanHost]?.toMutableSet() ?: mutableSetOf()
+            if (current.size >= 40) return
             current.add(selector)
-            prefs.edit().putStringSet(key, current).apply()
-            cachedBlockedSelectorsByHost = null
-            prunePreferencesBounds()
+            existingMap[cleanHost] = current
+            cachedBlockedSelectorsByHost = existingMap
+            current.toSet()
+        }
+        enqueueWrite {
+            prefs.edit().putStringSet(key, updatedSet).apply()
+            val cssKeys = prefs.all.keys.filter { it.startsWith("blocked_css_") }
+            if (cssKeys.size > 40) {
+                val editor = prefs.edit()
+                cssKeys.drop(40).forEach { editor.remove(it) }
+                editor.apply()
+                synchronized(cacheLock) { cachedBlockedSelectorsByHost = null }
+            }
         }
     }
 
     // Reset all custom blocked element rules for the given host
     fun clearBlockedSelectors(host: String) {
         if (host.isBlank()) return
-        prefs.edit().remove("blocked_css_${host.lowercase()}").apply()
-        cachedBlockedSelectorsByHost = null
+        val cleanHost = host.lowercase()
+        synchronized(cacheLock) {
+            val existingMap = cachedBlockedSelectorsByHost?.toMutableMap()
+            if (existingMap != null) {
+                existingMap.remove(cleanHost)
+                cachedBlockedSelectorsByHost = existingMap
+            }
+        }
+        enqueueWrite { prefs.edit().remove("blocked_css_$cleanHost").apply() }
     }
 
     // Enforce long-term bounds on SharedPreferences host sets under writeLock so pruning never races with active writes
@@ -1045,26 +1213,29 @@ class NexusStore(context: Context) {
                 val editor = prefs.edit()
                 cssKeys.drop(40).forEach { editor.remove(it) }
                 editor.apply()
-                cachedBlockedSelectorsByHost = null
+                synchronized(cacheLock) { cachedBlockedSelectorsByHost = null }
             }
             val paused = getPausedShieldHosts()
             if (paused.size > 50) {
                 val trimmed = paused.take(50).toSet()
                 prefs.edit().putStringSet("shield_paused_hosts", trimmed).apply()
-                cachedPausedShieldHosts = trimmed
+                synchronized(cacheLock) { cachedPausedShieldHosts = trimmed }
             }
         }
     }
 
     // Per-Site ShreeShield Pause Allowlist: allows pausing ShreeShield for one specific site without disabling global protection
     fun getPausedShieldHosts(): Set<String> {
+        ensureCacheForPrefs(prefs)
         cachedPausedShieldHosts?.let { return it }
         val loaded = prefs.getStringSet("shield_paused_hosts", emptySet())
             ?.map { it.lowercase().removePrefix("www.") }
             ?.filter { it.isNotBlank() }
             ?.toSet()
             ?: emptySet()
-        cachedPausedShieldHosts = loaded
+        synchronized(cacheLock) {
+            if (cachedPausedShieldHosts == null) cachedPausedShieldHosts = loaded
+        }
         return loaded
     }
 
@@ -1078,23 +1249,29 @@ class NexusStore(context: Context) {
     fun toggleShieldPausedForHost(host: String): Boolean {
         val clean = host.lowercase().removePrefix("www.")
         if (clean.isBlank()) return false
-        val next = getPausedShieldHosts().toMutableSet()
-        val nowPaused = if (clean in next) {
-            next.remove(clean)
-            false
-        } else {
-            next.add(clean)
-            true
+        val (bounded, nowPaused) = synchronized(cacheLock) {
+            val next = getPausedShieldHosts().toMutableSet()
+            val paused = if (clean in next) {
+                next.remove(clean)
+                false
+            } else {
+                next.add(clean)
+                true
+            }
+            val capped = next.take(50).toSet()
+            cachedPausedShieldHosts = capped
+            capped to paused
         }
-        val bounded = next.take(50).toSet()
-        prefs.edit().putStringSet("shield_paused_hosts", bounded).apply()
-        cachedPausedShieldHosts = bounded
+        enqueueWrite { prefs.edit().putStringSet("shield_paused_hosts", bounded).apply() }
         return nowPaused
     }
 
     // Load & persist recently watched Live TV channel stream URLs (most recent first, up to 8)
     fun loadRecentLiveChannels(): List<String> {
-        val raw = prefs.getString("livetv_recent_channels_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedRecentLiveChannels?.let { return it }
+        val raw = prefs.getString("livetv_recent_channels_json", null)
+            ?: return emptyList<String>().also { cachedRecentLiveChannels = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -1103,28 +1280,34 @@ class NexusStore(context: Context) {
                     if (url.isNotBlank()) add(url)
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedRecentLiveChannels == null) cachedRecentLiveChannels = loaded }
+        }
     }
 
     fun saveRecentLiveChannels(urls: List<String>) {
-        val arr = JSONArray()
-        urls.distinct().take(8).forEach { arr.put(it) }
-        prefs.edit().putString("livetv_recent_channels_json", arr.toString()).apply()
+        val capped = urls.distinct().take(8)
+        synchronized(cacheLock) { cachedRecentLiveChannels = capped }
+        enqueueWrite {
+            val arr = JSONArray()
+            capped.forEach { arr.put(it) }
+            prefs.edit().putString("livetv_recent_channels_json", arr.toString()).apply()
+        }
     }
 
     // Track timestamps and concise summaries for silent APK release checks & background AdBlock/IPTV sync
     fun getLastApkCheckAtMs(): Long = prefs.getLong("updater_last_apk_check_ms", 0L)
-    fun setLastApkCheckAtMs(ts: Long) = prefs.edit().putLong("updater_last_apk_check_ms", ts).apply()
+    fun setLastApkCheckAtMs(ts: Long) = enqueueWrite { prefs.edit().putLong("updater_last_apk_check_ms", ts).apply() }
 
     fun getLastAdBlockSyncAtMs(): Long = prefs.getLong("updater_last_adblock_sync_ms", 0L)
-    fun setLastAdBlockSyncAtMs(ts: Long) = prefs.edit().putLong("updater_last_adblock_sync_ms", ts).apply()
+    fun setLastAdBlockSyncAtMs(ts: Long) = enqueueWrite { prefs.edit().putLong("updater_last_adblock_sync_ms", ts).apply() }
 
     fun getLastIptvSyncAtMs(): Long = prefs.getLong("updater_last_iptv_sync_ms", 0L)
-    fun setLastIptvSyncAtMs(ts: Long) = prefs.edit().putLong("updater_last_iptv_sync_ms", ts).apply()
+    fun setLastIptvSyncAtMs(ts: Long) = enqueueWrite { prefs.edit().putLong("updater_last_iptv_sync_ms", ts).apply() }
 
     fun getLastContentSyncSummary(): String = prefs.getString("updater_last_sync_summary", "") ?: ""
     fun setLastContentSyncSummary(summary: String) =
-        prefs.edit().putString("updater_last_sync_summary", summary.take(120)).apply()
+        enqueueWrite { prefs.edit().putString("updater_last_sync_summary", summary.take(120)).apply() }
 
     // Helper: serialize a String->String header map to JSONObject
     private fun mapToJson(map: Map<String, String>): JSONObject {
@@ -1147,7 +1330,10 @@ class NexusStore(context: Context) {
 
     // Load & persist pinned YourTube channels for zero-RAM official RSS feeds
     fun loadYouTubeChannels(): List<tv.shree.nexus.model.YourTubeChannelPin> {
-        val raw = prefs.getString("youtube_pinned_channels_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedYouTubeChannels?.let { return it }
+        val raw = prefs.getString("youtube_pinned_channels_json", null)
+            ?: return emptyList<tv.shree.nexus.model.YourTubeChannelPin>().also { cachedYouTubeChannels = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -1167,36 +1353,45 @@ class NexusStore(context: Context) {
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedYouTubeChannels == null) cachedYouTubeChannels = loaded }
+        }
     }
 
     fun saveYouTubeChannels(channels: List<tv.shree.nexus.model.YourTubeChannelPin>) {
-        val arr = JSONArray()
-        channels.distinctBy { it.channelId }.take(50).forEach { ch ->
-            arr.put(
-                JSONObject().apply {
-                    put("channelId", ch.channelId)
-                    put("title", ch.title)
-                    put("handle", ch.handle)
-                    put("addedAtMs", ch.addedAtMs)
-                }
-            )
+        val snapshot = channels.distinctBy { it.channelId }.take(50)
+        synchronized(cacheLock) { cachedYouTubeChannels = snapshot }
+        enqueueWrite {
+            val arr = JSONArray()
+            snapshot.forEach { ch ->
+                arr.put(
+                    JSONObject().apply {
+                        put("channelId", ch.channelId)
+                        put("title", ch.title)
+                        put("handle", ch.handle)
+                        put("addedAtMs", ch.addedAtMs)
+                    }
+                )
+            }
+            prefs.edit().putString("youtube_pinned_channels_json", arr.toString()).apply()
         }
-        prefs.edit().putString("youtube_pinned_channels_json", arr.toString()).apply()
     }
 
     // Persist installed dynamic YouTube extractor .dex plugin metadata & last sync timestamp
     fun getYouTubePluginVersion(): String = prefs.getString("yt_dex_plugin_version", "") ?: ""
     fun setYouTubePluginVersion(version: String) =
-        prefs.edit().putString("yt_dex_plugin_version", version.trim()).apply()
+        enqueueWrite { prefs.edit().putString("yt_dex_plugin_version", version.trim()).apply() }
 
     fun getLastYouTubePluginCheckAtMs(): Long = prefs.getLong("yt_dex_plugin_checked_ms", 0L)
     fun setLastYouTubePluginCheckAtMs(ts: Long) =
-        prefs.edit().putLong("yt_dex_plugin_checked_ms", ts).apply()
+        enqueueWrite { prefs.edit().putLong("yt_dex_plugin_checked_ms", ts).apply() }
 
     // Lean YourTube search history (strictly capped at 6 entries, zero bloat)
     fun loadYourTubeSearchHistory(): List<String> {
-        val raw = prefs.getString("yourtube_recent_searches_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedYourTubeSearches?.let { return it }
+        val raw = prefs.getString("yourtube_recent_searches_json", null)
+            ?: return emptyList<String>().also { cachedYourTubeSearches = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -1205,7 +1400,9 @@ class NexusStore(context: Context) {
                     if (q.isNotBlank()) add(q)
                 }
             }.take(6)
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedYourTubeSearches == null) cachedYourTubeSearches = loaded }
+        }
     }
 
     fun saveYourTubeSearchHistory(queries: List<String>) {
@@ -1217,14 +1414,21 @@ class NexusStore(context: Context) {
                 if (deduped.size >= 6) break
             }
         }
-        val arr = JSONArray()
-        deduped.forEach { arr.put(it) }
-        prefs.edit().putString("yourtube_recent_searches_json", arr.toString()).apply()
+        val snapshot = deduped.toList()
+        synchronized(cacheLock) { cachedYourTubeSearches = snapshot }
+        enqueueWrite {
+            val arr = JSONArray()
+            snapshot.forEach { arr.put(it) }
+            prefs.edit().putString("yourtube_recent_searches_json", arr.toString()).apply()
+        }
     }
 
     // Lean YourTube watch history for Home Continue Watching (strictly capped at 6 items = 2 rows x 3 thumbnails)
     fun loadYourTubeWatchHistory(): List<tv.shree.nexus.model.YourTubeVideoItem> {
-        val raw = prefs.getString("yourtube_recent_watches_json", null) ?: return emptyList()
+        ensureCacheForPrefs(prefs)
+        cachedYourTubeWatches?.let { return it }
+        val raw = prefs.getString("yourtube_recent_watches_json", null)
+            ?: return emptyList<tv.shree.nexus.model.YourTubeVideoItem>().also { cachedYourTubeWatches = it }
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -1250,7 +1454,9 @@ class NexusStore(context: Context) {
                     }
                 }
             }.distinctBy { it.videoId }.take(6)
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { loaded ->
+            synchronized(cacheLock) { if (cachedYourTubeWatches == null) cachedYourTubeWatches = loaded }
+        }
     }
 
     // Internal helper to persist YourTube watch history JSON (must be called under writeLock)
@@ -1277,6 +1483,7 @@ class NexusStore(context: Context) {
     // Save YourTube Home Continue Watching items asynchronously on background IO writer
     fun saveYourTubeWatchHistory(items: List<tv.shree.nexus.model.YourTubeVideoItem>) {
         val snapshot = items.distinctBy { it.videoId }.take(6)
+        synchronized(cacheLock) { cachedYourTubeWatches = snapshot }
         enqueueWrite { writeYourTubeWatchHistoryLocked(snapshot) }
     }
 
@@ -1284,15 +1491,17 @@ class NexusStore(context: Context) {
     fun updateYourTubeWatchProgress(videoId: String, positionMs: Long, durationMs: Long) {
         val cleanId = videoId.trim()
         if (cleanId.isBlank()) return
-        enqueueWrite {
+        val updatedSnapshot = synchronized(cacheLock) {
             val current = loadYourTubeWatchHistory()
-            val match = current.find { it.videoId == cleanId } ?: return@enqueueWrite
+            val match = current.find { it.videoId == cleanId } ?: return
             val updatedItem = match.copy(
                 lastPositionMs = positionMs.coerceAtLeast(0L),
                 durationMs = durationMs.coerceAtLeast(match.durationMs)
             )
-            val updated = (listOf(updatedItem) + current.filterNot { it.videoId == cleanId }).take(6)
-            writeYourTubeWatchHistoryLocked(updated)
+            (listOf(updatedItem) + current.filterNot { it.videoId == cleanId }).take(6).also {
+                cachedYourTubeWatches = it
+            }
         }
+        enqueueWrite { writeYourTubeWatchHistoryLocked(updatedSnapshot) }
     }
 }

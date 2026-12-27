@@ -733,15 +733,118 @@ object EasyListEngine {
         }
     }
 
+    // Primitive open-addressing 64-bit hash set to compile hundreds of thousands of domains without boxed Long objects
+    private class LongOpenHashSet(expectedElements: Int) {
+        private var table: LongArray
+        private var used: BooleanArray
+        private var mask: Int
+        private var resizeThreshold: Int
+        var size: Int = 0
+            private set
+
+        init {
+            var cap = 16
+            val needed = ((expectedElements.coerceAtLeast(8) * 10L) / 7L).toInt()
+            while (cap < needed && cap < (1 shl 24)) cap = cap shl 1
+            table = LongArray(cap)
+            used = BooleanArray(cap)
+            mask = cap - 1
+            resizeThreshold = (cap * 7) / 10
+        }
+
+        fun isNotEmpty(): Boolean = size > 0
+
+        fun add(key: Long): Boolean {
+            if (size >= resizeThreshold) rehash()
+            var idx = mix64(key) and mask
+            while (used[idx]) {
+                if (table[idx] == key) return false
+                idx = (idx + 1) and mask
+            }
+            used[idx] = true
+            table[idx] = key
+            size++
+            return true
+        }
+
+        fun remove(key: Long): Boolean {
+            var idx = mix64(key) and mask
+            while (used[idx]) {
+                if (table[idx] == key) {
+                    shiftDelete(idx)
+                    size--
+                    return true
+                }
+                idx = (idx + 1) and mask
+            }
+            return false
+        }
+
+        fun removeAll(other: LongOpenHashSet) {
+            if (other.size == 0 || size == 0) return
+            for (i in other.table.indices) {
+                if (other.used[i]) remove(other.table[i])
+            }
+        }
+
+        fun toSortedLongArray(): LongArray {
+            val out = LongArray(size)
+            var outIdx = 0
+            for (i in table.indices) {
+                if (used[i]) out[outIdx++] = table[i]
+            }
+            Arrays.sort(out)
+            return out
+        }
+
+        private fun shiftDelete(startIdx: Int) {
+            var gap = startIdx
+            var curr = (gap + 1) and mask
+            while (used[curr]) {
+                val home = mix64(table[curr]) and mask
+                val shouldShift = if (curr > gap) (home <= gap || home > curr) else (home <= gap && home > curr)
+                if (shouldShift) {
+                    table[gap] = table[curr]
+                    used[gap] = true
+                    gap = curr
+                }
+                curr = (curr + 1) and mask
+            }
+            used[gap] = false
+            table[gap] = 0L
+        }
+
+        private fun rehash() {
+            val oldTable = table
+            val oldUsed = used
+            val newCap = oldTable.size shl 1
+            table = LongArray(newCap)
+            used = BooleanArray(newCap)
+            mask = newCap - 1
+            resizeThreshold = (newCap * 7) / 10
+            size = 0
+            for (i in oldTable.indices) {
+                if (oldUsed[i]) add(oldTable[i])
+            }
+        }
+
+        private fun mix64(v: Long): Int {
+            var z = v xor (v ushr 33)
+            z *= -0xae502812aa7333L
+            z = z xor (z ushr 33)
+            return z.toInt()
+        }
+    }
+
     // Streaming multi-format parser compiling Hosts + ABP + uBlock + Cosmetic rules into compact 64-bit hash arrays
     private fun compileAndPersistIndex(
         appCtx: Context,
         lists: List<ShieldFilterListItem>,
         manualRules: List<String>
     ): CompiledShieldIndex {
-        val blockedSet = HashSet<Long>(65_536)
-        val popupSet = HashSet<Long>(8_192)
-        val unbreakSet = HashSet<Long>(2_048)
+        val blockedSet = LongOpenHashSet(65_536)
+        val popupSet = LongOpenHashSet(8_192)
+        val unbreakSet = LongOpenHashSet(2_048)
         val urlPatterns = LinkedHashSet<String>(MAX_DYNAMIC_URL_PATTERNS)
         val cosmeticByHost = LinkedHashMap<String, MutableList<String>>(256)
 
@@ -882,20 +985,9 @@ object EasyListEngine {
             popupSet.removeAll(unbreakSet)
         }
 
-        val blockedArr = LongArray(blockedSet.size)
-        var bi = 0
-        for (h in blockedSet) blockedArr[bi++] = h
-        Arrays.sort(blockedArr)
-
-        val popupArr = LongArray(popupSet.size)
-        var pi = 0
-        for (h in popupSet) popupArr[pi++] = h
-        Arrays.sort(popupArr)
-
-        val unbreakArr = LongArray(unbreakSet.size)
-        var ui = 0
-        for (h in unbreakSet) unbreakArr[ui++] = h
-        Arrays.sort(unbreakArr)
+        val blockedArr = blockedSet.toSortedLongArray()
+        val popupArr = popupSet.toSortedLongArray()
+        val unbreakArr = unbreakSet.toSortedLongArray()
 
         val joinedCosmetics = HashMap<String, String>(cosmeticByHost.size)
         cosmeticByHost.forEach { (host, sels) ->

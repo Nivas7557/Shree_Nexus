@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +102,9 @@ internal fun LeanbackVideoLibraryHub(
     val savedRowState = rememberLazyListState()
     val folderEntries = remember(folderVideos) { folderVideos.entries.toList() }
     val folderRowStates = remember { mutableMapOf<String, LazyListState>() }
+    LaunchedEffect(folderVideos) {
+        folderRowStates.keys.retainAll(folderVideos.keys)
+    }
 
     val defaultSpotlight = remember(watchHistory.size, savedStreams.size, folderVideos.size) {
         val firstRecent = watchHistory.firstOrNull()
@@ -374,13 +378,14 @@ private fun LeanbackContinueWatchingShelf(
             }
         }
     ) {
+        val stableHistory = remember(watchHistory) { watchHistory.distinctBy { it.uri } }
         LazyRow(
             state = rowState,
             modifier = Modifier.tvDpadScrollContainer(rowState, isVertical = false),
             contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            itemsIndexed(watchHistory, key = { idx, item -> "lb_hist_${item.uri}_$idx" }) { _, item ->
+            itemsIndexed(stableHistory, key = { _, item -> "lb_hist_${item.uri}" }) { _, item ->
                 val frac = if (item.durationMs > 0L) (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 Column(
                     modifier = Modifier
@@ -478,13 +483,16 @@ private fun LeanbackSavedStreamsShelf(
 ) {
     val metrics = LocalNexusMetrics.current
     LeanbackShelfSection(title = "Saved & Offline Streams", countLabel = "${savedStreams.size}", palette = palette) {
+        val stableSavedStreams = remember(savedStreams) {
+            savedStreams.distinctBy { it.id.ifBlank { it.url } }
+        }
         LazyRow(
             state = rowState,
             modifier = Modifier.tvDpadScrollContainer(rowState, isVertical = false),
             contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            itemsIndexed(savedStreams, key = { idx, stream -> "lb_saved_${stream.id}_$idx" }) { _, stream ->
+            itemsIndexed(stableSavedStreams, key = { _, stream -> "lb_saved_${stream.id.ifBlank { stream.url }}" }) { _, stream ->
                 val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                 val offlineRec = downloadManager.findOfflineRecord(stream.url)
                 val dlTask = activeDownloads[stream.url]
@@ -606,13 +614,16 @@ private fun LeanbackLocalFolderShelf(
 ) {
     val metrics = LocalNexusMetrics.current
     LeanbackShelfSection(title = folderName, countLabel = "${videos.size} videos", palette = palette) {
+        val stableLocalVideos = remember(videos) {
+            videos.distinctBy { "${it.id}_${it.uri}" }
+        }
         LazyRow(
             state = rowState,
             modifier = Modifier.tvDpadScrollContainer(rowState, isVertical = false),
             contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            itemsIndexed(videos, key = { idx, video -> "lb_local_${video.id}_$idx" }) { _, video ->
+            itemsIndexed(stableLocalVideos, key = { _, video -> "lb_local_${video.id}_${video.uri}" }) { _, video ->
                 val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
                 VideoThumbnailCard(
                     video = video,

@@ -431,11 +431,14 @@ fun ShreeShieldSettingsDialog(
                                     )
                                 }
                             } else {
+                                val stableManualRules = remember(shieldState.manualRules) {
+                                    shieldState.manualRules.distinct()
+                                }
                                 LazyColumn(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                                 ) {
-                                    itemsIndexed(shieldState.manualRules, key = { idx, rule -> "shield_rule_${idx}_$rule" }) { _, rule ->
+                                    itemsIndexed(stableManualRules, key = { _, rule -> "shield_rule_$rule" }) { _, rule ->
                                         val isAllow = rule.startsWith("@@")
                                         Row(
                                             modifier = Modifier

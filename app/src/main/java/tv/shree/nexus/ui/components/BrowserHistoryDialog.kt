@@ -267,6 +267,9 @@ fun BrowserHistoryDialog(
                 }
             } else {
                 val historyListState = rememberLazyListState()
+                val stableHistory = remember(filtered) {
+                    filtered.distinctBy { it.id.ifBlank { "${it.url}_${it.timestamp}" } }
+                }
                 LazyColumn(
                     state = historyListState,
                     modifier = Modifier
@@ -276,7 +279,7 @@ fun BrowserHistoryDialog(
                     contentPadding = PaddingValues(vertical = safeMetrics.gapXs, horizontal = safeMetrics.gapXs),
                     verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                 ) {
-                    itemsIndexed(filtered, key = { idx, item -> "hist_${item.id.ifBlank { item.url }}_${item.timestamp}_$idx" }) { _, item ->
+                    itemsIndexed(stableHistory, key = { _, item -> "hist_${item.id.ifBlank { "${item.url}_${item.timestamp}" }}" }) { _, item ->
                         HistoryRowItem(
                             item = item,
                             formattedTime = timeFormatter.format(Date(item.timestamp)),

@@ -266,40 +266,28 @@ fun Modifier.tvGlassFocusable(
 
     val shape = remember(resolvedCornerRadius) { RoundedCornerShape(resolvedCornerRadius) }
     val targetFocusedScale = (scaleOnFocus ?: tokens.focusScaleCard).coerceIn(1.0f, 1.06f)
-    val targetHoverScale = if (targetFocusedScale > 1.0f) {
-        (1.0f + (targetFocusedScale - 1.0f) * 0.65f).coerceAtLeast(1.018f)
+    val idleScale = tokens.idleScaleCard
+    val targetHoverProgress = if (targetFocusedScale > idleScale) {
+        val minHoverScale = 1.018f.coerceAtMost(targetFocusedScale)
+        ((1.0f + (targetFocusedScale - 1.0f) * 0.65f).coerceAtLeast(minHoverScale) - idleScale) /
+            (targetFocusedScale - idleScale)
     } else {
-        1.0f
+        0.62f
     }
 
-    // Snappy single-pass GPU scale + lift + outer glow aura (zero HWUI shadow-map blur thrashing)
-    val scale by animateFloatAsState(
-        targetValue = when {
-            isDpadFocused -> targetFocusedScale
-            isHovered -> targetHoverScale
-            else -> tokens.idleScaleCard
-        },
-        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
-        label = "tvCardScale"
-    )
-    val liftY by animateFloatAsState(
-        targetValue = when {
-            isDpadFocused -> -2.0f
-            isHovered -> -1.2f
-            else -> 0f
-        },
-        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
-        label = "tvCardLift"
-    )
-    val glowAlpha by animateFloatAsState(
+    // Single-coroutine GPU spring driving scale + lift + outer halo glow (cuts animation state allocations 3x)
+    val focusProgress by animateFloatAsState(
         targetValue = when {
             isDpadFocused -> 1.0f
-            isHovered -> 0.6f
+            isHovered -> targetHoverProgress
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
-        label = "tvCardGlow"
+        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
+        label = "tvCardFocus"
     )
+    val scale = idleScale + (targetFocusedScale - idleScale) * focusProgress
+    val liftY = -2.0f * focusProgress
+    val glowAlpha = focusProgress
 
     val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
     // Borderless at rest: eliminate boxed wireframe outlines while keeping soft tonal cards; illuminate focus/hover rim cleanly
@@ -419,34 +407,20 @@ fun Modifier.cinemaCircleFocusable(
     val isHovered by hoverInteractionSource.collectIsHoveredAsState()
     val isHighlighted = isDpadFocused || isHovered
 
-    val scale by animateFloatAsState(
-        targetValue = when {
-            isDpadFocused -> tokens.focusScaleCircle
-            isHovered -> (1.0f + (tokens.focusScaleCircle - 1.0f) * 0.65f).coerceAtLeast(1.045f)
-            isActive -> 1.02f
-            else -> tokens.idleScaleCircle
-        },
-        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
-        label = "cinemaControlScale"
-    )
-    val liftY by animateFloatAsState(
-        targetValue = when {
-            isDpadFocused -> -3.0f
-            isHovered -> -1.6f
-            else -> 0f
-        },
-        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
-        label = "cinemaControlLift"
-    )
-    val glowAlpha by animateFloatAsState(
+    // Single-coroutine GPU spring driving scale, lift, and glow alpha for OSD circle buttons
+    val focusProgress by animateFloatAsState(
         targetValue = when {
             isDpadFocused -> 1.0f
             isHovered -> 0.6f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
-        label = "cinemaControlGlow"
+        animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
+        label = "cinemaControlFocus"
     )
+    val restScale = if (isActive) 1.02f else tokens.idleScaleCircle
+    val scale = restScale + (tokens.focusScaleCircle - restScale) * focusProgress
+    val liftY = -3.0f * focusProgress
+    val glowAlpha = focusProgress
 
     val bgColor = when {
         isDpadFocused -> accentColor.copy(alpha = 0.44f)

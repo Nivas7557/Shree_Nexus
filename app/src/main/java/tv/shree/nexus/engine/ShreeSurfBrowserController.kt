@@ -58,6 +58,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import tv.shree.nexus.ShreeNexusApplication
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserHistoryItem
@@ -1358,16 +1359,18 @@ class ShreeSurfSession(
                             probedUrls.add(reqUrl)
                         ) {
                             val enrichedHeaders = reqHeadersMap.toMutableMap()
-                            val cookie = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
-                            if (!cookie.isNullOrBlank() && !enrichedHeaders.containsKey("Cookie")) {
-                                enrichedHeaders["Cookie"] = cookie
-                            }
                             val snapUrl = webIoState.activeUrl
                             val snapTitle = webIoState.activeTitle
                             if (!enrichedHeaders.containsKey("Referer") && snapUrl.startsWith("http")) {
                                 enrichedHeaders["Referer"] = snapUrl
                             }
                             launchTrackedMediaProbe {
+                                if (!enrichedHeaders.containsKey("Cookie")) {
+                                    val cookie = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
+                                    if (!cookie.isNullOrBlank()) {
+                                        enrichedHeaders["Cookie"] = cookie
+                                    }
+                                }
                                 MediaSnifferEngine.probeDisguisedMedia(reqUrl, snapTitle, enrichedHeaders)
                                     ?.let { registerDetectedMedia(it) }
                             }
@@ -1702,7 +1705,7 @@ class ShreeSurfSession(
         expandedHlsUrls.clear()
         flushBlockedStats()
         // Note: Do NOT disconnect BrowserVpnManager here so Live TV & Video Player keep their VPN tunnel active!
-        CoroutineScope(Dispatchers.IO).launch {
+        ShreeNexusApplication.appScope.launch {
             runCatching { CookieManager.getInstance().flush() }
         }
         activeBlobStreams.entries.forEach { (_, pair) ->
