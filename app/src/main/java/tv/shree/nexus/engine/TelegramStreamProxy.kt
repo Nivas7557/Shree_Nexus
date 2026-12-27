@@ -174,6 +174,12 @@ object TelegramStreamProxy {
         }.getOrDefault(0)
     }
 
+    @Volatile
+    private var lastMediaCachePruneMs: Long = 0L
+    private val streamedBytesSincePrune = java.util.concurrent.atomic.AtomicLong(0L)
+    private const val MEDIA_PRUNE_INTERVAL_MS = 35_000L
+    private const val MEDIA_PRUNE_BYTES_THRESHOLD = 24L * 1024L * 1024L
+
     fun setActivePlaybackUrl(url: String?) {
         activePlaybackStreamId = url?.let { extractStreamIdFromProxyUrl(it) }
         activePlaybackStreamId?.let { id -> entries[id]?.lastAccessMs = System.currentTimeMillis() }
@@ -181,8 +187,33 @@ object TelegramStreamProxy {
 
     fun clearActivePlaybackUrl(url: String) {
         val id = extractStreamIdFromProxyUrl(url) ?: return
+        val wv = entries[id]?.webViewRef?.get() ?: findLiveTelegramWebView()
         if (activePlaybackStreamId == id) {
             activePlaybackStreamId = null
+        }
+        pruneLiveWebViewMediaCache(wv, forceClearHttpCache = true)
+    }
+
+    fun pruneLiveWebViewMediaCache(webView: WebView?, forceClearHttpCache: Boolean = false) {
+        val wv = webView ?: return
+        lastMediaCachePruneMs = System.currentTimeMillis()
+        streamedBytesSincePrune.set(0L)
+        mainHandler.post {
+            runCatching {
+                wv.evaluateJavascript("if (window.__shreePruneTgMediaCache) { window.__shreePruneTgMediaCache(); }", null)
+                if (forceClearHttpCache) {
+                    StorageHygieneEngine.clearWebViewHttpCacheSafe(wv)
+                }
+            }
+        }
+    }
+
+    private fun maybePruneLiveMediaCache(webView: WebView?, bytesDelta: Long) {
+        if (webView == null || bytesDelta <= 0L) return
+        val total = streamedBytesSincePrune.addAndGet(bytesDelta)
+        val now = System.currentTimeMillis()
+        if (total >= MEDIA_PRUNE_BYTES_THRESHOLD && (now - lastMediaCachePruneMs) >= MEDIA_PRUNE_INTERVAL_MS) {
+            pruneLiveWebViewMediaCache(webView, forceClearHttpCache = false)
         }
     }
 
@@ -308,7 +339,7 @@ object TelegramStreamProxy {
         }
 
         val cancelFlag = if (cancelBubbleDownloads) "true" else "false"
-        val stopJs = "if (window.__shreeStopTgBrowserDownloads) { window.__shreeStopTgBrowserDownloads($cancelFlag); }"
+        val stopJs = "if (window.__shreeStopTgBrowserDownloads) { window.__shreeStopTgBrowserDownloads($cancelFlag); } if (window.__shreePruneTgMediaCache) { window.__shreePruneTgMediaCache(); }"
         activeWebViews.values.forEach { ref ->
             val wv = ref.get() ?: return@forEach
             mainHandler.post { runCatching { wv.evaluateJavascript(stopJs, null) } }
@@ -541,6 +572,7 @@ object TelegramStreamProxy {
                 }
             }
             entry.notifyProgressWaiters()
+            maybePruneLiveMediaCache(entry.webViewRef.get(), bytes.size.toLong())
         }
     }
 
@@ -932,6 +964,7 @@ object TelegramStreamProxy {
 
             cursor += writeLen.toLong()
             entry.lastAccessMs = System.currentTimeMillis()
+            maybePruneLiveMediaCache(wv, writeLen.toLong())
             if (cursor <= finalEnd) {
                 scheduleReadAhead(entry, wv, (cursor / RANGE_CHUNK_BYTES))
             }

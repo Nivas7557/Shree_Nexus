@@ -353,8 +353,8 @@ internal fun ActiveVideoPlaybackStage(
     DisposableEffect(activeSession.uri, effectiveStreamUri) {
         onDispose {
             val appCtx = context.applicationContext
-            val activeUrls = downloadManager.activeTasks.value.keys + activeSession.uri + effectiveStreamUri
-            scope.launch(Dispatchers.IO) {
+            val activeUrls = downloadManager.activeTasks.value.keys
+            tv.shree.nexus.ShreeNexusApplication.appScope.launch(Dispatchers.IO) {
                 downloadManager.purgeExpiredDownloads()
                 TelegramStreamProxy.cleanupIdleCache(appCtx, activeUrls)
             }

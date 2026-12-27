@@ -67,13 +67,15 @@ object StorageHygieneEngine {
 
     private val SAFE_SOURCE_ID_REGEX = Regex("[^A-Za-z0-9_-]")
 
-    // Chromium cache subdirectories that are 100% safe to delete without logging users out of Telegram or websites
+    // Chromium cache/temp subdirectories that are safe to delete without logging users out of Telegram or websites
     private val SAFE_WEBVIEW_CACHE_PATHS = listOf(
         "app_webview/Default/Cache",
         "app_webview/Default/Code Cache",
         "app_webview/Default/GPUCache",
         "app_webview/Default/Service Worker/CacheStorage",
         "app_webview/Default/Service Worker/ScriptCache",
+        "app_webview/Default/blob_storage",
+        "app_webview/Default/File System",
         "app_webview/Cache",
         "app_webview/GPUCache",
         "app_webview/ShaderCache"

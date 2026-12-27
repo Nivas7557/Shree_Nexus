@@ -958,7 +958,7 @@ object MediaSnifferEngine {
                     activeTgPulls[streamId] = true;
                     var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
                     if (ctrl) activeTgAbortControllers[streamId] = ctrl;
-                    var fetchOpts = ctrl ? { signal: ctrl.signal } : undefined;
+                    var fetchOpts = ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' };
                     fetch(sourceUrl, fetchOpts).then(function(resp) {
                         if (!resp || !resp.ok || !resp.body || !resp.body.getReader) {
                             delete activeTgPulls[streamId];
@@ -1364,6 +1364,104 @@ object MediaSnifferEngine {
                         }).catch(function(){});
                     }, true);
                 } catch (e) {}
+
+                // Block main-thread CacheStorage writes for streamed video files so WebView Data never bloats to 1 GB+
+                try {
+                    if (window.Cache && Cache.prototype) {
+                        var origCachePut = Cache.prototype.put;
+                        if (origCachePut) {
+                            Cache.prototype.put = function(req, resp) {
+                                try {
+                                    var rUrl = typeof req === 'string' ? req : ((req && req.url) || '');
+                                    var rType = (resp && resp.headers && resp.headers.get && resp.headers.get('content-type')) || '';
+                                    var rLen = parseInt((resp && resp.headers && resp.headers.get && resp.headers.get('content-length')) || '0', 10) || 0;
+                                    if (rUrl.indexOf('/stream/') !== -1 || rUrl.indexOf('/d/') !== -1 || rType.indexOf('video/') === 0 || videoExtRe.test(rUrl) || rLen > 4 * 1024 * 1024) {
+                                        return Promise.resolve();
+                                    }
+                                } catch (ce) {}
+                                return origCachePut.apply(this, arguments);
+                            };
+                        }
+                    }
+                } catch (e) {}
+
+                // Live pruner called during/after Telegram streaming to keep WebView CacheStorage/OPFS ~0 MB while preserving logins 100%
+                var tgPruneBusy = false;
+                window.__shreePruneTgMediaCache = function() {
+                    if (tgPruneBusy) return;
+                    tgPruneBusy = true;
+                    setTimeout(function() { tgPruneBusy = false; }, 4000);
+                    try {
+                        if (window.caches && caches.keys) {
+                            caches.keys().then(function(names) {
+                                for (var i = 0; i < names.length; i++) {
+                                    (function(cName) {
+                                        var lowerName = String(cName || '').toLowerCase();
+                                        if (lowerName.indexOf('file') !== -1 || lowerName.indexOf('stream') !== -1 || lowerName.indexOf('media') !== -1 || lowerName.indexOf('chunk') !== -1 || lowerName.indexOf('download') !== -1) {
+                                            caches.delete(cName).catch(function(){});
+                                            return;
+                                        }
+                                        caches.open(cName).then(function(cache) {
+                                            cache.keys().then(function(reqs) {
+                                                for (var j = 0; j < reqs.length; j++) {
+                                                    (function(req) {
+                                                        var u = String((req && req.url) || '');
+                                                        if (u.indexOf('/stream/') !== -1 || u.indexOf('/d/') !== -1 || videoExtRe.test(u)) {
+                                                            cache.delete(req).catch(function(){});
+                                                            return;
+                                                        }
+                                                        cache.match(req).then(function(resp) {
+                                                            if (!resp || !resp.headers) return;
+                                                            var ct = String(resp.headers.get('content-type') || '').toLowerCase();
+                                                            var cl = parseInt(resp.headers.get('content-length') || '0', 10) || 0;
+                                                            if (ct.indexOf('video/') === 0 || cl >= 1048576) {
+                                                                cache.delete(req).catch(function(){});
+                                                            }
+                                                        }).catch(function(){});
+                                                    })(reqs[j]);
+                                                }
+                                            }).catch(function(){});
+                                        }).catch(function(){});
+                                    })(names[i]);
+                                }
+                            }).catch(function(){});
+                        }
+                    } catch (e) {}
+                    try {
+                        if (navigator.storage && navigator.storage.getDirectory) {
+                            navigator.storage.getDirectory().then(function(root) {
+                                if (!root || !root.entries) return;
+                                function walkAndClean(dir, depth) {
+                                    if (depth > 3 || !dir || !dir.entries) return;
+                                    var it = dir.entries();
+                                    function step() {
+                                        it.next().then(function(res) {
+                                            if (!res || res.done) return;
+                                            var entryName = String(res.value[0] || '');
+                                            var handle = res.value[1];
+                                            if (handle && handle.kind === 'file') {
+                                                if (videoExtRe.test(entryName) || entryName.indexOf('stream') !== -1 || entryName.indexOf('download') !== -1) {
+                                                    dir.removeEntry(entryName).catch(function(){});
+                                                } else if (handle.getFile) {
+                                                    handle.getFile().then(function(f) {
+                                                        if (f && f.size >= 1048576 && (videoExtRe.test(f.name || '') || String(f.type || '').indexOf('video/') === 0 || (f.size >= 8 * 1024 * 1024))) {
+                                                            dir.removeEntry(entryName).catch(function(){});
+                                                        }
+                                                    }).catch(function(){});
+                                                }
+                                            } else if (handle && handle.kind === 'directory') {
+                                                walkAndClean(handle, depth + 1);
+                                            }
+                                            step();
+                                        }).catch(function(){});
+                                    }
+                                    step();
+                                }
+                                walkAndClean(root, 0);
+                            }).catch(function(){});
+                        }
+                    } catch (e2) {}
+                };
 
                 window.__shreeRescanVideos = function() {
                     var vids = document.querySelectorAll('video');

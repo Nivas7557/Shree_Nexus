@@ -645,7 +645,7 @@ fun ShreeNexusApp(
                 StorageHygieneEngine.runSafeAutoHygiene(
                     context = context,
                     store = store,
-                    clearWebViewDiskCache = false,
+                    clearWebViewDiskCache = !StorageHygieneEngine.isWebViewProcessActive(),
                     activeDownloadUrls = activeUrls,
                     activeTelegramFiles = protectedTg
                 )

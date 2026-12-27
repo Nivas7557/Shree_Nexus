@@ -371,4 +371,65 @@ class LowRamTvStreamVerificationTest {
         composeRule.onAllNodesWithText("Sample News 24").onLast().performClick()
         composeRule.waitForIdle()
     }
+
+    @Test
+    fun `StorageHygieneEngine and MediaSnifferEngine prevent 1GB WebView App Data bloat while keeping Telegram logins safe`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = NexusStore(context)
+        val dataDir = context.filesDir.parentFile!!
+
+        val swCache = java.io.File(dataDir, "app_webview/Default/Service Worker/CacheStorage/cachedFiles.bin").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(4096) { 1 })
+        }
+        val opfsFile = java.io.File(dataDir, "app_webview/Default/File System/stream_chunk.bin").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(2048) { 2 })
+        }
+        val blobFile = java.io.File(dataDir, "app_webview/Default/blob_storage/tmp.blob").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(1024) { 3 })
+        }
+        val tgTempFile = java.io.File(context.cacheDir, "tg_live_cache/stale_movie.bin").apply {
+            parentFile?.mkdirs()
+            writeBytes(ByteArray(4096) { 4 })
+        }
+
+        // Login-critical stores must NEVER be deleted
+        val cookiesFile = java.io.File(dataDir, "app_webview/Default/Cookies").apply {
+            parentFile?.mkdirs()
+            writeText("tg_cookie=keep")
+        }
+        val localStorageFile = java.io.File(dataDir, "app_webview/Default/Local Storage/leveldb/CURRENT").apply {
+            parentFile?.mkdirs()
+            writeText("MANIFEST-000001")
+        }
+        val idbFile = java.io.File(dataDir, "app_webview/Default/IndexedDB/https_web.telegram.org_0.indexeddb.leveldb/CURRENT").apply {
+            parentFile?.mkdirs()
+            writeText("MANIFEST-000002")
+        }
+
+        val result = runBlocking {
+            tv.shree.nexus.engine.StorageHygieneEngine.runSafeAutoHygiene(
+                context = context,
+                store = store,
+                clearWebViewDiskCache = true,
+                activeDownloadUrls = emptySet(),
+                activeTelegramFiles = emptySet()
+            )
+        }
+
+        assertTrue(result.bytesFreed >= 4096L + 2048L + 1024L + 4096L)
+        assertFalse(swCache.exists())
+        assertFalse(opfsFile.exists())
+        assertFalse(blobFile.exists())
+        assertFalse(tgTempFile.exists())
+        assertTrue(cookiesFile.exists())
+        assertTrue(localStorageFile.exists())
+        assertTrue(idbFile.exists())
+
+        val snifferJs = tv.shree.nexus.engine.MediaSnifferEngine.getDocumentStartSnifferJs()
+        assertTrue(snifferJs.contains("window.__shreePruneTgMediaCache"))
+        assertTrue(snifferJs.contains("cache: 'no-store'"))
+    }
 }

@@ -1723,13 +1723,14 @@ class ShreeSurfSession(
             }
         }
         activePopupInspectors.set(0)
-        if (latestSettings.browserAutoCleanCache) {
-            StorageHygieneEngine.clearWebViewHttpCacheSafe(tabWebViews.values.firstOrNull())
-        }
         tabDocStartHandlers.values.forEach { list -> list.forEach { runCatching { it.remove() } } }
         tabDocStartHandlers.clear()
         tabWebViews.values.forEach { wv ->
             TelegramStreamProxy.unregisterWebView(wv)
+            if (latestSettings.browserAutoCleanCache) {
+                runCatching { wv.evaluateJavascript("if (window.__shreePruneTgMediaCache) { window.__shreePruneTgMediaCache(); }", null) }
+                StorageHygieneEngine.clearWebViewHttpCacheSafe(wv)
+            }
             (wv.parent as? ViewGroup)?.removeView(wv)
             runCatching {
                 wv.stopLoading()
