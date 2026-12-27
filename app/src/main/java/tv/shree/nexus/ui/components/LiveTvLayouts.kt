@@ -175,8 +175,7 @@ fun LiveTvCinemaStageLayout(
         CinemaCommandBar(
             palette = palette,
             cornerRadius = metrics.radiusLg,
-            verticalPadding = metrics.gapSm,
-            modifier = Modifier.focusGroup()
+            verticalPadding = metrics.gapSm
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1472,8 +1471,7 @@ fun LiveTvZenTwoPaneLayout(
         CinemaCommandBar(
             palette = palette,
             cornerRadius = metrics.radiusLg,
-            verticalPadding = metrics.gapSm,
-            modifier = Modifier.focusGroup()
+            verticalPadding = metrics.gapSm
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

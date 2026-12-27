@@ -56,6 +56,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
@@ -302,6 +304,21 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !osPipModeFlow.value) {
             window.decorView.post { applyImmersiveSystemBars() }
+        }
+    }
+
+    // Defensive TV safety net: prevent Compose FocusOwnerImpl.focusSearch from crashing if an
+    // underlying Lazy container recycles an ActiveParent child node mid-DPad dispatch.
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        return try {
+            super.dispatchKeyEvent(event)
+        } catch (e: IllegalStateException) {
+            if (e.message?.contains("ActiveParent must have a focusedChild") == true) {
+                runCatching { window?.decorView?.clearFocus() }
+                true
+            } else {
+                throw e
+            }
         }
     }
 
@@ -1377,6 +1394,7 @@ fun ShreeNexusApp(
                         isCollapsed = shouldCollapseRail,
                         animateLogo = settings.sidebarAnimateLogo,
                         externalFocusRequester = sidebarFocusRequester,
+                        focusGate = workspaceFocusGate,
                         onFocusWithinChanged = { hasFocus -> isSidebarFocused = hasFocus },
                         onSelect = { dest -> selectDestination(dest) },
                         onEnterWorkspace = { dest -> enterWorkspaceFromSidebar(dest) }
@@ -2150,10 +2168,16 @@ private fun FeelGoodAuroraVectorBackground(
     showAmbientMonogram: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val auroraBlurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(radius = 22.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+    } else {
+        Modifier
+    }
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .then(auroraBlurMod)
                 .drawWithCache {
                     val w = size.width
                     val h = size.height

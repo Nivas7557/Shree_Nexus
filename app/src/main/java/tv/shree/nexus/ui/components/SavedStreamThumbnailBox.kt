@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -104,6 +106,7 @@ fun SavedStreamThumbnailBox(
         Text(
             text = stream.format.ifBlank { "STREAM" },
             color = Color.Black,
+            style = LocalTextStyle.current.copy(shadow = Shadow.None),
             fontSize = metrics.microSp,
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier

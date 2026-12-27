@@ -29,6 +29,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,12 +58,14 @@ fun NexusSidebar(
     isCollapsed: Boolean = false,
     animateLogo: Boolean = false,
     externalFocusRequester: FocusRequester? = null,
+    focusGate: TvWorkspaceFocusGate? = null,
     onFocusWithinChanged: (Boolean) -> Unit = {},
     onSelect: (NavDestination) -> Unit,
     onEnterWorkspace: (NavDestination) -> Unit = onSelect
 ) {
     val tokens = LocalNexusTokens.current
     val metrics = LocalNexusMetrics.current
+    var sidebarHasFocus by remember { mutableStateOf(false) }
     val navRequesters = remember {
         NavDestination.entries.associateWith { FocusRequester() }
     }
@@ -98,7 +102,10 @@ fun NexusSidebar(
                     )
                 )
             )
-            .onFocusChanged { state -> onFocusWithinChanged(state.hasFocus) }
+            .onFocusChanged { state ->
+                sidebarHasFocus = state.hasFocus
+                onFocusWithinChanged(state.hasFocus)
+            }
     ) {
         val compactRail = isCollapsed || maxWidth < metrics.scaledDp(88f, 72f, 108f)
 
@@ -117,9 +124,15 @@ fun NexusSidebar(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    // Deterministic TV entry: Back from workspace lands cleanly on the active tab
+                    // Deterministic TV entry: Back from workspace lands cleanly on the active tab; reject accidental workspace leaks
                     .focusProperties {
-                        enter = { activeItemRequester }
+                        enter = {
+                            if (focusGate == null || sidebarHasFocus || focusGate.allowSidebarExitOnce) {
+                                activeItemRequester
+                            } else {
+                                FocusRequester.Cancel
+                            }
+                        }
                         left = FocusRequester.Cancel
                         right = FocusRequester.Cancel
                     }
@@ -419,6 +432,7 @@ private fun SidebarNavItem(
                 Text(
                     text = badge,
                     color = Color.Black,
+                    style = LocalTextStyle.current.copy(shadow = Shadow.None),
                     fontFamily = NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,

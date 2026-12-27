@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
@@ -115,7 +116,9 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
+import tv.shree.nexus.ui.components.drawMultiLayerCrystalRefraction
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
+import tv.shree.nexus.ui.components.rememberCrystalTouchRippleState
 import tv.shree.nexus.ui.components.rememberTvDpadLayer
 import tv.shree.nexus.ui.components.tvDpadPaneLayer
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
@@ -2796,6 +2799,7 @@ internal fun Modifier.settingsInteractiveSurface(
         animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "settingsTileSlideX"
     )
+    val rippleState = rememberCrystalTouchRippleState()
     val bgBrush = when {
         isFocused -> focusedBrush
         isHovered -> hoveredBrush
@@ -2806,10 +2810,11 @@ internal fun Modifier.settingsInteractiveSurface(
     val base = this
         .zIndex(if (isFocused) 6f else if (isHovered) 4f else if (isSelected) 1f else 0f)
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val pressDip = 1f - (rippleState.pressProgress.value * 0.022f)
+            scaleX = scale * pressDip
+            scaleY = scale * pressDip
             translationX = slideX.toPx()
-            translationY = liftY
+            translationY = liftY + (rippleState.pressProgress.value * 1.5f)
             clip = false
         }
         .drawBehind {
@@ -2841,48 +2846,18 @@ internal fun Modifier.settingsInteractiveSurface(
             }
         }
         .background(bgBrush, shape)
-        // Crystal top glaze + bottom edge bounce reflection for glass refraction depth
+        // Multi-layer crystal refraction, dynamic specular sweep & touch-reactive liquid ripple
         .drawBehind {
-            val baseCr = resolvedCorner.toPx()
-            val v = palette.vibranceMultiplier
-            val damp = if (palette.oledBlackMode) 0.72f else 1.0f
-            val sheenAlpha = when {
-                isFocused -> (0.28f * v).coerceAtMost(0.38f)
-                isHovered -> (0.19f * v).coerceAtMost(0.28f)
-                isSelected -> 0.15f * damp
-                else -> 0.10f * damp
-            }
-            val sheenH = (size.height * 0.34f).coerceIn(8.dp.toPx(), 24.dp.toPx())
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = sheenAlpha),
-                        Color.White.copy(alpha = sheenAlpha * 0.28f),
-                        Color.Transparent
-                    ),
-                    startY = 0f,
-                    endY = sheenH
-                ),
-                topLeft = Offset.Zero,
-                size = Size(size.width, sheenH),
-                cornerRadius = CornerRadius(baseCr, baseCr)
-            )
-            val bottomH = (size.height * 0.16f).coerceIn(5.dp.toPx(), 12.dp.toPx())
-            val bottomAlpha = when {
-                isFocused -> 0.13f
-                isHovered -> 0.10f
-                isSelected -> 0.08f
-                else -> 0.05f * damp
-            }
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color.White.copy(alpha = bottomAlpha)),
-                    startY = size.height - bottomH,
-                    endY = size.height
-                ),
-                topLeft = Offset(0f, size.height - bottomH),
-                size = Size(size.width, bottomH),
-                cornerRadius = CornerRadius(baseCr, baseCr)
+            drawMultiLayerCrystalRefraction(
+                palette = palette,
+                cornerRadiusPx = resolvedCorner.toPx(),
+                focusProgress = glowAlpha,
+                isHighlighted = isFocused || isHovered,
+                isSelected = isSelected,
+                pressProgress = rippleState.pressProgress.value,
+                rippleOrigin = rippleState.pressOrigin,
+                rippleProgress = rippleState.rippleProgress.value,
+                rippleAlpha = rippleState.rippleAlpha.value
             )
         }
 
@@ -2913,6 +2888,7 @@ internal fun Modifier.settingsInteractiveSurface(
     styled
         .hoverable(interactionSource = hoverSource)
         .tvInteractive(
+            rippleState = rippleState,
             onFocusStateChanged = { focused ->
                 isFocused = focused
                 onFocusStateChanged?.invoke(focused)
@@ -2932,7 +2908,7 @@ private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
     )
 }
 
-// Smoked-crystal section container with soft frosted depth & diagonal Fresnel rim
+// Smoked-crystal section container with soft frosted depth, internal studio glaze & diagonal Fresnel rim
 @Composable
 internal fun SettingsGlassCard(
     palette: NexusPalette,
@@ -2960,6 +2936,52 @@ internal fun SettingsGlassCard(
             .fillMaxWidth()
             .clip(shape)
             .background(bgBrush)
+            .drawBehind {
+                val cr = metrics.radiusXl.toPx()
+                val sheenH = (size.height * 0.24f).coerceIn(14.dp.toPx(), 42.dp.toPx())
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (highlighted) 0.18f else 0.11f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = sheenH
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, sheenH),
+                    cornerRadius = CornerRadius(cr, cr)
+                )
+                val bottomH = (size.height * 0.12f).coerceIn(8.dp.toPx(), 20.dp.toPx())
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = if (highlighted) 0.10f else 0.055f)),
+                        startY = size.height - bottomH,
+                        endY = size.height
+                    ),
+                    topLeft = Offset(0f, size.height - bottomH),
+                    size = Size(size.width, bottomH),
+                    cornerRadius = CornerRadius(cr, cr)
+                )
+                val insetPx = 1.6.dp.toPx()
+                if (size.width > insetPx * 4f && size.height > insetPx * 4f) {
+                    val innerCr = (cr - insetPx).coerceAtLeast(2f)
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (highlighted) 0.30f else 0.18f),
+                                Color.Transparent,
+                                palette.secondary.copy(alpha = if (highlighted) 0.18f else 0.10f),
+                                Color.White.copy(alpha = if (highlighted) 0.22f else 0.13f)
+                            )
+                        ),
+                        topLeft = Offset(insetPx, insetPx),
+                        size = Size(size.width - insetPx * 2f, size.height - insetPx * 2f),
+                        cornerRadius = CornerRadius(innerCr, innerCr),
+                        style = Stroke(width = 0.7.dp.toPx())
+                    )
+                }
+            }
             .border(
                 width = 0.95.dp,
                 brush = if (highlighted) palette.glossyBorderBrush(focused = false, selected = true) else palette.crystalPanelBorderBrush,

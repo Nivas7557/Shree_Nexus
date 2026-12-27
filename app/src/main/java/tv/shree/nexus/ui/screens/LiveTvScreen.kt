@@ -1350,7 +1350,7 @@ fun LiveTvScreen(
                     .fillMaxSize()
                     .focusRequester(fullscreenRootRequester)
                     .focusProperties { canFocus = fullscreenIdleFocus }
-                    .then(if (fullscreenIdleFocus) Modifier.focusable() else Modifier)
+                    .focusable()
             )
             if (livePlayer != null) {
                 persistentVideoSurface(

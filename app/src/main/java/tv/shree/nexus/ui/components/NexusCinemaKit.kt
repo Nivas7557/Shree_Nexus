@@ -1,5 +1,6 @@
 package tv.shree.nexus.ui.components
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -26,9 +28,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -50,53 +59,83 @@ fun CinemaCommandBar(
 ) {
     val metrics = LocalNexusMetrics.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    // Frosted smoked-crystal command bar with diagonal Fresnel specular edge & top light catch
-    Column(
+    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(radius = 12.dp, edgeTreatment = BlurredEdgeTreatment(shape))
+    } else {
+        Modifier
+    }
+    // Frosted smoked-crystal command bar with dedicated blurred backdrop layer + diagonal Fresnel specular edge
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.crystalPanelBrush)
-            .border(width = 0.9.dp, brush = palette.crystalPanelBorderBrush, shape = shape)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(metrics.hairlineWidth)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = 0.38f),
-                            palette.secondary.copy(alpha = 0.24f),
-                            Color.Transparent
-                        )
+                .matchParentSize()
+                .then(blurMod)
+                .background(palette.crystalPanelBrush)
+                .drawBehind {
+                    val cr = cornerRadius.toPx()
+                    val sheenH = (size.height * 0.36f).coerceIn(6.dp.toPx(), 18.dp.toPx())
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                            startY = 0f,
+                            endY = sheenH
+                        ),
+                        topLeft = Offset.Zero,
+                        size = Size(size.width, sheenH),
+                        cornerRadius = CornerRadius(cr, cr)
                     )
-                )
+                }
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
-            content = content
-        )
-        // Soft luminous aurora horizon fade along bottom edge
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(metrics.hairlineWidth)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            palette.accent.copy(alpha = 0.30f),
-                            palette.secondary.copy(alpha = 0.22f),
-                            Color.Transparent
+                .matchParentSize()
+                .border(width = 0.9.dp, brush = palette.crystalPanelBorderBrush, shape = shape)
+        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(metrics.hairlineWidth)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.42f),
+                                palette.secondary.copy(alpha = 0.28f),
+                                Color.Transparent
+                            )
                         )
                     )
-                )
-        )
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                content = content
+            )
+            // Soft luminous aurora horizon fade along bottom edge
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(metrics.hairlineWidth)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                palette.accent.copy(alpha = 0.32f),
+                                palette.secondary.copy(alpha = 0.24f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
     }
 }
 
@@ -215,65 +254,79 @@ fun CinemaTelemetryPill(
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
     val shape = remember(tokens.radiusLg) { RoundedCornerShape(tokens.radiusLg) }
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        accentColor.copy(alpha = 0.18f),
-                        palette.cardSurfaceBase.copy(alpha = 0.68f),
-                        palette.bgBottom.copy(alpha = 0.74f)
+    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(radius = 10.dp, edgeTreatment = BlurredEdgeTreatment(shape))
+    } else {
+        Modifier
+    }
+    Box(modifier = modifier.clip(shape)) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .then(blurMod)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            accentColor.copy(alpha = 0.20f),
+                            palette.cardSurfaceBase.copy(alpha = 0.76f),
+                            palette.bgBottom.copy(alpha = 0.84f)
+                        )
                     )
                 )
-            )
-            .border(0.85.dp, palette.crystalPanelBorderBrush, shape)
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
-        verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f, 2f, 4.5f))
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .border(0.85.dp, palette.crystalPanelBorderBrush, shape)
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+            verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f, 2f, 4.5f))
         ) {
-            if (iconType != null) {
-                VectorIcon(iconType, accentColor, Modifier.size(metrics.iconXs))
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(metrics.statusDotSize)
-                        .clip(CircleShape)
-                        .background(accentColor)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+            ) {
+                if (iconType != null) {
+                    VectorIcon(iconType, accentColor, Modifier.size(metrics.iconXs))
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(metrics.statusDotSize)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                    )
+                }
+                Text(
+                    text = value,
+                    color = palette.textPrimary,
+                    fontFamily = NexusMonoFont,
+                    fontSize = metrics.captionSp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = label,
+                    color = palette.textSecondary,
+                    fontFamily = NexusBodyFont,
+                    fontSize = metrics.captionSp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = value,
-                color = palette.textPrimary,
-                fontFamily = NexusMonoFont,
-                fontSize = metrics.captionSp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = label,
-                color = palette.textSecondary,
-                fontFamily = NexusBodyFont,
-                fontSize = metrics.captionSp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (progress != null) {
-            LinearProgressIndicator(
-                progress = { progress.coerceIn(0f, 1f) },
-                color = accentColor,
-                trackColor = Color(0x32FFFFFF),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(metrics.progressBarHeight)
-                    .clip(RoundedCornerShape(tokens.radiusSm))
-            )
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress.coerceIn(0f, 1f) },
+                    color = accentColor,
+                    trackColor = Color(0x32FFFFFF),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(metrics.progressBarHeight)
+                        .clip(RoundedCornerShape(tokens.radiusSm))
+                )
+            }
         }
     }
 }
@@ -318,6 +371,7 @@ fun CinemaSectionHeader(
                 fontFamily = NexusDisplayFont,
                 fontSize = metrics.headingSp,
                 fontWeight = FontWeight.Bold,
+                style = LocalTextStyle.current.copy(shadow = crystalHeadingShadow(palette.accent)),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -356,64 +410,69 @@ fun CinemaEmptyStateCard(
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
     val shape = remember(tokens.radiusXl) { RoundedCornerShape(tokens.radiusXl) }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(palette.crystalPanelBrush)
-            .border(0.95.dp, palette.crystalPanelBorderBrush, shape)
-            .padding(horizontal = metrics.scaledDp(28f, 20f, 36f), vertical = metrics.scaledDp(32f, 22f, 40f)),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+    CrystalFrostedTextPlate(
+        palette = palette,
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = tokens.radiusXl,
+        blurRadius = 14.dp
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .size(metrics.scaledDp(54f, 42f, 64f))
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.10f))
-                    )
-                ),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(horizontal = metrics.scaledDp(28f, 20f, 36f), vertical = metrics.scaledDp(32f, 22f, 40f)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
         ) {
-            VectorIcon(iconType, palette.accent, Modifier.size(metrics.iconMd))
-        }
-        Text(
-            text = title,
-            color = palette.textPrimary,
-            fontFamily = NexusDisplayFont,
-            fontSize = metrics.titleSp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = subtitle,
-            color = palette.textSecondary,
-            fontFamily = NexusBodyFont,
-            fontSize = metrics.bodySp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (!actionLabel.isNullOrBlank() && onAction != null) {
-            Spacer(Modifier.height(metrics.gapXs))
-            Row(
+            Box(
                 modifier = Modifier
-                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusPill) {
-                        onAction()
-                    }
-                    .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                    .size(metrics.scaledDp(54f, 42f, 64f))
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.10f))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = actionLabel,
-                    color = palette.accent,
-                    fontFamily = NexusBodyFont,
-                    fontSize = metrics.bodySp,
-                    fontWeight = FontWeight.Bold
-                )
+                VectorIcon(iconType, palette.accent, Modifier.size(metrics.iconMd))
+            }
+            Text(
+                text = title,
+                color = palette.textPrimary,
+                fontFamily = NexusDisplayFont,
+                fontSize = metrics.titleSp,
+                fontWeight = FontWeight.Bold,
+                style = LocalTextStyle.current.copy(shadow = crystalHeadingShadow(palette.accent)),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                color = palette.textSecondary,
+                fontFamily = NexusBodyFont,
+                fontSize = metrics.bodySp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!actionLabel.isNullOrBlank() && onAction != null) {
+                Spacer(Modifier.height(metrics.gapXs))
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = tokens.radiusPill) {
+                            onAction()
+                        }
+                        .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                ) {
+                    Text(
+                        text = actionLabel,
+                        color = palette.accent,
+                        fontFamily = NexusBodyFont,
+                        fontSize = metrics.bodySp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }

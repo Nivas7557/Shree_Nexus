@@ -448,7 +448,10 @@ class TvDpadLayer(
 
         val rows = computeDynamicRows()
         if (rows.isEmpty()) return false
-        val pos = locateNode(rows, fromNode.id) ?: return false
+        val pos = locateNode(rows, fromNode.id) ?: run {
+            restoreLastOrFirstFocus()
+            return true
+        }
         val (rIdx, cIdx) = pos
         val currentRow = rows[rIdx]
 
@@ -1248,24 +1251,12 @@ fun Modifier.tvDpadScrollContainer(
 }
 
 /**
- * Workspace-level directional lock: prevents Compose's raw 2D spatial finder from leaking focus
- * out of the workspace on unhandled directional keys, while permitting intentional sidebar returns
- * dispatched through [TvWorkspaceFocusGate].
+ * Workspace-level directional guard kept safe without wrapping dynamic LazyColumn/LazyRow/AndroidView
+ * subtrees in Compose `focusGroup()`, preventing `IllegalStateException: ActiveParent must have a focusedChild`
+ * while [NexusSidebar] enforces [TvWorkspaceFocusGate] entry protection directly.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvWorkspaceFocusLock(
     enabled: Boolean = true,
     focusGate: TvWorkspaceFocusGate? = null
 ): Modifier = this
-    .focusGroup()
-    .focusProperties {
-        if (enabled) {
-            exit = { dir ->
-                if (dir == FocusDirection.Exit || focusGate?.allowSidebarExitOnce == true) {
-                    FocusRequester.Default
-                } else {
-                    FocusRequester.Cancel
-                }
-            }
-        }
-    }

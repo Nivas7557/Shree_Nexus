@@ -76,11 +76,12 @@ fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean {
 }
 
 /**
- * Safe focus grouping for navigation containers (sidebar rail, workspace shell, control panels).
- * Intentionally omits Compose 1.7 experimental focusRestorer() which triggers a known
- * LazyLayoutPinnableItem double-release IllegalStateException during Back-press unmounts on TV.
+ * Safe focus grouping marker kept binary/source-compatible without wrapping dynamic
+ * lazy/animated containers in Compose focusGroup(), which can trigger
+ * IllegalStateException: ActiveParent must have a focusedChild on Android TV.
+ * TvDpadEngine tracks per-layer last-focused nodes safely outside Compose's FocusTarget tree.
  */
-fun Modifier.tvFocusMemory(): Modifier = this.focusGroup()
+fun Modifier.tvFocusMemory(): Modifier = this
 
 /**
  * Excludes decorative, non-interactive, or touch-only elements from TV D-Pad traversal.
@@ -90,8 +91,8 @@ fun Modifier.tvSkipFocus(): Modifier = this.focusProperties { canFocus = false }
 /**
  * Ironclad TV D-Pad Focus Trap for dialogs, drawers, side panels, and fullscreen overlays.
  *
- * - Locks D-Pad exit (`exit = { FocusRequester.Cancel }`) while [enabled] is true so
- *   pressing Up/Down/Left/Right at any edge stays cleanly inside the container.
+ * - Activates a dedicated [tvDpadModalLayer] while [enabled] is true so D-Pad navigation
+ *   stays strictly inside the modal without wrapping dynamic children in `focusGroup()`.
  * - Handles Back / Escape via bottom-up `onKeyEvent` so child `TvGlassTextField` editors
  *   always intercept Back first to close the keyboard instead of dismissing the dialog.
  * - Absorbs pointer taps inside the surface without creating a focusable background node.
@@ -106,18 +107,15 @@ fun Modifier.tvFocusTrap(
 
     this
         .tvDpadModalLayer(enabled = enabled)
-        .focusProperties {
-            if (enabled) {
-                exit = { FocusRequester.Cancel }
-            }
-        }
-        .focusGroup()
         .onFocusChanged { state ->
             if (!state.hasFocus) {
                 backArmed = false
             }
         }
         .onKeyEvent { event ->
+            if (enabled && event.key == Key.Tab) {
+                return@onKeyEvent true
+            }
             val dismiss = latestDismiss ?: return@onKeyEvent false
             if (event.key != Key.Back && event.key != Key.Escape) {
                 return@onKeyEvent false

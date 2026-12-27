@@ -866,7 +866,7 @@ fun ShreePlaybackOverlay(
                 .fillMaxSize()
                 .focusRequester(overlayRootRequester)
                 .focusProperties { canFocus = overlayIdleFocus }
-                .then(if (overlayIdleFocus) Modifier.focusable() else Modifier)
+                .focusable()
         )
 
         // Floating Left Vertical Brightness Gesture HUD (Mobile Video Player style)
@@ -1216,18 +1216,12 @@ fun ShreePlaybackOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        if (showUnlockedOsd) {
-                            Modifier.tvFocusTrap(
-                                enabled = panelMode == OverlayPanelMode.NONE && !showVpnSheet,
-                                onDismiss = if (panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
-                                    { osdVisible = false }
-                                } else {
-                                    null
-                                }
-                            )
+                    .tvFocusTrap(
+                        enabled = showUnlockedOsd && panelMode == OverlayPanelMode.NONE && !showVpnSheet,
+                        onDismiss = if (showUnlockedOsd && panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
+                            { osdVisible = false }
                         } else {
-                            Modifier
+                            null
                         }
                     )
             ) {

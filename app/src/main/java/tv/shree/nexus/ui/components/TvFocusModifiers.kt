@@ -122,6 +122,7 @@ private fun isTvConfirmKey(key: Key): Boolean =
  */
 fun Modifier.tvInteractive(
     enabled: Boolean = true,
+    rippleState: CrystalTouchRippleState? = null,
     onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
@@ -141,6 +142,7 @@ fun Modifier.tvInteractive(
         longPressJob = null
         armedByKeyDown = false
         longPressConsumed = false
+        rippleState?.onPressRelease()
     }
 
     DisposableEffect(Unit) {
@@ -192,6 +194,7 @@ fun Modifier.tvInteractive(
                     if (repeat == 0) {
                         resetKeyPressState()
                         armedByKeyDown = true
+                        rippleState?.onPressDown(null)
                         if (latestOnLongClick != null) {
                             longPressJob = scope.launch {
                                 delay(TV_LONG_PRESS_MS)
@@ -210,6 +213,7 @@ fun Modifier.tvInteractive(
                 KeyEventType.KeyUp -> {
                     longPressJob?.cancel()
                     longPressJob = null
+                    rippleState?.onPressRelease()
                     val shouldClick = armedByKeyDown && !longPressConsumed
                     val wasHandled = armedByKeyDown || longPressConsumed
                     armedByKeyDown = false
@@ -230,6 +234,11 @@ fun Modifier.tvInteractive(
         .pointerInput(enabled, hasLongPress) {
             if (!enabled) return@pointerInput
             detectTapGestures(
+                onPress = { offset ->
+                    rippleState?.onPressDown(offset)
+                    tryAwaitRelease()
+                    rippleState?.onPressRelease()
+                },
                 onTap = { latestOnClick() },
                 onLongPress = if (hasLongPress) {
                     { latestOnLongClick?.invoke() }
@@ -285,8 +294,10 @@ fun Modifier.tvGlassFocusable(
         animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
         label = "tvCardFocus"
     )
-    val scale = idleScale + (targetFocusedScale - idleScale) * focusProgress
-    val liftY = -2.0f * focusProgress
+    val rippleState = rememberCrystalTouchRippleState()
+    val scale = (idleScale + (targetFocusedScale - idleScale) * focusProgress -
+        (rippleState.pressProgress.value * 0.016f)).coerceAtLeast(0.95f)
+    val liftY = -2.0f * focusProgress + (rippleState.pressProgress.value * 1.1f)
     val glowAlpha = focusProgress
 
     val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
@@ -342,53 +353,37 @@ fun Modifier.tvGlassFocusable(
                 brush = palette.glossyCardBrush(focused = isHighlighted, selected = isSelected),
                 shape = shape
             )
-            // Crystal top glaze + bottom edge bounce reflection for realistic glass refraction depth
             .drawBehind {
-                val baseCr = resolvedCornerRadius.toPx()
-                val v = palette.vibranceMultiplier
-                val damp = if (palette.oledBlackMode) 0.72f else 1.0f
-                val sheenAlpha = when {
-                    isHighlighted -> (0.28f * v).coerceAtMost(0.38f)
-                    isSelected -> 0.16f * damp
-                    else -> 0.11f * damp
-                }
-                val sheenH = (size.height * 0.36f).coerceIn(10.dp.toPx(), 30.dp.toPx())
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = sheenAlpha),
-                            Color.White.copy(alpha = sheenAlpha * 0.28f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = sheenH
-                    ),
-                    topLeft = Offset.Zero,
-                    size = Size(size.width, sheenH),
-                    cornerRadius = CornerRadius(baseCr, baseCr)
-                )
-                val bottomH = (size.height * 0.18f).coerceIn(6.dp.toPx(), 16.dp.toPx())
-                val bottomAlpha = when {
-                    isHighlighted -> 0.14f
-                    isSelected -> 0.085f
-                    else -> 0.055f * damp
-                }
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = bottomAlpha)
-                        ),
-                        startY = size.height - bottomH,
-                        endY = size.height
-                    ),
-                    topLeft = Offset(0f, size.height - bottomH),
-                    size = Size(size.width, bottomH),
-                    cornerRadius = CornerRadius(baseCr, baseCr)
+                drawMultiLayerCrystalRefraction(
+                    palette = palette,
+                    cornerRadiusPx = resolvedCornerRadius.toPx(),
+                    focusProgress = focusProgress,
+                    isHighlighted = isHighlighted,
+                    isSelected = isSelected,
+                    pressProgress = rippleState.pressProgress.value,
+                    rippleOrigin = rippleState.pressOrigin,
+                    rippleProgress = rippleState.rippleProgress.value,
+                    rippleAlpha = rippleState.rippleAlpha.value,
+                    isCircle = false
                 )
             }
     } else {
-        baseModifier
+        baseModifier.drawBehind {
+            if (rippleState.rippleAlpha.value > 0.01f) {
+                drawMultiLayerCrystalRefraction(
+                    palette = palette,
+                    cornerRadiusPx = resolvedCornerRadius.toPx(),
+                    focusProgress = focusProgress,
+                    isHighlighted = false,
+                    isSelected = false,
+                    pressProgress = rippleState.pressProgress.value,
+                    rippleOrigin = rippleState.pressOrigin,
+                    rippleProgress = rippleState.rippleProgress.value,
+                    rippleAlpha = rippleState.rippleAlpha.value,
+                    isCircle = false
+                )
+            }
+        }
     }
 
     val bordered = if (borderWidth > 0.dp) {
@@ -404,6 +399,7 @@ fun Modifier.tvGlassFocusable(
     bordered
         .hoverable(interactionSource = hoverInteractionSource)
         .tvInteractive(
+            rippleState = rippleState,
             onFocusStateChanged = { focused ->
                 isFocused = focused
                 onFocusStateChanged?.invoke(focused)
@@ -442,9 +438,11 @@ fun Modifier.cinemaCircleFocusable(
         animationSpec = spring(dampingRatio = TV_SPRING_DAMPING, stiffness = TV_SPRING_STIFFNESS),
         label = "cinemaControlFocus"
     )
+    val rippleState = rememberCrystalTouchRippleState()
     val restScale = if (isActive) 1.02f else tokens.idleScaleCircle
-    val scale = restScale + (tokens.focusScaleCircle - restScale) * focusProgress
-    val liftY = -3.0f * focusProgress
+    val scale = (restScale + (tokens.focusScaleCircle - restScale) * focusProgress -
+        (rippleState.pressProgress.value * 0.022f)).coerceAtLeast(0.93f)
+    val liftY = -3.0f * focusProgress + (rippleState.pressProgress.value * 1.4f)
     val glowAlpha = focusProgress
 
     val orbBrush = remember(accentColor, isDpadFocused, isHovered, isActive) {
@@ -548,32 +546,22 @@ fun Modifier.cinemaCircleFocusable(
             }
         }
         .background(orbBrush, CircleShape)
-        // Upper lens specular glaze inside the crystal orb
         .drawBehind {
-            val glazeAlpha = when {
-                isDpadFocused -> 0.26f
-                isHovered -> 0.20f
-                isActive -> 0.16f
-                else -> 0.12f
-            }
-            val cr = (size.minDimension * 0.5f)
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = glazeAlpha),
-                        Color.Transparent
-                    ),
-                    startY = 0f,
-                    endY = size.height * 0.48f
-                ),
-                topLeft = Offset.Zero,
-                size = Size(size.width, size.height * 0.48f),
-                cornerRadius = CornerRadius(cr, cr)
+            drawCircleCrystalRefraction(
+                accentColor = accentColor,
+                focusProgress = focusProgress,
+                isHighlighted = isHighlighted,
+                isActive = isActive,
+                pressProgress = rippleState.pressProgress.value,
+                rippleOrigin = rippleState.pressOrigin,
+                rippleProgress = rippleState.rippleProgress.value,
+                rippleAlpha = rippleState.rippleAlpha.value
             )
         }
         .border(borderWidth, rimBrush, CircleShape)
         .hoverable(interactionSource = hoverInteractionSource)
         .tvInteractive(
+            rippleState = rippleState,
             onFocusStateChanged = { focused ->
                 isFocused = focused
                 onFocusStateChanged?.invoke(focused)

@@ -335,7 +335,7 @@ fun FileManagerScreen(
             verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
         ) {
             // 1. Unified Cinema Top Command Bar: Title + Drives + Live Storage & RAM Telemetry
-            CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
+            CinemaCommandBar(palette = palette) {
                 // Luminous orbital folder emblem + Outfit heading & monospace item telemetry
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -442,8 +442,7 @@ fun FileManagerScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(metrics.radiusLg))
                         .background(palette.cardSurfaceBase.copy(alpha = 0.52f))
-                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
-                        .focusGroup(),
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -486,9 +485,7 @@ fun FileManagerScreen(
             var showSortMenu by remember { mutableStateOf(false) }
             BackHandler(enabled = isScreenActive && showSortMenu) { showSortMenu = false }
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusGroup(),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
