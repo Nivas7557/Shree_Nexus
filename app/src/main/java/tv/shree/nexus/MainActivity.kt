@@ -2288,10 +2288,24 @@ private fun FeelGoodAuroraVectorBackground(
                     )
                     val ribbonStroke = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
                     val fineStroke = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Round)
+                    val crystalSpecularBloom = if (!palette.oledBlackMode) {
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (0.065f * v).coerceAtMost(0.10f)),
+                                palette.secondary.copy(alpha = (0.085f * v).coerceAtMost(0.13f)),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.34f, h * 0.24f),
+                            radius = maxOf(w, h) * 0.46f
+                        )
+                    } else null
 
                     onDrawBehind {
                         drawCircle(brush = primaryOrbBrush, radius = primaryOrbRadius, center = primaryOrbCenter)
                         drawCircle(brush = secondaryOrbBrush, radius = secondaryOrbRadius, center = secondaryOrbCenter)
+                        crystalSpecularBloom?.let {
+                            drawCircle(brush = it, radius = maxOf(w, h) * 0.46f, center = Offset(w * 0.34f, h * 0.24f))
+                        }
                         drawPath(prismBeam, brush = prismBrush)
                         drawPath(upperWaveFill, brush = upperFillBrush)
                         drawPath(midWaveFill, brush = midFillBrush)

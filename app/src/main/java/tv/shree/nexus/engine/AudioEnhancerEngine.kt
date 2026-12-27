@@ -77,7 +77,7 @@ object AudioAiEngine {
     private var activeUserBoostDb: Int = 0
 
     @Volatile
-    private var broadcastLoudnessNormEnabled: Boolean = true
+    private var broadcastLoudnessNormEnabled: Boolean = false
 
     @Volatile
     private var activeUserCount: Int = 0

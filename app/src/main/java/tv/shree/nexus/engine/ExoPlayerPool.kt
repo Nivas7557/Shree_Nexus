@@ -268,9 +268,8 @@ object ExoPlayerPool {
             }
         }.apply {
             setEnableDecoderFallback(true)
-            // Keep HW MediaCodec first while allowing FFmpeg audio fallback for DD+ 5.1 / AC3 / DTS Live streams
             val extMode = when (config.decoderPriority) {
-                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
                 DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             }
@@ -317,7 +316,11 @@ object ExoPlayerPool {
             .build()
             .apply {
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                videoChangeFrameRateStrategy = if (config.decoderPriority == DecoderPriority.AUTO) {
+                    C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+                } else {
+                    C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                }
             }
     }
 

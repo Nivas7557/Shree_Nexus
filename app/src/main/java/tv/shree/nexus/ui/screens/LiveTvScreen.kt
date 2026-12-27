@@ -73,6 +73,7 @@ import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.data.WorkspaceSessionCache
 import tv.shree.nexus.data.db.RecentMediaRepository
 import tv.shree.nexus.engine.BrowserVpnManager
+import tv.shree.nexus.engine.DeviceHardwareCapabilities
 import tv.shree.nexus.engine.ExoPlayerPool
 import tv.shree.nexus.engine.LivePlayerPoolConfig
 import tv.shree.nexus.engine.LiveTvEngine
@@ -4583,6 +4584,19 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     palette = palette,
                     onToggle = { expandedSection = if (expandedSection == "video") null else "video" }
                 ) {
+                    val liveHwContext = LocalContext.current
+                    val liveHwSnapshot = remember(liveHwContext) { DeviceHardwareCapabilities.inspect(liveHwContext) }
+                    Text(
+                        text = liveHwSnapshot.capabilitySummary,
+                        color = palette.accent,
+                        fontSize = metrics.captionSp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = liveHwSnapshot.recommendationHint,
+                        color = palette.textMuted,
+                        fontSize = metrics.microSp
+                    )
                     Text("VIDEO DECODER", color = palette.textMuted, fontSize = metrics.microSp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                         DecoderPriority.entries.forEach { dec ->

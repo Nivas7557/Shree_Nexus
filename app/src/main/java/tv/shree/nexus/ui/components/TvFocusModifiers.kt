@@ -290,10 +290,12 @@ fun Modifier.tvGlassFocusable(
     val glowAlpha = focusProgress
 
     val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
-    // Borderless at rest: eliminate boxed wireframe outlines while keeping soft tonal cards; illuminate focus/hover rim cleanly
+    // Liquid crystal glass Fresnel rim: crisp edge highlight even at rest on cards/pills, pure white-accent pop on highlight
     val borderWidth = when {
-        isDpadFocused -> tokens.focusBorderWidth
-        isHovered -> tokens.focusBorderWidth * 0.85f
+        isDpadFocused -> tokens.focusBorderWidth * 1.15f
+        isHovered -> tokens.focusBorderWidth * 0.95f
+        isSelected -> (tokens.selectedBorderWidth * 1.25f).coerceAtLeast(1.0.dp)
+        !borderlessWhenIdle -> (tokens.idleBorderWidth * 1.15f).coerceAtLeast(0.9.dp)
         else -> 0.dp
     }
 
@@ -340,19 +342,22 @@ fun Modifier.tvGlassFocusable(
                 brush = palette.glossyCardBrush(focused = isHighlighted, selected = isSelected),
                 shape = shape
             )
-            // Draw crisp top specular highlight so focused jewel cards catch studio light
+            // Crystal top glaze + bottom edge bounce reflection for realistic glass refraction depth
             .drawBehind {
                 val baseCr = resolvedCornerRadius.toPx()
+                val v = palette.vibranceMultiplier
+                val damp = if (palette.oledBlackMode) 0.72f else 1.0f
                 val sheenAlpha = when {
-                    isHighlighted -> (0.22f * palette.vibranceMultiplier).coerceAtMost(0.32f)
-                    isSelected -> 0.11f
-                    else -> 0.045f
+                    isHighlighted -> (0.28f * v).coerceAtMost(0.38f)
+                    isSelected -> 0.16f * damp
+                    else -> 0.11f * damp
                 }
-                val sheenH = (size.height * 0.30f).coerceAtMost(24.dp.toPx())
+                val sheenH = (size.height * 0.36f).coerceIn(10.dp.toPx(), 30.dp.toPx())
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             Color.White.copy(alpha = sheenAlpha),
+                            Color.White.copy(alpha = sheenAlpha * 0.28f),
                             Color.Transparent
                         ),
                         startY = 0f,
@@ -360,6 +365,25 @@ fun Modifier.tvGlassFocusable(
                     ),
                     topLeft = Offset.Zero,
                     size = Size(size.width, sheenH),
+                    cornerRadius = CornerRadius(baseCr, baseCr)
+                )
+                val bottomH = (size.height * 0.18f).coerceIn(6.dp.toPx(), 16.dp.toPx())
+                val bottomAlpha = when {
+                    isHighlighted -> 0.14f
+                    isSelected -> 0.085f
+                    else -> 0.055f * damp
+                }
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = bottomAlpha)
+                        ),
+                        startY = size.height - bottomH,
+                        endY = size.height
+                    ),
+                    topLeft = Offset(0f, size.height - bottomH),
+                    size = Size(size.width, bottomH),
                     cornerRadius = CornerRadius(baseCr, baseCr)
                 )
             }
@@ -390,8 +414,9 @@ fun Modifier.tvGlassFocusable(
 }
 
 /**
- * Lightweight circular/pill playback control modifier for Video Player & Live TV OSD.
- * Uses pure GPU scale + lift + outer glow transforms for silky 60fps responsiveness during playback.
+ * Liquid-Crystal circular/pill playback control modifier for Video Player & Live TV OSD.
+ * Renders a glossy glass lens orb with upper catchlight glaze, Fresnel diagonal rim, and
+ * silky 60fps GPU scale + lift + radial glow transforms.
  */
 fun Modifier.cinemaCircleFocusable(
     accentColor: Color,
@@ -422,21 +447,78 @@ fun Modifier.cinemaCircleFocusable(
     val liftY = -3.0f * focusProgress
     val glowAlpha = focusProgress
 
-    val bgColor = when {
-        isDpadFocused -> accentColor.copy(alpha = 0.44f)
-        isHovered -> accentColor.copy(alpha = 0.30f)
-        isActive -> accentColor.copy(alpha = 0.16f)
-        else -> Color(0x660A1114)
+    val orbBrush = remember(accentColor, isDpadFocused, isHovered, isActive) {
+        when {
+            isDpadFocused -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.28f),
+                    accentColor.copy(alpha = 0.56f),
+                    Color(0xCC061014)
+                )
+            )
+            isHovered -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.20f),
+                    accentColor.copy(alpha = 0.38f),
+                    Color(0xBE061014)
+                )
+            )
+            isActive -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.16f),
+                    accentColor.copy(alpha = 0.26f),
+                    Color(0xB8071116)
+                )
+            )
+            else -> Brush.linearGradient(
+                colors = listOf(
+                    Color(0x7A243842),
+                    Color(0x8E0D181E),
+                    Color(0xA6060D11)
+                )
+            )
+        }
     }
 
-    val borderColor = when {
-        isDpadFocused -> Color.White.copy(alpha = 0.72f)
-        isHovered -> Color.White.copy(alpha = 0.52f)
-        else -> Color.Transparent
+    val rimBrush = remember(accentColor, isDpadFocused, isHovered, isActive) {
+        when {
+            isDpadFocused -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.96f),
+                    accentColor.copy(alpha = 0.78f),
+                    Color.White.copy(alpha = 0.88f)
+                )
+            )
+            isHovered -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.78f),
+                    accentColor.copy(alpha = 0.56f),
+                    Color.White.copy(alpha = 0.68f)
+                )
+            )
+            isActive -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.68f),
+                    accentColor.copy(alpha = 0.45f),
+                    Color.White.copy(alpha = 0.56f)
+                )
+            )
+            else -> Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.54f),
+                    Color.White.copy(alpha = 0.14f),
+                    accentColor.copy(alpha = 0.22f),
+                    Color.White.copy(alpha = 0.44f)
+                )
+            )
+        }
     }
 
-    // Draw focus ring ONLY on active highlight so OSD playback controls stay silky & borderless at rest
-    val borderWidth = if (isHighlighted) tokens.focusBorderWidth else 0.dp
+    val borderWidth = when {
+        isDpadFocused -> tokens.focusBorderWidth * 1.15f
+        isHovered -> tokens.focusBorderWidth
+        else -> 1.0.dp
+    }
 
     this
         .zIndex(if (isDpadFocused) 8f else if (isHovered) 6f else if (isActive) 2f else 0f)
@@ -465,10 +547,31 @@ fun Modifier.cinemaCircleFocusable(
                 )
             }
         }
-        .background(bgColor, CircleShape)
-        .then(
-            if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, CircleShape) else Modifier
-        )
+        .background(orbBrush, CircleShape)
+        // Upper lens specular glaze inside the crystal orb
+        .drawBehind {
+            val glazeAlpha = when {
+                isDpadFocused -> 0.26f
+                isHovered -> 0.20f
+                isActive -> 0.16f
+                else -> 0.12f
+            }
+            val cr = (size.minDimension * 0.5f)
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = glazeAlpha),
+                        Color.Transparent
+                    ),
+                    startY = 0f,
+                    endY = size.height * 0.48f
+                ),
+                topLeft = Offset.Zero,
+                size = Size(size.width, size.height * 0.48f),
+                cornerRadius = CornerRadius(cr, cr)
+            )
+        }
+        .border(borderWidth, rimBrush, CircleShape)
         .hoverable(interactionSource = hoverInteractionSource)
         .tvInteractive(
             onFocusStateChanged = { focused ->

@@ -359,13 +359,13 @@ val generateShreeDefaults by tasks.registering {
         val playerKeyRewindId = mapPlayerKey("3. remote & pip -> xxiii)", "b")
         val playerKeyFastForwardId = mapPlayerKey("3. remote & pip -> xxiv)", "c")
 
-        val aiEnhanceModeId = when (pick("4. video & ai+ -> i)", "b").lowercase()) {
-            "a", "off" -> "off"
+        val aiEnhanceModeId = when (pick("4. video & ai+ -> i)", "a").lowercase()) {
+            "b", "ai_auto" -> "ai_auto"
             "c", "cinema_hdr" -> "cinema_hdr"
             "d", "vivid_oled" -> "vivid_oled"
             "e", "crisp_4k" -> "crisp_4k"
             "f", "night_clarity" -> "night_clarity"
-            else -> "ai_auto"
+            else -> "off"
         }
         val aiEnhanceEnabled = aiEnhanceModeId != "off"
         val audioEnhanceModeId = when (pick("4. video & ai+ -> ii)", "a").lowercase()) {

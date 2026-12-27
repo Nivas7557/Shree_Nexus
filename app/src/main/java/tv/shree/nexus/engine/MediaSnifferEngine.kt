@@ -1390,7 +1390,7 @@ object MediaSnifferEngine {
                 window.__shreePruneTgMediaCache = function() {
                     if (tgPruneBusy) return;
                     tgPruneBusy = true;
-                    setTimeout(function() { tgPruneBusy = false; }, 4000);
+                    setTimeout(function() { tgPruneBusy = false; }, 1800);
                     try {
                         if (window.caches && caches.keys) {
                             caches.keys().then(function(names) {
@@ -1414,7 +1414,7 @@ object MediaSnifferEngine {
                                                             if (!resp || !resp.headers) return;
                                                             var ct = String(resp.headers.get('content-type') || '').toLowerCase();
                                                             var cl = parseInt(resp.headers.get('content-length') || '0', 10) || 0;
-                                                            if (ct.indexOf('video/') === 0 || cl >= 1048576) {
+                                                            if (ct.indexOf('video/') === 0 || cl >= 524288) {
                                                                 cache.delete(req).catch(function(){});
                                                             }
                                                         }).catch(function(){});
@@ -1444,7 +1444,7 @@ object MediaSnifferEngine {
                                                     dir.removeEntry(entryName).catch(function(){});
                                                 } else if (handle.getFile) {
                                                     handle.getFile().then(function(f) {
-                                                        if (f && f.size >= 1048576 && (videoExtRe.test(f.name || '') || String(f.type || '').indexOf('video/') === 0 || (f.size >= 8 * 1024 * 1024))) {
+                                                        if (f && f.size >= 524288 && (videoExtRe.test(f.name || '') || String(f.type || '').indexOf('video/') === 0 || (f.size >= 4 * 1024 * 1024))) {
                                                             dir.removeEntry(entryName).catch(function(){});
                                                         }
                                                     }).catch(function(){});

@@ -373,7 +373,29 @@ class ShreeSurfSession(
                 val isSamePageNonTg = pending.telegramSourceUrl.isBlank() &&
                     !TelegramStreamProxy.isLocalTelegramProxyUrl(pending.oldUri)
                 if (isTgMatch || isTitleMatch || isSamePageNonTg) {
-                    latestOnRecaptureCompleted(pending, enrichedMedia)
+                    val tgSrc = enrichedMedia.telegramSourceUrl.ifBlank { pending.telegramSourceUrl }
+                    if (tgSrc.isNotBlank() && TelegramStreamProxy.isLocalTelegramProxyUrl(enrichedMedia.url)) {
+                        scope.launch(Dispatchers.IO) {
+                            val liveWv = TelegramStreamProxy.findLiveTelegramWebView() ?: return@launch
+                            val ready = TelegramStreamProxy.probeTelegramStreamReady(liveWv, tgSrc, 4_500L)
+                            if (ready && latestPendingRecapture?.requestId == pending.requestId) {
+                                val fresh = TelegramStreamProxy.rehydrateTelegramUrl(
+                                    context = context,
+                                    telegramSourceUrl = tgSrc,
+                                    fileName = enrichedMedia.title.ifBlank { pending.title },
+                                    originPageUrl = enrichedMedia.originPageUrl.ifBlank { pending.originPageUrl },
+                                    forceResetEntry = true
+                                ) ?: enrichedMedia
+                                mainHandler.post {
+                                    if (latestPendingRecapture?.requestId == pending.requestId) {
+                                        latestOnRecaptureCompleted(pending, fresh)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        latestOnRecaptureCompleted(pending, enrichedMedia)
+                    }
                 }
             }
             if (autoExpand && !isPassiveTgLink && !userDismissedSnifferOnPage && !latestSettings.elementBlockMode) {
@@ -1425,18 +1447,41 @@ class ShreeSurfSession(
                         TelegramStreamProxy.trackLiveTelegramWebView(view)
                         val pending = latestPendingRecapture
                         if (pending != null && pending.telegramSourceUrl.isNotBlank()) {
-                            scope.launch {
-                                delay(2_000)
-                                val stillPending = latestPendingRecapture ?: return@launch
-                                if (stillPending.requestId != pending.requestId) return@launch
-                                val refreshed = TelegramStreamProxy.rehydrateTelegramUrl(
-                                    context = context,
-                                    telegramSourceUrl = stillPending.telegramSourceUrl,
-                                    fileName = stillPending.title,
-                                    originPageUrl = url
-                                )
-                                if (refreshed != null) {
-                                    mainHandler.post { registerDetectedMedia(refreshed, expandHls = false, autoExpand = false) }
+                            scope.launch(Dispatchers.IO) {
+                                // Poll Telegram Web K ServiceWorker readiness up to ~6s before resuming playback
+                                for (attempt in 0 until 5) {
+                                    delay(if (attempt == 0) 1_400L else 1_100L)
+                                    val stillPending = latestPendingRecapture ?: return@launch
+                                    if (stillPending.requestId != pending.requestId) return@launch
+                                    val ready = TelegramStreamProxy.probeTelegramStreamReady(
+                                        webView = view,
+                                        sourceUrl = stillPending.telegramSourceUrl,
+                                        timeoutMs = 4_000L
+                                    )
+                                    if (ready) {
+                                        val refreshed = TelegramStreamProxy.registerTelegramMedia(
+                                            context = context,
+                                            webView = view,
+                                            sourceUrl = stillPending.telegramSourceUrl,
+                                            fileName = stillPending.title,
+                                            mimeType = "",
+                                            sizeBytes = -1L,
+                                            startProgressiveNow = false,
+                                            originPageUrl = url,
+                                            forceResetEntry = true
+                                        )
+                                        if (refreshed != null) {
+                                            mainHandler.post {
+                                                if (latestPendingRecapture?.requestId == stillPending.requestId) {
+                                                    latestOnRecaptureCompleted(stillPending, refreshed)
+                                                }
+                                            }
+                                            return@launch
+                                        }
+                                    }
+                                }
+                                mainHandler.post {
+                                    view.evaluateJavascript("if (window.__shreeRescanVideos) { window.__shreeRescanVideos(); }", null)
                                 }
                             }
                         }
@@ -1796,26 +1841,64 @@ fun rememberShreeSurfSession(
     // Handles expired-stream auto re-capture handoffs coming from the Video Player.
     LaunchedEffect(pendingRecapture?.requestId) {
         val req = pendingRecapture ?: return@LaunchedEffect
-        val targetUrl = req.originPageUrl.ifBlank { "https://web.telegram.org/k/" }
-        val targetHost = runCatching { Uri.parse(targetUrl).host.orEmpty() }.getOrDefault("")
+        val rawTarget = req.originPageUrl.ifBlank { "https://web.telegram.org/k/" }
+        val targetHost = runCatching { Uri.parse(rawTarget).host.orEmpty() }.getOrDefault("")
+        val isTgTarget = targetHost.equals("web.telegram.org", ignoreCase = true) ||
+            req.telegramSourceUrl.isNotBlank()
         val existingTab = session.tabs.firstOrNull { tab ->
-            tab.url.equals(targetUrl, ignoreCase = true) ||
-                (targetHost.equals("web.telegram.org", ignoreCase = true) && tab.url.contains("web.telegram.org", ignoreCase = true))
+            tab.url.equals(rawTarget, ignoreCase = true) ||
+                (isTgTarget && tab.url.contains("web.telegram.org", ignoreCase = true))
+        }
+        // Preserve active Telegram chat hash route if originPageUrl didn't capture the chat suffix
+        val effectiveTarget = if (existingTab != null && isTgTarget && existingTab.url.contains('#') && !rawTarget.contains('#')) {
+            existingTab.url
+        } else {
+            rawTarget
         }
         if (existingTab != null) {
             session.activeTabId = existingTab.id
-            if (!existingTab.url.equals(targetUrl, ignoreCase = true)) {
-                session.navigateInTab(existingTab.id, targetUrl)
-            } else if (req.telegramSourceUrl.isNotBlank()) {
-                val refreshed = TelegramStreamProxy.rehydrateTelegramUrl(context, req.telegramSourceUrl, req.title, existingTab.url)
-                if (refreshed != null) latestOnRecaptureCompleted(req, refreshed) else session.tabWebViews[existingTab.id]?.reload()
+            if (!existingTab.url.equals(effectiveTarget, ignoreCase = true)) {
+                session.navigateInTab(existingTab.id, effectiveTarget)
             } else {
-                session.tabWebViews[existingTab.id]?.reload()
+                // Wait briefly for AndroidView WebView mount if Browser just mounted on 1GB TV
+                var wv = session.tabWebViews[existingTab.id]
+                var waitTicks = 0
+                while (wv == null && waitTicks < 12) {
+                    delay(150L)
+                    wv = session.tabWebViews[existingTab.id]
+                    waitTicks++
+                }
+                if (req.telegramSourceUrl.isNotBlank() && wv != null) {
+                    TelegramStreamProxy.trackLiveTelegramWebView(wv)
+                    val ready = withContext(Dispatchers.IO) {
+                        TelegramStreamProxy.probeTelegramStreamReady(wv, req.telegramSourceUrl, 4_500L)
+                    }
+                    if (ready) {
+                        val refreshed = TelegramStreamProxy.registerTelegramMedia(
+                            context = context,
+                            webView = wv,
+                            sourceUrl = req.telegramSourceUrl,
+                            fileName = req.title,
+                            mimeType = "",
+                            sizeBytes = -1L,
+                            startProgressiveNow = false,
+                            originPageUrl = existingTab.url,
+                            forceResetEntry = true
+                        )
+                        if (refreshed != null) {
+                            latestOnRecaptureCompleted(req, refreshed)
+                            return@LaunchedEffect
+                        }
+                    }
+                    wv.reload()
+                } else {
+                    wv?.reload()
+                }
             }
         } else if (session.activeTab.url == BrowserTab.START_PAGE_URL) {
-            session.navigateTo(targetUrl)
+            session.navigateTo(effectiveTarget)
         } else {
-            session.openUrlInNewTab(targetUrl, true)
+            session.openUrlInNewTab(effectiveTarget, true)
         }
     }
 

@@ -20,10 +20,10 @@ enum class NavDestination(val title: String, val iconType: String) {
     SETTINGS("Settings", "SETTINGS")
 }
 
-// Surface backdrop mode: rich jewel aurora gradients vs deep obsidian glass
+// Surface backdrop mode: layered crystal aurora glass vs deep smoked crystal
 enum class ThemeSurfaceStyle(val id: String, val label: String, val subtitle: String) {
-    AURORA_GRADIENT("aurora_gradient", "Jewel Aurora", "Rich layered atmospheric glow with vibrant depth"),
-    SOLID_GLASS("solid_glass", "Deep Glass", "Ultra-clean dark cinema surface with sharp accent pop");
+    AURORA_GRADIENT("aurora_gradient", "Crystal Aurora", "Luminous liquid-crystal glass over layered atmospheric aurora"),
+    SOLID_GLASS("solid_glass", "Smoked Crystal", "Ultra-clean smoked quartz glass with razor-sharp contrast");
 
     companion object {
         fun fromId(id: String?): ThemeSurfaceStyle = entries.find { it.id == id } ?: AURORA_GRADIENT
@@ -49,7 +49,7 @@ enum class VideoSubSection(val label: String, val iconType: String) {
     CAST_URL("Cast & Stream", "CAST")
 }
 
-// 8 distinct, vibrant jewel-tone dark cinema themes (60-30-10 rule: deep rich canvas + vivid glow + crisp accent)
+// 9 vibrant crystal dark-cinema themes (60-30-10 rule: frosted smoked crystal + specular rim + crisp high-contrast ink)
 enum class NexusThemePreset(
     val id: String,
     val label: String,
@@ -74,6 +74,19 @@ enum class NexusThemePreset(
         tertiaryGlowHex = 0xFF00A8B5,
         accentHex = 0xFF00E5A0,
         secondaryHex = 0xFF5FFFD1
+    ),
+    // Calm botanical sage & frosted crystal dew inspired by sunlit fern glass
+    CRYSTAL_FERN(
+        id = "crystal_fern",
+        label = "Crystal Fern",
+        bgTopHex = 0xFF0C261B,
+        bgMidHex = 0xFF143527,
+        bgBottomHex = 0xFF05100B,
+        solidBgHex = 0xFF0A1D15,
+        glowHex = 0xFF3FD89B,
+        tertiaryGlowHex = 0xFF7BE8B8,
+        accentHex = 0xFF6EF5BD,
+        secondaryHex = 0xFFD9FFF0
     ),
     // Arctic deep teal with bright turquoise and violet aurora ribbon
     NORTHERN_AURORA(
@@ -213,7 +226,7 @@ enum class DecoderPriority(val id: String, val label: String) {
     SW_FALLBACK("sw_fallback", "Software Fallback");
 
     companion object {
-        fun fromId(id: String?): DecoderPriority = entries.find { it.id == id } ?: HW_FIRST
+        fun fromId(id: String?): DecoderPriority = entries.find { it.id == id } ?: AUTO
     }
 }
 
@@ -296,7 +309,7 @@ enum class AiEnhanceMode(
         blackDepth = 0.32f,
         skinProtect = 0.84f,
         upscaleBoost = 0.96f,
-        warmth = -0.06f
+        warmth = -0.01f
     ),
     CRISP_4K(
         id = "crisp_4k",
@@ -340,7 +353,7 @@ enum class AiEnhanceMode(
             "vivid_oled", "vivid_hd", "vivid_hdr" -> VIVID_OLED
             "crisp_4k", "super_res", "ultra_crisp", "live_sports" -> CRISP_4K
             "night_clarity", "night_shadow", "night_soft" -> NIGHT_CLARITY
-            else -> entries.find { it.id == id } ?: AI_AUTO
+            else -> entries.find { it.id == id } ?: OFF
         }
     }
 }
@@ -857,21 +870,21 @@ data class NexusSettingsState(
     val rebufferMs: Int = 2200,
     val bufferSizeMb: Int = 0,
     val seekStepSec: Int = 10,
-    val decoderPriorityId: String = DecoderPriority.HW_FIRST.id,
+    val decoderPriorityId: String = DecoderPriority.AUTO.id,
     val subtitleScale: Float = 1.05f,
     val autoResumeEnabled: Boolean = true,
     val fullscreenBrightness: Float = -1f,
     // Live TV custom module settings (startup mode, timeshift buffer, decoder, aspect, reconnect, mini-preview, OSD & UA)
     val liveTvBufferProfileId: String = LiveTvBufferProfile.BALANCED.id,
     val liveTvAspectPresetId: String = LiveTvAspectPreset.FIT.id,
-    val liveTvDecoderPriorityId: String = DecoderPriority.HW_FIRST.id,
+    val liveTvDecoderPriorityId: String = DecoderPriority.AUTO.id,
     val liveTvUserAgentId: String = LiveTvUserAgentPreset.CHROME_DESKTOP.id,
     val liveTvStartupModeId: String = LiveTvStartupMode.MANUAL.id,
     val liveTvTimeshiftMinutes: Int = 10,
     val liveTvDirectFullscreenOnSelect: Boolean = false,
     val liveTvAutoReconnect: Boolean = true,
     val liveTvAutoSkipDead: Boolean = true,
-    val audioLoudnessNormEnabled: Boolean = true,
+    val audioLoudnessNormEnabled: Boolean = false,
     val liveTvLoadTimeoutSec: Int = CompiledSettingDefaults.liveTvLoadTimeoutSec,
     val liveTvMaxAutoRetries: Int = CompiledSettingDefaults.liveTvMaxAutoRetries,
     val liveTvAutoRetryDelaySec: Int = CompiledSettingDefaults.liveTvAutoRetryDelaySec,

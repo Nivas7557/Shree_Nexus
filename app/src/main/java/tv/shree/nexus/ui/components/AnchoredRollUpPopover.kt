@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -261,12 +262,24 @@ fun BoxScope.AnchoredRollUpPopover(
                 modifier = Modifier.width(resolvedPrimaryWidthDp),
                 horizontalAlignment = Alignment.Start
             ) {
+                val popoverShape = RoundedCornerShape(resolvedCornerRadius)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = maxCardHeightDp)
-                        .clip(RoundedCornerShape(resolvedCornerRadius))
+                        .clip(popoverShape)
                         .background(containerColor)
+                        .border(
+                            width = 0.95.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.50f),
+                                    Color.White.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.38f)
+                                )
+                            ),
+                            shape = popoverShape
+                        )
                         .then(
                             if (secondaryContent != null && canShowSideBySide) {
                                 Modifier.tvDpadPaneLayer(

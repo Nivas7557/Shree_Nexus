@@ -232,7 +232,7 @@ class LowRamTvStreamVerificationTest {
                 initialResumeMs = 0L
             )
             assertNotNull(builtVod.player)
-            assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, builtVod.player.videoChangeFrameRateStrategy)
+            assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS, builtVod.player.videoChangeFrameRateStrategy)
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             VideoPlayerEngine.releaseSafely(builtVod.player)
         } finally {
@@ -431,5 +431,57 @@ class LowRamTvStreamVerificationTest {
         val snifferJs = tv.shree.nexus.engine.MediaSnifferEngine.getDocumentStartSnifferJs()
         assertTrue(snifferJs.contains("window.__shreePruneTgMediaCache"))
         assertTrue(snifferJs.contains("cache: 'no-store'"))
+    }
+
+    @Test
+    fun `default enhancers are OFF, decoder is AUTO without forced overrides, and HardwareCapabilities reports safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        configureLowRam900MbTv(context, freeMb = 300L)
+
+        val defaults = NexusSettingsState()
+        assertFalse(defaults.aiEnhanceEnabled)
+        assertEquals(AiEnhanceMode.OFF, defaults.effectiveAiEnhanceMode)
+        assertEquals(tv.shree.nexus.model.AudioEnhanceMode.OFF, defaults.audioEnhanceMode)
+        assertFalse(defaults.audioLoudnessNormEnabled)
+        assertEquals(DecoderPriority.AUTO, defaults.decoderPriority)
+        assertEquals(DecoderPriority.AUTO, defaults.liveTvDecoderPriority)
+
+        val snapshot = tv.shree.nexus.engine.DeviceHardwareCapabilities.inspect(context)
+        assertTrue(snapshot.capabilitySummary.isNotBlank())
+        assertTrue(snapshot.recommendationHint.isNotBlank())
+    }
+
+    @Test
+    fun `Telegram Virtual-RAM rolling disk ring evicts watched blocks and cleans to 0 bytes on idle cleanup`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        tv.shree.nexus.engine.TelegramStreamProxy.configureForTier(DeviceRamTier.ULTRA_LEAN_1GB)
+        val ringDir = java.io.File(context.cacheDir, "tg_live_cache/ring_test123").apply { mkdirs() }
+        val fakeWv = android.webkit.WebView(context)
+        val entry = tv.shree.nexus.engine.TelegramStreamProxy.StreamEntry(
+            id = "test123",
+            sourceUrl = "https://web.telegram.org/k/stream/test123",
+            fileName = "Sample.mkv",
+            mimeType = "video/x-matroska",
+            knownSize = 100L * 1024L * 1024L,
+            isProgressiveDownload = false,
+            webViewRef = java.lang.ref.WeakReference(fakeWv),
+            ringDir = ringDir
+        )
+
+        val payload = ByteArray(1024) { 7 }
+        for (blk in 0L..9L) {
+            entry.writeDiskRingBlock(blk, payload)
+        }
+        assertNotNull(entry.readDiskRingBlock(0L))
+        // Advancing cursor past block 8 should auto-evict old watched blocks (< 8 - 4 = 4)
+        entry.trimBehindCursor(8L)
+        assertEquals(null, entry.readDiskRingBlock(0L))
+        assertEquals(null, entry.readDiskRingBlock(3L))
+        assertNotNull(entry.readDiskRingBlock(8L))
+
+        entry.releaseResources(deleteTempFile = true)
+        tv.shree.nexus.engine.TelegramStreamProxy.cleanupIdleCache(context)
+        assertFalse(ringDir.exists())
+        fakeWv.destroy()
     }
 }

@@ -123,9 +123,8 @@ object VideoPlayerEngine {
             }
         }.apply {
             setEnableDecoderFallback(true)
-            // Keep HW MediaCodec first in HW_FIRST/AUTO while allowing FFmpeg audio fallback for DD+ 5.1 / AC3 / DTS
             val extMode = when (settings.decoderPriority) {
-                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
                 DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             }
@@ -153,8 +152,11 @@ object VideoPlayerEngine {
             .build()
             .apply {
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                // Disable seamless frame-rate surface switching to prevent MediaTek/Mali TV BufferQueue frame-loop bugs
-                videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                videoChangeFrameRateStrategy = if (settings.decoderPriority == DecoderPriority.AUTO) {
+                    C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+                } else {
+                    C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                }
                 if (isNetworkStream && !useCloudTranscoder && !isTelegramLiveProxy) {
                     StreamQualityController.applyQualityCap(this, settings.streamQualityCap)
                 }
@@ -329,7 +331,7 @@ object VideoPlayerEngine {
 
         val memClassMb = (am?.memoryClass ?: 192).coerceAtLeast(96)
         val ramSafeCapMb = when (ramTier) {
-            DeviceRamTier.ULTRA_LEAN_1GB -> if (isTelegramLiveProxy) 16 else 20
+            DeviceRamTier.ULTRA_LEAN_1GB -> 20
             DeviceRamTier.CONSTRAINED_2GB -> if (isTelegramLiveProxy) 28 else if (memClassMb >= 256) 36 else 28
             DeviceRamTier.STANDARD -> 96
         }

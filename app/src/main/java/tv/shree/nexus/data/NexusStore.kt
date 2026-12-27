@@ -133,17 +133,9 @@ class NexusStore(context: Context) {
         cachedSettings?.let { return it }
         // One-time safe migration: ensure ShreeVPN defaults to OFF on existing installs (users can enable manually in Settings > ShreeVPN)
         val needsVpnReset = !prefs.getBoolean("browser_vpn_v4_default_off", false)
-        val needsAiMigration = !prefs.getBoolean("ai_enhance_auto_v2_migrated", false)
-        var migratedAiEnabled = false
-        var migratedAiMode: String? = null
-        if (needsAiMigration) {
-            val prevEnabled = prefs.getBoolean("ai_enhance_enabled", false)
-            val prevMode = prefs.getString("ai_enhance_mode", null)
-            if (!prevEnabled || prevMode.isNullOrBlank()) {
-                migratedAiEnabled = CompiledSettingDefaults.aiEnhanceEnabled
-                migratedAiMode = CompiledSettingDefaults.aiEnhanceModeId
-            }
-        }
+        val needsAiOffMigration = !prefs.getBoolean("ai_enhance_default_off_v3", false)
+        val needsDecoderAutoMigration = !prefs.getBoolean("decoder_auto_default_v1", false)
+        val needsAudioNormOffMigration = !prefs.getBoolean("audio_norm_default_off_v1", false)
         val needsPlayerDownMigration = !prefs.getBoolean("migrated_player_down_controls_v1", false)
         val rawPlayerDown = prefs.getString("player_key_down", CompiledSettingDefaults.playerKeyDownId)
             ?: CompiledSettingDefaults.playerKeyDownId
@@ -152,7 +144,9 @@ class NexusStore(context: Context) {
         } else {
             rawPlayerDown
         }
-        if (needsVpnReset || needsAiMigration || needsPlayerDownMigration) {
+        val prevAiMode = prefs.getString("ai_enhance_mode", null)
+        val resetAiToOff = needsAiOffMigration && (prevAiMode == null || prevAiMode == AiEnhanceMode.AI_AUTO.id)
+        if (needsVpnReset || needsAiOffMigration || needsDecoderAutoMigration || needsAudioNormOffMigration || needsPlayerDownMigration) {
             enqueueWrite {
                 val editor = prefs.edit()
                 if (needsVpnReset) {
@@ -160,12 +154,25 @@ class NexusStore(context: Context) {
                         .putBoolean("browser_vpn_auto_bookmarks", false)
                         .putBoolean("browser_vpn_v4_default_off", true)
                 }
-                if (needsAiMigration) {
-                    editor.putBoolean("ai_enhance_auto_v2_migrated", true)
-                    if (migratedAiMode != null) {
-                        editor.putBoolean("ai_enhance_enabled", migratedAiEnabled)
-                        editor.putString("ai_enhance_mode", migratedAiMode)
+                if (needsAiOffMigration) {
+                    editor.putBoolean("ai_enhance_default_off_v3", true)
+                    if (resetAiToOff) {
+                        editor.putBoolean("ai_enhance_enabled", CompiledSettingDefaults.aiEnhanceEnabled)
+                            .putString("ai_enhance_mode", CompiledSettingDefaults.aiEnhanceModeId)
                     }
+                }
+                if (needsDecoderAutoMigration) {
+                    editor.putBoolean("decoder_auto_default_v1", true)
+                    if (prefs.getString("player_decoder_priority", null) == DecoderPriority.HW_FIRST.id) {
+                        editor.putString("player_decoder_priority", DecoderPriority.AUTO.id)
+                    }
+                    if (prefs.getString("livetv_decoder_priority", null) == DecoderPriority.HW_FIRST.id) {
+                        editor.putString("livetv_decoder_priority", DecoderPriority.AUTO.id)
+                    }
+                }
+                if (needsAudioNormOffMigration) {
+                    editor.putBoolean("audio_norm_default_off_v1", true)
+                        .putBoolean("audio_loudness_norm", false)
                 }
                 if (needsPlayerDownMigration) {
                     editor.putString("player_key_down", resolvedPlayerDown)
@@ -208,13 +215,13 @@ class NexusStore(context: Context) {
             virtualCursorEnabled = resolvedVirtualCursor,
             browserNavModeId = resolvedBrowserNavMode,
             cursorSpeed = prefs.getFloat("cursor_speed", CompiledSettingDefaults.cursorSpeed).coerceIn(10f, 32f),
-            aiEnhanceEnabled = if (needsAiMigration && migratedAiMode != null) {
-                migratedAiEnabled
+            aiEnhanceEnabled = if (resetAiToOff) {
+                CompiledSettingDefaults.aiEnhanceEnabled
             } else {
                 prefs.getBoolean("ai_enhance_enabled", CompiledSettingDefaults.aiEnhanceEnabled)
             },
-            aiEnhanceModeId = if (needsAiMigration && migratedAiMode != null) {
-                migratedAiMode
+            aiEnhanceModeId = if (resetAiToOff) {
+                CompiledSettingDefaults.aiEnhanceModeId
             } else {
                 prefs.getString("ai_enhance_mode", CompiledSettingDefaults.aiEnhanceModeId)
                     ?: CompiledSettingDefaults.aiEnhanceModeId
@@ -232,8 +239,12 @@ class NexusStore(context: Context) {
             rebufferMs = prefs.getInt("player_rebuffer_ms", 2200).coerceIn(1000, 15_000),
             bufferSizeMb = prefs.getInt("player_buffer_size_mb", 0).coerceIn(0, 512),
             seekStepSec = prefs.getInt("player_seek_step_sec", 10).coerceIn(5, 60),
-            decoderPriorityId = prefs.getString("player_decoder_priority", DecoderPriority.HW_FIRST.id)
-                ?: DecoderPriority.HW_FIRST.id,
+            decoderPriorityId = if (needsDecoderAutoMigration && prefs.getString("player_decoder_priority", null) == DecoderPriority.HW_FIRST.id) {
+                DecoderPriority.AUTO.id
+            } else {
+                prefs.getString("player_decoder_priority", DecoderPriority.AUTO.id)
+                    ?: DecoderPriority.AUTO.id
+            },
             subtitleScale = prefs.getFloat("player_subtitle_scale", 1.05f).coerceIn(0.75f, 1.8f),
             autoResumeEnabled = prefs.getBoolean("player_auto_resume", true),
             fullscreenBrightness = prefs.getFloat("player_fullscreen_brightness", -1f),
@@ -241,8 +252,12 @@ class NexusStore(context: Context) {
                 ?: LiveTvBufferProfile.BALANCED.id,
             liveTvAspectPresetId = prefs.getString("livetv_aspect_preset", LiveTvAspectPreset.FIT.id)
                 ?: LiveTvAspectPreset.FIT.id,
-            liveTvDecoderPriorityId = prefs.getString("livetv_decoder_priority", DecoderPriority.HW_FIRST.id)
-                ?: DecoderPriority.HW_FIRST.id,
+            liveTvDecoderPriorityId = if (needsDecoderAutoMigration && prefs.getString("livetv_decoder_priority", null) == DecoderPriority.HW_FIRST.id) {
+                DecoderPriority.AUTO.id
+            } else {
+                prefs.getString("livetv_decoder_priority", DecoderPriority.AUTO.id)
+                    ?: DecoderPriority.AUTO.id
+            },
             liveTvUserAgentId = prefs.getString("livetv_user_agent", LiveTvUserAgentPreset.CHROME_DESKTOP.id)
                 ?: LiveTvUserAgentPreset.CHROME_DESKTOP.id,
             liveTvStartupModeId = prefs.getString("livetv_startup_mode", LiveTvStartupMode.MANUAL.id)
@@ -251,7 +266,7 @@ class NexusStore(context: Context) {
             liveTvDirectFullscreenOnSelect = prefs.getBoolean("livetv_direct_fullscreen", false),
             liveTvAutoReconnect = prefs.getBoolean("livetv_auto_reconnect", true),
             liveTvAutoSkipDead = prefs.getBoolean("livetv_auto_skip_dead", true),
-            audioLoudnessNormEnabled = prefs.getBoolean("audio_loudness_norm", true),
+            audioLoudnessNormEnabled = if (needsAudioNormOffMigration) false else prefs.getBoolean("audio_loudness_norm", false),
             liveTvLoadTimeoutSec = prefs.getInt("livetv_load_timeout_sec", CompiledSettingDefaults.liveTvLoadTimeoutSec).coerceIn(5, 30),
             liveTvMaxAutoRetries = prefs.getInt("livetv_max_auto_retries", CompiledSettingDefaults.liveTvMaxAutoRetries).coerceIn(0, 5),
             liveTvAutoRetryDelaySec = prefs.getInt("livetv_auto_retry_delay_sec", CompiledSettingDefaults.liveTvAutoRetryDelaySec).coerceIn(1, 8),

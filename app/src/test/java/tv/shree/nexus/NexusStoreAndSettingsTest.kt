@@ -26,11 +26,11 @@ class NexusStoreAndSettingsTest {
 
         val initial = store.loadSettings()
         assertTrue(initial.liveTvAutoSkipDead)
-        assertTrue(initial.audioLoudnessNormEnabled)
+        assertFalse(initial.audioLoudnessNormEnabled)
 
         val customized = initial.copy(
             liveTvAutoSkipDead = false,
-            audioLoudnessNormEnabled = false,
+            audioLoudnessNormEnabled = true,
             pipAutoEnterOnHome = false,
             videoMiniPopupEnabled = true,
             pipCornerId = PipCorner.TOP_END.id,
@@ -44,7 +44,7 @@ class NexusStoreAndSettingsTest {
 
         val reloaded = store.loadSettings()
         assertFalse(reloaded.liveTvAutoSkipDead)
-        assertFalse(reloaded.audioLoudnessNormEnabled)
+        assertTrue(reloaded.audioLoudnessNormEnabled)
         assertFalse(reloaded.pipAutoEnterOnHome)
         assertTrue(reloaded.videoMiniPopupEnabled)
         assertEquals(PipCorner.TOP_END.id, reloaded.pipCornerId)

@@ -8,7 +8,6 @@ import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.view.Choreographer
 import android.view.Surface
 import android.view.SurfaceView
 import android.view.TextureView
@@ -146,14 +145,9 @@ fun resolveAdaptiveAiEnhanceMode(mode: AiEnhanceMode, videoHeight: Int): AiEnhan
  * Rebuilt Hybrid Zero-Copy & Low-Latency GPU Video Surface:
  * - Accepts [initialMode] at construction so ExoPlayer binds ONCE directly to the target surface
  *   without mounting a temporary SurfaceView and swapping mid-decode.
- * - When AI+ is OFF: pure hardware zero-copy `SurfaceView`.
- * - When AI+ is ON: rebuilt 5-tap FidelityFX CAS + Filmic HDR OpenGL ES 2.0 renderer designed
- *   for 32-bit Android TV Mali/PowerVR GPUs:
- *     * Atomic `pendingFrames` full-drain loop guarantees `SurfaceTexture.updateTexImage()`
- *       ALWAYS drains every queued MediaCodec frame so BufferQueue never holds stale buffers
- *       or loops old frames while audio plays forward.
- *     * Explicit `eglMakeCurrent` guard + `setDefaultBufferSize` sync + automatic direct-surface
- *       fallback if EGL swap fails.
+ * - When AI+ is OFF: pure hardware zero-copy `SurfaceView` (native HWComposer overlay & color space).
+ * - Preserves & cleanly rebinds ExoPlayer surface across `movableContentOf` Preview <-> Fullscreen
+ *   reparenting in `onAttachedToWindow()` so fullscreen transitions never go audio-only/black.
  */
 class AiEnhanceVideoView @JvmOverloads constructor(
     context: Context,
@@ -181,6 +175,15 @@ class AiEnhanceVideoView @JvmOverloads constructor(
     @Volatile
     private var videoH: Int = 720
 
+    @Volatile
+    private var surfaceClearedOnDetach: Boolean = false
+
+    private val deferredGlReleaseRunnable = Runnable {
+        if (!isAttachedToWindow) {
+            glShaderView?.forceRelease()
+        }
+    }
+
     init {
         if (initialMode == AiEnhanceMode.OFF) {
             mountDirectSurfaceView()
@@ -190,11 +193,11 @@ class AiEnhanceVideoView @JvmOverloads constructor(
     }
 
     fun attachPlayer(player: ExoPlayer?) {
-        val alreadyBound = boundPlayer === player && (
+        val alreadyBoundAndActive = boundPlayer === player && !surfaceClearedOnDetach && (
             (currentMode == AiEnhanceMode.OFF && directSurfaceView != null) ||
-                (currentMode != AiEnhanceMode.OFF && glShaderView != null)
+                (currentMode != AiEnhanceMode.OFF && glShaderView != null && !glShaderView!!.isReleased())
             )
-        if (alreadyBound) return
+        if (alreadyBoundAndActive) return
 
         val previous = boundPlayer
         boundPlayer = player
@@ -204,6 +207,7 @@ class AiEnhanceVideoView @JvmOverloads constructor(
                 directSurfaceView?.let { sv -> runCatching { previous.clearVideoSurfaceView(sv) } }
                 glShaderView?.detachPlayer(previous)
             }
+            surfaceClearedOnDetach = false
             if (currentMode == AiEnhanceMode.OFF) {
                 val sv = mountDirectSurfaceView()
                 if (player != null) {
@@ -211,6 +215,7 @@ class AiEnhanceVideoView @JvmOverloads constructor(
                 }
             } else {
                 val gl = mountGlShaderView()
+                gl.ensureActiveIfTextureReady()
                 gl.attachPlayer(player)
             }
         }
@@ -219,6 +224,23 @@ class AiEnhanceVideoView @JvmOverloads constructor(
             doAttach()
         } else {
             post { doAttach() }
+        }
+    }
+
+    fun rebindActiveSurfaceIfNeeded() {
+        val player = boundPlayer ?: return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            post { rebindActiveSurfaceIfNeeded() }
+            return
+        }
+        surfaceClearedOnDetach = false
+        if (currentMode == AiEnhanceMode.OFF) {
+            val sv = mountDirectSurfaceView()
+            runCatching { player.setVideoSurfaceView(sv) }
+        } else {
+            val gl = mountGlShaderView()
+            gl.ensureActiveIfTextureReady()
+            gl.attachPlayer(player)
         }
     }
 
@@ -238,6 +260,7 @@ class AiEnhanceVideoView @JvmOverloads constructor(
 
         if (wasOff != isNowOff) {
             fun applySwitch() {
+                surfaceClearedOnDetach = false
                 if (currentMode == AiEnhanceMode.OFF) {
                     unmountGlShaderView()
                     val sv = mountDirectSurfaceView()
@@ -311,6 +334,7 @@ class AiEnhanceVideoView @JvmOverloads constructor(
     }
 
     private fun unmountGlShaderView() {
+        removeCallbacks(deferredGlReleaseRunnable)
         val gl = glShaderView ?: return
         glShaderView = null
         boundPlayer?.let { gl.detachPlayer(it) }
@@ -318,34 +342,48 @@ class AiEnhanceVideoView @JvmOverloads constructor(
         removeView(gl)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        removeCallbacks(deferredGlReleaseRunnable)
+        if (surfaceClearedOnDetach && boundPlayer != null) {
+            // Rebind asynchronously on current frame so SurfaceView holder & TextureView are ready
+            post {
+                if (isAttachedToWindow && boundPlayer != null) {
+                    rebindActiveSurfaceIfNeeded()
+                }
+            }
+        }
+    }
+
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        surfaceClearedOnDetach = true
         directSurfaceView?.let { sv -> boundPlayer?.let { p -> runCatching { p.clearVideoSurfaceView(sv) } } }
-        glShaderView?.forceRelease()
+        glShaderView?.let { gl ->
+            boundPlayer?.let { p -> gl.detachPlayer(p) }
+            // Defer EGL teardown briefly so transient movableContentOf reparenting reuses or revives cleanly,
+            // while true unmounts still release GPU memory immediately on the next message pass.
+            removeCallbacks(deferredGlReleaseRunnable)
+            post(deferredGlReleaseRunnable)
+        }
     }
 }
 
 /**
- * Rebuilt OpenGL ES 2.0 TextureView renderer optimized for low-RAM 32-bit Android TV GPUs.
- * Uses a fast 5-tap cross CAS + Filmic HDR fragment shader and drains all queued SurfaceTexture
- * frames atomically on every render tick so MediaCodec BufferQueues never stall or loop frames.
+ * Rebuilt OpenGL ES 2.0 TextureView renderer optimized for Android TV GPUs.
+ * - Uses coalesced renderHandler frame pacing + eglSwapInterval(1) (never stalls on non-UI Choreographer threads).
+ * - Uses opaque RGB888 EGL config (falls back to RGBA8888) and highp shader precision to avoid chroma tints.
  */
 private class GlAiTextureView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private val renderLock = Any()
     private var renderThread: HandlerThread? = null
     private var renderHandler: Handler? = null
-    @Volatile
-    private var glChoreographer: Choreographer? = null
     private val released = AtomicBoolean(false)
     private val glPipelineActive = AtomicBoolean(false)
     private val pendingFrames = AtomicInteger(0)
     private val drawScheduled = AtomicBoolean(false)
     private val pendingDestroySurfaceTexture = AtomicReference<SurfaceTexture?>(null)
-    private val vsyncFrameCallback = Choreographer.FrameCallback {
-        drawScheduled.set(false)
-        drawFrame(forceRedraw = false)
-    }
 
     private var egl: EGL10? = null
     private var eglDisplay: EGLDisplay = EGL10.EGL_NO_DISPLAY
@@ -391,7 +429,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     private var boundPlayer: ExoPlayer? = null
 
     @Volatile
-    private var currentMode: AiEnhanceMode = AiEnhanceMode.AI_AUTO
+    private var currentMode: AiEnhanceMode = AiEnhanceMode.OFF
 
     @Volatile
     private var currentStrength: Float = 1.0f
@@ -411,7 +449,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     @Volatile
     private var videoH: Int = 720
 
-    // Detect low-RAM / constrained TV hardware once at view creation so OES FBO buffers stay fast and cool
     private val maxSafeTexWidth: Int
     private val maxSafeTexHeight: Int
 
@@ -420,9 +457,19 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         surfaceTextureListener = this
         val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val isConstrainedTv = am?.isLowRamDevice == true || (am?.memoryClass ?: 192) <= 256
-        // Capping internal shader texture buffers avoids 4K EGLImage thrashing and RAM stalls on Android TV boxes
         maxSafeTexWidth = if (isConstrainedTv) 1280 else 1920
         maxSafeTexHeight = if (isConstrainedTv) 720 else 1080
+    }
+
+    fun isReleased(): Boolean = released.get()
+
+    fun ensureActiveIfTextureReady() {
+        val st = surfaceTexture ?: outputTextureRef
+        if (released.get() && isAvailable && st != null) {
+            viewportW = width.coerceAtLeast(1)
+            viewportH = height.coerceAtLeast(1)
+            startRenderer(st)
+        }
     }
 
     /** Attach ExoPlayer to the active GL input Surface on the UI thread when ready. */
@@ -438,13 +485,13 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    /** Detach ExoPlayer cleanly from this renderer's input Surface. */
-    fun detachPlayer(player: ExoPlayer) {
+    /** Detach ExoPlayer cleanly from this renderer's input Surface without erasing boundPlayer reference across reparenting. */
+    fun detachPlayer(player: ExoPlayer, clearBinding: Boolean = false) {
         val oldSurface = videoSurface ?: fallbackDirectSurface
         if (oldSurface != null) {
             runCatching { player.clearVideoSurface(oldSurface) }
         }
-        if (boundPlayer === player) {
+        if (clearBinding && boundPlayer === player) {
             boundPlayer = null
         }
     }
@@ -468,7 +515,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    /** Switch active AI video shader preset without rebuilding the Surface or decoder. */
     fun setEnhanceMode(mode: AiEnhanceMode) {
         if (currentMode != mode) {
             currentMode = mode
@@ -476,7 +522,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    /** Adjust GPU enhancement intensity dynamically between 55% and 125%. */
     fun setEnhanceStrength(strength: Float) {
         val clamped = strength.coerceIn(0.55f, 1.25f)
         if (currentStrength != clamped) {
@@ -485,7 +530,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    /** Toggle 50/50 Before | After split-screen shader comparison. */
     fun setSplitCompare(enabled: Boolean) {
         if (splitCompareEnabled != enabled) {
             splitCompareEnabled = enabled
@@ -493,17 +537,15 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    private fun scheduleDrawOnVsync() {
+    private fun scheduleRenderDraw() {
         if (released.get() || fallbackDirectMode) return
         if (drawScheduled.compareAndSet(false, true)) {
-            val choreo = glChoreographer
-            if (choreo != null) {
-                choreo.postFrameCallback(vsyncFrameCallback)
-            } else {
-                renderHandler?.post {
-                    drawScheduled.set(false)
-                    drawFrame(forceRedraw = false)
-                }
+            val posted = renderHandler?.post {
+                drawScheduled.set(false)
+                drawFrame(forceRedraw = false)
+            } ?: false
+            if (!posted) {
+                drawScheduled.set(false)
             }
         }
     }
@@ -530,7 +572,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
-    // Hand off SurfaceTexture ownership to the GL teardown thread so Main Thread never stalls on eglDestroySurface
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         outputTextureRef = null
         stopRendererAsync()
@@ -564,7 +605,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
         handler.post {
             if (released.get()) return@post
-            glChoreographer = runCatching { Choreographer.getInstance() }.getOrNull()
             val ok = initGlPipeline(outputSurfaceTexture)
             if (released.get()) {
                 releaseGlPipeline()
@@ -601,7 +641,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             if (!released.get() && fallbackDirectSurface === direct && direct.isValid) {
                 runCatching { boundPlayer?.setVideoSurface(direct) }
             }
-            // Safe to release previous GL input surface only after player has switched to direct surface
             runCatching { oldVideoSurface?.release() }
         }
         releaseGlPipeline(keepFallbackDirectSurface = true)
@@ -611,10 +650,8 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     private fun stopRendererAsync() {
         val thread = renderThread ?: return
         val handler = renderHandler
-        val choreo = glChoreographer
         renderThread = null
         renderHandler = null
-        glChoreographer = null
         released.set(true)
         pendingFrames.set(0)
         drawScheduled.set(false)
@@ -629,7 +666,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             handler.removeCallbacksAndMessages(null)
             val posted = handler.post {
                 try {
-                    runCatching { choreo?.removeFrameCallback(vsyncFrameCallback) }
                     releaseGlPipeline()
                 } finally {
                     thread.quitSafely()
@@ -659,19 +695,29 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             val version = IntArray(2)
             if (!eglInst.eglInitialize(display, version)) return false
 
-            val configAttribs = intArrayOf(
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numConfigs = IntArray(1)
+            val rgbOpaqueAttribs = intArrayOf(
                 EGL10.EGL_RED_SIZE, 8,
                 EGL10.EGL_GREEN_SIZE, 8,
                 EGL10.EGL_BLUE_SIZE, 8,
-                EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_ALPHA_SIZE, 0,
                 EGL10.EGL_RENDERABLE_TYPE, 4,
                 EGL10.EGL_NONE
             )
-            val configs = arrayOfNulls<EGLConfig>(1)
-            val numConfigs = IntArray(1)
-            if (!eglInst.eglChooseConfig(display, configAttribs, configs, 1, numConfigs) || numConfigs[0] <= 0) {
-                return false
+            var chose = eglInst.eglChooseConfig(display, rgbOpaqueAttribs, configs, 1, numConfigs) && numConfigs[0] > 0
+            if (!chose) {
+                val rgbaFallbackAttribs = intArrayOf(
+                    EGL10.EGL_RED_SIZE, 8,
+                    EGL10.EGL_GREEN_SIZE, 8,
+                    EGL10.EGL_BLUE_SIZE, 8,
+                    EGL10.EGL_ALPHA_SIZE, 8,
+                    EGL10.EGL_RENDERABLE_TYPE, 4,
+                    EGL10.EGL_NONE
+                )
+                chose = eglInst.eglChooseConfig(display, rgbaFallbackAttribs, configs, 1, numConfigs) && numConfigs[0] > 0
             }
+            if (!chose) return false
             val config = configs[0] ?: return false
 
             val ctxAttribs = intArrayOf(0x3098, 2, EGL10.EGL_NONE)
@@ -685,8 +731,12 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             glPipelineActive.set(true)
 
             if (!eglInst.eglMakeCurrent(display, surf, surf, ctx)) return false
+            // Match hardware BufferQueue presentation sync cleanly
+            runCatching {
+                val swapIntervalMethod = eglInst.javaClass.getMethod("eglSwapInterval", EGLDisplay::class.java, Int::class.javaPrimitiveType)
+                swapIntervalMethod.invoke(eglInst, display, 1)
+            }
 
-            // Disable unnecessary per-fragment fixed-function state checks for full-rate TV GPU throughput
             GLES20.glDisable(GLES20.GL_DEPTH_TEST)
             GLES20.glDisable(GLES20.GL_CULL_FACE)
             GLES20.glDisable(GLES20.GL_BLEND)
@@ -730,7 +780,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 setOnFrameAvailableListener({
                     if (!released.get()) {
                         pendingFrames.incrementAndGet()
-                        scheduleDrawOnVsync()
+                        scheduleRenderDraw()
                     }
                 }, renderHandler)
             }
@@ -758,7 +808,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 // Drain queued frames up to latest decoded image so BufferQueue never backlogs or stutters
                 val count = pendingFrames.getAndSet(0)
                 if (count > 0) {
-                    val drainSteps = count.coerceAtMost(12)
+                    val drainSteps = count.coerceAtMost(8)
                     for (i in 0 until drainSteps) {
                         st.updateTexImage()
                     }
@@ -768,6 +818,8 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 }
 
                 GLES20.glViewport(0, 0, viewportW.coerceAtLeast(1), viewportH.coerceAtLeast(1))
+                GLES20.glClearColor(0f, 0f, 0f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                 GLES20.glUseProgram(glProgram)
 
                 val posLoc = aPosLoc
@@ -826,9 +878,9 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             }
         }
 
-        // Schedule follow-up VSync draw pass only if another frame arrived during swap
+        // Schedule follow-up draw pass if another decoded frame arrived during swap
         if (!released.get() && !fallbackDirectMode && pendingFrames.get() > 0) {
-            scheduleDrawOnVsync()
+            scheduleRenderDraw()
         }
     }
 
@@ -935,12 +987,14 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             }
         """
 
-        // Ultra-Fast 5-Tap TV-Safe GLSL Shader:
-        // Eliminates 9-tap diagonal OES fetches, per-pixel pow()/sin() calls, and fragment stalls so Mali/PowerVR
-        // Android TV GPUs maintain smooth 60fps playback with low RAM & zero frame jitter.
+        // Ultra-Fast 5-Tap TV-Safe GLSL Shader with highp math guard to prevent half-float tint artifacts
         private const val FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
             precision mediump float;
+            #endif
 
             varying vec2 vTexCoord;
             varying vec2 vScreenUv;
@@ -959,7 +1013,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             uniform float uSplitCompare;
             uniform float uWarmth;
 
-            // Rec.709 fast luma helper
             float calcLuma(vec3 c) {
                 return dot(c, vec3(0.2126, 0.7152, 0.0722));
             }
@@ -983,7 +1036,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 float isActive = uSharpness + uShadowLift + uVibrance + uClarity + uDenoise + abs(uWarmth);
 
                 if (isActive > 0.001) {
-                    // Single 5-tap cardinal cross read (saves ~45% GPU texture bandwidth vs 9-tap)
                     vec2 dx = vec2(uTexelSize.x, 0.0);
                     vec2 dy = vec2(0.0, uTexelSize.y);
                     vec3 n = texture2D(uTexture, clamp(vTexCoord - dy, 0.0, 1.0)).rgb;
@@ -995,14 +1047,12 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                     float origLuma = calcLuma(origColor);
                     float darkRegion = 1.0 - smoothstep(0.05, 0.36, origLuma);
 
-                    // 1. Fast edge-aware shadow/chroma denoise (no heavy exp/division loops)
                     vec3 diff = origColor - cardAvg;
                     float edgeSq = dot(diff, diff);
                     float edgeHold = 1.0 / (1.0 + edgeSq * 36.0);
                     float denoiseMix = clamp(uDenoise * uStrength * mix(0.18, 0.62, darkRegion) * edgeHold, 0.0, 0.68);
                     color = mix(origColor, cardAvg, denoiseMix);
 
-                    // 2. Shadow-protected fast CAS Super-Resolution
                     vec3 minC = min(color, min(min(n, s), min(e, w)));
                     vec3 maxC = max(color, max(max(n, s), max(e, w)));
                     float shadowSharpSuppress = smoothstep(0.10, 0.32, origLuma);
@@ -1012,7 +1062,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                     float effSharp = uSharpness * uStrength * uUpscaleFactor * shadowSharpSuppress * edgeGate;
                     color = clamp(color + highFreq * effSharp, minC - 0.04, maxC + 0.04);
 
-                    // 3. Fast quadratic Filmic Tone Mapping (no expensive pow() instruction)
                     float y = calcLuma(color);
                     float oneMinusY = clamp(1.0 - y, 0.0, 1.0);
                     float targetY = y;
@@ -1035,7 +1084,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                     gain = mix(1.0, clamp(gain, 0.80, 1.38), smoothstep(0.025, 0.095, y));
                     color = clamp(color * gain, 0.0, 1.0);
 
-                    // 4. Smart Vibrance with Skin Tone & Deep-Black protection
                     float maxCh = max(color.r, max(color.g, color.b));
                     float minCh = min(color.r, min(color.g, color.b));
                     float sat = maxCh - minCh;
@@ -1047,7 +1095,6 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                     float newY = calcLuma(color);
                     color = mix(vec3(newY), color, 1.0 + uVibrance * uStrength * vibWeight);
 
-                    // 5. Subtle Color Temperature Balance
                     float warmShift = uWarmth * uStrength * smoothstep(0.03, 0.18, newY);
                     color.r = clamp(color.r + warmShift * 0.11 * (1.0 - color.r * 0.45), 0.0, 1.0);
                     color.g = clamp(color.g + warmShift * 0.03 * (1.0 - color.g * 0.45), 0.0, 1.0);

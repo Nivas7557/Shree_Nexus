@@ -50,31 +50,14 @@ fun CinemaCommandBar(
 ) {
     val metrics = LocalNexusMetrics.current
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    // Light, airy floating glass veil instead of a heavy boxed dark container so screens breathe openly
-    val bgBrush = remember(palette) {
-        Brush.horizontalGradient(
-            listOf(
-                palette.cardSurfaceBase.copy(alpha = 0.44f),
-                palette.bgMid.copy(alpha = 0.28f),
-                palette.cardSurfaceBase.copy(alpha = 0.44f)
-            )
-        )
-    }
+    // Frosted smoked-crystal command bar with diagonal Fresnel specular edge & top light catch
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(bgBrush)
+            .background(palette.crystalPanelBrush)
+            .border(width = 0.9.dp, brush = palette.crystalPanelBorderBrush, shape = shape)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
-            content = content
-        )
-        // Soft luminous aurora horizon fade along bottom edge instead of enclosed box border
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -83,8 +66,32 @@ fun CinemaCommandBar(
                     Brush.horizontalGradient(
                         listOf(
                             Color.Transparent,
-                            palette.accent.copy(alpha = 0.26f),
-                            palette.secondary.copy(alpha = 0.18f),
+                            Color.White.copy(alpha = 0.38f),
+                            palette.secondary.copy(alpha = 0.24f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+            content = content
+        )
+        // Soft luminous aurora horizon fade along bottom edge
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(metrics.hairlineWidth)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            palette.accent.copy(alpha = 0.30f),
+                            palette.secondary.copy(alpha = 0.22f),
                             Color.Transparent
                         )
                     )
@@ -212,13 +219,15 @@ fun CinemaTelemetryPill(
         modifier = modifier
             .clip(shape)
             .background(
-                Brush.horizontalGradient(
+                Brush.linearGradient(
                     listOf(
-                        accentColor.copy(alpha = 0.14f),
-                        palette.cardSurfaceBase.copy(alpha = 0.54f)
+                        accentColor.copy(alpha = 0.18f),
+                        palette.cardSurfaceBase.copy(alpha = 0.68f),
+                        palette.bgBottom.copy(alpha = 0.74f)
                     )
                 )
             )
+            .border(0.85.dp, palette.crystalPanelBorderBrush, shape)
             .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
         verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f, 2f, 4.5f))
     ) {
@@ -247,7 +256,7 @@ fun CinemaTelemetryPill(
             )
             Text(
                 text = label,
-                color = palette.textMuted,
+                color = palette.textSecondary,
                 fontFamily = NexusBodyFont,
                 fontSize = metrics.captionSp,
                 fontWeight = FontWeight.Medium,
@@ -259,7 +268,7 @@ fun CinemaTelemetryPill(
             LinearProgressIndicator(
                 progress = { progress.coerceIn(0f, 1f) },
                 color = accentColor,
-                trackColor = Color(0x26FFFFFF),
+                trackColor = Color(0x32FFFFFF),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(metrics.progressBarHeight)
@@ -351,15 +360,8 @@ fun CinemaEmptyStateCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        palette.accent.copy(alpha = 0.10f),
-                        palette.cardSurfaceBase.copy(alpha = 0.62f),
-                        palette.bgBottom.copy(alpha = 0.72f)
-                    )
-                )
-            )
+            .background(palette.crystalPanelBrush)
+            .border(0.95.dp, palette.crystalPanelBorderBrush, shape)
             .padding(horizontal = metrics.scaledDp(28f, 20f, 36f), vertical = metrics.scaledDp(32f, 22f, 40f)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
@@ -448,12 +450,14 @@ fun CinemaShimmerGrid(
         modifier = modifier
     ) {
         items(itemCount) {
+            val itemShape = RoundedCornerShape(tokens.radiusLg)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(cardHeight)
-                    .clip(RoundedCornerShape(tokens.radiusLg))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.68f))
+                    .clip(itemShape)
+                    .background(palette.crystalPanelBrush)
+                    .border(0.75.dp, palette.crystalPanelBorderBrush, itemShape)
                     .padding(metrics.gapMd),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -461,7 +465,7 @@ fun CinemaShimmerGrid(
                     modifier = Modifier
                         .size(metrics.badgeSquareSize)
                         .clip(RoundedCornerShape(tokens.radiusMd))
-                        .background(palette.accent.copy(alpha = 0.14f * pulse))
+                        .background(palette.accent.copy(alpha = 0.16f * pulse))
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                     Box(
@@ -469,14 +473,14 @@ fun CinemaShimmerGrid(
                             .fillMaxWidth(0.78f)
                             .height(metrics.scaledDp(11f, 8f, 14f))
                             .clip(RoundedCornerShape(tokens.radiusSm))
-                            .background(Color.White.copy(alpha = 0.10f * pulse))
+                            .background(Color.White.copy(alpha = 0.14f * pulse))
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(0.46f)
                             .height(metrics.scaledDp(8f, 6f, 11f))
                             .clip(RoundedCornerShape(tokens.radiusSm))
-                            .background(Color.White.copy(alpha = 0.07f * pulse))
+                            .background(Color.White.copy(alpha = 0.10f * pulse))
                     )
                 }
             }
@@ -485,19 +489,41 @@ fun CinemaShimmerGrid(
 }
 
 /**
- * Shared dark obsidian glass surface modifier for all dialogs & drawers so every modal matches the active theme.
+ * Shared smoked-crystal glass surface modifier for all dialogs & drawers so every modal displays
+ * a crisp Fresnel rim while keeping modal typography high-contrast and effortless to read.
  */
 fun Modifier.cinemaDialogSurface(
     palette: NexusPalette,
     cornerRadius: Dp,
     borderColor: Color = palette.glassHairline
-): Modifier = this
-    .clip(RoundedCornerShape(cornerRadius))
-    .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-    .then(
-        if (borderColor.alpha > 0.01f) {
-            Modifier.border(0.75.dp, borderColor.copy(alpha = borderColor.alpha.coerceAtMost(0.28f)), RoundedCornerShape(cornerRadius))
-        } else {
-            Modifier
-        }
+): Modifier {
+    val shape = RoundedCornerShape(cornerRadius)
+    val modalBg = Brush.linearGradient(
+        colors = listOf(
+            androidx.compose.ui.graphics.lerp(palette.cardSurfaceBase, Color.White, 0.08f).copy(alpha = 0.94f),
+            palette.cardSurfaceBase.copy(alpha = 0.96f),
+            palette.bgBottom.copy(alpha = 0.97f)
+        )
     )
+    val rimBrush = if (borderColor == palette.danger || borderColor.alpha > 0.01f && borderColor != palette.glassHairline) {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.44f),
+                borderColor.copy(alpha = borderColor.alpha.coerceIn(0.28f, 0.72f)),
+                Color.White.copy(alpha = 0.34f)
+            )
+        )
+    } else {
+        palette.crystalPanelBorderBrush
+    }
+    return this
+        .clip(shape)
+        .background(modalBg)
+        .then(
+            if (borderColor.alpha > 0.01f) {
+                Modifier.border(0.95.dp, rimBrush, shape)
+            } else {
+                Modifier
+            }
+        )
+}

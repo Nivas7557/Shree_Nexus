@@ -52,8 +52,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -72,6 +74,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.shree.nexus.engine.ActiveDownloadProgress
+import tv.shree.nexus.engine.DeviceHardwareCapabilities
 import tv.shree.nexus.engine.NexusFormatters
 import tv.shree.nexus.engine.OnlineSubtitleCandidate
 import tv.shree.nexus.engine.OnlineSubtitleEngine
@@ -1263,8 +1266,15 @@ fun ShreePlaybackOverlay(
                             Text(
                                 text = title,
                                 color = Color.White,
-                                fontSize = metrics.titleSp,
-                                fontWeight = FontWeight.Medium,
+                                style = TextStyle(
+                                    fontSize = metrics.titleSp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    shadow = Shadow(
+                                        color = Color(0xCC000000),
+                                        offset = Offset(0f, 1.5f),
+                                        blurRadius = 4f
+                                    )
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -3267,6 +3277,8 @@ private fun ColumnScope.PlayerSettingsContent(
     )
 
     val settingsScrollState = rememberScrollState()
+    val playerHwCtx = LocalContext.current
+    val playerHwSnapshot = remember(playerHwCtx) { DeviceHardwareCapabilities.inspect(playerHwCtx) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -3275,6 +3287,17 @@ private fun ColumnScope.PlayerSettingsContent(
             .verticalScroll(settingsScrollState),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
     ) {
+        Text(
+            text = "${playerHwSnapshot.capabilitySummary}  •  Recommended Buffer: ${playerHwSnapshot.recommendedBufferProfile.label}",
+            color = palette.accent,
+            fontSize = metrics.captionSp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = playerHwSnapshot.recommendationHint,
+            color = palette.textMuted,
+            fontSize = metrics.captionSp
+        )
         // 1. Buffer Profile Presets
         SettingSectionLabel("Buffer Preset (Stream Stability)", palette)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
@@ -3927,7 +3950,17 @@ private fun HeroPlayPauseButton(
         modifier = modifier
             .size(buttonSize)
             .cinemaCircleFocusable(accentColor, isActive = true, onClick = onClick)
-            .border(metrics.scaledDp(1.8f), Color.White.copy(alpha = 0.92f), CircleShape),
+            .border(
+                metrics.scaledDp(1.7f),
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.96f),
+                        accentColor.copy(alpha = 0.55f),
+                        Color.White.copy(alpha = 0.88f)
+                    )
+                ),
+                CircleShape
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (isBuffering) {

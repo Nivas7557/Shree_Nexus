@@ -88,12 +88,12 @@ fun NexusSidebar(
     BoxWithConstraints(
         modifier = modifier
             .tvDpadIsolate()
-            // Deep frosted rail melting cleanly into the atmospheric canvas (pure black in OLED mode)
+            // Smoked-crystal frosted navigation rail melting cleanly into the atmospheric canvas
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.90f) else palette.solidBg.copy(alpha = 0.78f),
-                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.56f) else palette.bgMid.copy(alpha = 0.42f),
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.92f) else palette.cardSurfaceBase.copy(alpha = 0.84f),
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.64f) else palette.bgMid.copy(alpha = 0.56f),
                         Color.Transparent
                     )
                 )
@@ -228,7 +228,7 @@ fun NexusSidebar(
                 }
             }
 
-            // Whisper-thin vertical edge light dissolve between rail and workspace canvas
+            // Crisp vertical crystal Fresnel light refraction seam between rail and workspace canvas
             Box(
                 modifier = Modifier
                     .width(metrics.hairlineWidth)
@@ -237,9 +237,9 @@ fun NexusSidebar(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.White.copy(alpha = 0.08f),
-                                palette.accent.copy(alpha = 0.16f),
-                                Color.White.copy(alpha = 0.06f),
+                                Color.White.copy(alpha = 0.30f),
+                                palette.accent.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.24f),
                                 Color.Transparent
                             )
                         )
@@ -452,7 +452,7 @@ fun NexusPhoneBottomNav(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        palette.solidBg.copy(alpha = 0.88f),
+                        palette.cardSurfaceBase.copy(alpha = 0.90f),
                         palette.solidBg.copy(alpha = 0.97f)
                     )
                 )
@@ -467,7 +467,9 @@ fun NexusPhoneBottomNav(
                     Brush.horizontalGradient(
                         listOf(
                             Color.Transparent,
-                            palette.accent.copy(alpha = 0.32f),
+                            Color.White.copy(alpha = 0.42f),
+                            palette.accent.copy(alpha = 0.36f),
+                            Color.White.copy(alpha = 0.36f),
                             Color.Transparent
                         )
                     )

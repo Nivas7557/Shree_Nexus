@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import tv.shree.nexus.engine.StreamThumbnailExtractor
 import tv.shree.nexus.model.SavedStream
 
@@ -66,11 +67,12 @@ fun SavedStreamThumbnailBox(
             .background(
                 Brush.linearGradient(
                     listOf(
-                        accentTint.copy(alpha = 0.18f),
-                        palette.cardSurfaceBase.copy(alpha = 0.88f)
+                        accentTint.copy(alpha = 0.20f),
+                        palette.cardSurfaceBase.copy(alpha = 0.90f)
                     )
                 )
-            ),
+            )
+            .border(0.85.dp, palette.crystalPanelBorderBrush, shape),
         contentAlignment = Alignment.Center
     ) {
         val bmp = thumbBitmap

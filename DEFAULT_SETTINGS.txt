@@ -162,7 +162,7 @@ i) AI+ GPU Enhancement Preset:
    d) Vivid OLED
    e) Crisp 4K
    f) Night Clarity
-4. Video & AI+ -> i) AI+ GPU Enhancement Preset = b
+4. Video & AI+ -> i) AI+ GPU Enhancement Preset = a
 
 ii) Audio AI+ DSP Preset (Speaker-Safe):
    a) Off

@@ -224,15 +224,22 @@ object StorageHygieneEngine {
         var bytesFreed = 0L
         var filesRemoved = 0
 
-        // 1. Wipe idle Telegram progressive .bin temp files (skip any currently playing/active file)
+        // 1. Wipe idle Telegram progressive .bin files & ring_* Virtual-RAM directories (skip any currently playing/active stream)
         val tgDir = File(appCtx.cacheDir, "tg_live_cache")
         if (tgDir.exists() && tgDir.isDirectory) {
-            tgDir.listFiles()?.forEach { file ->
-                if (file.absolutePath !in activeTelegramFiles) {
-                    val len = file.length()
-                    if (runCatching { file.delete() }.getOrDefault(false)) {
-                        bytesFreed += len
-                        filesRemoved++
+            tgDir.listFiles()?.forEach { entryFile ->
+                if (entryFile.absolutePath !in activeTelegramFiles) {
+                    if (entryFile.isDirectory) {
+                        val (subFreed, subCount) = deleteChildrenSafely(entryFile)
+                        bytesFreed += subFreed
+                        filesRemoved += subCount
+                        runCatching { entryFile.delete() }
+                    } else {
+                        val len = entryFile.length()
+                        if (runCatching { entryFile.delete() }.getOrDefault(false)) {
+                            bytesFreed += len
+                            filesRemoved++
+                        }
                     }
                 }
             }
