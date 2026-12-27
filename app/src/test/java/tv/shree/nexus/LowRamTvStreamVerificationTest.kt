@@ -1,0 +1,374 @@
+package tv.shree.nexus
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import tv.shree.nexus.data.NexusStore
+import tv.shree.nexus.data.WorkspaceSessionCache
+import tv.shree.nexus.engine.DeviceRamTier
+import tv.shree.nexus.engine.ExoPlayerPool
+import tv.shree.nexus.engine.LivePlayerPoolConfig
+import tv.shree.nexus.engine.LiveTvEngine
+import tv.shree.nexus.engine.MemoryGuardEngine
+import tv.shree.nexus.engine.MemoryPressureTier
+import tv.shree.nexus.engine.VideoPlayerEngine
+import tv.shree.nexus.model.ActiveMediaSession
+import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.DecoderPriority
+import tv.shree.nexus.model.IptvPlaylistSource
+import tv.shree.nexus.model.IptvSourceType
+import tv.shree.nexus.model.LiveTvBufferProfile
+import tv.shree.nexus.model.LiveTvChannel
+import tv.shree.nexus.model.LiveTvUiMode
+import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.NexusThemePreset
+import tv.shree.nexus.model.WatchHistoryItem
+import tv.shree.nexus.ui.components.AiEnhanceVideoView
+import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
+import tv.shree.nexus.ui.components.ProvideNexusResponsiveScale
+import tv.shree.nexus.ui.components.toPalette
+import tv.shree.nexus.ui.screens.LiveTvScreen
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.system.measureTimeMillis
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LowRamTvStreamVerificationTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @After
+    fun tearDown() {
+        ExoPlayerPool.evictAll()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun configureLowRam900MbTv(context: Context, freeMb: Long = 300L, systemLowMem: Boolean = false) {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val shadowAm = Shadows.shadowOf(am)
+        shadowAm.setIsLowRamDevice(true)
+        shadowAm.setMemoryInfo(
+            ActivityManager.MemoryInfo().apply {
+                totalMem = 900L * 1024L * 1024L
+                availMem = freeMb * 1024L * 1024L
+                threshold = 120L * 1024L * 1024L
+                lowMemory = systemLowMem
+            }
+        )
+    }
+
+    @Test
+    fun `900MB TV with 300MB free detects UltraLean1GB tier, caps buffers, and trims safely under pressure`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        configureLowRam900MbTv(context, freeMb = 300L, systemLowMem = false)
+
+        assertEquals(DeviceRamTier.ULTRA_LEAN_1GB, MemoryGuardEngine.detectDeviceRamTier(context))
+        assertEquals(10 * 1024 * 1024, ExoPlayerPool.computeLiveBufferCapBytes(context, timeshiftMinutes = 0))
+        assertEquals(14 * 1024 * 1024, ExoPlayerPool.computeLiveBufferCapBytes(context, timeshiftMinutes = 5))
+
+        MemoryGuardEngine.initialize(context)
+        val initStatus = MemoryGuardEngine.status.value
+        assertTrue(initStatus.isLowRamDevice)
+        assertEquals(900L, initStatus.totalRamMb)
+        assertEquals(300L, initStatus.availRamMb)
+
+        // Simulate free RAM dropping to 90 MB while browsing/streaming and verify OS trim reclamation
+        configureLowRam900MbTv(context, freeMb = 90L, systemLowMem = true)
+        val beforeEpoch = MemoryGuardEngine.trimEpoch.value
+        val beforeCount = MemoryGuardEngine.status.value.trimCount
+        @Suppress("DEPRECATION")
+        MemoryGuardEngine.handleTrimMemory(
+            context = context,
+            level = android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+            source = "TEST_900MB_TV"
+        )
+
+        val postStatus = MemoryGuardEngine.status.value
+        assertEquals(MemoryPressureTier.CRITICAL, postStatus.tier)
+        assertTrue(postStatus.trimCount > beforeCount)
+        assertTrue(MemoryGuardEngine.trimEpoch.value > beforeEpoch)
+    }
+
+    @Test
+    fun `sample live M3U and HTTP TS stream runs end-to-end through LiveTvEngine, ExoPlayerPool, and VideoPlayerEngine on 900MB TV`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        configureLowRam900MbTv(context, freeMb = 300L)
+
+        // Build valid 188-byte MPEG-TS null packets so Media3 extractor receives well-formed transport bytes
+        val tsPayload = ByteArray(188 * 16)
+        for (pkt in 0 until 16) {
+            val base = pkt * 188
+            tsPayload[base] = 0x47
+            tsPayload[base + 1] = 0x1F
+            tsPayload[base + 2] = 0xFF.toByte()
+            tsPayload[base + 3] = 0x10
+        }
+
+        val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = server.localPort
+        val streamHits = AtomicInteger(0)
+
+        val serverThread = Thread {
+            while (!server.isClosed) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                try {
+                    val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+                    val requestLine = reader.readLine().orEmpty()
+                    while (true) {
+                        val h = reader.readLine() ?: break
+                        if (h.isEmpty()) break
+                    }
+                    val out = sock.getOutputStream()
+                    if (requestLine.contains("/sample.m3u")) {
+                        val m3uBody = """
+                            #EXTM3U url-tvg="http://127.0.0.1:$port/epg.xml"
+                            #EXTINF:-1 tvg-id="sample.hd" group-title="Movies",Sample Cinema HD
+                            http://127.0.0.1:$port/sample.ts|User-Agent=ShreeTestTV/1.0&Referer=http://127.0.0.1:$port/
+                            #EXTINF:-1 tvg-id="sample.news" group-title="News",Sample News 24
+                            http://127.0.0.1:$port/sample2.ts
+                        """.trimIndent().toByteArray(Charsets.UTF_8)
+                        val hdr = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpegurl\r\nContent-Length: ${m3uBody.size}\r\nConnection: close\r\n\r\n"
+                        out.write(hdr.toByteArray(Charsets.US_ASCII))
+                        out.write(m3uBody)
+                        out.flush()
+                    } else {
+                        streamHits.incrementAndGet()
+                        val hdr = "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: ${tsPayload.size}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"
+                        out.write(hdr.toByteArray(Charsets.US_ASCII))
+                        out.write(tsPayload)
+                        out.flush()
+                    }
+                } finally {
+                    runCatching { sock.close() }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            val source = IptvPlaylistSource(
+                id = "sample_src",
+                name = "Sample Loopback IPTV",
+                typeId = IptvSourceType.M3U_URL.id,
+                url = "http://127.0.0.1:$port/sample.m3u"
+            )
+            val parsed = runBlocking { LiveTvEngine.loadChannels(source) }
+            assertEquals("http://127.0.0.1:$port/epg.xml", parsed.discoveredEpgUrl)
+            assertEquals(2, parsed.channels.size)
+            val ch = parsed.channels[0]
+            assertEquals("Sample Cinema HD", ch.name)
+            assertEquals("ShreeTestTV/1.0", ch.headers["User-Agent"])
+
+            // 1. Live TV pooled ExoPlayer acquisition & prepare with sample stream
+            val poolConfig = LivePlayerPoolConfig.from(
+                profile = LiveTvBufferProfile.ULTRA_FAST,
+                timeshiftMinutes = 0,
+                decoderPriority = DecoderPriority.HW_FIRST
+            )
+            ExoPlayerPool.updateLiveHeaders(ch.headers)
+            val livePlayer = ExoPlayerPool.acquireLivePlayer(context, poolConfig)
+            assertTrue(ExoPlayerPool.liveStreamActive.value)
+            livePlayer.setMediaItem(MediaItem.fromUri(ch.streamUrl))
+            livePlayer.prepare()
+            livePlayer.playWhenReady = true
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            // Return to pool (parked) and ensure VOD playback evicts it cleanly to prevent codec contention on 900MB TV
+            ExoPlayerPool.releaseOrParkLivePlayer(livePlayer, keepWarm = true)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(ExoPlayerPool.liveStreamActive.value)
+
+            val builtVod = VideoPlayerEngine.createPlaybackSession(
+                context = context,
+                session = ActiveMediaSession(
+                    uri = ch.streamUrl,
+                    title = ch.name,
+                    format = "TS",
+                    headers = ch.headers
+                ),
+                effectiveStreamUri = ch.streamUrl,
+                settings = NexusSettingsState(),
+                isNetworkStream = true,
+                isTelegramLiveProxy = false,
+                isTelegramProgressiveOnly = false,
+                isDeadLocalProxy = false,
+                useCloudTranscoder = false,
+                initialResumeMs = 0L
+            )
+            assertNotNull(builtVod.player)
+            assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, builtVod.player.videoChangeFrameRateStrategy)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            VideoPlayerEngine.releaseSafely(builtVod.player)
+        } finally {
+            runCatching { server.close() }
+            serverThread.interrupt()
+        }
+    }
+
+    @Test
+    fun `AiEnhanceVideoView releases non-blockingly and NexusStore stays thread-safe under concurrent playback saves`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        configureLowRam900MbTv(context, freeMb = 300L)
+
+        // Verify AiEnhanceVideoView direct SurfaceView path mounts/detaches non-blockingly on low-RAM TV
+        val videoView = AiEnhanceVideoView(context, initialMode = AiEnhanceMode.OFF)
+        videoView.updateVideoDimensions(1280, 720)
+        videoView.setEnhanceStrength(1.0f)
+        videoView.setSplitCompare(false)
+        val releaseMs = measureTimeMillis {
+            videoView.dispatchWindowVisibilityChanged(android.view.View.GONE)
+            videoView.attachPlayer(null)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertTrue("Expected non-blocking detach/release without main-thread stall, took ${releaseMs}ms", releaseMs < 200L)
+
+        // Verify concurrent watch-history writes and reads across threads via NexusStore
+        val store = NexusStore(context)
+        val pool = Executors.newFixedThreadPool(4)
+        val latch = CountDownLatch(12)
+        for (i in 0 until 12) {
+            pool.execute {
+                try {
+                    val items = (0..i).map { idx ->
+                        WatchHistoryItem(
+                            uri = "http://127.0.0.1/stream_$idx.m3u8",
+                            title = "Stream $idx",
+                            format = "HLS",
+                            positionMs = (idx + 1) * 5_000L,
+                            durationMs = 120_000L
+                        )
+                    }
+                    store.saveWatchHistory(items)
+                    assertNotNull(store.loadWatchHistory())
+                } finally {
+                    latch.countDown()
+                }
+            }
+        }
+        assertTrue(latch.await(5, TimeUnit.SECONDS))
+        pool.shutdown()
+        store.flushPendingWritesForTest()
+        assertTrue(store.loadWatchHistory().isNotEmpty())
+    }
+
+    @Test
+    fun `LiveTvScreen handles duplicate channel entries and fullscreen toggle without duplicate-key or surface recreation crash`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        configureLowRam900MbTv(context, freeMb = 300L)
+        val store = NexusStore(context)
+        val src = IptvPlaylistSource(
+            id = "dup_src",
+            name = "Sample IPTV",
+            typeId = IptvSourceType.M3U_URL.id,
+            url = "http://127.0.0.1/sample.m3u"
+        )
+        store.saveIptvSources(listOf(src))
+        val ch1 = LiveTvChannel(
+            id = "ch_1",
+            name = "Sample Movie Channel",
+            streamUrl = "http://127.0.0.1/movie.m3u8",
+            groupTitle = "Movies",
+            sourceId = src.id,
+            channelNumber = 1
+        )
+        val ch2 = LiveTvChannel(
+            id = "ch_2",
+            name = "Sample News 24",
+            streamUrl = "http://127.0.0.1/news.m3u8",
+            groupTitle = "News",
+            sourceId = src.id,
+            channelNumber = 2
+        )
+        // Intentionally supply a duplicate channel entry to verify deduplicated stable Lazy keys prevent crashes
+        val duplicateList = listOf(ch1, ch1, ch2)
+        WorkspaceSessionCache.liveSourceId = src.id
+        WorkspaceSessionCache.liveChannels = duplicateList
+        WorkspaceSessionCache.liveLastSyncedAtMs = System.currentTimeMillis()
+        WorkspaceSessionCache.liveActiveChannel = ch1
+
+        var isFullscreen by mutableStateOf(false)
+        var currentSettings by mutableStateOf(
+            NexusSettingsState(
+                liveTvUiModeId = LiveTvUiMode.CLASSIC_SPLIT.id,
+                liveTvMiniPreviewEnabled = false,
+                aiEnhanceEnabled = false,
+                aiEnhanceModeId = AiEnhanceMode.OFF.id
+            )
+        )
+        val palette = NexusThemePreset.EMERALD_GARDEN.toPalette()
+
+        composeRule.setContent {
+            ProvideNexusResponsiveScale(userScaleFactor = 1.0f) {
+                ProvideNexusDesignTokens(isLeanbackMode = true) {
+                    LiveTvScreen(
+                        isScreenActive = true,
+                        isFullscreen = isFullscreen,
+                        supportsSystemPip = false,
+                        settings = currentSettings,
+                        palette = palette,
+                        store = store,
+                        onToggleAiEnhance = {},
+                        onUpdateSettings = { currentSettings = it },
+                        onToggleFullscreen = { isFullscreen = it }
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Active stage banner + 1 deduplicated channel row = 2 nodes (never 3!)
+        composeRule.onAllNodesWithText("Sample Movie Channel").assertCountEquals(2)
+        composeRule.onNodeWithText("Sample News 24").assertIsDisplayed()
+
+        // Toggle fullscreen on and back off cleanly
+        isFullscreen = true
+        composeRule.waitForIdle()
+        isFullscreen = false
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Sample Movie Channel").onFirst().assertIsDisplayed()
+
+        // Switch UI layout modes (Classic -> Zen -> Cinema Stage) without crash and zap channel
+        currentSettings = currentSettings.copy(liveTvUiModeId = LiveTvUiMode.ZEN_TWO_PANE.id)
+        composeRule.waitForIdle()
+        currentSettings = currentSettings.copy(liveTvUiModeId = LiveTvUiMode.CINEMA_STAGE.id)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Sample News 24").onLast().performClick()
+        composeRule.waitForIdle()
+    }
+}

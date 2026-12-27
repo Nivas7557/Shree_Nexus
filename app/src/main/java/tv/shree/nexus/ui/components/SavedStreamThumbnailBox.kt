@@ -47,6 +47,10 @@ fun SavedStreamThumbnailBox(
 
     // Lazily load or extract stream preview frame on IO without blocking composition
     LaunchedEffect(stream.id, stream.url, stream.thumbnailPath) {
+        if (stream.thumbnailPath.isBlank() && tv.shree.nexus.engine.TelegramStreamProxy.isDeadLocalProxyUrl(stream.url)) {
+            thumbBitmap = null
+            return@LaunchedEffect
+        }
         thumbBitmap = StreamThumbnailExtractor.loadOrCaptureThumbnail(
             context = context,
             stream = stream,

@@ -23,6 +23,16 @@ object StreamThumbnailExtractor {
     private val bitmapCache = LruCache<String, Bitmap>(24)
     private val extractionSemaphore = Semaphore(permits = 2)
 
+    // Cap saved-stream thumbnail cache by device RAM tier (6 on 1 GB TV, 12 on 2 GB, 24 on Standard)
+    fun configureForTier(tier: DeviceRamTier) {
+        val target = when (tier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> 6
+            DeviceRamTier.CONSTRAINED_2GB -> 12
+            DeviceRamTier.STANDARD -> 24
+        }
+        bitmapCache.resize(target)
+    }
+
     // Extracts a scaled 16:9 thumbnail frame from a stream URL or local file and saves it in app cache.
     suspend fun captureAndSaveThumbnail(
         context: Context,
@@ -70,7 +80,10 @@ object StreamThumbnailExtractor {
             bitmapCache.get(existing)?.takeUnless { it.isRecycled }?.let { return@withContext it }
             val file = File(existing)
             if (file.exists() && file.length() > 0L) {
-                val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
                 if (decoded != null) {
                     bitmapCache.put(existing, decoded)
                     return@withContext decoded
@@ -83,14 +96,19 @@ object StreamThumbnailExtractor {
             onCapturedPath(capturedPath)
         }
         bitmapCache.get(capturedPath)?.takeUnless { it.isRecycled }
-            ?: runCatching { BitmapFactory.decodeFile(capturedPath) }.getOrNull()?.also {
+            ?: runCatching {
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeFile(capturedPath, opts)
+            }.getOrNull()?.also {
                 bitmapCache.put(capturedPath, it)
             }
     }
 
     // Trim thumbnail LRU cache by half during moderate memory pressure.
     fun trimHalf() {
-        bitmapCache.trimToSize(12)
+        bitmapCache.trimToSize((bitmapCache.size() / 2).coerceAtLeast(0))
     }
 
     // Evict all cached stream thumbnail bitmaps under low/critical memory pressure.

@@ -648,17 +648,25 @@ internal fun ActiveVideoPlaybackStage(
             delayedEmbeddedCues.clear()
             return@LaunchedEffect
         }
+        var lastPushedCues: List<Cue>? = null
         while (true) {
             val pos = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
             if (externalSubtitleCues.isNotEmpty()) {
                 val active = OnlineSubtitleEngine.cuesAtPosition(externalSubtitleCues, pos, subtitleOffsetMs)
-                subtitleViewRef?.setCues(OnlineSubtitleEngine.toMedia3Cues(active))
+                val mapped = OnlineSubtitleEngine.toMedia3Cues(active)
+                if (mapped != lastPushedCues) {
+                    lastPushedCues = mapped
+                    subtitleViewRef?.setCues(mapped)
+                }
             } else if (subtitleOffsetMs > 0L) {
                 var latestDue: List<Cue>? = null
                 while (delayedEmbeddedCues.isNotEmpty() && delayedEmbeddedCues.first().first <= pos) {
                     latestDue = delayedEmbeddedCues.removeFirst().second
                 }
-                if (latestDue != null) subtitleViewRef?.setCues(latestDue)
+                if (latestDue != null && latestDue != lastPushedCues) {
+                    lastPushedCues = latestDue
+                    subtitleViewRef?.setCues(latestDue)
+                }
             }
             delay(95L)
         }

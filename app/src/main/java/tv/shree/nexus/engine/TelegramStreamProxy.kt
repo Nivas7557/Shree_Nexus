@@ -64,11 +64,11 @@ object TelegramStreamProxy {
         val activeConnections = AtomicInteger(0)
         val writeLock = Any()
         val progressLock = Object()
-        // 16 x 512 KB (8 MB max) verified-complete block cache
+        // Bounded 512 KB verified-complete block cache (3 MB on 1 GB TV, 5 MB on 2 GB, 8 MB on Standard)
         val blockCacheLock = Any()
         val blockCache = object : LinkedHashMap<Long, ByteArray>(20, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean {
-                return size > 16
+                return size > maxBlockCacheEntries
             }
         }
         internal val inFlightBlocks = ConcurrentHashMap<Long, CompletableDeferred<RangeChunkResult?>>()
@@ -112,6 +112,18 @@ object TelegramStreamProxy {
     private const val PROGRESSIVE_IDLE_TIMEOUT_MS = 90_000L
     private const val MAX_CACHED_ENTRIES = 2
     private const val MAX_SUBCHUNK_FILL_PASSES = 6
+
+    @Volatile
+    private var maxBlockCacheEntries = 16
+
+    fun configureForTier(tier: DeviceRamTier) {
+        maxBlockCacheEntries = when (tier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> 6
+            DeviceRamTier.CONSTRAINED_2GB -> 10
+            DeviceRamTier.STANDARD -> 16
+        }
+        trimBlockCaches(evictIdleEntries = tier == DeviceRamTier.ULTRA_LEAN_1GB)
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val clientPool = Executors.newFixedThreadPool(12) { r ->

@@ -108,14 +108,18 @@ object MemoryGuardEngine {
             val ramTier = detectDeviceRamTier(appCtx)
             if (ramTier == DeviceRamTier.ULTRA_LEAN_1GB) {
                 VideoThumbCache.configureForTier(ramTier)
+                StreamThumbnailExtractor.configureForTier(ramTier)
                 YourTubeHubEngine.configureForTier(ramTier)
+                TelegramStreamProxy.configureForTier(ramTier)
                 CrashLogger.recordEvent(
                     "MEMORY",
                     "Ultra-Lean 1GB TV profile active (total=${snapshot.totalRamMb}MB, avail=${snapshot.availRamMb}MB)"
                 )
             } else if (detectedLowRamTv) {
                 VideoThumbCache.configureForTier(ramTier)
+                StreamThumbnailExtractor.configureForTier(ramTier)
                 YourTubeHubEngine.configureForTier(ramTier)
+                TelegramStreamProxy.configureForTier(ramTier)
                 CrashLogger.recordEvent(
                     "MEMORY",
                     "Constrained TV profile active (total=${snapshot.totalRamMb}MB, avail=${snapshot.availRamMb}MB)"

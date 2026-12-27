@@ -775,7 +775,22 @@ fun ShreeNexusApp(
                 closeActiveVideoSession(returnToOrigin = false)
             }
         }
-        if (dest == NavDestination.BROWSER) hasMountedBrowser = true
+        if (dest == NavDestination.BROWSER) {
+            hasMountedBrowser = true
+        } else if (hasMountedBrowser &&
+            MemoryGuardEngine.detectDeviceRamTier(context) == tv.shree.nexus.engine.DeviceRamTier.ULTRA_LEAN_1GB
+        ) {
+            val activeStreamProtected = (latestActiveSession?.uri?.let { uri ->
+                TelegramStreamProxy.isLocalTelegramProxyUrl(uri) &&
+                    !TelegramStreamProxy.isDeadLocalProxyUrl(uri)
+            } == true) || latestActiveDownloads.keys.any { uri ->
+                TelegramStreamProxy.isLocalTelegramProxyUrl(uri) &&
+                    !TelegramStreamProxy.isDeadLocalProxyUrl(uri)
+            }
+            if (!activeStreamProtected) {
+                hasMountedBrowser = false
+            }
+        }
         currentDestination = dest
     }
 
