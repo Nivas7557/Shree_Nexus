@@ -19,15 +19,16 @@ data class StorageUsageSnapshot(
     val telegramTempBytes: Long = 0L,
     val iptvCacheBytes: Long = 0L,
     val downloadsBytes: Long = 0L,
-    val otherCacheBytes: Long = 0L
+    val otherCacheBytes: Long = 0L,
+    val appDataBytes: Long = 0L
 ) {
-    // Total reclaimable temporary cache bytes (excludes user-saved offline downloads)
+    // Total reclaimable temporary cache bytes (excludes user-saved offline downloads and protected logins/app data)
     val totalCleanableCacheBytes: Long
         get() = webViewCacheBytes + telegramTempBytes + otherCacheBytes
 
-    // Total app-managed disk footprint across cache + IPTV snapshots + downloads
+    // Total app-managed disk footprint across cache + IPTV snapshots + downloads + protected app data/logins
     val totalTrackedBytes: Long
-        get() = webViewCacheBytes + telegramTempBytes + iptvCacheBytes + downloadsBytes + otherCacheBytes
+        get() = webViewCacheBytes + telegramTempBytes + iptvCacheBytes + downloadsBytes + otherCacheBytes + appDataBytes
 }
 
 /**
@@ -168,12 +169,38 @@ object StorageHygieneEngine {
             }
         }
 
+        // Protected non-cache internal app data: WebView logins (Cookies/Local Storage/IndexedDB), prefs & internal files
+        var appData = 0L
+        appCtx.filesDir.listFiles()?.forEach { child ->
+            if (child.name != "iptv_playlists") {
+                appData += calculateSize(child)
+            }
+        }
+        if (dataDir != null) {
+            val webViewRoot = File(dataDir, "app_webview")
+            val totalWebViewDirBytes = calculateSize(webViewRoot)
+            var excludedWebViewBytes = 0L
+            SAFE_WEBVIEW_CACHE_PATHS.forEach { rel ->
+                if (rel.startsWith("app_webview/")) {
+                    excludedWebViewBytes += calculateSize(File(dataDir, rel))
+                }
+            }
+            STALE_WEBVIEW_VARIATIONS_FILES.forEach { rel ->
+                if (rel.startsWith("app_webview/")) {
+                    excludedWebViewBytes += calculateSize(File(dataDir, rel))
+                }
+            }
+            appData += (totalWebViewDirBytes - excludedWebViewBytes).coerceAtLeast(0L)
+            appData += calculateSize(File(dataDir, "shared_prefs"))
+        }
+
         StorageUsageSnapshot(
             webViewCacheBytes = webViewCache,
             telegramTempBytes = tgTemp,
             iptvCacheBytes = iptvCache,
             downloadsBytes = downloadsBytes,
-            otherCacheBytes = otherCache
+            otherCacheBytes = otherCache,
+            appDataBytes = appData
         )
     }
 

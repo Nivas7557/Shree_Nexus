@@ -37,7 +37,30 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.graphicsLayer
+import tv.shree.nexus.engine.DeviceRamTier
+import tv.shree.nexus.model.CrystalQualityMode
 import kotlin.math.hypot
+
+/**
+ * Resolved per-device crystal glass rendering quality provided at app root.
+ */
+val LocalCrystalQualityMode = compositionLocalOf { CrystalQualityMode.BALANCED }
+
+/**
+ * Resolves [CrystalQualityMode.AUTO] against physical device RAM tier so 1 GB TV boxes
+ * default cleanly to [CrystalQualityMode.LITE] while retaining manual overrides.
+ */
+fun resolveCrystalQuality(mode: CrystalQualityMode, ramTier: DeviceRamTier): CrystalQualityMode =
+    when (mode) {
+        CrystalQualityMode.AUTO -> when (ramTier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> CrystalQualityMode.LITE
+            DeviceRamTier.CONSTRAINED_2GB -> CrystalQualityMode.BALANCED
+            DeviceRamTier.STANDARD -> CrystalQualityMode.VIVID
+        }
+        else -> mode
+    }
 
 /**
  * Coordinates touch-originating liquid-crystal glossy ripple waves and tactile press
@@ -118,7 +141,8 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
     rippleOrigin: Offset,
     rippleProgress: Float,
     rippleAlpha: Float,
-    isCircle: Boolean = false
+    isCircle: Boolean = false,
+    qualityMode: CrystalQualityMode = CrystalQualityMode.BALANCED
 ) {
     val w = size.width
     val h = size.height
@@ -127,6 +151,77 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
     val v = palette.vibranceMultiplier
     val damp = if (palette.oledBlackMode) 0.72f else 1.0f
     val cr = if (isCircle) minOf(w, h) * 0.5f else cornerRadiusPx
+    val hasActiveRipple = rippleAlpha > 0.01f && rippleProgress > 0.01f
+    val useLeanPath = qualityMode == CrystalQualityMode.LITE ||
+        (qualityMode == CrystalQualityMode.BALANCED && !isHighlighted && !isSelected && !hasActiveRipple && pressProgress <= 0.01f)
+
+    if (useLeanPath) {
+        // Clip-free fast crystal pass for 1 GB TVs & resting cards (zero Path / clipPath allocation)
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.Transparent, Color(0x3803070A), Color(0x52020608)),
+                startY = h * 0.15f,
+                endY = h
+            ),
+            topLeft = Offset.Zero,
+            size = Size(w, h),
+            cornerRadius = CornerRadius(cr, cr)
+        )
+        val leanSheenAlpha = when {
+            isHighlighted -> (0.30f * v).coerceAtMost(0.40f)
+            isSelected -> 0.19f * damp
+            else -> 0.13f * damp
+        }
+        val leanSheenH = (h * 0.38f).coerceIn(10.dp.toPx(), 30.dp.toPx())
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = leanSheenAlpha),
+                    Color.White.copy(alpha = leanSheenAlpha * 0.30f),
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = leanSheenH
+            ),
+            topLeft = Offset.Zero,
+            size = Size(w, leanSheenH),
+            cornerRadius = CornerRadius(cr, cr)
+        )
+        val insetPx = 1.5.dp.toPx()
+        if (w > insetPx * 4f && h > insetPx * 4f) {
+            val innerCr = (cr - insetPx).coerceAtLeast(2f)
+            val bevelAlpha = if (isHighlighted) 0.38f else if (isSelected) 0.25f else 0.17f * damp
+            drawRoundRect(
+                color = Color.White.copy(alpha = bevelAlpha * 0.72f),
+                topLeft = Offset(insetPx, insetPx),
+                size = Size(w - insetPx * 2f, h - insetPx * 2f),
+                cornerRadius = CornerRadius(innerCr, innerCr),
+                style = Stroke(width = 0.65.dp.toPx())
+            )
+        }
+        if (hasActiveRipple) {
+            val rippleClip = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(cr, cr))) }
+            clipPath(rippleClip) {
+                val origin = if (rippleOrigin == Offset.Unspecified) Offset(w * 0.5f, h * 0.5f)
+                else Offset(rippleOrigin.x.coerceIn(0f, w), rippleOrigin.y.coerceIn(0f, h))
+                val maxR = maxOf(
+                    hypot(origin.x, origin.y),
+                    hypot(w - origin.x, origin.y),
+                    hypot(origin.x, h - origin.y),
+                    hypot(w - origin.x, h - origin.y)
+                ).coerceAtLeast(16f)
+                val curR = maxR * rippleProgress
+                val a = rippleAlpha.coerceIn(0f, 1f)
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.32f * a),
+                    radius = curR,
+                    center = origin,
+                    style = Stroke(width = 3.2.dp.toPx())
+                )
+            }
+        }
+        return
+    }
 
     val clipShapePath = Path().apply {
         addRoundRect(
@@ -220,40 +315,42 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
             )
         }
 
-        // 5. Dual corner crystal star-glints (top-left & bottom-right Fresnel hot spots)
-        val cornerGlintAlpha = when {
-            isHighlighted -> (0.28f * v).coerceAtMost(0.40f)
-            isSelected -> 0.18f * damp
-            else -> 0.11f * damp
-        }
-        val glintRadius = minOf(w, h).coerceAtMost(120.dp.toPx()) * 0.42f
-        if (glintRadius > 4f) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = cornerGlintAlpha),
-                        palette.secondary.copy(alpha = cornerGlintAlpha * 0.35f),
-                        Color.Transparent
+        // 5. Dual corner crystal star-glints (only on VIVID or active focused/selected surfaces)
+        if (qualityMode == CrystalQualityMode.VIVID || isHighlighted || isSelected) {
+            val cornerGlintAlpha = when {
+                isHighlighted -> (0.28f * v).coerceAtMost(0.40f)
+                isSelected -> 0.18f * damp
+                else -> 0.11f * damp
+            }
+            val glintRadius = minOf(w, h).coerceAtMost(120.dp.toPx()) * 0.42f
+            if (glintRadius > 4f) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = cornerGlintAlpha),
+                            palette.secondary.copy(alpha = cornerGlintAlpha * 0.35f),
+                            Color.Transparent
+                        ),
+                        center = Offset(cr * 0.35f, cr * 0.35f),
+                        radius = glintRadius
                     ),
-                    center = Offset(cr * 0.35f, cr * 0.35f),
-                    radius = glintRadius
-                ),
-                radius = glintRadius,
-                center = Offset(cr * 0.35f, cr * 0.35f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = cornerGlintAlpha * 0.78f),
-                        palette.accent.copy(alpha = cornerGlintAlpha * 0.30f),
-                        Color.Transparent
+                    radius = glintRadius,
+                    center = Offset(cr * 0.35f, cr * 0.35f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = cornerGlintAlpha * 0.78f),
+                            palette.accent.copy(alpha = cornerGlintAlpha * 0.30f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w - cr * 0.35f, h - cr * 0.35f),
+                        radius = glintRadius * 0.85f
                     ),
-                    center = Offset(w - cr * 0.35f, h - cr * 0.35f),
-                    radius = glintRadius * 0.85f
-                ),
-                radius = glintRadius * 0.85f,
-                center = Offset(w - cr * 0.35f, h - cr * 0.35f)
-            )
+                    radius = glintRadius * 0.85f,
+                    center = Offset(w - cr * 0.35f, h - cr * 0.35f)
+                )
+            }
         }
 
         // 6. Bottom edge internal light bounce
@@ -375,12 +472,57 @@ fun DrawScope.drawCircleCrystalRefraction(
     pressProgress: Float,
     rippleOrigin: Offset,
     rippleProgress: Float,
-    rippleAlpha: Float
+    rippleAlpha: Float,
+    qualityMode: CrystalQualityMode = CrystalQualityMode.BALANCED
 ) {
     val w = size.width
     val h = size.height
     if (w <= 1f || h <= 1f) return
     val cr = minOf(w, h) * 0.5f
+    val hasActiveRipple = rippleAlpha > 0.01f && rippleProgress > 0.01f
+    val useLeanPath = qualityMode == CrystalQualityMode.LITE ||
+        (qualityMode == CrystalQualityMode.BALANCED && !isHighlighted && !isActive && !hasActiveRipple && pressProgress <= 0.01f)
+
+    if (useLeanPath) {
+        val glazeAlpha = if (isHighlighted) 0.28f else if (isActive) 0.17f else 0.12f
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = glazeAlpha),
+                    Color.White.copy(alpha = glazeAlpha * 0.25f),
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = h * 0.48f
+            ),
+            topLeft = Offset.Zero,
+            size = Size(w, h * 0.48f),
+            cornerRadius = CornerRadius(cr, cr)
+        )
+        val inset = 1.5.dp.toPx()
+        if (w > inset * 4f) {
+            val innerR = (cr - inset).coerceAtLeast(2f)
+            drawRoundRect(
+                color = Color.White.copy(alpha = if (isHighlighted) 0.40f else 0.18f),
+                topLeft = Offset(inset, inset),
+                size = Size(w - inset * 2f, h - inset * 2f),
+                cornerRadius = CornerRadius(innerR, innerR),
+                style = Stroke(width = 0.65.dp.toPx())
+            )
+        }
+        if (hasActiveRipple) {
+            val origin = if (rippleOrigin == Offset.Unspecified) Offset(w * 0.5f, h * 0.5f)
+            else Offset(rippleOrigin.x.coerceIn(0f, w), rippleOrigin.y.coerceIn(0f, h))
+            val curR = (minOf(w, h) * 0.5f) * rippleProgress
+            drawCircle(
+                color = Color.White.copy(alpha = 0.42f * rippleAlpha.coerceIn(0f, 1f)),
+                radius = curR,
+                center = origin,
+                style = Stroke(width = 2.4.dp.toPx())
+            )
+        }
+        return
+    }
 
     val clipCircle = Path().apply {
         addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(cr, cr)))
@@ -517,13 +659,16 @@ fun CrystalFrostedTextPlate(
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val qualityMode = LocalCrystalQualityMode.current
+    val blurMod = if (qualityMode == CrystalQualityMode.VIVID && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Modifier.blur(radius = blurRadius, edgeTreatment = BlurredEdgeTreatment(shape))
     } else {
         Modifier
     }
+    val plateAlpha = if (qualityMode == CrystalQualityMode.VIVID) 0.80f else 0.88f
+    val bottomAlpha = if (qualityMode == CrystalQualityMode.VIVID) 0.86f else 0.92f
     Box(modifier = modifier.clip(shape)) {
-        // Dedicated background-only blurred frost layer (never blurs foreground text!)
+        // Dedicated background-only frost layer (blur strictly limited to VIVID mode; never blurs foreground text)
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -531,8 +676,8 @@ fun CrystalFrostedTextPlate(
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            palette.cardSurfaceBase.copy(alpha = 0.80f),
-                            palette.bgBottom.copy(alpha = 0.86f)
+                            palette.cardSurfaceBase.copy(alpha = plateAlpha),
+                            palette.bgBottom.copy(alpha = bottomAlpha)
                         )
                     )
                 )
@@ -545,3 +690,28 @@ fun CrystalFrostedTextPlate(
         content()
     }
 }
+
+/**
+ * Crisp bottom-anchored dark contrast scrim for card thumbnails and artwork so overlaid text
+ * and badges stay 100% readable without adding GPU blur passes.
+ */
+@Composable
+fun CrystalCardTextScrim(
+    modifier: Modifier = Modifier,
+    strength: Float = 0.86f
+) {
+    val topDark = Color(0x020508).copy(alpha = (0.14f * strength).coerceIn(0f, 0.35f))
+    val midDark = Color(0x03070A).copy(alpha = (0.54f * strength).coerceIn(0f, 0.80f))
+    val bottomDark = Color(0x020508).copy(alpha = (0.90f * strength).coerceIn(0f, 0.96f))
+    Box(
+        modifier = modifier.background(
+            Brush.verticalGradient(listOf(Color.Transparent, topDark, midDark, bottomDark))
+        )
+    )
+}
+
+/**
+ * Zero-GPU spotlight helper gently dimming unfocused sibling tiles during focus traversal.
+ */
+fun Modifier.crystalSpotlightDim(dimmed: Boolean): Modifier =
+    if (!dimmed) this else this.graphicsLayer { alpha = 0.78f }

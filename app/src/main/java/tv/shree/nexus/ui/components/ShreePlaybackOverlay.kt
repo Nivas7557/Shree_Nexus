@@ -255,6 +255,9 @@ fun ShreePlaybackOverlay(
     val subtitlePillRequester = remember { FocusRequester() }
     val playerSettingsPillRequester = remember { FocusRequester() }
     val miniQualityRequester = remember { FocusRequester() }
+    val miniAudioRequester = remember { FocusRequester() }
+    val miniAudioEnhanceRequester = remember { FocusRequester() }
+    val miniAiEnhanceRequester = remember { FocusRequester() }
     val miniDownloadRequester = remember { FocusRequester() }
     val miniSettingsRequester = remember { FocusRequester() }
     val speedRowRequester = remember { FocusRequester() }
@@ -1053,7 +1056,11 @@ fun ShreePlaybackOverlay(
                         }
                     }
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val useScrollMiniBar = maxWidth < metrics.scaledDp(600f)
+                        val useScrollMiniBar = maxWidth < metrics.scaledDp(620f)
+                        val aiVideoMode = settings.effectiveAiEnhanceMode
+                        val isAiVideoOn = aiVideoMode != AiEnhanceMode.OFF
+                        val aiAudioMode = settings.audioEnhanceMode
+                        val isAiAudioOn = aiAudioMode != AudioEnhanceMode.OFF || settings.audioBoostDb > 0
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1069,44 +1076,75 @@ fun ShreePlaybackOverlay(
                             horizontalArrangement = if (useScrollMiniBar) Arrangement.spacedBy(metrics.gapSm) else Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            NormalControlPill(
-                                icon = "BACK",
-                                label = "Back",
-                                accentColor = palette.accent,
-                                // Left on the left-most Back pill returns straight to the Left Sidebar instead of jumping to SeekBar
-                                modifier = Modifier.onPreviewKeyEvent { keyEvent ->
-                                    if (keyEvent.key == Key.DirectionLeft) {
-                                        if (keyEvent.type == KeyEventType.KeyDown) {
-                                            returnToSidebar()
-                                        }
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                            ) { onBackToLibrary() }
                             HeroPlayPauseButton(
                                 isPlaying = isPlaying,
                                 isBuffering = isBuffering,
                                 accentColor = palette.accent,
-                                sizeDp = if (isLeanbackMode) 50 else 46,
-                                modifier = Modifier.focusRequester(playPauseRequester)
+                                sizeDp = if (isLeanbackMode) 50 else 48,
+                                modifier = Modifier
+                                    .testTag("mini_player_play_pause")
+                                    .focusRequester(playPauseRequester)
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (keyEvent.key == Key.DirectionLeft) {
+                                            if (keyEvent.type == KeyEventType.KeyDown) {
+                                                returnToSidebar()
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                             ) {
                                 if (player.isPlaying) player.pause() else player.play()
                             }
-                            if (isNetworkStream) {
-                                val activeQ = StreamQualityController.activeResolutionBadge(player, settings.streamQualityCap)
-                                NormalControlPill(
-                                    icon = "SLIDERS",
-                                    label = activeQ,
-                                    accentColor = palette.accent,
-                                    modifier = Modifier
-                                        .focusRequester(miniQualityRequester)
-                                        .popoverAnchorTarget(anchorRegistry, "mini_quality")
-                                ) {
-                                    toggleAnchoredPanel(OverlayPanelMode.QUALITY, "mini_quality", miniQualityRequester)
-                                }
+
+                            NormalControlPill(
+                                icon = "AUDIO_TRACK",
+                                label = "Audio",
+                                accentColor = palette.accent,
+                                isActive = panelMode == OverlayPanelMode.AUDIO,
+                                modifier = Modifier
+                                    .testTag("mini_player_audio")
+                                    .focusRequester(miniAudioRequester)
+                                    .popoverAnchorTarget(anchorRegistry, "mini_audio")
+                            ) {
+                                toggleAnchoredPanel(OverlayPanelMode.AUDIO, "mini_audio", miniAudioRequester)
                             }
+
+                            NormalControlPill(
+                                icon = "VOLUME",
+                                label = "AI Audio",
+                                accentColor = palette.accent,
+                                isActive = isAiAudioOn || panelMode == OverlayPanelMode.AUDIO_ENHANCE,
+                                modifier = Modifier
+                                    .testTag("mini_player_ai_audio")
+                                    .focusRequester(miniAudioEnhanceRequester)
+                                    .popoverAnchorTarget(anchorRegistry, "mini_audio_enhance")
+                            ) {
+                                toggleAnchoredPanel(
+                                    OverlayPanelMode.AUDIO_ENHANCE,
+                                    "mini_audio_enhance",
+                                    miniAudioEnhanceRequester
+                                )
+                            }
+
+                            NormalControlPill(
+                                icon = "SPARKLE",
+                                label = "AI Video",
+                                accentColor = palette.accent,
+                                isActive = isAiVideoOn || panelMode == OverlayPanelMode.AI_ENHANCE,
+                                modifier = Modifier
+                                    .testTag("mini_player_ai_video")
+                                    .focusRequester(miniAiEnhanceRequester)
+                                    .popoverAnchorTarget(anchorRegistry, "mini_enhance")
+                            ) {
+                                toggleAnchoredPanel(
+                                    OverlayPanelMode.AI_ENHANCE,
+                                    "mini_enhance",
+                                    miniAiEnhanceRequester
+                                )
+                            }
+
                             // Show Download pill strictly for active YourTube & Browser/HTTP streams (never local or offline files)
                             if (isDownloadableStream) {
                                 val dlLabel = when {
@@ -1118,57 +1156,24 @@ fun ShreePlaybackOverlay(
                                     icon = if (downloadedRecord != null) "CHECK" else "DOWNLOAD",
                                     label = dlLabel,
                                     accentColor = palette.accent,
+                                    isActive = panelMode == OverlayPanelMode.DOWNLOAD || downloadedRecord != null,
                                     modifier = Modifier
+                                        .testTag("mini_player_download")
                                         .focusRequester(miniDownloadRequester)
                                         .popoverAnchorTarget(anchorRegistry, "mini_download")
                                 ) {
                                     toggleAnchoredPanel(OverlayPanelMode.DOWNLOAD, "mini_download", miniDownloadRequester)
                                 }
                             }
-                            // ShreeVPN quick trigger in Mini-Mode for switching regions/relays on active HTTP streams
-                            if (isNetworkStream && onOpenVpn != null) {
-                                ShreeVpnTriggerPill(
-                                    settings = settings,
-                                    palette = palette,
-                                    isActivePanel = showVpnSheet,
-                                    cinemaStyle = false,
-                                    compactLabel = true,
-                                    modifier = Modifier.testTag("player_mini_vpn_btn")
-                                ) {
-                                    touchOsd()
-                                    onOpenVpn()
-                                }
-                            }
-                            // Optional In-App Mini Pop-Up & Android System PiP triggers
-                            if (settings.videoMiniPopupEnabled && onDockMiniPopup != null) {
-                                NormalControlPill(
-                                    icon = "PIP",
-                                    label = "Pop-Up",
-                                    accentColor = palette.accent,
-                                    modifier = Modifier.testTag("player_mini_popup_btn")
-                                ) { onDockMiniPopup() }
-                            }
-                            if (supportsSystemPip && onEnterOsPip != null) {
-                                NormalControlPill(
-                                    icon = "PIP",
-                                    label = "PiP",
-                                    accentColor = palette.accent,
-                                    modifier = Modifier.testTag("player_mini_os_pip_btn")
-                                ) { onEnterOsPip() }
-                            }
-                            // Player Settings rolls up directly above Settings pill in Mini-View
+
                             NormalControlPill(
-                                icon = "GEAR",
-                                label = "Settings",
+                                icon = "FULLSCREEN",
+                                label = "Fullscreen",
                                 accentColor = palette.accent,
-                                modifier = Modifier
-                                    .focusRequester(miniSettingsRequester)
-                                    .popoverAnchorTarget(anchorRegistry, "mini_settings")
+                                modifier = Modifier.testTag("mini_player_fullscreen")
                             ) {
-                                toggleAnchoredPanel(OverlayPanelMode.PLAYER_SETTINGS, "mini_settings", miniSettingsRequester)
+                                onToggleFullscreen()
                             }
-                            NormalControlPill("STOP", "Stop", palette.danger) { onStopAndExit() }
-                            NormalControlPill("FULLSCREEN", "Fullscreen", palette.accent) { onToggleFullscreen() }
                         }
                     }
                 }
@@ -2309,9 +2314,9 @@ fun ShreePlaybackOverlay(
 
         // ANCHORED ROLL-UP VIDEO ENHANCEMENT MENU (Rolls up directly above Video Enhancement pill)
         AnchoredRollUpPopover(
-            visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.AI_ENHANCE,
+            visible = (!isFullscreen || !isLocked) && panelMode == OverlayPanelMode.AI_ENHANCE,
             registry = anchorRegistry,
-            anchorKey = "enhance",
+            anchorKey = if (isFullscreen) "enhance" else "mini_enhance",
             width = metrics.drawerWidthMedium.coerceAtLeast(metrics.scaledDp(324f)),
             palette = palette,
             defaultHorizontalBias = 0.30f,
@@ -2356,9 +2361,9 @@ fun ShreePlaybackOverlay(
 
         // ANCHORED ROLL-UP AUDIO ENHANCER DSP MENU (Rolls up directly above Audio Enhancer pill)
         AnchoredRollUpPopover(
-            visible = isFullscreen && !isLocked && panelMode == OverlayPanelMode.AUDIO_ENHANCE,
+            visible = (!isFullscreen || !isLocked) && panelMode == OverlayPanelMode.AUDIO_ENHANCE,
             registry = anchorRegistry,
-            anchorKey = "audio_enhance",
+            anchorKey = if (isFullscreen) "audio_enhance" else "mini_audio_enhance",
             width = metrics.drawerWidthMedium.coerceAtLeast(metrics.scaledDp(324f)),
             palette = palette,
             defaultHorizontalBias = 0.44f,
@@ -2561,12 +2566,16 @@ fun ShreePlaybackOverlay(
         )
 
         // ANCHORED ROLL-UP AUDIO / SUBTITLE TRACK SELECTOR (Includes timing sync offset & real online subtitle search)
-        val isTrackPanelOpen = isFullscreen && !isLocked && (panelMode == OverlayPanelMode.AUDIO || panelMode == OverlayPanelMode.SUBTITLE)
+        val isTrackPanelOpen = (!isFullscreen || !isLocked) && (panelMode == OverlayPanelMode.AUDIO || panelMode == OverlayPanelMode.SUBTITLE)
         val isAudioPanel = panelMode == OverlayPanelMode.AUDIO
         AnchoredRollUpPopover(
             visible = isTrackPanelOpen,
             registry = anchorRegistry,
-            anchorKey = if (isAudioPanel) "audio" else "subtitle",
+            anchorKey = when {
+                !isFullscreen && isAudioPanel -> "mini_audio"
+                isAudioPanel -> "audio"
+                else -> "subtitle"
+            },
             width = if (isAudioPanel) metrics.drawerWidthNarrow else metrics.drawerWidthMedium,
             palette = palette,
             defaultHorizontalBias = if (isAudioPanel) 0.72f else 0.80f,
@@ -3426,6 +3435,34 @@ private fun ColumnScope.PlayerSettingsContent(
             )
         }
 
+        // 9b. Live Player Stats HUD Toggle (Res, Codec, Dropped Frames, Buffer & TG Ring)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("player_setting_live_stats_toggle")
+                .tvGlassFocusable(palette = palette, isSelected = settings.showLivePlayerStats, cornerRadius = metrics.radiusMd) {
+                    onUpdateSettings(settings.copy(showLivePlayerStats = !settings.showLivePlayerStats))
+                }
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = metrics.gapSm)) {
+                Text("Live Stats HUD", color = Color.White, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "Shows real-time decoder, dropped frames, buffer & TG ring",
+                    color = palette.textMuted,
+                    fontSize = metrics.microSp
+                )
+            }
+            Text(
+                text = if (settings.showLivePlayerStats) "ON" else "OFF",
+                color = if (settings.showLivePlayerStats) palette.accent else palette.textMuted,
+                fontSize = metrics.labelSp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
         // 10. Optional In-App Mini Pop-Up Player & Android System PiP Settings
         SettingSectionLabel("Picture-in-Picture & Mini Pop-Up", palette)
         Row(
@@ -3942,6 +3979,7 @@ private fun HeroPlayPauseButton(
     val iconSize = metrics.scaledDp(sizeDp * 0.44f)
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .size(buttonSize)
             .cinemaCircleFocusable(accentColor, isActive = true, onClick = onClick)
             .border(
@@ -4018,26 +4056,34 @@ private fun CircleIconControl(
     }
 }
 
-// Minimal pill button used in normal right-pane playback mode (Back, Download, Stop, Fullscreen)
+// Minimal pill button used in normal right-pane playback mode
 @Composable
 private fun NormalControlPill(
     icon: String,
     label: String,
     accentColor: Color,
+    isActive: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
     Row(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .height(metrics.controlPillHeight)
-            .cinemaCircleFocusable(accentColor) { onClick() }
+            .cinemaCircleFocusable(accentColor, isActive = isActive) { onClick() }
             .padding(horizontal = metrics.gapMd),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
-        VectorIcon(icon, Color.White, Modifier.size(metrics.iconSm))
-        Text(label, color = Color.White, fontSize = metrics.labelSp, fontWeight = FontWeight.Medium)
+        VectorIcon(icon, if (isActive) accentColor else Color.White, Modifier.size(metrics.iconSm))
+        Text(
+            text = label,
+            color = if (isActive) accentColor else Color.White,
+            fontSize = metrics.labelSp,
+            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 

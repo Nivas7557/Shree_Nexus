@@ -529,7 +529,14 @@ fun LiveTvCinemaStageLayout(
                     }
                 }
 
-                // Bottom-Left Stage Identity + EPG Hairline (D-Pad OK launches Fullscreen without overlapping top controls)
+                // Subtle bottom scrim + Stage Identity EPG Hairline (zero GPU blur, razor-sharp over bright TV frames)
+                CrystalCardTextScrim(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(metrics.scaledDp(110f, 80f, 148f)),
+                    strength = 0.92f
+                )
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)

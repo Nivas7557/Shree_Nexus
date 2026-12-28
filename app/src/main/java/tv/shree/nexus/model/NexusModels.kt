@@ -41,6 +41,18 @@ enum class ThemeVibranceMode(val id: String, val label: String, val subtitle: St
     }
 }
 
+// Crystal glass GPU workload tier selectable live in Settings -> Appearance (AUTO adapts to device RAM)
+enum class CrystalQualityMode(val id: String, val label: String, val subtitle: String) {
+    AUTO("auto", "Auto (RAM Aware)", "Adapts crystal glass refraction & blur to your TV hardware"),
+    LITE("lite", "Lite (1GB TV 60fps)", "Skip heavy caustic paths & blurs for max TV smoothness"),
+    BALANCED("balanced", "Balanced Crystal", "Full refraction on focused cards, lean idle surfaces"),
+    VIVID("vivid", "Vivid Blur + Glints", "Enable backdrop blur & multi-layer caustic glints");
+
+    companion object {
+        fun fromId(id: String?): CrystalQualityMode = entries.find { it.id == id } ?: AUTO
+    }
+}
+
 // Floating sub-sections inside the Video Player module
 enum class VideoSubSection(val label: String, val iconType: String) {
     LOCAL_VIDEOS("Videos", "FOLDER"),
@@ -845,6 +857,8 @@ data class NexusSettingsState(
     val themePresetId: String = CompiledSettingDefaults.themePresetId,
     val themeSurfaceStyleId: String = CompiledSettingDefaults.themeSurfaceStyleId,
     val themeVibranceModeId: String = ThemeVibranceMode.BALANCED.id,
+    val crystalQualityModeId: String = CrystalQualityMode.AUTO.id,
+    val showLivePlayerStats: Boolean = false,
     val oledBlackMode: Boolean = false,
     val dynamicAmbientTint: Boolean = true,
     val searchEngineId: String = CompiledSettingDefaults.searchEngineId,
@@ -987,6 +1001,7 @@ data class NexusSettingsState(
     val theme: NexusThemePreset get() = NexusThemePreset.fromId(themePresetId)
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
     val vibranceMode: ThemeVibranceMode get() = ThemeVibranceMode.fromId(themeVibranceModeId)
+    val crystalQualityMode: CrystalQualityMode get() = CrystalQualityMode.fromId(crystalQualityModeId)
     val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
     val browserNavMode: BrowserNavMode get() = BrowserNavMode.fromId(browserNavModeId)
     val decoderPriority: DecoderPriority get() = DecoderPriority.fromId(decoderPriorityId)
@@ -1064,6 +1079,28 @@ data class NexusSettingsState(
         playerKeyPlayPauseId = CompiledSettingDefaults.playerKeyPlayPauseId,
         playerKeyRewindId = CompiledSettingDefaults.playerKeyRewindId,
         playerKeyFastForwardId = CompiledSettingDefaults.playerKeyFastForwardId
+    )
+
+    /**
+     * One-tap safe playback reset: turns off video/audio processing filters and restores
+     * hardware-auto balanced decoder and buffer settings without touching theme, IPTV, or browser logins.
+     */
+    fun withSafeVideoAudioReset(): NexusSettingsState = copy(
+        aiEnhanceEnabled = false,
+        aiEnhanceModeId = AiEnhanceMode.OFF.id,
+        aiEnhanceStrength = 1.0f,
+        audioEnhanceModeId = AudioEnhanceMode.OFF.id,
+        dialogueBoostEnabled = false,
+        audioBoostDb = 0,
+        audioLoudnessNormEnabled = false,
+        decoderPriorityId = DecoderPriority.AUTO.id,
+        liveTvDecoderPriorityId = DecoderPriority.AUTO.id,
+        liveTvBufferProfileId = LiveTvBufferProfile.BALANCED.id,
+        minBufferSec = 5,
+        maxBufferSec = 60,
+        startBufferMs = 1200,
+        rebufferMs = 2200,
+        bufferSizeMb = 0
     )
 }
 

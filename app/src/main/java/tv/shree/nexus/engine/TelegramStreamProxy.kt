@@ -171,6 +171,16 @@ object TelegramStreamProxy {
             ringDir?.let { dir -> runCatching { dir.deleteRecursively() } }
         }
 
+        fun diskRingSnapshot(): Pair<Int, Long> = synchronized(ringLock) {
+            ringBlocks.size to ringTotalBytes
+        }
+
+        fun ramBlockSnapshot(): Pair<Int, Long> = synchronized(blockCacheLock) {
+            var total = 0L
+            blockCache.values.forEach { total += it.size.toLong() }
+            blockCache.size to total
+        }
+
         fun notifyProgressWaiters() {
             synchronized(progressLock) {
                 progressLock.notifyAll()
@@ -203,6 +213,18 @@ object TelegramStreamProxy {
         val rangeStart: Long,
         val rangeEnd: Long,
         val contentType: String
+    )
+
+    data class TelegramProxyTelemetry(
+        val diskRingBlocks: Int,
+        val diskRingBytes: Long,
+        val diskRingCapBytes: Long,
+        val ramBlocks: Int,
+        val ramBytes: Long,
+        val bytesWritten: Long,
+        val knownSize: Long,
+        val isFinished: Boolean,
+        val isFailed: Boolean
     )
 
     private const val RANGE_CHUNK_BYTES = 262_144L // 256 KB blocks: 2x faster JS btoa + lower frame stall risk
@@ -337,6 +359,25 @@ object TelegramStreamProxy {
     fun isLocalTelegramProxyUrl(url: String): Boolean {
         return url.startsWith("http://127.0.0.1:", ignoreCase = true) &&
             url.contains("/tg/", ignoreCase = true)
+    }
+
+    fun getStreamTelemetry(proxyUrl: String?): TelegramProxyTelemetry? {
+        if (proxyUrl.isNullOrBlank()) return null
+        val id = extractStreamIdFromProxyUrl(proxyUrl) ?: return null
+        val entry = entries[id] ?: return null
+        val (ringCount, ringBytes) = entry.diskRingSnapshot()
+        val (ramCount, ramBytes) = entry.ramBlockSnapshot()
+        return TelegramProxyTelemetry(
+            diskRingBlocks = ringCount,
+            diskRingBytes = ringBytes,
+            diskRingCapBytes = maxDiskRingBytes,
+            ramBlocks = ramCount,
+            ramBytes = ramBytes,
+            bytesWritten = entry.bytesWritten,
+            knownSize = entry.knownSize,
+            isFinished = entry.isFinished,
+            isFailed = entry.isFailed
+        )
     }
 
     private fun extractStreamIdFromProxyUrl(proxyUrl: String): String? {

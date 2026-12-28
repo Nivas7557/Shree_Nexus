@@ -265,6 +265,7 @@ fun Modifier.tvGlassFocusable(
     onClick: () -> Unit
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
+    val crystalQuality = LocalCrystalQualityMode.current
     val resolvedCornerRadius = cornerRadius ?: tokens.radiusLg
     var isFocused by remember { mutableStateOf(false) }
     // tvInteractive uses detectTapGestures without requesting focus on touch, so isFocused exclusively reflects D-Pad/keyboard/programmatic focus even on hybrid TV boxes.
@@ -364,7 +365,8 @@ fun Modifier.tvGlassFocusable(
                     rippleOrigin = rippleState.pressOrigin,
                     rippleProgress = rippleState.rippleProgress.value,
                     rippleAlpha = rippleState.rippleAlpha.value,
-                    isCircle = false
+                    isCircle = false,
+                    qualityMode = crystalQuality
                 )
             }
     } else {
@@ -380,7 +382,8 @@ fun Modifier.tvGlassFocusable(
                     rippleOrigin = rippleState.pressOrigin,
                     rippleProgress = rippleState.rippleProgress.value,
                     rippleAlpha = rippleState.rippleAlpha.value,
-                    isCircle = false
+                    isCircle = false,
+                    qualityMode = crystalQuality
                 )
             }
         }
@@ -422,6 +425,7 @@ fun Modifier.cinemaCircleFocusable(
     onClick: () -> Unit
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
+    val crystalQuality = LocalCrystalQualityMode.current
     var isFocused by remember { mutableStateOf(false) }
     val isDpadFocused = isFocused
     val hoverInteractionSource = remember { MutableInteractionSource() }
@@ -555,7 +559,8 @@ fun Modifier.cinemaCircleFocusable(
                 pressProgress = rippleState.pressProgress.value,
                 rippleOrigin = rippleState.pressOrigin,
                 rippleProgress = rippleState.rippleProgress.value,
-                rippleAlpha = rippleState.rippleAlpha.value
+                rippleAlpha = rippleState.rippleAlpha.value,
+                qualityMode = crystalQuality
             )
         }
         .border(borderWidth, rimBrush, CircleShape)

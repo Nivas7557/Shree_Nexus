@@ -117,6 +117,7 @@ import tv.shree.nexus.engine.YourTubePluginLoader
 import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserNavMode
+import tv.shree.nexus.model.CrystalQualityMode
 import tv.shree.nexus.model.NavDestination
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.PendingRecaptureRequest
@@ -129,6 +130,7 @@ import tv.shree.nexus.ui.components.AppUpdateDialog
 import tv.shree.nexus.ui.components.CalligraphicSAmbientShimmer
 import tv.shree.nexus.ui.components.LeanbackRemoteHintsBar
 import tv.shree.nexus.ui.components.LiveConnectionStatusBadge
+import tv.shree.nexus.ui.components.LocalCrystalQualityMode
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.LocalReturnToSidebar
@@ -150,6 +152,7 @@ import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvWorkspaceFocusGate
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.WarmBrowserHost
+import tv.shree.nexus.ui.components.resolveCrystalQuality
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
 import tv.shree.nexus.ui.components.tvFocusMemory
@@ -183,6 +186,8 @@ class MainActivity : ComponentActivity() {
     private var pipIsPlaying: Boolean = false
     private var pipAutoEnterEnabled: Boolean = false
     private var lastPipSignature: String = ""
+    private var activityDpadDirector: TvDpadDirector? = null
+    private var activeScreenLabel: String = "LIVE_TV"
 
     // Runtime permission launcher for BLUETOOTH_CONNECT on Android 12+ (API 31+)
     private val bluetoothConnectPermissionLauncher = registerForActivityResult(
@@ -251,6 +256,10 @@ class MainActivity : ComponentActivity() {
                     pipIsPlaying = playing
                     pipAutoEnterEnabled = autoEnter && player != null
                     refreshOsPipParams()
+                },
+                onBindDpadTelemetry = { director, screenLabel ->
+                    activityDpadDirector = director
+                    activeScreenLabel = screenLabel
                 }
             )
         }
@@ -314,6 +323,10 @@ class MainActivity : ComponentActivity() {
             super.dispatchKeyEvent(event)
         } catch (e: IllegalStateException) {
             if (e.message?.contains("ActiveParent must have a focusedChild") == true) {
+                CrashLogger.recordEvent(
+                    tag = "FOCUS_GUARD",
+                    detail = "key=${event.keyCode} action=${event.action} screen=$activeScreenLabel ${activityDpadDirector?.debugFocusState() ?: "director=none"}"
+                )
                 runCatching { window?.decorView?.clearFocus() }
                 true
             } else {
@@ -441,7 +454,8 @@ fun ShreeNexusApp(
     supportsSystemPip: Boolean = false,
     remotePairingInfo: PairingInfo? = null,
     onEnterOsPip: () -> Unit = {},
-    onUpdatePipTelemetry: (ExoPlayer?, Int, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> }
+    onUpdatePipTelemetry: (ExoPlayer?, Int, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onBindDpadTelemetry: (TvDpadDirector, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val store = remember { NexusStore(context) }
@@ -974,6 +988,13 @@ fun ShreeNexusApp(
         !(currentDestination == NavDestination.VIDEO && activeSession != null && !isVideoMiniPopupDocked)
 
     val dpadDirector = remember { TvDpadDirector() }
+    val detectedRamTier = remember(context) { MemoryGuardEngine.detectDeviceRamTier(context) }
+    val resolvedCrystalQuality = remember(settings.crystalQualityMode, detectedRamTier) {
+        resolveCrystalQuality(settings.crystalQualityMode, detectedRamTier)
+    }
+    LaunchedEffect(dpadDirector, currentDestination) {
+        onBindDpadTelemetry(dpadDirector, currentDestination.name)
+    }
 
     tv.shree.nexus.ui.components.ProvideNexusResponsiveScale(userScaleFactor = settings.effectiveDisplayScale) {
     ProvideNexusDesignTokens(isLeanbackMode = isLeanbackMode) {
@@ -981,6 +1002,7 @@ fun ShreeNexusApp(
     CompositionLocalProvider(
         LocalTextStyle provides NexusDefaultTextStyle,
         LocalUiIconStyle provides settings.uiIconStyle,
+        LocalCrystalQualityMode provides resolvedCrystalQuality,
         tv.shree.nexus.ui.components.LocalAmbientGlow provides ambientGlow,
         LocalTvDpadDirector provides dpadDirector,
         LocalTvWorkspaceFocusGate provides workspaceFocusGate,
@@ -2168,7 +2190,8 @@ private fun FeelGoodAuroraVectorBackground(
     showAmbientMonogram: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val auroraBlurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val crystalQuality = LocalCrystalQualityMode.current
+    val auroraBlurMod = if (crystalQuality == CrystalQualityMode.VIVID && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Modifier.blur(radius = 22.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
     } else {
         Modifier

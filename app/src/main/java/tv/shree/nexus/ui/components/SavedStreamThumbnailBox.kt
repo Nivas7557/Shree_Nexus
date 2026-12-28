@@ -85,14 +85,9 @@ fun SavedStreamThumbnailBox(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0x8A030709))
-                        )
-                    )
+            CrystalCardTextScrim(
+                modifier = Modifier.fillMaxSize(),
+                strength = 0.88f
             )
         } else {
             VectorIcon(

@@ -68,6 +68,7 @@ import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
+import tv.shree.nexus.ui.components.CrystalCardTextScrim
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusDisplayFont
 import tv.shree.nexus.ui.components.NexusMonoFont
@@ -535,10 +536,9 @@ internal fun VideoThumbnailCard(
                 VectorIcon("VIDEO", palette.accent.copy(alpha = 0.65f), Modifier.size(metrics.iconLg))
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(vignetteBrush)
+            CrystalCardTextScrim(
+                modifier = Modifier.fillMaxSize(),
+                strength = 0.90f
             )
 
             if (isFocused) {

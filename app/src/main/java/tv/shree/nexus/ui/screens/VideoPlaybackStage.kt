@@ -94,12 +94,14 @@ import tv.shree.nexus.model.StreamQualityCap
 import tv.shree.nexus.model.VideoQualityVariant
 import tv.shree.nexus.ui.components.AiEnhanceVideoView
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
+import tv.shree.nexus.ui.components.LivePlayerStatsHud
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.SharedShreeVpnDialog
 import tv.shree.nexus.ui.components.ShreePlaybackOverlay
 import tv.shree.nexus.ui.components.StreamQualityController
+import tv.shree.nexus.ui.components.TelegramResumeStatusPill
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.tvGlassFocusable
@@ -456,6 +458,7 @@ internal fun ActiveVideoPlaybackStage(
 
     var liveAutoRetries by remember(playerConfigKey) { mutableIntStateOf(0) }
     var liveRetryJob by remember(playerConfigKey) { mutableStateOf<Job?>(null) }
+    var tgRecoveryStatus by remember(playerConfigKey) { mutableStateOf<String?>(null) }
 
     // Attach ExoPlayer listener for video geometry, subtitle cues, audio DSP ID, and VPN failover errors
     DisposableEffect(exoPlayer, aspectFrameRef, aiSurfaceRef, subtitleViewRef, isTelegramLiveProxy) {
@@ -500,6 +503,7 @@ internal fun ActiveVideoPlaybackStage(
                 if (playbackState == Player.STATE_READY) {
                     playbackErrorMessage = null
                     playerFailureDiagnostic = null
+                    tgRecoveryStatus = null
                     liveAutoRetries = 0
                     liveRetryJob?.cancel()
                     liveRetryJob = null
@@ -511,6 +515,7 @@ internal fun ActiveVideoPlaybackStage(
                 val deadProxyNow = TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
                 if (isTelegramLiveProxy && deadProxyNow && activeSession.telegramSourceUrl.isNotBlank() && liveAutoRetries < 2) {
                     liveAutoRetries++
+                    tgRecoveryStatus = "Restoring Telegram stream session..."
                     val resumePos = runCatching { exoPlayer.currentPosition }
                         .getOrDefault(0L)
                         .coerceAtLeast(livePositionRef.longValue)
@@ -533,10 +538,12 @@ internal fun ActiveVideoPlaybackStage(
                         if (recovered != null && recovered.url.isNotBlank()) {
                             playbackErrorMessage = null
                             playerFailureDiagnostic = null
+                            tgRecoveryStatus = "Session restored — resuming playback..."
                             liveAutoRetries = 0
                             rehydratedStreamUri = recovered.url
                             sessionReloadNonce++
                         } else {
+                            tgRecoveryStatus = null
                             exoPlayer.stop()
                             playbackErrorMessage = "Telegram stream session expired or closed. Tap Retry or Re-Capture from Source."
                         }
@@ -545,6 +552,7 @@ internal fun ActiveVideoPlaybackStage(
                 }
                 if (isTelegramLiveProxy && !deadProxyNow && liveAutoRetries < 3) {
                     val attempt = ++liveAutoRetries
+                    tgRecoveryStatus = "Buffering Telegram stream (retry $attempt/3)..."
                     val resumePos = runCatching { exoPlayer.currentPosition }
                         .getOrDefault(0L)
                         .coerceAtLeast(livePositionRef.longValue)
@@ -573,10 +581,12 @@ internal fun ActiveVideoPlaybackStage(
                             if (recovered != null && recovered.url.isNotBlank()) {
                                 playbackErrorMessage = null
                                 playerFailureDiagnostic = null
+                                tgRecoveryStatus = "Session restored — resuming playback..."
                                 liveAutoRetries = 0
                                 rehydratedStreamUri = recovered.url
                                 sessionReloadNonce++
                             } else {
+                                tgRecoveryStatus = null
                                 exoPlayer.stop()
                                 playbackErrorMessage = "Telegram stream session expired or closed. Tap Retry or Re-Capture from Source."
                             }
@@ -725,6 +735,29 @@ internal fun ActiveVideoPlaybackStage(
             )
         }
 
+        if (!isOsPipMode && !isMiniPopupMode) {
+            val hudMetrics = LocalNexusMetrics.current
+            LivePlayerStatsHud(
+                visible = settings.showLivePlayerStats,
+                player = exoPlayer,
+                streamUri = effectiveStreamUri,
+                decoderPriority = settings.decoderPriority,
+                palette = palette,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = hudMetrics.gapMd, end = hudMetrics.gapMd)
+                    .zIndex(14f)
+            )
+            TelegramResumeStatusPill(
+                statusText = tgRecoveryStatus,
+                palette = palette,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = hudMetrics.gapLg)
+                    .zIndex(15f)
+            )
+        }
+
         if (isMiniPopupMode && !isOsPipMode) {
             MiniPopupPlayerOverlay(
                 player = exoPlayer,
@@ -865,6 +898,7 @@ internal fun ActiveVideoPlaybackStage(
                     onRetry = {
                         val deadNow = isTelegramLiveProxy && TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
                         if (isTelegramLiveProxy && activeSession.telegramSourceUrl.isNotBlank()) {
+                            tgRecoveryStatus = "Restoring Telegram stream & resuming..."
                             scope.launch {
                                 val resumePos = runCatching { exoPlayer.currentPosition }
                                     .getOrDefault(0L)
@@ -886,11 +920,13 @@ internal fun ActiveVideoPlaybackStage(
                                 if (recovered != null && recovered.url.isNotBlank()) {
                                     playbackErrorMessage = null
                                     playerFailureDiagnostic = null
+                                    tgRecoveryStatus = "Session restored — resuming playback..."
                                     liveAutoRetries = 0
                                     rehydratedStreamUri = recovered.url
                                     sessionReloadNonce++
                                     Toast.makeText(context, "Stream session restored — resuming...", Toast.LENGTH_SHORT).show()
                                 } else {
+                                    tgRecoveryStatus = null
                                     val fallbackOrigin = activeSession.originPageUrl.ifBlank { "https://web.telegram.org/k/" }
                                     Toast.makeText(context, "Session closed — re-capturing from source...", Toast.LENGTH_SHORT).show()
                                     exoPlayer.stop()

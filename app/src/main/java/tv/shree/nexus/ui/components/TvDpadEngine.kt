@@ -1,5 +1,6 @@
 package tv.shree.nexus.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -15,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,6 +89,19 @@ enum class TvDpadDirection {
     DOWN,
     UP
 }
+
+internal const val DPAD_REPEAT_MIN_INTERVAL_MS = 95L
+
+/**
+ * Throttles held D-Pad repeat KeyDown events so fast remote repeats never outpace
+ * Compose LazyRow / LazyColumn item recycling on 1 GB Android TV hardware.
+ */
+internal fun shouldThrottleRepeatDpadKey(
+    repeatCount: Int,
+    nowMs: Long,
+    lastDispatchMs: Long,
+    minIntervalMs: Long = DPAD_REPEAT_MIN_INTERVAL_MS
+): Boolean = repeatCount > 0 && lastDispatchMs > 0L && (nowMs - lastDispatchMs) < minIntervalMs
 
 /** Monotonically increasing trigger fired whenever user presses OK or Right on any Main Sidebar tab. */
 val LocalWorkspaceEntryNonce = compositionLocalOf { 0 }
@@ -200,6 +215,22 @@ class TvDpadDirector {
 
     // Returns true when the given modal layer is currently the topmost active modal.
     fun isTopModal(layer: TvDpadLayer): Boolean = modalStack.lastOrNull() === layer
+
+    // Compact telemetry string recorded if Android TV focus guard intercepts a detached Lazy child.
+    fun debugFocusState(): String {
+        val ws = activeWorkspaceLayer
+        val wsSummary = if (ws == null) {
+            "workspace=none"
+        } else {
+            "workspace=${ws.layerId}(nodes=${ws.nodeCount()},focused=${ws.hasFocusedNode()})"
+        }
+        val modalSummary = if (modalStack.isEmpty()) {
+            "modals=none"
+        } else {
+            "modals=" + modalStack.joinToString(">") { "${it.layerId}(${it.nodeCount()})" }
+        }
+        return "$wsSummary; $modalSummary"
+    }
 }
 
 /**
@@ -877,6 +908,9 @@ class TvDpadLayer(
 
     /** Returns true if any mounted node inside this layer currently holds focus. */
     fun hasFocusedNode(): Boolean = nodes.values.any { it.isFocused }
+
+    /** Returns count of currently mounted interactive nodes tracked in this layer. */
+    internal fun nodeCount(): Int = nodes.size
 }
 
 /** Remember a screen/pane-scoped [TvDpadLayer] bound to the current display density. */
@@ -1095,6 +1129,8 @@ fun Modifier.tvDpadAutoNode(
         }
     }
 
+    var lastRepeatDispatchMs by remember { mutableLongStateOf(0L) }
+
     this
         .modifierLocalConsumer {
             currentLayer = ModifierLocalTvDpadLayer.current
@@ -1132,6 +1168,11 @@ fun Modifier.tvDpadAutoNode(
             // Swallow KeyUp so directional events never leak to underlying Compose spatial search
             if (event.type == KeyEventType.KeyUp) return@onPreviewKeyEvent true
             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val nowMs = SystemClock.uptimeMillis()
+            if (shouldThrottleRepeatDpadKey(event.nativeKeyEvent.repeatCount, nowMs, lastRepeatDispatchMs)) {
+                return@onPreviewKeyEvent true
+            }
+            lastRepeatDispatchMs = nowMs
             layer.handleDpadKey(nodeEntry, event.key)
         }
 }

@@ -1,0 +1,272 @@
+package tv.shree.nexus
+
+import android.content.Context
+import android.os.Looper
+import android.webkit.WebView
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import tv.shree.nexus.engine.DeviceRamTier
+import tv.shree.nexus.engine.ExoPlayerPool
+import tv.shree.nexus.engine.StorageHygieneEngine
+import tv.shree.nexus.engine.TelegramStreamProxy
+import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.AudioEnhanceMode
+import tv.shree.nexus.model.BufferProfile
+import tv.shree.nexus.model.CrystalQualityMode
+import tv.shree.nexus.model.DecoderPriority
+import tv.shree.nexus.model.LiveTvBufferProfile
+import tv.shree.nexus.model.NexusSettingsState
+import tv.shree.nexus.model.NexusThemePreset
+import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
+import tv.shree.nexus.ui.components.ProvideNexusResponsiveScale
+import tv.shree.nexus.ui.components.ShreePlaybackOverlay
+import tv.shree.nexus.ui.components.TvDpadDirector
+import tv.shree.nexus.ui.components.TvDpadLayer
+import tv.shree.nexus.ui.components.resolveCrystalQuality
+import tv.shree.nexus.ui.components.shouldThrottleRepeatDpadKey
+import tv.shree.nexus.ui.components.toPalette
+import java.io.File
+import java.lang.ref.WeakReference
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class CrystalAndSafeResetTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @After
+    fun tearDown() {
+        ExoPlayerPool.evictAll()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun resolveCrystalQuality_autoAdaptsToDeviceRamTierAndRespectsExplicitOverride() {
+        assertEquals(CrystalQualityMode.LITE, resolveCrystalQuality(CrystalQualityMode.AUTO, DeviceRamTier.ULTRA_LEAN_1GB))
+        assertEquals(CrystalQualityMode.BALANCED, resolveCrystalQuality(CrystalQualityMode.AUTO, DeviceRamTier.CONSTRAINED_2GB))
+        assertEquals(CrystalQualityMode.VIVID, resolveCrystalQuality(CrystalQualityMode.AUTO, DeviceRamTier.STANDARD))
+
+        assertEquals(CrystalQualityMode.VIVID, resolveCrystalQuality(CrystalQualityMode.VIVID, DeviceRamTier.ULTRA_LEAN_1GB))
+        assertEquals(CrystalQualityMode.LITE, resolveCrystalQuality(CrystalQualityMode.LITE, DeviceRamTier.STANDARD))
+        assertEquals(CrystalQualityMode.BALANCED, resolveCrystalQuality(CrystalQualityMode.BALANCED, DeviceRamTier.ULTRA_LEAN_1GB))
+    }
+
+    @Test
+    fun withSafeVideoAudioReset_resetsPlaybackEnhancementsWhilePreservingThemeAndBrowserState() {
+        val customized = NexusSettingsState(
+            themePresetId = NexusThemePreset.TWILIGHT_AMBER.id,
+            oledBlackMode = true,
+            crystalQualityModeId = CrystalQualityMode.LITE.id,
+            browserAutoCleanCache = true,
+            aiEnhanceEnabled = true,
+            aiEnhanceModeId = AiEnhanceMode.VIVID_OLED.id,
+            aiEnhanceStrength = 0.9f,
+            audioEnhanceModeId = AudioEnhanceMode.CINEMA_SURROUND.id,
+            dialogueBoostEnabled = true,
+            audioBoostDb = 9,
+            audioLoudnessNormEnabled = true,
+            decoderPriorityId = DecoderPriority.SW_FALLBACK.id,
+            liveTvDecoderPriorityId = DecoderPriority.HW_FIRST.id,
+            liveTvBufferProfileId = LiveTvBufferProfile.ULTRA_FAST.id,
+            minBufferSec = 10,
+            maxBufferSec = 180,
+            startBufferMs = 2400,
+            rebufferMs = 4200,
+            bufferSizeMb = BufferProfile.ULTRA.bufferSizeMb,
+            streamQualityCapId = StreamQualityCap.P480.id
+        )
+
+        val safe = customized.withSafeVideoAudioReset()
+
+        // Playback / decoder / enhancer settings safely reset
+        assertFalse(safe.aiEnhanceEnabled)
+        assertEquals(AiEnhanceMode.OFF.id, safe.aiEnhanceModeId)
+        assertEquals(AudioEnhanceMode.OFF.id, safe.audioEnhanceModeId)
+        assertFalse(safe.dialogueBoostEnabled)
+        assertEquals(0, safe.audioBoostDb)
+        assertFalse(safe.audioLoudnessNormEnabled)
+        assertEquals(DecoderPriority.AUTO.id, safe.decoderPriorityId)
+        assertEquals(DecoderPriority.AUTO.id, safe.liveTvDecoderPriorityId)
+        assertEquals(LiveTvBufferProfile.BALANCED.id, safe.liveTvBufferProfileId)
+        assertEquals(0, safe.bufferSizeMb)
+
+        // User theme, crystal quality & browser settings preserved
+        assertEquals(NexusThemePreset.TWILIGHT_AMBER.id, safe.themePresetId)
+        assertTrue(safe.oledBlackMode)
+        assertEquals(CrystalQualityMode.LITE.id, safe.crystalQualityModeId)
+        assertTrue(safe.browserAutoCleanCache)
+    }
+
+    @Test
+    fun storageHygieneSnapshot_separatesProtectedAppDataFromCleanableCache() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dataDir = context.filesDir.parentFile ?: context.filesDir
+        val cookiesDir = File(dataDir, "app_webview/Default")
+        val cacheDir = File(dataDir, "app_webview/Default/Cache")
+        val sharedPrefsDir = File(dataDir, "shared_prefs")
+        val tgCacheDir = File(context.cacheDir, "tg_live_cache")
+        cookiesDir.mkdirs()
+        cacheDir.mkdirs()
+        sharedPrefsDir.mkdirs()
+        tgCacheDir.mkdirs()
+
+        val cookieFile = File(cookiesDir, "Cookies").apply { writeBytes(ByteArray(2048)) }
+        val prefsFile = File(sharedPrefsDir, "nexus_test_prefs.xml").apply { writeBytes(ByteArray(1024)) }
+        val webCacheFile = File(cacheDir, "http_cache.bin").apply { writeBytes(ByteArray(4096)) }
+        val tgBlockFile = File(tgCacheDir, "tg_test.bin").apply { writeBytes(ByteArray(3072)) }
+
+        try {
+            val snap = StorageHygieneEngine.inspectStorageUsage(context)
+            assertTrue("Expected protected appDataBytes >= 3072, got ${snap.appDataBytes}", snap.appDataBytes >= 3072L)
+            assertTrue("Expected cleanable webViewCacheBytes >= 4096", snap.webViewCacheBytes >= 4096L)
+            assertTrue("Expected cleanable telegramTempBytes >= 3072", snap.telegramTempBytes >= 3072L)
+            assertTrue(
+                "totalCleanableCacheBytes must exclude appDataBytes",
+                snap.totalTrackedBytes >= snap.totalCleanableCacheBytes + snap.appDataBytes
+            )
+        } finally {
+            cookieFile.delete()
+            prefsFile.delete()
+            webCacheFile.delete()
+            tgBlockFile.delete()
+        }
+    }
+
+    @Test
+    fun telegramStreamEntry_evictsBlocksBehindPlaybackCursorWithoutLeakingRing() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val ringDir = File(context.cacheDir, "tg_test_ring_${System.nanoTime()}").apply { mkdirs() }
+        TelegramStreamProxy.configureForTier(DeviceRamTier.ULTRA_LEAN_1GB)
+        val entry = TelegramStreamProxy.StreamEntry(
+            id = "test_stream",
+            sourceUrl = "https://web.telegram.org/k/stream/test",
+            fileName = "test.mkv",
+            mimeType = "video/x-matroska",
+            knownSize = 64L * 1024L * 1024L,
+            isProgressiveDownload = false,
+            webViewRef = WeakReference<WebView>(null),
+            ringDir = ringDir
+        )
+
+        try {
+            val blockPayload = ByteArray(1024) { 7 }
+            for (idx in 0L..9L) {
+                entry.writeDiskRingBlock(idx, blockPayload)
+            }
+            assertEquals(10, entry.diskRingSnapshot().first)
+
+            // Advance playback cursor to block 8 -> rewind floor is 4, so blocks 0..3 evict automatically
+            entry.trimBehindCursor(8L)
+            val (remainingBlocks, remainingBytes) = entry.diskRingSnapshot()
+            assertEquals(6, remainingBlocks)
+            assertEquals(6L * 1024L, remainingBytes)
+
+            entry.blockCache[8L] = blockPayload
+            val (ramBlocks, ramBytes) = entry.ramBlockSnapshot()
+            assertEquals(1, ramBlocks)
+            assertEquals(1024L, ramBytes)
+        } finally {
+            entry.releaseResources(deleteTempFile = true)
+            ringDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun dpadRepeatThrottle_blocksFastRepeatsAndDirectorDebugStateTracksLayers() {
+        assertFalse(shouldThrottleRepeatDpadKey(repeatCount = 0, nowMs = 1000L, lastDispatchMs = 995L))
+        assertTrue(shouldThrottleRepeatDpadKey(repeatCount = 1, nowMs = 1040L, lastDispatchMs = 1000L))
+        assertFalse(shouldThrottleRepeatDpadKey(repeatCount = 2, nowMs = 1100L, lastDispatchMs = 1000L))
+
+        val director = TvDpadDirector()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        try {
+            val layer = TvDpadLayer(layerId = "SettingsModal", scope = scope, rowTolerancePx = 24f)
+            director.pushModalLayer(layer)
+            val debugState = director.debugFocusState()
+            assertTrue(debugState.contains("SettingsModal"))
+            assertTrue(debugState.contains("modals="))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    @Test
+    fun miniPlayerBar_showsOnlyRequestedCoreControlsAndHidesLegacyMiniExtras() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val player = ExoPlayer.Builder(context).build()
+        val settings = NexusSettingsState()
+        val palette = settings.theme.toPalette(vibranceMode = settings.vibranceMode, oledBlackMode = settings.oledBlackMode)
+
+        try {
+            composeRule.setContent {
+                ProvideNexusResponsiveScale(userScaleFactor = 1.0f) {
+                    ProvideNexusDesignTokens(isLeanbackMode = true) {
+                        ShreePlaybackOverlay(
+                            player = player,
+                            title = "Sample Cinema Stream",
+                            palette = palette,
+                            settings = settings,
+                            isFullscreen = false,
+                            isScreenActive = true,
+                            isLeanbackMode = true,
+                            isNetworkStream = true,
+                            isDownloadableStream = true,
+                            activeDownload = null,
+                            downloadedRecord = null,
+                            aspectLabel = "Fit",
+                            speedLabel = "1.0x",
+                            onToggleAiEnhance = {},
+                            onUpdateSettings = {},
+                            onStartDownload = {},
+                            onCancelDownload = {},
+                            onUpdateDownloadValidity = { _, _ -> },
+                            onDeleteDownload = {},
+                            onToggleFullscreen = {},
+                            onStopAndExit = {},
+                            onBackToLibrary = {},
+                            onOsdVisibilityChanged = {}
+                        )
+                    }
+                }
+            }
+
+            composeRule.onNodeWithTag("mini_player_play_pause").assertIsDisplayed()
+            composeRule.onNodeWithTag("mini_player_audio").assertIsDisplayed()
+            composeRule.onNodeWithTag("mini_player_ai_audio").assertIsDisplayed()
+            composeRule.onNodeWithTag("mini_player_ai_video").assertIsDisplayed()
+            composeRule.onNodeWithTag("mini_player_download").assertIsDisplayed()
+            composeRule.onNodeWithTag("mini_player_fullscreen").assertIsDisplayed()
+
+            // Legacy cluttered mini-bar buttons must not be rendered in Mini-Mode
+            composeRule.onAllNodesWithText("Pop-Up").assertCountEquals(0)
+            composeRule.onAllNodesWithText("Stop").assertCountEquals(0)
+            composeRule.onAllNodesWithText("Settings").assertCountEquals(0)
+        } finally {
+            player.release()
+        }
+    }
+}

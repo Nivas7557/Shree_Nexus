@@ -111,6 +111,7 @@ import tv.shree.nexus.engine.AudioEnhancerEffect
 import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.CentralPlayerFlavor
 import tv.shree.nexus.ui.components.KeepScreenOnEffect
+import tv.shree.nexus.ui.components.LivePlayerStatsHud
 import tv.shree.nexus.ui.components.LiveTvAmbientCurtainLayout
 import tv.shree.nexus.ui.components.LiveTvCinemaStageLayout
 import tv.shree.nexus.ui.components.LiveTvFullscreenControlsOverlay
@@ -1394,6 +1395,20 @@ fun LiveTvScreen(
                             .padding(horizontal = metrics.gapSm, vertical = metrics.scaledDp(3f))
                     )
                 }
+            }
+
+            if (!isOsPipMode && settings.showLivePlayerStats && livePlayer != null) {
+                LivePlayerStatsHud(
+                    visible = true,
+                    player = livePlayer,
+                    streamUri = ch.streamUrl,
+                    decoderPriority = settings.decoderPriority,
+                    palette = palette,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = metrics.gapMd, start = metrics.gapMd)
+                        .zIndex(14f)
+                )
             }
 
             // TV Remote 0–9 Number Key Zapping floating badge with live channel name preview
@@ -4934,11 +4949,12 @@ private fun BoxScope.LiveTvSettingsDrawer(
                     settings.liveTvAutoReconnect,
                     settings.liveTvMiniPreviewEnabled,
                     settings.liveTvPipOnHome,
-                    settings.liveTvShowChannelNumbers
+                    settings.liveTvShowChannelNumbers,
+                    settings.showLivePlayerStats
                 ).count { it }
                 NexusCollapsibleSection(
                     title = "Playback & HUD Toggles",
-                    summary = "$activeTogglesCount/6 ON",
+                    summary = "$activeTogglesCount/7 ON",
                     expanded = expandedSection == "behavior",
                     palette = palette,
                     onToggle = { expandedSection = if (expandedSection == "behavior") null else "behavior" }
@@ -4984,6 +5000,13 @@ private fun BoxScope.LiveTvSettingsDrawer(
                         checked = settings.liveTvShowChannelNumbers,
                         palette = palette
                     ) { onUpdateSettings(settings.copy(liveTvShowChannelNumbers = !settings.liveTvShowChannelNumbers)) }
+
+                    LiveSettingToggleRow(
+                        title = "Live Player Stats HUD (FPS / Drops / Buffer)",
+                        subtitle = "Show real-time codec, fps, dropped frames & buffer depth",
+                        checked = settings.showLivePlayerStats,
+                        palette = palette
+                    ) { onUpdateSettings(settings.copy(showLivePlayerStats = !settings.showLivePlayerStats)) }
                 }
             }
         }

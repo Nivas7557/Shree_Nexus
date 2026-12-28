@@ -82,6 +82,7 @@ import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.BrowserNavMode
 import tv.shree.nexus.model.BrowserVpnMode
+import tv.shree.nexus.model.CrystalQualityMode
 import tv.shree.nexus.model.DISPLAY_SCALE_STEP
 import tv.shree.nexus.model.DisplayScalePreset
 import tv.shree.nexus.model.LiveTvUiMode
@@ -103,6 +104,7 @@ import tv.shree.nexus.ui.components.NexusMonoFont
 import tv.shree.nexus.ui.components.CinemaCommandBar
 import tv.shree.nexus.ui.components.CrashLogViewerDialog
 import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
+import tv.shree.nexus.ui.components.LocalCrystalQualityMode
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusDialogProperties
@@ -768,6 +770,28 @@ fun SettingsScreen(
                                 ) { enabled ->
                                     onUpdateSettings(settings.copy(dynamicAmbientTint = enabled))
                                 }
+
+                                SettingsSubLabel("CRYSTAL GLASS QUALITY (1 GB TV GPU GUARD)", palette)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    CrystalQualityMode.entries.forEach { cqMode ->
+                                        GlassOptionPill(
+                                            label = cqMode.label,
+                                            isSelected = settings.crystalQualityMode == cqMode,
+                                            palette = palette,
+                                            modifier = Modifier.testTag("settings_crystal_quality_${cqMode.id}")
+                                        ) {
+                                            onUpdateSettings(settings.copy(crystalQualityModeId = cqMode.id))
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = settings.crystalQualityMode.subtitle,
+                                    color = palette.textMuted,
+                                    fontSize = metrics.captionSp
+                                )
                             }
 
                             // 3. UI Icon Style Interactive Tiles (Full untruncated subtitles)
@@ -1441,7 +1465,20 @@ fun SettingsScreen(
                                     checked = settings.autoHideSidebarInFullscreen,
                                     palette = palette
                                 ) { onUpdateSettings(settings.copy(autoHideSidebarInFullscreen = it)) }
+
+                                LiveStatsHudSettingRow(
+                                    settings = settings,
+                                    palette = palette,
+                                    onUpdateSettings = onUpdateSettings
+                                )
                             }
+
+                            SafeVideoAudioResetCard(
+                                context = hwContext,
+                                settings = settings,
+                                palette = palette,
+                                onUpdateSettings = onUpdateSettings
+                            )
 
                             SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("LIVE TV STREAM CHECK & AUTO-RETRY", palette)
@@ -1802,121 +1839,24 @@ fun SettingsScreen(
                                 }
                             }
 
-                            // Live Storage Hygiene Monitor (Elevated glass card)
-                            SettingsGlassCard(palette = palette) {
-                                Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f).padding(end = metrics.gapSm),
-                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
-                                        ) {
-                                            Text(
-                                                text = "STORAGE HYGIENE & CACHE MONITOR",
-                                                color = palette.accent,
-                                                fontSize = metrics.labelSp,
-                                                fontWeight = FontWeight.Bold,
-                                                letterSpacing = metrics.scaledSp(0.7f, min = 0.4f, max = 1.1f)
-                                            )
-                                            Text(
-                                                text = "Removes temporary browser/Telegram caches only — logins, cookies & offline videos stay safe",
-                                                color = palette.textMuted,
-                                                fontSize = metrics.captionSp
-                                            )
-                                        }
-                                        GlassOptionPill(
-                                            label = if (isCleaningCache) "Cleaning..." else "Clean Cache Now",
-                                            isSelected = !isCleaningCache,
-                                            palette = palette
-                                        ) {
-                                            if (!isCleaningCache) {
-                                                isCleaningCache = true
-                                                onClearBrowserCacheNow()
-                                                scope.launch {
-                                                    TelegramStreamProxy.cleanupIdleCache(context, activeDownloadUrls)
-                                                    val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeDownloadUrls)
-                                                    val result = StorageHygieneEngine.runSafeAutoHygiene(
-                                                        context = context,
-                                                        store = store,
-                                                        clearWebViewDiskCache = true,
-                                                        activeDownloadUrls = activeDownloadUrls,
-                                                        activeTelegramFiles = protectedTg
-                                                    )
-                                                    storageSnapshot = StorageHygieneEngine.inspectStorageUsage(context)
-                                                    systemMemory = StorageHygieneEngine.inspectSystemMemory(context)
-                                                    isCleaningCache = false
-                                                    val msg = if (result.bytesFreed > 0L) {
-                                                        "Cleaned ${StorageHygieneEngine.formatBytes(result.bytesFreed)} (${result.filesRemoved} files) • Logins kept safe"
-                                                    } else {
-                                                        "Already clean! Zero unwanted cache found"
-                                                    }
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    val memSnap = systemMemory
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                    ) {
-                                        SystemResourceMeterTile(
-                                            title = "INTERNAL STORAGE",
-                                            primaryText = memSnap?.takeIf { it.internalTotalBytes > 0L }?.let {
-                                                "${StorageHygieneEngine.formatBytes(it.internalUsedBytes)} / ${StorageHygieneEngine.formatBytes(it.internalTotalBytes)}"
-                                            } ?: "...",
-                                            trailingText = memSnap?.takeIf { it.internalTotalBytes > 0L }?.let {
-                                                "${StorageHygieneEngine.formatBytes(it.internalFreeBytes)} free"
-                                            } ?: "",
-                                            progress = memSnap?.internalUsedRatio ?: 0f,
-                                            barColor = palette.accent,
-                                            palette = palette,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        SystemResourceMeterTile(
-                                            title = "DEVICE RAM",
-                                            primaryText = memSnap?.takeIf { it.totalRamBytes > 0L }?.let {
-                                                "${StorageHygieneEngine.formatBytes(it.usedRamBytes)} / ${StorageHygieneEngine.formatBytes(it.totalRamBytes)}"
-                                            } ?: "...",
-                                            trailingText = memSnap?.takeIf { it.totalRamBytes > 0L }?.let {
-                                                "${StorageHygieneEngine.formatBytes(it.availableRamBytes)} free"
-                                            } ?: "",
-                                            progress = memSnap?.ramUsedRatio ?: 0f,
-                                            barColor = if ((memSnap?.ramUsedRatio ?: 0f) > 0.85f) palette.danger else palette.secondary,
-                                            palette = palette,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-
-                                    val snap = storageSnapshot
-                                    val statEntries = listOf(
-                                        "Browser Cache" to (snap?.let { StorageHygieneEngine.formatBytes(it.webViewCacheBytes) } ?: "..."),
-                                        "Telegram Temp" to (snap?.let { StorageHygieneEngine.formatBytes(it.telegramTempBytes) } ?: "..."),
-                                        "IPTV Cache" to (snap?.let { StorageHygieneEngine.formatBytes(it.iptvCacheBytes) } ?: "..."),
-                                        "Offline Videos" to (snap?.let { StorageHygieneEngine.formatBytes(it.downloadsBytes) } ?: "...")
-                                    )
-                                    val statCols = if (isCompactDetail) 2 else 4
-                                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
-                                        statEntries.chunked(statCols).forEach { rowStats ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                            ) {
-                                                rowStats.forEach { (label, value) ->
-                                                    StorageStatTile(
-                                                        label = label,
-                                                        value = value,
-                                                        palette = palette,
-                                                        modifier = Modifier.weight(1f)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                            // Live Storage Hygiene Monitor (5-tile breakdown with protected App Data & Logins)
+                            StorageBreakdownCard(
+                                context = context,
+                                store = store,
+                                scope = scope,
+                                palette = palette,
+                                isCompactDetail = isCompactDetail,
+                                storageSnapshot = storageSnapshot,
+                                systemMemory = systemMemory,
+                                isCleaningCache = isCleaningCache,
+                                activeDownloadUrls = activeDownloadUrls,
+                                onCleaningChange = { isCleaningCache = it },
+                                onClearBrowserCacheNow = onClearBrowserCacheNow,
+                                onSnapshotsUpdated = { snap, mem ->
+                                    storageSnapshot = snap
+                                    systemMemory = mem
                                 }
+                            )
                         }
 
                         SettingsCategory.SHREE_VPN -> {
@@ -2807,6 +2747,7 @@ internal fun Modifier.settingsInteractiveSurface(
         else -> idleBrush
     }
 
+    val crystalQuality = LocalCrystalQualityMode.current
     val base = this
         .zIndex(if (isFocused) 6f else if (isHovered) 4f else if (isSelected) 1f else 0f)
         .graphicsLayer {
@@ -2857,7 +2798,8 @@ internal fun Modifier.settingsInteractiveSurface(
                 pressProgress = rippleState.pressProgress.value,
                 rippleOrigin = rippleState.pressOrigin,
                 rippleProgress = rippleState.rippleProgress.value,
-                rippleAlpha = rippleState.rippleAlpha.value
+                rippleAlpha = rippleState.rippleAlpha.value,
+                qualityMode = crystalQuality
             )
         }
 
@@ -3086,11 +3028,12 @@ internal fun GlassToggleRow(
     subtitle: String,
     checked: Boolean,
     palette: NexusPalette,
+    modifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = metrics.rowHeightStandard)
             .settingsInteractiveSurface(
@@ -3126,7 +3069,7 @@ internal fun GlassToggleRow(
 
 // Compact non-focusable device RAM / Internal Storage gauge tile (borderless frosted surface)
 @Composable
-private fun SystemResourceMeterTile(
+internal fun SystemResourceMeterTile(
     title: String,
     primaryText: String,
     trailingText: String,
@@ -3191,7 +3134,7 @@ private fun SystemResourceMeterTile(
 
 // Compact non-focusable storage metric tile displayed inside the Storage Hygiene Monitor card
 @Composable
-private fun StorageStatTile(
+internal fun StorageStatTile(
     label: String,
     value: String,
     palette: NexusPalette,

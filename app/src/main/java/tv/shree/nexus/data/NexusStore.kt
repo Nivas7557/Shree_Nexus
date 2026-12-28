@@ -15,6 +15,7 @@ import tv.shree.nexus.model.BrowserNavMode
 import tv.shree.nexus.model.BrowserTab
 import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.CompiledSettingDefaults
+import tv.shree.nexus.model.CrystalQualityMode
 import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadValidity
 import tv.shree.nexus.model.DownloadedStreamRecord
@@ -204,6 +205,9 @@ class NexusStore(context: Context) {
                 ?: CompiledSettingDefaults.themeSurfaceStyleId,
             themeVibranceModeId = prefs.getString("theme_vibrance_mode", ThemeVibranceMode.BALANCED.id)
                 ?: ThemeVibranceMode.BALANCED.id,
+            crystalQualityModeId = prefs.getString("crystal_quality_mode", CrystalQualityMode.AUTO.id)
+                ?: CrystalQualityMode.AUTO.id,
+            showLivePlayerStats = prefs.getBoolean("show_live_player_stats", false),
             oledBlackMode = prefs.getBoolean("oled_black_mode", false),
             dynamicAmbientTint = prefs.getBoolean("dynamic_ambient_tint", true),
             searchEngineId = prefs.getString("search_engine", CompiledSettingDefaults.searchEngineId)
@@ -418,6 +422,8 @@ class NexusStore(context: Context) {
                 .putString("theme_preset", state.themePresetId)
                 .putString("theme_surface_style", state.themeSurfaceStyleId)
                 .putString("theme_vibrance_mode", state.themeVibranceModeId)
+                .putString("crystal_quality_mode", state.crystalQualityModeId)
+                .putBoolean("show_live_player_stats", state.showLivePlayerStats)
                 .putBoolean("oled_black_mode", state.oledBlackMode)
                 .putBoolean("dynamic_ambient_tint", state.dynamicAmbientTint)
                 .putString("search_engine", state.searchEngineId)
