@@ -25,6 +25,7 @@ import java.nio.FloatBuffer
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
@@ -376,6 +377,37 @@ class AiEnhanceVideoView @JvmOverloads constructor(
  */
 private class GlAiTextureView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
 
+    private class GlPipelineHandles {
+        var egl: EGL10? = null
+        var eglDisplay: EGLDisplay = EGL10.EGL_NO_DISPLAY
+        var eglContext: EGLContext = EGL10.EGL_NO_CONTEXT
+        var eglSurface: EGLSurface = EGL10.EGL_NO_SURFACE
+        var glProgram: Int = 0
+        var oesTextureId: Int = 0
+
+        var aPosLoc: Int = -1
+        var aTexLoc: Int = -1
+        var uTexMatrixLoc: Int = -1
+        var uTexelSizeLoc: Int = -1
+        var uSharpnessLoc: Int = -1
+        var uShadowLiftLoc: Int = -1
+        var uHighlightRollLoc: Int = -1
+        var uVibranceLoc: Int = -1
+        var uClarityLoc: Int = -1
+        var uDenoiseLoc: Int = -1
+        var uBlackDepthLoc: Int = -1
+        var uSkinProtectLoc: Int = -1
+        var uStrengthLoc: Int = -1
+        var uUpscaleFactorLoc: Int = -1
+        var uSplitCompareLoc: Int = -1
+        var uWarmthLoc: Int = -1
+
+        var videoSurfaceTexture: SurfaceTexture? = null
+        var videoSurface: Surface? = null
+        var fallbackDirectSurface: Surface? = null
+        var destroyOutputTextureOnRelease: SurfaceTexture? = null
+    }
+
     private val renderLock = Any()
     private var renderThread: HandlerThread? = null
     private var renderHandler: Handler? = null
@@ -383,36 +415,14 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     private val glPipelineActive = AtomicBoolean(false)
     private val pendingFrames = AtomicInteger(0)
     private val drawScheduled = AtomicBoolean(false)
+    private val pipelineEpoch = AtomicLong(0L)
+    private val activeHandles = AtomicReference<GlPipelineHandles?>(null)
     private val pendingDestroySurfaceTexture = AtomicReference<SurfaceTexture?>(null)
 
-    private var egl: EGL10? = null
-    private var eglDisplay: EGLDisplay = EGL10.EGL_NO_DISPLAY
-    private var eglContext: EGLContext = EGL10.EGL_NO_CONTEXT
-    private var eglSurface: EGLSurface = EGL10.EGL_NO_SURFACE
-    private var glProgram = 0
-    private var oesTextureId = 0
-
-    private var aPosLoc = -1
-    private var aTexLoc = -1
-    private var uTexMatrixLoc = -1
-    private var uTexelSizeLoc = -1
-    private var uSharpnessLoc = -1
-    private var uShadowLiftLoc = -1
-    private var uHighlightRollLoc = -1
-    private var uVibranceLoc = -1
-    private var uClarityLoc = -1
-    private var uDenoiseLoc = -1
-    private var uBlackDepthLoc = -1
-    private var uSkinProtectLoc = -1
-    private var uStrengthLoc = -1
-    private var uUpscaleFactorLoc = -1
-    private var uSplitCompareLoc = -1
-    private var uWarmthLoc = -1
-
-    private var videoSurfaceTexture: SurfaceTexture? = null
-    private var videoSurface: Surface? = null
     private var outputTextureRef: SurfaceTexture? = null
+    @Volatile
     private var fallbackDirectSurface: Surface? = null
+    @Volatile
     private var fallbackDirectMode = false
     private var consecutiveSwapErrors = 0
 
@@ -475,10 +485,11 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     /** Attach ExoPlayer to the active GL input Surface on the UI thread when ready. */
     fun attachPlayer(player: ExoPlayer?) {
         boundPlayer = player
-        val targetSurface = videoSurface ?: fallbackDirectSurface
+        val targetSurface = activeHandles.get()?.videoSurface ?: fallbackDirectSurface
         if (player != null && targetSurface != null && targetSurface.isValid) {
             post {
-                if (!released.get() && boundPlayer === player && targetSurface.isValid) {
+                val liveTarget = activeHandles.get()?.videoSurface ?: fallbackDirectSurface
+                if (!released.get() && boundPlayer === player && liveTarget === targetSurface && targetSurface.isValid) {
                     runCatching { player.setVideoSurface(targetSurface) }
                 }
             }
@@ -487,7 +498,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
     /** Detach ExoPlayer cleanly from this renderer's input Surface without erasing boundPlayer reference across reparenting. */
     fun detachPlayer(player: ExoPlayer, clearBinding: Boolean = false) {
-        val oldSurface = videoSurface ?: fallbackDirectSurface
+        val oldSurface = activeHandles.get()?.videoSurface ?: fallbackDirectSurface
         if (oldSurface != null) {
             runCatching { player.clearVideoSurface(oldSurface) }
         }
@@ -509,7 +520,8 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             videoW = cappedW
             videoH = cappedH
             renderHandler?.post {
-                runCatching { videoSurfaceTexture?.setDefaultBufferSize(cappedW, cappedH) }
+                val handles = activeHandles.get() ?: return@post
+                runCatching { handles.videoSurfaceTexture?.setDefaultBufferSize(cappedW, cappedH) }
                 drawFrame(forceRedraw = true)
             }
         }
@@ -574,15 +586,10 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         outputTextureRef = null
-        stopRendererAsync()
-        if (!glPipelineActive.get()) {
+        val stoppedHandles = stopRendererAsync(surface)
+        if (stoppedHandles == null && !glPipelineActive.get()) {
             pendingDestroySurfaceTexture.getAndSet(null)
             return true
-        }
-        pendingDestroySurfaceTexture.set(surface)
-        if (!glPipelineActive.get()) {
-            val unclaimed = pendingDestroySurfaceTexture.getAndSet(null)
-            return unclaimed != null
         }
         return false
     }
@@ -591,9 +598,13 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     private fun startRenderer(outputSurfaceTexture: SurfaceTexture) {
         stopRendererAsync()
         pendingDestroySurfaceTexture.getAndSet(null)?.let { stale ->
-            runCatching { stale.release() }
+            if (stale !== outputSurfaceTexture) {
+                runCatching { stale.release() }
+            }
         }
+        val myEpoch = pipelineEpoch.incrementAndGet()
         released.set(false)
+        fallbackDirectMode = false
         pendingFrames.set(0)
         drawScheduled.set(false)
         consecutiveSwapErrors = 0
@@ -604,93 +615,130 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         renderHandler = handler
 
         handler.post {
-            if (released.get()) return@post
-            val ok = initGlPipeline(outputSurfaceTexture)
-            if (released.get()) {
-                releaseGlPipeline()
+            if (released.get() || myEpoch != pipelineEpoch.get()) return@post
+            val handles = GlPipelineHandles()
+            val ok = initGlPipeline(handles, outputSurfaceTexture, handler, myEpoch)
+            if (released.get() || myEpoch != pipelineEpoch.get()) {
+                releaseGlPipeline(handles, keepFallbackDirectSurface = false)
                 return@post
             }
             if (ok) {
+                activeHandles.set(handles)
+                glPipelineActive.set(true)
                 fallbackDirectMode = false
-                val vs = videoSurface
+                val vs = handles.videoSurface
                 if (vs != null && vs.isValid) {
                     post {
-                        if (!released.get() && videoSurface === vs && vs.isValid) {
+                        if (!released.get() && myEpoch == pipelineEpoch.get() && activeHandles.get() === handles && vs.isValid) {
                             runCatching { boundPlayer?.setVideoSurface(vs) }
                         }
                     }
                 }
             } else {
-                activateDirectFallback(outputSurfaceTexture)
+                releaseGlPipeline(handles, keepFallbackDirectSurface = true)
+                activateDirectFallback(outputSurfaceTexture, myEpoch)
             }
         }
     }
 
     /** Fall back to direct TextureView Surface if EGL/shader fails; bind direct surface on UI thread before releasing old GL surface. */
-    private fun activateDirectFallback(outputSurfaceTexture: SurfaceTexture) {
+    private fun activateDirectFallback(outputSurfaceTexture: SurfaceTexture, expectedEpoch: Long = pipelineEpoch.get()) {
+        if (released.get() || expectedEpoch != pipelineEpoch.get()) return
         fallbackDirectMode = true
-        val direct = runCatching { Surface(outputSurfaceTexture) }.getOrNull()
-        if (direct == null) {
-            releaseGlPipeline()
-            return
-        }
+        val direct = runCatching { Surface(outputSurfaceTexture) }.getOrNull() ?: return
+        val oldHandles = activeHandles.getAndSet(null)
+        val oldFallback = fallbackDirectSurface
         fallbackDirectSurface = direct
-        val oldVideoSurface = videoSurface
-        videoSurface = null
         post {
-            if (!released.get() && fallbackDirectSurface === direct && direct.isValid) {
+            if (!released.get() && expectedEpoch == pipelineEpoch.get() && fallbackDirectSurface === direct && direct.isValid) {
                 runCatching { boundPlayer?.setVideoSurface(direct) }
             }
-            runCatching { oldVideoSurface?.release() }
+            if (oldFallback !== direct) {
+                runCatching { oldFallback?.release() }
+            }
         }
-        releaseGlPipeline(keepFallbackDirectSurface = true)
+        if (oldHandles != null) {
+            releaseGlPipeline(oldHandles, keepFallbackDirectSurface = true)
+        }
     }
 
-    /** Shut down the GL render thread and release GPU resources cleanly without blocking Main Thread. */
-    private fun stopRendererAsync() {
-        val thread = renderThread ?: return
-        val handler = renderHandler
-        renderThread = null
-        renderHandler = null
+    /** Shut down the GL render thread and release its isolated handles cleanly without touching newer pipelines. */
+    private fun stopRendererAsync(surfaceToDestroy: SurfaceTexture? = null): GlPipelineHandles? {
+        pipelineEpoch.incrementAndGet()
         released.set(true)
         pendingFrames.set(0)
         drawScheduled.set(false)
 
+        val handles = activeHandles.getAndSet(null)
+        if (surfaceToDestroy != null) {
+            if (handles != null) {
+                handles.destroyOutputTextureOnRelease = surfaceToDestroy
+            } else if (glPipelineActive.get()) {
+                pendingDestroySurfaceTexture.set(surfaceToDestroy)
+            }
+        }
+
         val player = boundPlayer
-        val oldSurface = videoSurface ?: fallbackDirectSurface
+        val oldSurface = handles?.videoSurface ?: fallbackDirectSurface
         if (player != null && oldSurface != null) {
             runCatching { player.clearVideoSurface(oldSurface) }
         }
+        val oldFallback = fallbackDirectSurface
+        fallbackDirectSurface = null
+        if (oldFallback != null) {
+            runCatching { oldFallback.release() }
+        }
 
-        if (handler != null) {
+        val thread = renderThread
+        val handler = renderHandler
+        renderThread = null
+        renderHandler = null
+
+        if (thread != null && handler != null) {
             handler.removeCallbacksAndMessages(null)
             val posted = handler.post {
                 try {
-                    releaseGlPipeline()
+                    if (handles != null) {
+                        releaseGlPipeline(handles)
+                    } else {
+                        pendingDestroySurfaceTexture.getAndSet(null)?.let { runCatching { it.release() } }
+                        glPipelineActive.set(false)
+                    }
                 } finally {
                     thread.quitSafely()
                 }
             }
             if (!posted) {
+                if (handles != null) {
+                    releaseGlPipeline(handles)
+                }
                 glPipelineActive.set(false)
                 pendingDestroySurfaceTexture.getAndSet(null)?.let { runCatching { it.release() } }
                 thread.quitSafely()
             }
         } else {
+            if (handles != null) {
+                releaseGlPipeline(handles)
+            }
             glPipelineActive.set(false)
             pendingDestroySurfaceTexture.getAndSet(null)?.let { runCatching { it.release() } }
-            thread.quitSafely()
         }
+        return handles
     }
 
     /** Initialize EGL display, GLES 2.0 context, fast TV-optimized shader program, and OES SurfaceTexture. */
-    private fun initGlPipeline(outputSurfaceTexture: SurfaceTexture): Boolean {
+    private fun initGlPipeline(
+        handles: GlPipelineHandles,
+        outputSurfaceTexture: SurfaceTexture,
+        threadHandler: Handler,
+        expectedEpoch: Long
+    ): Boolean {
         return runCatching {
             val eglInst = EGLContext.getEGL() as EGL10
-            egl = eglInst
+            handles.egl = eglInst
             val display = eglInst.eglGetDisplay(EGL10.EGL_DEFAULT_DISPLAY)
             if (display == EGL10.EGL_NO_DISPLAY) return false
-            eglDisplay = display
+            handles.eglDisplay = display
 
             val version = IntArray(2)
             if (!eglInst.eglInitialize(display, version)) return false
@@ -723,15 +771,13 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             val ctxAttribs = intArrayOf(0x3098, 2, EGL10.EGL_NONE)
             val ctx = eglInst.eglCreateContext(display, config, EGL10.EGL_NO_CONTEXT, ctxAttribs)
             if (ctx == null || ctx == EGL10.EGL_NO_CONTEXT) return false
-            eglContext = ctx
+            handles.eglContext = ctx
 
             val surf = eglInst.eglCreateWindowSurface(display, config, outputSurfaceTexture, null)
             if (surf == null || surf == EGL10.EGL_NO_SURFACE) return false
-            eglSurface = surf
-            glPipelineActive.set(true)
+            handles.eglSurface = surf
 
             if (!eglInst.eglMakeCurrent(display, surf, surf, ctx)) return false
-            // Match hardware BufferQueue presentation sync cleanly
             runCatching {
                 val swapIntervalMethod = eglInst.javaClass.getMethod("eglSwapInterval", EGLDisplay::class.java, Int::class.javaPrimitiveType)
                 swapIntervalMethod.invoke(eglInst, display, 1)
@@ -744,48 +790,48 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
 
             val program = buildGlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
             if (program == 0) return false
-            glProgram = program
+            handles.glProgram = program
 
-            aPosLoc = GLES20.glGetAttribLocation(program, "aPosition")
-            aTexLoc = GLES20.glGetAttribLocation(program, "aTexCoord")
-            uTexMatrixLoc = GLES20.glGetUniformLocation(program, "uTexMatrix")
-            uTexelSizeLoc = GLES20.glGetUniformLocation(program, "uTexelSize")
-            uSharpnessLoc = GLES20.glGetUniformLocation(program, "uSharpness")
-            uShadowLiftLoc = GLES20.glGetUniformLocation(program, "uShadowLift")
-            uHighlightRollLoc = GLES20.glGetUniformLocation(program, "uHighlightRoll")
-            uVibranceLoc = GLES20.glGetUniformLocation(program, "uVibrance")
-            uClarityLoc = GLES20.glGetUniformLocation(program, "uClarity")
-            uDenoiseLoc = GLES20.glGetUniformLocation(program, "uDenoise")
-            uBlackDepthLoc = GLES20.glGetUniformLocation(program, "uBlackDepth")
-            uSkinProtectLoc = GLES20.glGetUniformLocation(program, "uSkinProtect")
-            uStrengthLoc = GLES20.glGetUniformLocation(program, "uStrength")
-            uUpscaleFactorLoc = GLES20.glGetUniformLocation(program, "uUpscaleFactor")
-            uSplitCompareLoc = GLES20.glGetUniformLocation(program, "uSplitCompare")
-            uWarmthLoc = GLES20.glGetUniformLocation(program, "uWarmth")
+            handles.aPosLoc = GLES20.glGetAttribLocation(program, "aPosition")
+            handles.aTexLoc = GLES20.glGetAttribLocation(program, "aTexCoord")
+            handles.uTexMatrixLoc = GLES20.glGetUniformLocation(program, "uTexMatrix")
+            handles.uTexelSizeLoc = GLES20.glGetUniformLocation(program, "uTexelSize")
+            handles.uSharpnessLoc = GLES20.glGetUniformLocation(program, "uSharpness")
+            handles.uShadowLiftLoc = GLES20.glGetUniformLocation(program, "uShadowLift")
+            handles.uHighlightRollLoc = GLES20.glGetUniformLocation(program, "uHighlightRoll")
+            handles.uVibranceLoc = GLES20.glGetUniformLocation(program, "uVibrance")
+            handles.uClarityLoc = GLES20.glGetUniformLocation(program, "uClarity")
+            handles.uDenoiseLoc = GLES20.glGetUniformLocation(program, "uDenoise")
+            handles.uBlackDepthLoc = GLES20.glGetUniformLocation(program, "uBlackDepth")
+            handles.uSkinProtectLoc = GLES20.glGetUniformLocation(program, "uSkinProtect")
+            handles.uStrengthLoc = GLES20.glGetUniformLocation(program, "uStrength")
+            handles.uUpscaleFactorLoc = GLES20.glGetUniformLocation(program, "uUpscaleFactor")
+            handles.uSplitCompareLoc = GLES20.glGetUniformLocation(program, "uSplitCompare")
+            handles.uWarmthLoc = GLES20.glGetUniformLocation(program, "uWarmth")
 
             val texIds = IntArray(1)
             GLES20.glGenTextures(1, texIds, 0)
-            oesTextureId = texIds[0]
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId)
+            handles.oesTextureId = texIds[0]
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, handles.oesTextureId)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
 
-            val st = SurfaceTexture(oesTextureId).apply {
+            val st = SurfaceTexture(handles.oesTextureId).apply {
                 setDefaultBufferSize(
                     videoW.coerceIn(320, maxSafeTexWidth),
                     videoH.coerceIn(180, maxSafeTexHeight)
                 )
                 setOnFrameAvailableListener({
-                    if (!released.get()) {
+                    if (!released.get() && expectedEpoch == pipelineEpoch.get()) {
                         pendingFrames.incrementAndGet()
                         scheduleRenderDraw()
                     }
-                }, renderHandler)
+                }, threadHandler)
             }
-            videoSurfaceTexture = st
-            videoSurface = Surface(st)
+            handles.videoSurfaceTexture = st
+            handles.videoSurface = Surface(st)
             true
         }.getOrDefault(false)
     }
@@ -793,14 +839,16 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     /** Drain pending decoded frames cleanly and execute a single fast 5-tap GPU enhancement draw pass. */
     private fun drawFrame(forceRedraw: Boolean) {
         if (released.get() || fallbackDirectMode) return
-        val eglInst = egl ?: return
-        val st = videoSurfaceTexture ?: return
-        if (eglDisplay == EGL10.EGL_NO_DISPLAY || eglSurface == EGL10.EGL_NO_SURFACE || glProgram == 0) return
+        val handles = activeHandles.get() ?: return
+        val eglInst = handles.egl ?: return
+        val st = handles.videoSurfaceTexture ?: return
+        if (handles.eglDisplay == EGL10.EGL_NO_DISPLAY || handles.eglSurface == EGL10.EGL_NO_SURFACE || handles.glProgram == 0) return
 
         synchronized(renderLock) {
+            if (activeHandles.get() !== handles || released.get()) return
             runCatching {
-                if (eglInst.eglGetCurrentContext() != eglContext || eglInst.eglGetCurrentSurface(EGL10.EGL_DRAW) != eglSurface) {
-                    if (!eglInst.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                if (eglInst.eglGetCurrentContext() != handles.eglContext || eglInst.eglGetCurrentSurface(EGL10.EGL_DRAW) != handles.eglSurface) {
+                    if (!eglInst.eglMakeCurrent(handles.eglDisplay, handles.eglSurface, handles.eglSurface, handles.eglContext)) {
                         return
                     }
                 }
@@ -820,10 +868,10 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 GLES20.glViewport(0, 0, viewportW.coerceAtLeast(1), viewportH.coerceAtLeast(1))
                 GLES20.glClearColor(0f, 0f, 0f, 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-                GLES20.glUseProgram(glProgram)
+                GLES20.glUseProgram(handles.glProgram)
 
-                val posLoc = aPosLoc
-                val texLoc = aTexLoc
+                val posLoc = handles.aPosLoc
+                val texLoc = handles.aTexLoc
                 if (posLoc < 0 || texLoc < 0) return
 
                 quadBuffer.position(0)
@@ -835,7 +883,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 GLES20.glVertexAttribPointer(texLoc, 2, GLES20.GL_FLOAT, false, 16, quadBuffer)
 
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId)
+                GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, handles.oesTextureId)
 
                 val mode = resolveAdaptiveAiEnhanceMode(currentMode, videoH)
                 val safeW = videoW.coerceIn(320, maxSafeTexWidth).toFloat()
@@ -843,27 +891,27 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 val upscaleRatio = (viewportW.toFloat() / safeW).coerceIn(1.0f, 2.2f)
                 val adaptiveUpscale = 1.0f + (upscaleRatio - 1.0f) * 0.42f * mode.upscaleBoost
 
-                GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0)
-                GLES20.glUniform2f(uTexelSizeLoc, 1f / safeW, 1f / safeH)
-                GLES20.glUniform1f(uSharpnessLoc, mode.sharpness)
-                GLES20.glUniform1f(uShadowLiftLoc, mode.shadowLift)
-                GLES20.glUniform1f(uHighlightRollLoc, mode.highlightRoll)
-                GLES20.glUniform1f(uVibranceLoc, mode.vibrance)
-                GLES20.glUniform1f(uClarityLoc, mode.clarity)
-                GLES20.glUniform1f(uDenoiseLoc, mode.denoise)
-                GLES20.glUniform1f(uBlackDepthLoc, mode.blackDepth)
-                GLES20.glUniform1f(uSkinProtectLoc, mode.skinProtect)
-                GLES20.glUniform1f(uStrengthLoc, currentStrength)
-                GLES20.glUniform1f(uUpscaleFactorLoc, adaptiveUpscale)
-                GLES20.glUniform1f(uSplitCompareLoc, if (splitCompareEnabled) 1.0f else 0.0f)
-                GLES20.glUniform1f(uWarmthLoc, mode.warmth)
+                GLES20.glUniformMatrix4fv(handles.uTexMatrixLoc, 1, false, texMatrix, 0)
+                GLES20.glUniform2f(handles.uTexelSizeLoc, 1f / safeW, 1f / safeH)
+                GLES20.glUniform1f(handles.uSharpnessLoc, mode.sharpness)
+                GLES20.glUniform1f(handles.uShadowLiftLoc, mode.shadowLift)
+                GLES20.glUniform1f(handles.uHighlightRollLoc, mode.highlightRoll)
+                GLES20.glUniform1f(handles.uVibranceLoc, mode.vibrance)
+                GLES20.glUniform1f(handles.uClarityLoc, mode.clarity)
+                GLES20.glUniform1f(handles.uDenoiseLoc, mode.denoise)
+                GLES20.glUniform1f(handles.uBlackDepthLoc, mode.blackDepth)
+                GLES20.glUniform1f(handles.uSkinProtectLoc, mode.skinProtect)
+                GLES20.glUniform1f(handles.uStrengthLoc, currentStrength)
+                GLES20.glUniform1f(handles.uUpscaleFactorLoc, adaptiveUpscale)
+                GLES20.glUniform1f(handles.uSplitCompareLoc, if (splitCompareEnabled) 1.0f else 0.0f)
+                GLES20.glUniform1f(handles.uWarmthLoc, mode.warmth)
 
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
                 GLES20.glDisableVertexAttribArray(posLoc)
                 GLES20.glDisableVertexAttribArray(texLoc)
 
-                val swapped = eglInst.eglSwapBuffers(eglDisplay, eglSurface)
+                val swapped = eglInst.eglSwapBuffers(handles.eglDisplay, handles.eglSurface)
                 if (!swapped) {
                     consecutiveSwapErrors++
                     if (consecutiveSwapErrors >= 3) {
@@ -884,45 +932,51 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    /** Tear down GLSL program, OES texture, EGL context/surface, and terminate EGLDisplay cleanly. */
-    private fun releaseGlPipeline(keepFallbackDirectSurface: Boolean = false) {
+    /** Tear down GLSL program, OES texture, EGL context/surface, and terminate EGLDisplay cleanly for the specified handles only. */
+    private fun releaseGlPipeline(handles: GlPipelineHandles, keepFallbackDirectSurface: Boolean = false) {
         synchronized(renderLock) {
             try {
                 runCatching {
-                    videoSurface?.release()
-                    videoSurface = null
-                    videoSurfaceTexture?.setOnFrameAvailableListener(null)
-                    videoSurfaceTexture?.release()
-                    videoSurfaceTexture = null
+                    handles.videoSurface?.release()
+                    handles.videoSurface = null
+                    handles.videoSurfaceTexture?.setOnFrameAvailableListener(null)
+                    handles.videoSurfaceTexture?.release()
+                    handles.videoSurfaceTexture = null
                     if (!keepFallbackDirectSurface) {
-                        fallbackDirectSurface?.release()
-                        fallbackDirectSurface = null
+                        handles.fallbackDirectSurface?.release()
+                        handles.fallbackDirectSurface = null
                     }
 
-                    if (oesTextureId != 0) {
-                        GLES20.glDeleteTextures(1, intArrayOf(oesTextureId), 0)
-                        oesTextureId = 0
+                    if (handles.oesTextureId != 0) {
+                        GLES20.glDeleteTextures(1, intArrayOf(handles.oesTextureId), 0)
+                        handles.oesTextureId = 0
                     }
-                    if (glProgram != 0) {
-                        GLES20.glDeleteProgram(glProgram)
-                        glProgram = 0
+                    if (handles.glProgram != 0) {
+                        GLES20.glDeleteProgram(handles.glProgram)
+                        handles.glProgram = 0
                     }
-                    aPosLoc = -1
-                    aTexLoc = -1
-                    val eglInst = egl
-                    if (eglInst != null && eglDisplay != EGL10.EGL_NO_DISPLAY) {
-                        eglInst.eglMakeCurrent(eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT)
-                        if (eglSurface != EGL10.EGL_NO_SURFACE) eglInst.eglDestroySurface(eglDisplay, eglSurface)
-                        if (eglContext != EGL10.EGL_NO_CONTEXT) eglInst.eglDestroyContext(eglDisplay, eglContext)
-                        eglInst.eglTerminate(eglDisplay)
+                    handles.aPosLoc = -1
+                    handles.aTexLoc = -1
+                    val eglInst = handles.egl
+                    if (eglInst != null && handles.eglDisplay != EGL10.EGL_NO_DISPLAY) {
+                        eglInst.eglMakeCurrent(handles.eglDisplay, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT)
+                        if (handles.eglSurface != EGL10.EGL_NO_SURFACE) eglInst.eglDestroySurface(handles.eglDisplay, handles.eglSurface)
+                        if (handles.eglContext != EGL10.EGL_NO_CONTEXT) eglInst.eglDestroyContext(handles.eglDisplay, handles.eglContext)
+                        eglInst.eglTerminate(handles.eglDisplay)
                     }
-                    eglSurface = EGL10.EGL_NO_SURFACE
-                    eglContext = EGL10.EGL_NO_CONTEXT
-                    eglDisplay = EGL10.EGL_NO_DISPLAY
-                    egl = null
+                    handles.eglSurface = EGL10.EGL_NO_SURFACE
+                    handles.eglContext = EGL10.EGL_NO_CONTEXT
+                    handles.eglDisplay = EGL10.EGL_NO_DISPLAY
+                    handles.egl = null
                 }
             } finally {
-                glPipelineActive.set(false)
+                if (activeHandles.get() == null) {
+                    glPipelineActive.set(false)
+                }
+                handles.destroyOutputTextureOnRelease?.let { st ->
+                    handles.destroyOutputTextureOnRelease = null
+                    runCatching { st.release() }
+                }
                 pendingDestroySurfaceTexture.getAndSet(null)?.let { st ->
                     runCatching { st.release() }
                 }
