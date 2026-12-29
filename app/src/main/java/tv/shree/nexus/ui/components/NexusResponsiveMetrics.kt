@@ -238,7 +238,7 @@ fun NexusResponsiveDialogHost(
         }
     }
 
-    // Configure dialog window flags, cutout mode, blur, and full-viewport layout once per dialog window instance
+    // Configure dialog window flags, cutout mode, and full-viewport layout once per dialog window instance
     LaunchedEffect(dialogWindow) {
         dialogWindow?.let { win ->
             WindowCompat.setDecorFitsSystemWindows(win, false)
@@ -248,16 +248,6 @@ fun NexusResponsiveDialogHost(
                 if (attrs.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
                     attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                     attrsChanged = true
-                }
-            }
-            // Gentle native frosted hint behind active popups and side drawers on Android 12+ (API 31+)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                runCatching {
-                    win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    if (attrs.blurBehindRadius != 7) {
-                        attrs.blurBehindRadius = 7
-                        attrsChanged = true
-                    }
                 }
             }
             if (attrsChanged) {

@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -118,6 +119,7 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
+import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.drawMultiLayerCrystalRefraction
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
 import tv.shree.nexus.ui.components.rememberCrystalTouchRippleState
@@ -376,8 +378,8 @@ fun SettingsScreen(
                     .tvDpadWorkspaceLayer(
                         layerId = "settings_rail",
                         externalLayer = railLayer,
-                        isScreenActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
-                        entryEnabled = !showCrashLogsDialog && !showResetDefaultsDialog,
+                        isScreenActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog && !showVpnDialog,
+                        entryEnabled = !showCrashLogsDialog && !showResetDefaultsDialog && !showVpnDialog,
                         wrapRightToNextRow = false,
                         onEnterOverride = {
                             runCatching {
@@ -500,7 +502,7 @@ fun SettingsScreen(
                     .fillMaxHeight()
                     .tvDpadPaneLayer(
                         layer = detailLayer,
-                        isActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
+                        isActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog && !showVpnDialog,
                         exitLeftToSidebar = false,
                         onEdgeOverflow = { dir ->
                             if (dir == TvDpadDirection.LEFT) {
@@ -2580,8 +2582,7 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .width(dlgMetrics.dialogWidthCompact)
-                            .clip(RoundedCornerShape(dlgMetrics.radiusXl))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .cinemaDialogSurface(palette = palette, cornerRadius = dlgMetrics.radiusXl)
                             .tvModalSurface(onDismiss = { showResetDefaultsDialog = false })
                             .padding(dlgMetrics.dialogInnerPad),
                         verticalArrangement = Arrangement.spacedBy(dlgMetrics.gapLg)
@@ -2878,50 +2879,58 @@ internal fun SettingsGlassCard(
             .fillMaxWidth()
             .clip(shape)
             .background(bgBrush)
-            .drawBehind {
+            .drawWithCache {
                 val cr = metrics.radiusXl.toPx()
                 val sheenH = (size.height * 0.24f).coerceIn(14.dp.toPx(), 42.dp.toPx())
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (highlighted) 0.18f else 0.11f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = sheenH
+                val sheenBrush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (highlighted) 0.18f else 0.11f),
+                        Color.Transparent
                     ),
-                    topLeft = Offset.Zero,
-                    size = Size(size.width, sheenH),
-                    cornerRadius = CornerRadius(cr, cr)
+                    startY = 0f,
+                    endY = sheenH
                 )
                 val bottomH = (size.height * 0.12f).coerceIn(8.dp.toPx(), 20.dp.toPx())
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.White.copy(alpha = if (highlighted) 0.10f else 0.055f)),
-                        startY = size.height - bottomH,
-                        endY = size.height
-                    ),
-                    topLeft = Offset(0f, size.height - bottomH),
-                    size = Size(size.width, bottomH),
-                    cornerRadius = CornerRadius(cr, cr)
+                val bottomBrush = Brush.verticalGradient(
+                    listOf(Color.Transparent, Color.White.copy(alpha = if (highlighted) 0.10f else 0.055f)),
+                    startY = size.height - bottomH,
+                    endY = size.height
                 )
                 val insetPx = 1.6.dp.toPx()
-                if (size.width > insetPx * 4f && size.height > insetPx * 4f) {
-                    val innerCr = (cr - insetPx).coerceAtLeast(2f)
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (highlighted) 0.30f else 0.18f),
-                                Color.Transparent,
-                                palette.secondary.copy(alpha = if (highlighted) 0.18f else 0.10f),
-                                Color.White.copy(alpha = if (highlighted) 0.22f else 0.13f)
-                            )
-                        ),
-                        topLeft = Offset(insetPx, insetPx),
-                        size = Size(size.width - insetPx * 2f, size.height - insetPx * 2f),
-                        cornerRadius = CornerRadius(innerCr, innerCr),
-                        style = Stroke(width = 0.7.dp.toPx())
+                val innerCr = (cr - insetPx).coerceAtLeast(2f)
+                val bevelStroke = Stroke(width = 0.7.dp.toPx())
+                val bevelBrush = Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (highlighted) 0.30f else 0.18f),
+                        Color.Transparent,
+                        palette.secondary.copy(alpha = if (highlighted) 0.18f else 0.10f),
+                        Color.White.copy(alpha = if (highlighted) 0.22f else 0.13f)
                     )
+                )
+                val outerCorner = CornerRadius(cr, cr)
+                val innerCorner = CornerRadius(innerCr, innerCr)
+                onDrawBehind {
+                    drawRoundRect(
+                        brush = sheenBrush,
+                        topLeft = Offset.Zero,
+                        size = Size(size.width, sheenH),
+                        cornerRadius = outerCorner
+                    )
+                    drawRoundRect(
+                        brush = bottomBrush,
+                        topLeft = Offset(0f, size.height - bottomH),
+                        size = Size(size.width, bottomH),
+                        cornerRadius = outerCorner
+                    )
+                    if (size.width > insetPx * 4f && size.height > insetPx * 4f) {
+                        drawRoundRect(
+                            brush = bevelBrush,
+                            topLeft = Offset(insetPx, insetPx),
+                            size = Size(size.width - insetPx * 2f, size.height - insetPx * 2f),
+                            cornerRadius = innerCorner,
+                            style = bevelStroke
+                        )
+                    }
                 }
             }
             .border(

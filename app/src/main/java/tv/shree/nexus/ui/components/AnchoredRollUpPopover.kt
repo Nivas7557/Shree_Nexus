@@ -141,7 +141,7 @@ fun BoxScope.AnchoredRollUpPopover(
     defaultHorizontalBias: Float = 0.5f,
     defaultBottomOffsetDp: Dp? = null,
     cornerRadius: Dp? = null,
-    containerColor: Color = palette.cardSurfaceBase.copy(alpha = 0.96f),
+    containerColor: Color = palette.cardSurfaceBase.copy(alpha = 0.80f),
     zIndexOrder: Float = 26f,
     secondaryVisible: Boolean = false,
     secondaryWidth: Dp? = null,
@@ -244,20 +244,66 @@ fun BoxScope.AnchoredRollUpPopover(
     ) {
         val popoverPrimaryLayer = rememberTvDpadLayer("popover_primary_$anchorKey")
         val popoverSecondaryLayer = rememberTvDpadLayer("popover_secondary_$anchorKey")
-        LaunchedEffect(visible, canShowSideBySide, secondaryContent != null) {
-            if (visible && secondaryContent != null && canShowSideBySide) {
+        val sideBySideActive = secondaryContent != null && canShowSideBySide
+        popoverPrimaryLayer.wrapRightToNextRow = !sideBySideActive
+        popoverPrimaryLayer.onEdgeOverflow = if (sideBySideActive) {
+            { dir ->
+                if (dir == TvDpadDirection.RIGHT) {
+                    popoverSecondaryLayer.focusFirstItem()
+                    true
+                } else {
+                    false
+                }
+            }
+        } else {
+            null
+        }
+        androidx.compose.runtime.DisposableEffect(popoverPrimaryLayer, popoverSecondaryLayer, sideBySideActive) {
+            if (sideBySideActive) {
+                popoverPrimaryLayer.linkSubLayer(popoverSecondaryLayer)
+            } else {
+                popoverPrimaryLayer.unlinkSubLayer(popoverSecondaryLayer)
+            }
+            onDispose {
+                popoverPrimaryLayer.unlinkSubLayer(popoverSecondaryLayer)
+            }
+        }
+        LaunchedEffect(visible, sideBySideActive) {
+            if (visible && sideBySideActive) {
                 kotlinx.coroutines.delay(36L)
-                if (!popoverPrimaryLayer.hasFocusedNode() && !popoverSecondaryLayer.hasFocusedNode()) {
-                    popoverPrimaryLayer.focusFirstItem()
+                if (!popoverSecondaryLayer.hasFocusedNode()) {
+                    popoverSecondaryLayer.focusFirstItem()
                 }
             }
         }
+        val glossyGradient = remember(containerColor, palette.cardSurfaceBase, palette.bgBottom) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    androidx.compose.ui.graphics.lerp(containerColor, Color.White, 0.12f),
+                    containerColor,
+                    palette.bgBottom.copy(alpha = (containerColor.alpha + 0.06f).coerceAtMost(0.92f))
+                )
+            )
+        }
+        val glossyRimBrush = remember {
+            Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.56f),
+                    Color.White.copy(alpha = 0.16f),
+                    Color.White.copy(alpha = 0.40f)
+                )
+            )
+        }
         androidx.compose.foundation.layout.Row(
-            modifier = Modifier.tvModalSurface(onDismiss = onDismiss, lockFocusExit = true),
+            modifier = Modifier.tvModalSurface(
+                onDismiss = onDismiss,
+                lockFocusExit = true,
+                modalLayer = popoverPrimaryLayer
+            ),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(secondaryGapDp)
         ) {
-            // Primary rolled-up popover column + anchored downward pointer caret (borderless tonal obsidian float).
+            // Primary rolled-up popover column + anchored downward pointer caret (translucent glossy crystal).
             Column(
                 modifier = Modifier.width(resolvedPrimaryWidthDp),
                 horizontalAlignment = Alignment.Start
@@ -268,38 +314,11 @@ fun BoxScope.AnchoredRollUpPopover(
                         .fillMaxWidth()
                         .heightIn(max = maxCardHeightDp)
                         .clip(popoverShape)
-                        .background(containerColor)
+                        .background(glossyGradient)
                         .border(
                             width = 0.95.dp,
-                            brush = Brush.linearGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.50f),
-                                    Color.White.copy(alpha = 0.14f),
-                                    Color.White.copy(alpha = 0.38f)
-                                )
-                            ),
+                            brush = glossyRimBrush,
                             shape = popoverShape
-                        )
-                        .then(
-                            if (secondaryContent != null && canShowSideBySide) {
-                                Modifier.tvDpadPaneLayer(
-                                    layer = popoverPrimaryLayer,
-                                    isActive = true,
-                                    exitLeftToSidebar = false,
-                                    wrapRightToNextRow = false,
-                                    ignoreModalPause = true,
-                                    onEdgeOverflow = { dir ->
-                                        if (dir == TvDpadDirection.RIGHT) {
-                                            popoverSecondaryLayer.focusFirstItem()
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    }
-                                )
-                            } else {
-                                Modifier
-                            }
                         )
                         .padding(LocalNexusMetrics.current.gapLg),
                     content = if (secondaryContent != null && secondaryVisible && !canShowSideBySide) {
@@ -329,14 +348,20 @@ fun BoxScope.AnchoredRollUpPopover(
             }
 
             // Optional Side-by-Side Cascading Sub-Panel using the open canvas right beside the primary popover.
-            if (secondaryContent != null && canShowSideBySide) {
+            if (sideBySideActive) {
+                val secondaryShape = RoundedCornerShape(resolvedCornerRadius)
                 Column(
                     modifier = Modifier
                         .padding(bottom = caretHeightDp)
                         .width(resolvedSecondaryWidthDp)
                         .heightIn(max = maxCardHeightDp)
-                        .clip(RoundedCornerShape(resolvedCornerRadius))
-                        .background(containerColor)
+                        .clip(secondaryShape)
+                        .background(glossyGradient)
+                        .border(
+                            width = 0.95.dp,
+                            brush = glossyRimBrush,
+                            shape = secondaryShape
+                        )
                         .tvDpadPaneLayer(
                             layer = popoverSecondaryLayer,
                             isActive = true,
@@ -344,7 +369,7 @@ fun BoxScope.AnchoredRollUpPopover(
                             ignoreModalPause = true,
                             onEdgeOverflow = { dir ->
                                 if (dir == TvDpadDirection.LEFT) {
-                                    popoverPrimaryLayer.restoreLastOrFirstFocus()
+                                    popoverPrimaryLayer.restoreLastOrFirstFocus(forceSelfFocus = true)
                                     true
                                 } else {
                                     false
@@ -352,7 +377,7 @@ fun BoxScope.AnchoredRollUpPopover(
                             }
                         )
                         .padding(LocalNexusMetrics.current.gapLg),
-                    content = secondaryContent
+                    content = secondaryContent!!
                 )
             }
         }

@@ -36,6 +36,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
@@ -100,7 +101,6 @@ import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.StreamQualityCap
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
@@ -136,10 +136,12 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
+import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.rememberTvDpadLayer
 import tv.shree.nexus.ui.components.tvDpadPaneLayer
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
 import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
+import tv.shree.nexus.ui.components.tvFocusDirections
 import tv.shree.nexus.ui.components.tvFocusMemory
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvModalSurface
@@ -2153,7 +2155,7 @@ private fun LiveTvFullscreenChannelDrawer(
                         .nexusDialogSafePadding()
                         .fillMaxHeight()
                         .width(drawerSafeMetrics.drawerWidthNarrow)
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                        .cinemaDialogSurface(palette = palette, cornerRadius = drawerSafeMetrics.radiusXl)
                         .tvModalSurface(onDismiss = onDismiss)
                         .padding(drawerSafeMetrics.gapLg),
                     verticalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm)
@@ -3181,13 +3183,7 @@ private fun LiveTvGeoBypassRecoveryCard(
                 Column(
                     modifier = Modifier
                         .widthIn(max = metrics.dialogWidthMedium)
-                        .clip(RoundedCornerShape(tokens.radiusXl))
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                        .border(
-                            width = metrics.hairlineWidth,
-                            color = palette.glassHairline,
-                            shape = RoundedCornerShape(tokens.radiusXl)
-                        )
+                        .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                         .tvModalSurface(onDismiss = onDismiss, lockFocusExit = true)
                         .padding(metrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
@@ -3683,8 +3679,7 @@ private fun BoxScope.LiveAudioSubtitleSheet(
                             .fillMaxHeight()
                             .width(m.drawerWidthMedium)
                             .padding(m.gapMd)
-                            .clip(RoundedCornerShape(m.radiusXl))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .cinemaDialogSurface(palette = palette, cornerRadius = m.radiusXl)
                             .tvModalSurface(onDismiss = onClose)
                             .padding(m.gapLg)
                     )
@@ -3836,8 +3831,7 @@ private fun IptvSourcesManagerSheet(
                 .nexusDialogSafePadding()
                 .width(modalMetrics.dialogWidthWide)
                 .heightIn(max = modalMetrics.dialogMaxHeight)
-                .clip(RoundedCornerShape(modalTokens.radiusXl))
-                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                .cinemaDialogSurface(palette = palette, cornerRadius = modalTokens.radiusXl)
                 .tvModalSurface(onDismiss = onClose)
                 .padding(modalMetrics.dialogInnerPad),
             verticalArrangement = Arrangement.spacedBy(modalMetrics.gapLg)
@@ -3879,7 +3873,7 @@ private fun IptvSourcesManagerSheet(
                     modifier = Modifier
                         .size(modalMetrics.toolbarBtnHeight)
                         .focusRequester(closeFocus)
-                        .focusProperties { down = tabRequesters.getValue(activeTab) }
+                        .tvFocusDirections(down = tabRequesters.getValue(activeTab))
                         .cinemaCircleFocusable(palette.accent) { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -3910,10 +3904,10 @@ private fun IptvSourcesManagerSheet(
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(tabRequesters.getValue(tab))
-                            .focusProperties {
-                                up = closeFocus
+                            .tvFocusDirections(
+                                up = closeFocus,
                                 down = activeFirstControl
-                            }
+                            )
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = isSelected,
@@ -4043,7 +4037,7 @@ private fun IptvSourcesManagerSheet(
                                 Row(
                                     modifier = Modifier
                                         .focusRequester(qrRefreshFocus)
-                                        .focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.PHONE_QR) }
+                                        .tvFocusDirections(up = tabRequesters.getValue(LiveTvSetupHubTab.PHONE_QR))
                                         .tvGlassFocusable(palette = palette, cornerRadius = modalMetrics.radiusSm) {
                                             lanRestartNonce++
                                         }
@@ -4079,7 +4073,7 @@ private fun IptvSourcesManagerSheet(
                                 onValueChange = { name = it },
                                 palette = palette,
                                 focusRequester = m3uNameFocus,
-                                focusModifier = Modifier.focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.M3U_URL) }
+                                focusModifier = Modifier.tvFocusDirections(up = tabRequesters.getValue(LiveTvSetupHubTab.M3U_URL))
                             )
                             GlassInputField("M3U / M3U8 URL (https://.../playlist.m3u)", url, { url = it }, palette)
                             GlassInputField("Optional XMLTV EPG URL (.xml / .xml.gz)", epgUrl, { epgUrl = it }, palette)
@@ -4131,7 +4125,7 @@ private fun IptvSourcesManagerSheet(
                                 onValueChange = { name = it },
                                 palette = palette,
                                 focusRequester = xtreamNameFocus,
-                                focusModifier = Modifier.focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.XTREAM) }
+                                focusModifier = Modifier.tvFocusDirections(up = tabRequesters.getValue(LiveTvSetupHubTab.XTREAM))
                             )
                             GlassInputField("Portal Server URL (http://host:port)", url, { url = it }, palette)
                             GlassInputField("Xtream Username", username, { username = it }, palette)
@@ -4187,7 +4181,7 @@ private fun IptvSourcesManagerSheet(
                                 onValueChange = { name = it },
                                 palette = palette,
                                 focusRequester = localNameFocus,
-                                focusModifier = Modifier.focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.LOCAL_FILE) }
+                                focusModifier = Modifier.tvFocusDirections(up = tabRequesters.getValue(LiveTvSetupHubTab.LOCAL_FILE))
                             )
                             Row(
                                 modifier = Modifier
@@ -4283,7 +4277,7 @@ private fun IptvSourcesManagerSheet(
                                                     if (idx == 0) {
                                                         Modifier
                                                             .focusRequester(savedFirstFocus)
-                                                            .focusProperties { up = tabRequesters.getValue(LiveTvSetupHubTab.SAVED) }
+                                                            .tvFocusDirections(up = tabRequesters.getValue(LiveTvSetupHubTab.SAVED))
                                                     } else {
                                                         Modifier
                                                     }
@@ -5047,8 +5041,7 @@ private fun BoxScope.LiveTvSettingsDrawer(
                             .fillMaxHeight()
                             .width(drawerMetrics.drawerWidthWide)
                             .padding(drawerMetrics.gapMd)
-                            .clip(RoundedCornerShape(drawerMetrics.radiusXl))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .cinemaDialogSurface(palette = palette, cornerRadius = drawerMetrics.radiusXl)
                             .tvModalSurface(onDismiss = onClose)
                             .padding(drawerMetrics.gapLg)
                     )

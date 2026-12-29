@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -230,14 +229,14 @@ fun ShreeShieldSettingsDialog(
                                 palette = palette,
                                 modifier = Modifier
                                     .focusRequester(tabFocusRequesters.getValue(tab))
-                                    .focusProperties {
-                                        up = closeFocus
+                                    .tvFocusDirections(
+                                        up = closeFocus,
                                         down = when (activeTab) {
                                             ShieldModalTab.FILTER_LISTS -> if (shieldState.lists.isNotEmpty()) filterFirstRowFocus else FocusRequester.Default
                                             ShieldModalTab.ADD_CUSTOM -> customNameFocus
                                             ShieldModalTab.MANUAL_RULES -> manualRuleFocus
                                         }
-                                    }
+                                    )
                             ) { activeTab = tab }
                         }
                     }
@@ -265,7 +264,7 @@ fun ShreeShieldSettingsDialog(
                                     modifier = if (idx == 0) {
                                         Modifier
                                             .focusRequester(filterFirstRowFocus)
-                                            .focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.FILTER_LISTS) }
+                                            .tvFocusDirections(up = tabFocusRequesters.getValue(ShieldModalTab.FILTER_LISTS))
                                     } else {
                                         Modifier
                                     },
@@ -319,7 +318,7 @@ fun ShreeShieldSettingsDialog(
                                 cornerRadius = safeTokens.radiusMd,
                                 backgroundColor = Color(0x55000000),
                                 focusRequester = customNameFocus,
-                                focusModifier = Modifier.focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.ADD_CUSTOM) },
+                                focusModifier = Modifier.tvFocusDirections(up = tabFocusRequesters.getValue(ShieldModalTab.ADD_CUSTOM)),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             TvGlassTextField(
@@ -395,7 +394,7 @@ fun ShreeShieldSettingsDialog(
                                     cornerRadius = safeTokens.radiusMd,
                                     backgroundColor = Color(0x55000000),
                                     focusRequester = manualRuleFocus,
-                                    focusModifier = Modifier.focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.MANUAL_RULES) },
+                                    focusModifier = Modifier.tvFocusDirections(up = tabFocusRequesters.getValue(ShieldModalTab.MANUAL_RULES)),
                                     modifier = Modifier.weight(1f)
                                 )
                                 ShieldModalPill(

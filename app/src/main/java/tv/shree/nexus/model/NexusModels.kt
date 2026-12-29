@@ -43,10 +43,10 @@ enum class ThemeVibranceMode(val id: String, val label: String, val subtitle: St
 
 // Crystal glass GPU workload tier selectable live in Settings -> Appearance (AUTO adapts to device RAM)
 enum class CrystalQualityMode(val id: String, val label: String, val subtitle: String) {
-    AUTO("auto", "Auto (RAM Aware)", "Adapts crystal glass refraction & blur to your TV hardware"),
-    LITE("lite", "Lite (1GB TV 60fps)", "Skip heavy caustic paths & blurs for max TV smoothness"),
+    AUTO("auto", "Auto (RAM Aware)", "Adapts crystal glass refraction & gloss to your TV hardware"),
+    LITE("lite", "Lite (1GB TV 60fps)", "Lean glossy crystal glass for rock-solid 60fps TV performance"),
     BALANCED("balanced", "Balanced Crystal", "Full refraction on focused cards, lean idle surfaces"),
-    VIVID("vivid", "Vivid Blur + Glints", "Enable backdrop blur & multi-layer caustic glints");
+    VIVID("vivid", "Vivid Gloss + Glints", "Multi-layer crystal refraction & specular corner glints");
 
     companion object {
         fun fromId(id: String?): CrystalQualityMode = entries.find { it.id == id } ?: AUTO

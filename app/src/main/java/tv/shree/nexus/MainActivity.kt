@@ -56,8 +56,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
@@ -152,6 +150,7 @@ import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvWorkspaceFocusGate
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.WarmBrowserHost
+import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.resolveCrystalQuality
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
@@ -1852,15 +1851,7 @@ private fun RemotePairingDialog(
                 Column(
                     modifier = Modifier
                         .widthIn(min = metrics.scaledDp(340f), max = metrics.dialogWidthMedium)
-                        .clip(RoundedCornerShape(tokens.radiusXl))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    palette.cardSurfaceBase.copy(alpha = 0.96f),
-                                    palette.bgBottom.copy(alpha = 0.98f)
-                                )
-                            )
-                        )
+                        .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                         .tvModalSurface(onDismiss = onDismiss)
                         .padding(metrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
@@ -2082,15 +2073,7 @@ private fun ExitAppConfirmDialog(
                 Column(
                     modifier = Modifier
                         .widthIn(min = metrics.scaledDp(320f), max = metrics.dialogWidthCompact)
-                        .clip(RoundedCornerShape(tokens.radiusXl))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    palette.cardSurfaceBase.copy(alpha = 0.96f),
-                                    palette.bgBottom.copy(alpha = 0.98f)
-                                )
-                            )
-                        )
+                        .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                         .tvModalSurface(onDismiss = onDismiss)
                         .padding(metrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
@@ -2190,17 +2173,10 @@ private fun FeelGoodAuroraVectorBackground(
     showAmbientMonogram: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val crystalQuality = LocalCrystalQualityMode.current
-    val auroraBlurMod = if (crystalQuality == CrystalQualityMode.VIVID && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(radius = 22.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-    } else {
-        Modifier
-    }
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(auroraBlurMod)
                 .drawWithCache {
                     val w = size.width
                     val h = size.height

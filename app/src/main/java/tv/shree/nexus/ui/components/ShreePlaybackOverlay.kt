@@ -1222,7 +1222,7 @@ fun ShreePlaybackOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .tvFocusTrap(
-                        enabled = showUnlockedOsd && panelMode == OverlayPanelMode.NONE && !showVpnSheet,
+                        enabled = showUnlockedOsd,
                         onDismiss = if (showUnlockedOsd && panelMode == OverlayPanelMode.NONE && !showVpnSheet) {
                             { osdVisible = false }
                         } else {
@@ -1256,7 +1256,7 @@ fun ShreePlaybackOverlay(
                             Box(
                                 modifier = Modifier
                                     .size(metrics.playerControlSize)
-                                    .focusProperties { down = playPauseRequester }
+                                    .tvFocusDirections(down = if (!isYourTubeStyle && !isLiveTvStyle) playPauseRequester else seekBarRequester)
                                     .cinemaCircleFocusable(palette.accent) { onBackToLibrary() },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1319,7 +1319,7 @@ fun ShreePlaybackOverlay(
                     TvModalFocusAnchor(
                         focusRequester = playPauseRequester,
                         enabled = isFullscreen && showCenterTransport && !showVpnSheet,
-                        keys = arrayOf(isFullscreen, osdVisible, isLocked, panelMode, showVpnSheet)
+                        keys = arrayOf(isFullscreen, osdVisible, isLocked)
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1336,10 +1336,10 @@ fun ShreePlaybackOverlay(
                                         sizeDp = if (isLeanbackMode) 56 else 48,
                                         modifier = Modifier
                                             .focusRequester(rewindRequester)
-                                            .focusProperties {
-                                                down = seekBarRequester
+                                            .tvFocusDirections(
+                                                down = seekBarRequester,
                                                 right = playPauseRequester
-                                            }
+                                            )
                                     ) {
                                         touchOsd()
                                         val target = (player.currentPosition - seekStepMs).coerceAtLeast(0L)
@@ -1362,11 +1362,11 @@ fun ShreePlaybackOverlay(
                                     modifier = Modifier
                                         .padding(bottom = metrics.gapLg)
                                         .focusRequester(playPauseRequester)
-                                        .focusProperties {
-                                            down = seekBarRequester
-                                            left = rewindRequester
+                                        .tvFocusDirections(
+                                            down = seekBarRequester,
+                                            left = rewindRequester,
                                             right = forwardRequester
-                                        }
+                                        )
                                 ) {
                                     touchOsd()
                                     if (player.isPlaying) player.pause() else player.play()
@@ -1383,10 +1383,10 @@ fun ShreePlaybackOverlay(
                                         sizeDp = if (isLeanbackMode) 56 else 48,
                                         modifier = Modifier
                                             .focusRequester(forwardRequester)
-                                            .focusProperties {
-                                                down = seekBarRequester
+                                            .tvFocusDirections(
+                                                down = seekBarRequester,
                                                 left = playPauseRequester
-                                            }
+                                            )
                                     ) {
                                         touchOsd()
                                         val target = (player.currentPosition + seekStepMs).coerceAtMost(duration)
@@ -1980,10 +1980,9 @@ fun ShreePlaybackOverlay(
             defaultHorizontalBias = 0.18f,
             onDismiss = { stepBackPanel() }
         ) {
-            val toolsFocusRequester = remember { FocusRequester() }
             val toolsScrollState = rememberScrollState()
             TvModalFocusAnchor(
-                focusRequester = toolsFocusRequester,
+                focusRequester = speedRowRequester,
                 enabled = activeToolsSubPanel == ToolsSubPanel.NONE,
                 keys = arrayOf("moreTools")
             )
@@ -2020,9 +2019,7 @@ fun ShreePlaybackOverlay(
                     accentColor = palette.accent,
                     palette = palette,
                     isSelected = speedOpen,
-                    modifier = Modifier
-                        .focusRequester(toolsFocusRequester)
-                        .focusRequester(speedRowRequester)
+                    modifier = Modifier.focusRequester(speedRowRequester)
                 ) {
                     touchOsd()
                     activeToolsSubPanel = if (speedOpen) ToolsSubPanel.NONE else ToolsSubPanel.SPEED
@@ -3602,8 +3599,7 @@ fun BoxScope.StreamDownloadValiditySheet(
                 .width(metrics.modalWidth)
                 .heightIn(max = metrics.dialogMaxHeight)
                 .padding(horizontal = metrics.padH, vertical = metrics.padV)
-                .clip(RoundedCornerShape(metrics.radiusXl))
-                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                .cinemaDialogSurface(palette = palette, cornerRadius = metrics.radiusXl)
                 .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
                 .padding(metrics.gapLg),
             verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
@@ -4434,8 +4430,7 @@ fun BoxScope.StreamQualitySheet(
                 .padding(end = metrics.padH, bottom = metrics.pctH(0.18f, min = metrics.scaledDp(84f)))
                 .width(metrics.drawerWidthMedium)
                 .heightIn(max = metrics.pctH(0.66f, max = metrics.dialogMaxHeight))
-                .clip(RoundedCornerShape(metrics.radiusXl))
-                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                .cinemaDialogSurface(palette = palette, cornerRadius = metrics.radiusXl)
                 .tvModalSurface(onDismiss = onClose, lockFocusExit = true)
                 .padding(metrics.gapLg),
             verticalArrangement = Arrangement.spacedBy(metrics.gapMd),

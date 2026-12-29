@@ -139,6 +139,16 @@ internal val ModifierLocalTvDpadVerticalScroll = modifierLocalOf<TvDpadScrollCon
 @OptIn(ExperimentalComposeUiApi::class)
 internal val ModifierLocalTvDpadHorizontalScroll = modifierLocalOf<TvDpadScrollContainerEntry?> { null }
 
+@OptIn(ExperimentalComposeUiApi::class)
+internal val ModifierLocalTvDpadDirections = modifierLocalOf<TvDpadExplicitDirections?> { null }
+
+internal class TvDpadExplicitDirections(
+    var up: FocusRequester? = null,
+    var down: FocusRequester? = null,
+    var left: FocusRequester? = null,
+    var right: FocusRequester? = null
+)
+
 private val globalDpadNodeIdGen = AtomicLong(1L)
 private val globalScrollContainerIdGen = AtomicLong(1L)
 
@@ -155,6 +165,7 @@ internal class TvDpadNodeEntry(
     var horizontalScrollContainer: TvDpadScrollContainerEntry? = null
     var onElasticBump: ((TvDpadDirection) -> Unit)? = null
     var onEdgeOverride: ((Key) -> Boolean)? = null
+    var explicitDirections: TvDpadExplicitDirections? = null
 }
 
 internal class TvDpadScrollContainerEntry(
@@ -195,10 +206,11 @@ class TvDpadDirector {
         }
     }
 
-    // Pops a closed modal layer and restores focus to the top remaining modal or workspace item.
+    // Pops a closed modal layer and restores focus only when the topmost modal closed.
     fun popModalLayer(layer: TvDpadLayer, restoreUnderlyingFocus: Boolean = true) {
+        val wasTop = modalStack.lastOrNull() === layer
         val removed = modalStack.remove(layer)
-        if (removed && restoreUnderlyingFocus) {
+        if (removed && wasTop && restoreUnderlyingFocus) {
             val targetLayer = modalStack.lastOrNull() ?: activeWorkspaceLayer
             targetLayer?.restoreLastOrFirstFocus()
         }
@@ -250,8 +262,17 @@ class TvDpadLayer(
 
     private val nodes = LinkedHashMap<Long, TvDpadNodeEntry>()
     private val scrollContainers = LinkedHashMap<Long, TvDpadScrollContainerEntry>()
+    internal val linkedLayers = LinkedHashSet<TvDpadLayer>()
     private var lastFocusedNodeId: Long? = null
     private var pendingFocusJob: Job? = null
+
+    internal fun linkSubLayer(sub: TvDpadLayer) {
+        if (sub !== this) linkedLayers.add(sub)
+    }
+
+    internal fun unlinkSubLayer(sub: TvDpadLayer) {
+        linkedLayers.remove(sub)
+    }
 
     internal fun registerNode(entry: TvDpadNodeEntry) {
         nodes[entry.id] = entry
@@ -459,10 +480,34 @@ class TvDpadLayer(
         return false
     }
 
+    private fun findRegisteredNode(requester: FocusRequester): TvDpadNodeEntry? {
+        nodes.values.firstOrNull { it.requester === requester }?.let { return it }
+        for (sub in linkedLayers) {
+            sub.nodes.values.firstOrNull { it.requester === requester }?.let { return it }
+        }
+        return null
+    }
+
+    private fun requestExplicitTargetFocus(
+        fromNode: TvDpadNodeEntry,
+        target: FocusRequester
+    ): Boolean {
+        val registered = findRegisteredNode(target)
+        if (registered != null) {
+            if (!registered.isEnabled || !registered.isVisible) return false
+            return requestNodeFocus(registered)
+        }
+        val invoked = runCatching {
+            target.requestFocus()
+            true
+        }.getOrDefault(false)
+        return invoked && !fromNode.isFocused
+    }
+
     /**
      * Single centralized D-Pad handler implementing Option 1 Reverse Wrap, strict row-by-row
      * vertical traversal, automatic off-screen scroll-ahead, Left Sidebar exit at (0, 0),
-     * and GPU Elastic Bounce on true boundaries.
+     * authored directional FocusRequester overrides, and GPU Elastic Bounce on true boundaries.
      */
     internal fun handleDpadKey(fromNode: TvDpadNodeEntry, key: Key): Boolean {
         if (!isActive) return false
@@ -475,6 +520,31 @@ class TvDpadLayer(
         // Let custom horizontal controls (such as video seekbar scrubber) keep Left/Right natively
         if (!fromNode.consumeHorizontal && (key == Key.DirectionLeft || key == Key.DirectionRight)) {
             return false
+        }
+
+        // Honor authored directional focus links (up/down/left/right) before dynamic geometry
+        val explicitTarget = when (key) {
+            Key.DirectionUp -> fromNode.explicitDirections?.up
+            Key.DirectionDown -> fromNode.explicitDirections?.down
+            Key.DirectionLeft -> fromNode.explicitDirections?.left
+            Key.DirectionRight -> fromNode.explicitDirections?.right
+            else -> null
+        }
+        if (explicitTarget === FocusRequester.Cancel) {
+            val dir = when (key) {
+                Key.DirectionUp -> TvDpadDirection.UP
+                Key.DirectionDown -> TvDpadDirection.DOWN
+                Key.DirectionLeft -> TvDpadDirection.LEFT
+                Key.DirectionRight -> TvDpadDirection.RIGHT
+                else -> null
+            }
+            if (dir != null) fromNode.onElasticBump?.invoke(dir)
+            return true
+        }
+        if (explicitTarget != null && explicitTarget !== FocusRequester.Default) {
+            if (requestExplicitTargetFocus(fromNode, explicitTarget)) {
+                return true
+            }
         }
 
         val rows = computeDynamicRows()
@@ -887,15 +957,28 @@ class TvDpadLayer(
      * Restores focus to the last focused control in this layer if still mounted, otherwise falls
      * back cleanly to (0, 0). Called automatically when an overlay modal/drawer closes.
      */
-    fun restoreLastOrFirstFocus() {
+    fun restoreLastOrFirstFocus(forceSelfFocus: Boolean = false) {
         pendingFocusJob?.cancel()
+        if (forceSelfFocus) {
+            val rememberedNow = lastFocusedNodeId?.let { nodes[it] }
+                ?.takeIf { it.isEnabled && it.isVisible && it.bounds.height >= 4f }
+            val immediateTarget = rememberedNow ?: computeDynamicRows().firstOrNull()?.firstOrNull()
+            if (immediateTarget != null && requestNodeFocus(immediateTarget)) {
+                return
+            }
+        }
         pendingFocusJob = scope.launch {
             // Wait a frame after overlay unmount before restoring focus to underlying items.
             val retryDelays = longArrayOf(0L, 28L, 72L, 140L)
             for (waitMs in retryDelays) {
                 if (waitMs == 0L) withFrameNanos { } else delay(waitMs)
                 if (!isActive) return@launch
-                if (hasFocusedNode()) return@launch
+                val alreadyFocused = if (forceSelfFocus) {
+                    nodes.values.any { it.isFocused }
+                } else {
+                    hasFocusedNode()
+                }
+                if (alreadyFocused) return@launch
                 val remembered = lastFocusedNodeId?.let { nodes[it] }
                     ?.takeIf { it.isEnabled && it.isVisible && it.bounds.height >= 4f }
                 val target = remembered ?: computeDynamicRows().firstOrNull()?.firstOrNull()
@@ -906,11 +989,12 @@ class TvDpadLayer(
         }
     }
 
-    /** Returns true if any mounted node inside this layer currently holds focus. */
-    fun hasFocusedNode(): Boolean = nodes.values.any { it.isFocused }
+    /** Returns true if any mounted node inside this layer or linked pane sublayer currently holds focus. */
+    fun hasFocusedNode(): Boolean =
+        nodes.values.any { it.isFocused } || linkedLayers.any { it.hasFocusedNode() }
 
     /** Returns count of currently mounted interactive nodes tracked in this layer. */
-    internal fun nodeCount(): Int = nodes.size
+    internal fun nodeCount(): Int = nodes.size + linkedLayers.sumOf { it.nodeCount() }
 }
 
 /** Remember a screen/pane-scoped [TvDpadLayer] bound to the current display density. */
@@ -1029,18 +1113,21 @@ fun Modifier.tvDpadPaneLayer(
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvDpadModalLayer(
     enabled: Boolean = true,
-    autoFocusFirst: Boolean = true
+    autoFocusFirst: Boolean = true,
+    externalLayer: TvDpadLayer? = null
 ): Modifier = composed {
     if (!enabled) return@composed this
 
     val modalId = remember { "modal_${globalDpadNodeIdGen.getAndIncrement()}" }
-    val layer = rememberTvDpadLayer(modalId)
+    val layer = externalLayer ?: rememberTvDpadLayer(modalId)
     val director = LocalTvDpadDirector.current
 
     layer.isActive = true
     layer.exitLeftToSidebar = false
-    layer.onExitLeft = null
-    layer.onEdgeOverflow = null
+    if (externalLayer == null) {
+        layer.onExitLeft = null
+        layer.onEdgeOverflow = null
+    }
 
     DisposableEffect(director, layer) {
         director?.pushModalLayer(layer)
@@ -1060,6 +1147,32 @@ fun Modifier.tvDpadModalLayer(
     }
 
     this.modifierLocalProvider(ModifierLocalTvDpadLayer) { layer }
+}
+
+/**
+ * Declares explicit authored D-Pad directional targets (up / down / left / right) that are
+ * honored FIRST by [TvDpadLayer.handleDpadKey] and mirrored into Compose's native [focusProperties].
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.tvFocusDirections(
+    up: FocusRequester? = null,
+    down: FocusRequester? = null,
+    left: FocusRequester? = null,
+    right: FocusRequester? = null
+): Modifier = composed {
+    val holder = remember { TvDpadExplicitDirections() }
+    holder.up = up
+    holder.down = down
+    holder.left = left
+    holder.right = right
+    this
+        .modifierLocalProvider(ModifierLocalTvDpadDirections) { holder }
+        .focusProperties {
+            if (up != null) this.up = up
+            if (down != null) this.down = down
+            if (left != null) this.left = left
+            if (right != null) this.right = right
+        }
 }
 
 /**
@@ -1136,6 +1249,7 @@ fun Modifier.tvDpadAutoNode(
             currentLayer = ModifierLocalTvDpadLayer.current
             nodeEntry.verticalScrollContainer = ModifierLocalTvDpadVerticalScroll.current
             nodeEntry.horizontalScrollContainer = ModifierLocalTvDpadHorizontalScroll.current
+            nodeEntry.explicitDirections = ModifierLocalTvDpadDirections.current
         }
         .onGloballyPositioned { coords ->
             if (coords.isAttached) {

@@ -806,18 +806,18 @@ object BrowserVpnManager {
             }
             try {
                 context.startActivity(intent)
-                Toast.makeText(
+                showToastOnMain(
                     context,
                     "Importing ${node.flag} ${node.countryName} (${node.ip}) into OpenVPN...",
                     Toast.LENGTH_SHORT
-                ).show()
+                )
                 true
             } catch (_: ActivityNotFoundException) {
-                Toast.makeText(
+                showToastOnMain(
                     context,
                     "Install OpenVPN Connect or OpenVPN for Android to use .ovpn profiles",
                     Toast.LENGTH_LONG
-                ).show()
+                )
                 runCatching {
                     context.startActivity(
                         Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=net.openvpn.openvpn"))
@@ -827,8 +827,19 @@ object BrowserVpnManager {
                 false
             }
         }.getOrElse { err ->
-            Toast.makeText(context, "OpenVPN launch error: ${err.message ?: "failed"}", Toast.LENGTH_SHORT).show()
+            showToastOnMain(context, "OpenVPN launch error: ${err.message ?: "failed"}", Toast.LENGTH_SHORT)
             false
+        }
+    }
+
+    private fun showToastOnMain(context: Context, message: String, duration: Int) {
+        val appCtx = context.applicationContext
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Toast.makeText(appCtx, message, duration).show()
+        } else {
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(appCtx, message, duration).show()
+            }
         }
     }
 
@@ -1486,7 +1497,9 @@ object BrowserVpnManager {
                 val responseMessage = conn.responseMessage
                 if (lastResponseCode < 200 || lastResponseCode > 299) {
                     val headers = conn.headerFields ?: emptyMap()
-                    val errorBody = runCatching { conn.errorStream?.readBytes() }.getOrNull() ?: ByteArray(0)
+                    val errorBody = runCatching {
+                        conn.errorStream?.use { errStream -> NexusHttpUtils.readCappedBytes(errStream, 16_384) }
+                    }.getOrNull() ?: ByteArray(0)
                     closeConnectionQuietly()
                     throw HttpDataSource.InvalidResponseCodeException(
                         lastResponseCode,

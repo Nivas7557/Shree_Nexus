@@ -62,6 +62,7 @@ import tv.shree.nexus.ui.components.TvItemInfoDialog
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvRenameItemDialog
 import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
 import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
 import tv.shree.nexus.ui.components.tvGlassFocusable
@@ -660,8 +661,7 @@ fun FileManagerScreen(
                     Column(
                         modifier = Modifier
                             .width(metrics.scaledDp(196f))
-                            .clip(RoundedCornerShape(metrics.radiusLg))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .cinemaDialogSurface(palette = palette, cornerRadius = metrics.radiusLg)
                             .tvModalSurface(onDismiss = { showSortMenu = false }, lockFocusExit = true)
                             .padding(metrics.gapSm),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)

@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -180,11 +179,9 @@ fun Media3PlaybackControlView(
                         if (playPauseFocusRequester != null) Modifier.focusRequester(playPauseFocusRequester)
                         else Modifier
                     )
-                    .focusProperties {
-                        if (showSeekBar) {
-                            up = internalSeekRequester
-                        }
-                    }
+                    .tvFocusDirections(
+                        up = if (showSeekBar) internalSeekRequester else null
+                    )
                     .cinemaCircleFocusable(
                         accentColor = palette.accent,
                         isActive = true,
@@ -439,11 +436,11 @@ fun Media3SeekBar(
                 )
                 .then(
                     if (upFocusRequester != null || downFocusRequester != null) {
-                        // Apply vertical focus links directly on the focusable seek-track Box.
-                        Modifier.focusProperties {
-                            if (upFocusRequester != null) up = upFocusRequester
-                            if (downFocusRequester != null) down = downFocusRequester
-                        }
+                        // Apply authored vertical focus links directly via TvDpadEngine + Compose focusProperties
+                        Modifier.tvFocusDirections(
+                            up = upFocusRequester,
+                            down = downFocusRequester
+                        )
                     } else {
                         Modifier
                     }

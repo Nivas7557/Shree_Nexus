@@ -106,6 +106,7 @@ object MemoryGuardEngine {
         if (!initialized) {
             initialized = true
             val ramTier = detectDeviceRamTier(appCtx)
+            EasyListEngine.configureForTier(ramTier)
             if (ramTier == DeviceRamTier.ULTRA_LEAN_1GB) {
                 VideoThumbCache.configureForTier(ramTier)
                 StreamThumbnailExtractor.configureForTier(ramTier)

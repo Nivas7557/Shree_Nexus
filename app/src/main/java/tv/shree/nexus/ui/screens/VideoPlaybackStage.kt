@@ -104,6 +104,7 @@ import tv.shree.nexus.ui.components.StreamQualityController
 import tv.shree.nexus.ui.components.TelegramResumeStatusPill
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
@@ -1147,9 +1148,7 @@ private fun VideoPlaybackErrorDialog(
             modifier = Modifier
                 .width(metrics.dialogWidthMedium)
                 .heightIn(max = metrics.dialogMaxHeight)
-                .clip(RoundedCornerShape(errorTokens.radiusXl))
-                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(errorTokens.radiusXl))
+                .cinemaDialogSurface(palette = palette, cornerRadius = errorTokens.radiusXl)
                 .tvModalSurface(onDismiss = onExit)
                 .padding(metrics.dialogInnerPad),
             horizontalAlignment = Alignment.CenterHorizontally,

@@ -997,6 +997,7 @@ jobs:
 
           APP_NAME_STR="$(sed -n 's/.*<string name="app_name">\([^<]*\)<\/string>.*/\1/p' app/src/main/res/values/strings.xml 2>/dev/null | tr -d ' ' || true)"
           APP_TITLE="${APP_NAME_STR:-App}"
+          DT="$(TZ='Asia/Kolkata' date +'%H-%M_%d-%m')"
           APK_DIR="app/build/outputs/apk/release"
 
           rm -rf out_apks
@@ -1009,9 +1010,9 @@ jobs:
             local src="$1" label="$2"
             local dest
             if [ -n "$label" ]; then
-              dest="out_apks/${APP_TITLE}-${TAG_NAME}-${label}.apk"
+              dest="out_apks/${APP_TITLE}-${TAG_NAME}-${label}_${DT}.apk"
             else
-              dest="out_apks/${APP_TITLE}-${TAG_NAME}.apk"
+              dest="out_apks/${APP_TITLE}-${TAG_NAME}_${DT}.apk"
             fi
             cp "$src" "$dest"
             if [ -n "$AAPT2" ]; then

@@ -19,9 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -47,6 +46,25 @@ import kotlin.math.hypot
  * Resolved per-device crystal glass rendering quality provided at app root.
  */
 val LocalCrystalQualityMode = compositionLocalOf { CrystalQualityMode.BALANCED }
+
+// Pre-allocated unit gradients for zero-allocation 60fps rendering on low-RAM ARMv7a TVs
+private val CRYSTAL_SMOKED_FLOOR_BRUSH = Brush.verticalGradient(
+    0.15f to Color.Transparent,
+    0.55f to Color(0x3803070A),
+    1.0f to Color(0x52020608)
+)
+
+private val CRYSTAL_LEAN_SHEEN_UNIT_BRUSH = Brush.verticalGradient(
+    0.0f to Color.White,
+    0.60f to Color.White.copy(alpha = 0.30f),
+    1.0f to Color.Transparent
+)
+
+private val CRYSTAL_LEAN_LENS_GLAZE_UNIT_BRUSH = Brush.verticalGradient(
+    0.0f to Color.White,
+    0.60f to Color.White.copy(alpha = 0.25f),
+    1.0f to Color.Transparent
+)
 
 /**
  * Resolves [CrystalQualityMode.AUTO] against physical device RAM tier so 1 GB TV boxes
@@ -156,13 +174,9 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
         (qualityMode == CrystalQualityMode.BALANCED && !isHighlighted && !isSelected && !hasActiveRipple && pressProgress <= 0.01f)
 
     if (useLeanPath) {
-        // Clip-free fast crystal pass for 1 GB TVs & resting cards (zero Path / clipPath allocation)
+        // Clip-free fast crystal pass for 1 GB TVs & resting cards (zero Path / Brush allocation)
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color.Transparent, Color(0x3803070A), Color(0x52020608)),
-                startY = h * 0.15f,
-                endY = h
-            ),
+            brush = CRYSTAL_SMOKED_FLOOR_BRUSH,
             topLeft = Offset.Zero,
             size = Size(w, h),
             cornerRadius = CornerRadius(cr, cr)
@@ -174,18 +188,11 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
         }
         val leanSheenH = (h * 0.38f).coerceIn(10.dp.toPx(), 30.dp.toPx())
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = leanSheenAlpha),
-                    Color.White.copy(alpha = leanSheenAlpha * 0.30f),
-                    Color.Transparent
-                ),
-                startY = 0f,
-                endY = leanSheenH
-            ),
+            brush = CRYSTAL_LEAN_SHEEN_UNIT_BRUSH,
             topLeft = Offset.Zero,
             size = Size(w, leanSheenH),
-            cornerRadius = CornerRadius(cr, cr)
+            cornerRadius = CornerRadius(cr, cr),
+            alpha = leanSheenAlpha
         )
         val insetPx = 1.5.dp.toPx()
         if (w > insetPx * 4f && h > insetPx * 4f) {
@@ -486,18 +493,11 @@ fun DrawScope.drawCircleCrystalRefraction(
     if (useLeanPath) {
         val glazeAlpha = if (isHighlighted) 0.28f else if (isActive) 0.17f else 0.12f
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = glazeAlpha),
-                    Color.White.copy(alpha = glazeAlpha * 0.25f),
-                    Color.Transparent
-                ),
-                startY = 0f,
-                endY = h * 0.48f
-            ),
+            brush = CRYSTAL_LEAN_LENS_GLAZE_UNIT_BRUSH,
             topLeft = Offset.Zero,
             size = Size(w, h * 0.48f),
-            cornerRadius = CornerRadius(cr, cr)
+            cornerRadius = CornerRadius(cr, cr),
+            alpha = glazeAlpha
         )
         val inset = 1.5.dp.toPx()
         if (w > inset * 4f) {
@@ -647,32 +647,34 @@ fun DrawScope.drawCircleCrystalRefraction(
 }
 
 /**
- * High-contrast frosted & blurred glass plate placed behind foreground text containers so
- * titles, captions, and HUD labels remain crystal-clear over aurora animations or complex backgrounds.
+ * High-contrast translucent smoked-crystal glass plate placed behind foreground text containers so
+ * titles, captions, and HUD labels remain crystal-clear over aurora artwork without GPU blur stalls.
  */
 @Composable
 fun CrystalFrostedTextPlate(
     palette: NexusPalette,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = LocalNexusTokens.current.radiusLg,
-    blurRadius: Dp = 14.dp,
+    blurRadius: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val qualityMode = LocalCrystalQualityMode.current
-    val blurMod = if (qualityMode == CrystalQualityMode.VIVID && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(radius = blurRadius, edgeTreatment = BlurredEdgeTreatment(shape))
-    } else {
-        Modifier
+    val plateAlpha = when {
+        palette.oledBlackMode -> 0.86f
+        qualityMode == CrystalQualityMode.LITE -> 0.82f
+        else -> 0.78f
     }
-    val plateAlpha = if (qualityMode == CrystalQualityMode.VIVID) 0.80f else 0.88f
-    val bottomAlpha = if (qualityMode == CrystalQualityMode.VIVID) 0.86f else 0.92f
+    val bottomAlpha = when {
+        palette.oledBlackMode -> 0.90f
+        qualityMode == CrystalQualityMode.LITE -> 0.87f
+        else -> 0.84f
+    }
+    val sheenAlpha = if (palette.oledBlackMode) 0.08f else 0.13f
     Box(modifier = modifier.clip(shape)) {
-        // Dedicated background-only frost layer (blur strictly limited to VIVID mode; never blurs foreground text)
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .then(blurMod)
                 .background(
                     Brush.linearGradient(
                         listOf(
@@ -681,6 +683,23 @@ fun CrystalFrostedTextPlate(
                         )
                     )
                 )
+                .drawWithCache {
+                    val cr = cornerRadius.toPx()
+                    val sheenH = (size.height * 0.26f).coerceIn(10.dp.toPx(), 32.dp.toPx())
+                    val sheenBrush = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = sheenAlpha), Color.Transparent),
+                        startY = 0f,
+                        endY = sheenH
+                    )
+                    onDrawBehind {
+                        drawRoundRect(
+                            brush = sheenBrush,
+                            topLeft = Offset.Zero,
+                            size = Size(size.width, sheenH),
+                            cornerRadius = CornerRadius(cr, cr)
+                        )
+                    }
+                }
         )
         Box(
             modifier = Modifier

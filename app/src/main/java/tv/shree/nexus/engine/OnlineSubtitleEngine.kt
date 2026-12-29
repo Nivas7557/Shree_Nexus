@@ -133,7 +133,9 @@ object OnlineSubtitleEngine {
         // GZIP magic bytes: 0x1F 0x8B
         if ((bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) || lowerHint.endsWith(".gz")) {
             val unzipped = runCatching {
-                GZIPInputStream(ByteArrayInputStream(bytes)).use { gz -> gz.readBytes() }
+                GZIPInputStream(ByteArrayInputStream(bytes)).use { gz ->
+                    NexusHttpUtils.readCappedBytes(gz, 2 * 1024 * 1024)
+                }
             }.getOrNull()
             if (unzipped != null) {
                 return extractSubtitleFromBytes(unzipped, lowerHint.removeSuffix(".gz"))
@@ -361,7 +363,7 @@ object OnlineSubtitleEngine {
                     if (conn.responseCode !in 200..299) {
                         error("Subtitle download HTTP ${conn.responseCode}")
                     }
-                    conn.inputStream.use { it.readBytes() }
+                    conn.inputStream.use { NexusHttpUtils.readCappedBytes(it, 2 * 1024 * 1024) }
                 } finally {
                     conn.disconnect()
                 }

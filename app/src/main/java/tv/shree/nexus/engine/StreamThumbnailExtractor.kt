@@ -20,17 +20,20 @@ import java.io.FileOutputStream
  * Uses bounded concurrency and timeout-guarded MediaMetadataRetriever extraction so network streams never block UI.
  */
 object StreamThumbnailExtractor {
-    private val bitmapCache = LruCache<String, Bitmap>(24)
+    private val bitmapCache = object : LruCache<String, Bitmap>(4_096) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
     private val extractionSemaphore = Semaphore(permits = 2)
 
-    // Cap saved-stream thumbnail cache by device RAM tier (6 on 1 GB TV, 12 on 2 GB, 24 on Standard)
+    // Cap saved-stream thumbnail cache in KB by device RAM tier (2 MB on 1 GB TV, 4 MB on 2 GB, 8 MB on Standard)
     fun configureForTier(tier: DeviceRamTier) {
-        val target = when (tier) {
-            DeviceRamTier.ULTRA_LEAN_1GB -> 6
-            DeviceRamTier.CONSTRAINED_2GB -> 12
-            DeviceRamTier.STANDARD -> 24
+        val targetKb = when (tier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> 2_048
+            DeviceRamTier.CONSTRAINED_2GB -> 4_096
+            DeviceRamTier.STANDARD -> 8_192
         }
-        bitmapCache.resize(target)
+        bitmapCache.resize(targetKb)
     }
 
     // Extracts a scaled 16:9 thumbnail frame from a stream URL or local file and saves it in app cache.
@@ -146,7 +149,11 @@ object StreamThumbnailExtractor {
             retriever.getFrameAtTime(3_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.embeddedPicture?.let { bytes ->
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = 2
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                 }
         } catch (_: Throwable) {
             null

@@ -232,7 +232,7 @@ class LowRamTvStreamVerificationTest {
                 initialResumeMs = 0L
             )
             assertNotNull(builtVod.player)
-            assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS, builtVod.player.videoChangeFrameRateStrategy)
+            assertEquals(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF, builtVod.player.videoChangeFrameRateStrategy)
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             VideoPlayerEngine.releaseSafely(builtVod.player)
         } finally {
@@ -449,6 +449,12 @@ class LowRamTvStreamVerificationTest {
         val snapshot = tv.shree.nexus.engine.DeviceHardwareCapabilities.inspect(context)
         assertTrue(snapshot.capabilitySummary.isNotBlank())
         assertTrue(snapshot.recommendationHint.isNotBlank())
+
+        // Verify EasyListEngine enforces compact limits on 917MB ARMv7a devices
+        tv.shree.nexus.engine.EasyListEngine.configureForTier(DeviceRamTier.ULTRA_LEAN_1GB)
+        assertTrue(tv.shree.nexus.engine.EasyListEngine.maxUniqueDomains <= 180_000)
+        assertTrue(tv.shree.nexus.engine.EasyListEngine.maxCosmeticHosts <= 400)
+        assertFalse(tv.shree.nexus.model.CrystalQualityMode.VIVID.subtitle.contains("blur", ignoreCase = true))
     }
 
     @Test

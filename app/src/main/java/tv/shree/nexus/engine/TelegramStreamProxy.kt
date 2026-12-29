@@ -256,7 +256,7 @@ object TelegramStreamProxy {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val clientPool = Executors.newFixedThreadPool(12) { r ->
+    private val clientPool = Executors.newFixedThreadPool(6) { r ->
         Thread(r, "ShreeTgStreamWorker").apply { isDaemon = true }
     }
     private val prefetchPool = Executors.newFixedThreadPool(2) { r ->

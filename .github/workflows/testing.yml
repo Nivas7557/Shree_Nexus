@@ -788,7 +788,7 @@ jobs:
           LAST_VC: ${{ steps.keystore.outputs.last_version_code }}
         run: |
           set -euo pipefail
-          STAMP=$(TZ='Asia/Kolkata' date +'%I-%M_%p_%d-%m')
+          STAMP=$(TZ='Asia/Kolkata' date +'%H-%M_%d-%m')
           VC_FLOOR=100000
           PREV_VC="${LAST_VC:-0}"
           PREV_VC="$(printf '%s' "$PREV_VC" | tr -cd '0-9')"
@@ -839,9 +839,9 @@ jobs:
             local src="$1" label="$2"
             local dest
             if [ -n "$label" ]; then
-              dest="out_apks/${APP_TITLE}_${APP_VER}_${label}.apk"
+              dest="out_apks/${APP_TITLE}_${APP_VER}_${label}_${DT}.apk"
             else
-              dest="out_apks/${APP_TITLE}_${APP_VER}.apk"
+              dest="out_apks/${APP_TITLE}_${APP_VER}_${DT}.apk"
             fi
             cp "$src" "$dest"
             if [ -n "$AAPT2" ]; then

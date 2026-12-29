@@ -84,7 +84,7 @@ object YourTubeHubEngine {
                     )
                     try {
                         if (conn.responseCode !in 200..299) return@runCatching null
-                        val bytes = conn.inputStream.use { it.readBytes() }
+                        val bytes = conn.inputStream.use { NexusHttpUtils.readCappedBytes(it, 2 * 1024 * 1024) }
                         val opts = BitmapFactory.Options().apply {
                             inSampleSize = 2
                             inPreferredConfig = Bitmap.Config.RGB_565

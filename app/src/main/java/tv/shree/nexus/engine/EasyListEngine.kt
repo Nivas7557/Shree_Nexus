@@ -111,13 +111,44 @@ object EasyListEngine {
     private const val BIN_MAGIC = 0x53485235 // "SHR5"
     private const val CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
 
-    // Hard RAM-safe bounds for 1.5GB–4GB Android TV devices
-    private const val MAX_UNIQUE_DOMAINS = 900_000
-    private const val MAX_POPUP_DOMAINS = 120_000
-    private const val MAX_UNBREAK_DOMAINS = 30_000
-    private const val MAX_DYNAMIC_URL_PATTERNS = 450
-    private const val MAX_COSMETIC_HOSTS = 3_500
+    // RAM-tier scaled bounds so 1 GB ARMv7a TV boxes keep compiled adblock arrays lightweight (~1.5 MB)
+    @Volatile var maxUniqueDomains: Int = 450_000
+        private set
+    @Volatile var maxPopupDomains: Int = 60_000
+        private set
+    @Volatile var maxUnbreakDomains: Int = 18_000
+        private set
+    @Volatile var maxDynamicUrlPatterns: Int = 280
+        private set
+    @Volatile var maxCosmeticHosts: Int = 1_500
+        private set
     private const val MAX_SELECTORS_PER_HOST = 12
+
+    fun configureForTier(tier: DeviceRamTier) {
+        when (tier) {
+            DeviceRamTier.ULTRA_LEAN_1GB -> {
+                maxUniqueDomains = 180_000
+                maxPopupDomains = 30_000
+                maxUnbreakDomains = 10_000
+                maxDynamicUrlPatterns = 150
+                maxCosmeticHosts = 400
+            }
+            DeviceRamTier.CONSTRAINED_2GB -> {
+                maxUniqueDomains = 450_000
+                maxPopupDomains = 60_000
+                maxUnbreakDomains = 18_000
+                maxDynamicUrlPatterns = 280
+                maxCosmeticHosts = 1_500
+            }
+            DeviceRamTier.STANDARD -> {
+                maxUniqueDomains = 900_000
+                maxPopupDomains = 120_000
+                maxUnbreakDomains = 30_000
+                maxDynamicUrlPatterns = 450
+                maxCosmeticHosts = 3_500
+            }
+        }
+    }
 
     // Curated AdGuard HostlistsRegistry + uBlock + EasyList + Fanboy catalog (zero broken mirrors)
     private fun defaultCatalog(): List<ShieldFilterListItem> = listOf(
@@ -842,11 +873,18 @@ object EasyListEngine {
         lists: List<ShieldFilterListItem>,
         manualRules: List<String>
     ): CompiledShieldIndex {
-        val blockedSet = LongOpenHashSet(65_536)
-        val popupSet = LongOpenHashSet(8_192)
-        val unbreakSet = LongOpenHashSet(2_048)
-        val urlPatterns = LinkedHashSet<String>(MAX_DYNAMIC_URL_PATTERNS)
-        val cosmeticByHost = LinkedHashMap<String, MutableList<String>>(256)
+        val uniqueCap = maxUniqueDomains
+        val popupCap = maxPopupDomains
+        val unbreakCap = maxUnbreakDomains
+        val urlCap = maxDynamicUrlPatterns
+        val cosmeticCap = maxCosmeticHosts
+
+        val isUltraLean = uniqueCap <= 200_000
+        val blockedSet = LongOpenHashSet(if (isUltraLean) 16_384 else 65_536)
+        val popupSet = LongOpenHashSet(if (isUltraLean) 2_048 else 8_192)
+        val unbreakSet = LongOpenHashSet(if (isUltraLean) 512 else 2_048)
+        val urlPatterns = LinkedHashSet<String>(urlCap)
+        val cosmeticByHost = LinkedHashMap<String, MutableList<String>>(if (isUltraLean) 64 else 256)
 
         // Seed built-in strict ad hosts first
         strictAdHosts.forEach { d ->
@@ -881,7 +919,7 @@ object EasyListEngine {
                                 if (bucket.size < MAX_SELECTORS_PER_HOST && selector !in bucket) {
                                     bucket.add(selector)
                                 }
-                            } else if (cosmeticByHost.size < MAX_COSMETIC_HOSTS) {
+                            } else if (cosmeticByHost.size < cosmeticCap) {
                                 cosmeticByHost[h] = mutableListOf(selector)
                             }
                         }
@@ -895,7 +933,7 @@ object EasyListEngine {
             if (line.startsWith("@@||") || forceUnbreakList) {
                 val stripped = line.removePrefix("@@").removePrefix("||")
                 val domain = extractPureDomain(stripped.substringBefore('^').substringBefore('$').substringBefore('/'))
-                if (domain != null && unbreakSet.size < MAX_UNBREAK_DOMAINS) {
+                if (domain != null && unbreakSet.size < unbreakCap) {
                     unbreakSet.add(hashDomain64(domain))
                 }
                 return
@@ -919,14 +957,14 @@ object EasyListEngine {
                     val domain = extractPureDomain(patternPart.removeSuffix("^"))
                     if (domain != null && !matchesSet(domain, protectedCoreHosts)) {
                         val h = hashDomain64(domain)
-                        if (isPopupOrDoc && popupSet.size < MAX_POPUP_DOMAINS) {
+                        if (isPopupOrDoc && popupSet.size < popupCap) {
                             popupSet.add(h)
                         }
-                        if (blockedSet.size < MAX_UNIQUE_DOMAINS) {
+                        if (blockedSet.size < uniqueCap) {
                             blockedSet.add(h)
                         }
                     }
-                } else if (urlPatterns.size < MAX_DYNAMIC_URL_PATTERNS && !patternPart.contains('*')) {
+                } else if (urlPatterns.size < urlCap && !patternPart.contains('*')) {
                     val cleanPattern = patternPart.replace("^", "/").lowercase(Locale.US)
                     if (cleanPattern.length in 10..64 && !isMediaResourceUrl(cleanPattern)) {
                         urlPatterns.add(cleanPattern)
@@ -946,7 +984,7 @@ object EasyListEngine {
                     body.substring(firstWs + 1).trimStart(' ', '\t').substringBefore(' ').substringBefore('\t')
                 } else ""
                 val domain = extractPureDomain(token)
-                if (domain != null && !matchesSet(domain, protectedCoreHosts) && blockedSet.size < MAX_UNIQUE_DOMAINS) {
+                if (domain != null && !matchesSet(domain, protectedCoreHosts) && blockedSet.size < uniqueCap) {
                     blockedSet.add(hashDomain64(domain))
                 }
                 return
@@ -954,7 +992,7 @@ object EasyListEngine {
 
             // 5. Plain domain line (used by OISD/HaGeZi/manual entries)
             val plainDomain = extractPureDomain(line.substringBefore('#').trim())
-            if (plainDomain != null && !matchesSet(plainDomain, protectedCoreHosts) && blockedSet.size < MAX_UNIQUE_DOMAINS) {
+            if (plainDomain != null && !matchesSet(plainDomain, protectedCoreHosts) && blockedSet.size < uniqueCap) {
                 blockedSet.add(hashDomain64(plainDomain))
             }
         }
@@ -1055,16 +1093,16 @@ object EasyListEngine {
             DataInputStream(BufferedInputStream(FileInputStream(binFile), 32_768)).use { inp ->
                 if (inp.readInt() != BIN_MAGIC) return null
                 val totalCount = inp.readInt()
-                val bLen = inp.readInt().coerceIn(0, MAX_UNIQUE_DOMAINS + strictAdHosts.size)
+                val bLen = inp.readInt().coerceIn(0, maxUniqueDomains + strictAdHosts.size)
                 val bArr = LongArray(bLen) { inp.readLong() }
-                val pLen = inp.readInt().coerceIn(0, MAX_POPUP_DOMAINS)
+                val pLen = inp.readInt().coerceIn(0, maxPopupDomains)
                 val pArr = LongArray(pLen) { inp.readLong() }
-                val uLen = inp.readInt().coerceIn(0, MAX_UNBREAK_DOMAINS)
+                val uLen = inp.readInt().coerceIn(0, maxUnbreakDomains)
                 val uArr = LongArray(uLen) { inp.readLong() }
-                val patLen = inp.readInt().coerceIn(0, MAX_DYNAMIC_URL_PATTERNS)
+                val patLen = inp.readInt().coerceIn(0, maxDynamicUrlPatterns)
                 val patterns = ArrayList<String>(patLen)
                 repeat(patLen) { patterns.add(inp.readUTF()) }
-                val cosLen = inp.readInt().coerceIn(0, MAX_COSMETIC_HOSTS)
+                val cosLen = inp.readInt().coerceIn(0, maxCosmeticHosts)
                 val cosmetics = HashMap<String, String>(cosLen)
                 repeat(cosLen) {
                     val h = inp.readUTF()

@@ -111,6 +111,7 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvItemActionMenuDialog
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
+import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
 import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
 import tv.shree.nexus.ui.components.tvFocusTrap
@@ -1203,16 +1204,22 @@ private fun BrowserLoadingProgressBar(
         )
 
         if (currentAlpha > 0.01f && currentProgress > 0.005f) {
-            val shimmerTransition = rememberInfiniteTransition(label = "browser_load_shimmer")
-            val sweepFraction by shimmerTransition.animateFloat(
-                initialValue = -0.25f,
-                targetValue = 1.25f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1250, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "browser_load_sweep"
-            )
+            val isLiteCrystal = tv.shree.nexus.ui.components.LocalCrystalQualityMode.current == tv.shree.nexus.model.CrystalQualityMode.LITE
+            val sweepFraction = if (isLiteCrystal) {
+                0.5f
+            } else {
+                val shimmerTransition = rememberInfiniteTransition(label = "browser_load_shimmer")
+                val animatedSweep by shimmerTransition.animateFloat(
+                    initialValue = -0.25f,
+                    targetValue = 1.25f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1250, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "browser_load_sweep"
+                )
+                animatedSweep
+            }
             val trackTint = palette.accent.copy(alpha = 0.14f * currentAlpha)
             val trackPulse = palette.focusHaloPrimary.copy(alpha = 0.24f * currentAlpha)
             val fillStart = palette.secondary.copy(alpha = currentAlpha)
@@ -2167,9 +2174,7 @@ private fun AddQuickSiteDialog(
                 Column(
                     modifier = Modifier
                         .width(metrics.dialogWidthMedium)
-                        .clip(RoundedCornerShape(tokens.radiusXl))
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                        .border(metrics.hairlineWidth, palette.glassHairline, RoundedCornerShape(tokens.radiusXl))
+                        .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                         .tvModalSurface(onDismiss = onDismiss)
                         .padding(metrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(tokens.spaceMd)
@@ -2438,8 +2443,7 @@ private fun BoxScope.BrowserViewportBanners(
         if (req != null) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(tokens.radiusLg))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusLg)
                     .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceMd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
@@ -2484,8 +2488,7 @@ private fun BoxScope.BrowserViewportBanners(
     ) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(tokens.radiusXl))
-                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                 .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceMd),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
@@ -2623,8 +2626,7 @@ private fun BoxScope.BrowserRootOverlays(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = metrics.padV, start = metrics.padH, end = metrics.padH)
-                .clip(RoundedCornerShape(tokens.radiusXl))
-                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
                 .padding(horizontal = tokens.spaceLg, vertical = tokens.spaceMd),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(tokens.spaceMd)
@@ -2726,8 +2728,7 @@ private fun BoxScope.BrowserRootOverlays(
                         modifier = Modifier
                             .nexusDialogSafePadding()
                             .width(ctxMetrics.dialogWidthCompact)
-                            .clip(RoundedCornerShape(ctxTokens.radiusXl))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .cinemaDialogSurface(palette = palette, cornerRadius = ctxTokens.radiusXl)
                             .tvModalSurface(onDismiss = { session.contextMenuTarget = null })
                             .padding(ctxMetrics.dialogInnerPad),
                         verticalArrangement = Arrangement.spacedBy(ctxTokens.spaceSm)

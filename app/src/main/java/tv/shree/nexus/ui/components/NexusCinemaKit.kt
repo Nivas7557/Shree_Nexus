@@ -1,6 +1,5 @@
 package tv.shree.nexus.ui.components
 
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -28,10 +27,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -480,16 +478,22 @@ fun CinemaShimmerGrid(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val transition = rememberInfiniteTransition(label = "cinema_shimmer_grid")
-    val pulse by transition.animateFloat(
-        initialValue = 0.30f,
-        targetValue = 0.72f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 820, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cinema_shimmer_pulse"
-    )
+    val isLiteCrystal = LocalCrystalQualityMode.current == tv.shree.nexus.model.CrystalQualityMode.LITE
+    val pulse = if (isLiteCrystal) {
+        0.52f
+    } else {
+        val transition = rememberInfiniteTransition(label = "cinema_shimmer_grid")
+        val animatedPulse by transition.animateFloat(
+            initialValue = 0.30f,
+            targetValue = 0.72f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "cinema_shimmer_pulse"
+        )
+        animatedPulse
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns.coerceAtLeast(1)),
         horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
@@ -537,8 +541,8 @@ fun CinemaShimmerGrid(
 }
 
 /**
- * Shared smoked-crystal glass surface modifier for all dialogs & drawers so every modal displays
- * a crisp Fresnel rim while keeping modal typography high-contrast and effortless to read.
+ * Shared translucent crystal glass surface modifier for all dialogs & drawers so ambient aurora glow
+ * transmits softly through crisp smoked-quartz glass with an upper specular glaze and Fresnel rim.
  */
 fun Modifier.cinemaDialogSurface(
     palette: NexusPalette,
@@ -546,19 +550,23 @@ fun Modifier.cinemaDialogSurface(
     borderColor: Color = palette.glassHairline
 ): Modifier {
     val shape = RoundedCornerShape(cornerRadius)
+    val topAlpha = if (palette.oledBlackMode) 0.84f else 0.78f
+    val midAlpha = if (palette.oledBlackMode) 0.87f else 0.81f
+    val bottomAlpha = if (palette.oledBlackMode) 0.90f else 0.85f
     val modalBg = Brush.linearGradient(
         colors = listOf(
-            androidx.compose.ui.graphics.lerp(palette.cardSurfaceBase, Color.White, 0.08f).copy(alpha = 0.94f),
-            palette.cardSurfaceBase.copy(alpha = 0.96f),
-            palette.bgBottom.copy(alpha = 0.97f)
+            androidx.compose.ui.graphics.lerp(palette.cardSurfaceBase, Color.White, 0.11f).copy(alpha = topAlpha),
+            palette.cardSurfaceBase.copy(alpha = midAlpha),
+            palette.bgBottom.copy(alpha = bottomAlpha)
         )
     )
+    val sheenAlpha = if (palette.oledBlackMode) 0.09f else 0.15f
     val rimBrush = if (borderColor == palette.danger || borderColor.alpha > 0.01f && borderColor != palette.glassHairline) {
         Brush.linearGradient(
             listOf(
-                Color.White.copy(alpha = 0.44f),
-                borderColor.copy(alpha = borderColor.alpha.coerceIn(0.28f, 0.72f)),
-                Color.White.copy(alpha = 0.34f)
+                Color.White.copy(alpha = 0.48f),
+                borderColor.copy(alpha = borderColor.alpha.coerceIn(0.32f, 0.76f)),
+                Color.White.copy(alpha = 0.36f)
             )
         )
     } else {
@@ -567,6 +575,45 @@ fun Modifier.cinemaDialogSurface(
     return this
         .clip(shape)
         .background(modalBg)
+        .drawWithCache {
+            val cr = cornerRadius.toPx()
+            val corner = CornerRadius(cr, cr)
+            val sheenH = (size.height * 0.22f).coerceIn(14.dp.toPx(), 42.dp.toPx())
+            val sheenBrush = Brush.verticalGradient(
+                colors = listOf(Color.White.copy(alpha = sheenAlpha), Color.Transparent),
+                startY = 0f,
+                endY = sheenH
+            )
+            val insetPx = 1.4.dp.toPx()
+            val innerCr = (cr - insetPx).coerceAtLeast(2f)
+            val innerCorner = CornerRadius(innerCr, innerCr)
+            val bevelStroke = Stroke(width = 0.65.dp.toPx())
+            val bevelBrush = Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = if (palette.oledBlackMode) 0.14f else 0.22f),
+                    Color.Transparent,
+                    palette.secondary.copy(alpha = 0.12f),
+                    Color.White.copy(alpha = 0.14f)
+                )
+            )
+            onDrawBehind {
+                drawRoundRect(
+                    brush = sheenBrush,
+                    topLeft = Offset.Zero,
+                    size = Size(size.width, sheenH),
+                    cornerRadius = corner
+                )
+                if (size.width > insetPx * 4f && size.height > insetPx * 4f) {
+                    drawRoundRect(
+                        brush = bevelBrush,
+                        topLeft = Offset(insetPx, insetPx),
+                        size = Size(size.width - insetPx * 2f, size.height - insetPx * 2f),
+                        cornerRadius = innerCorner,
+                        style = bevelStroke
+                    )
+                }
+            }
+        }
         .then(
             if (borderColor.alpha > 0.01f) {
                 Modifier.border(0.95.dp, rimBrush, shape)

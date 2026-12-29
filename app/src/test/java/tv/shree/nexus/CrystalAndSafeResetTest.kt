@@ -3,11 +3,33 @@ package tv.shree.nexus
 import android.content.Context
 import android.os.Looper
 import android.webkit.WebView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
@@ -39,14 +61,21 @@ import tv.shree.nexus.model.LiveTvBufferProfile
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.NexusThemePreset
 import tv.shree.nexus.model.StreamQualityCap
+import tv.shree.nexus.ui.components.AnchoredRollUpPopover
+import tv.shree.nexus.ui.components.LocalTvDpadDirector
 import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
 import tv.shree.nexus.ui.components.ProvideNexusResponsiveScale
 import tv.shree.nexus.ui.components.ShreePlaybackOverlay
 import tv.shree.nexus.ui.components.TvDpadDirector
 import tv.shree.nexus.ui.components.TvDpadLayer
+import tv.shree.nexus.ui.components.popoverAnchorHost
+import tv.shree.nexus.ui.components.rememberPopoverAnchorRegistry
 import tv.shree.nexus.ui.components.resolveCrystalQuality
 import tv.shree.nexus.ui.components.shouldThrottleRepeatDpadKey
 import tv.shree.nexus.ui.components.toPalette
+import tv.shree.nexus.ui.components.tvFocusDirections
+import tv.shree.nexus.ui.components.tvInteractive
+import tv.shree.nexus.ui.components.tvModalSurface
 import java.io.File
 import java.lang.ref.WeakReference
 
@@ -268,5 +297,168 @@ class CrystalAndSafeResetTest {
         } finally {
             player.release()
         }
+    }
+
+    @Test
+    fun nestedModalDirector_onlyRestoresFocusWhenTopModalPops() {
+        val director = TvDpadDirector()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        try {
+            val baseModal = TvDpadLayer(layerId = "BaseOsd", scope = scope, rowTolerancePx = 24f)
+            val topModal = TvDpadLayer(layerId = "NestedPopup", scope = scope, rowTolerancePx = 24f)
+
+            director.pushModalLayer(baseModal)
+            director.pushModalLayer(topModal)
+            assertTrue(director.isTopModal(topModal))
+            assertFalse(director.isTopModal(baseModal))
+
+            // Popping an underlying layer must NOT make baseModal become top or steal focus
+            director.popModalLayer(baseModal, restoreUnderlyingFocus = true)
+            assertTrue(director.isTopModal(topModal))
+
+            // Popping the top modal empties stack cleanly
+            director.popModalLayer(topModal, restoreUnderlyingFocus = true)
+            assertFalse(director.hasOpenModal())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class, ExperimentalTestApi::class)
+    @Test
+    fun tvFocusDirections_honorsExplicitDpadTargetsAndCancelBeforeGeometricSearch() {
+        var focusedTag = ""
+        val director = TvDpadDirector()
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalTvDpadDirector provides director) {
+                val firstReq = remember { FocusRequester() }
+                val secondReq = remember { FocusRequester() }
+                val thirdReq = remember { FocusRequester() }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    firstReq.requestFocus()
+                }
+                Column(modifier = Modifier.fillMaxSize().tvModalSurface()) {
+                    Row {
+                        Box(
+                            modifier = Modifier
+                                .size(80.dp)
+                                .testTag("btn_first")
+                                .focusRequester(firstReq)
+                                .tvFocusDirections(right = thirdReq, left = FocusRequester.Cancel)
+                                .onFocusChanged { if (it.isFocused) focusedTag = "btn_first" }
+                                .tvInteractive {}
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(80.dp)
+                                .testTag("btn_second")
+                                .focusRequester(secondReq)
+                                .onFocusChanged { if (it.isFocused) focusedTag = "btn_second" }
+                                .tvInteractive {}
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(80.dp)
+                                .testTag("btn_third")
+                                .focusRequester(thirdReq)
+                                .tvFocusDirections(left = firstReq)
+                                .onFocusChanged { if (it.isFocused) focusedTag = "btn_third" }
+                                .tvInteractive {}
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertEquals("btn_first", focusedTag)
+
+        // Left is explicitly Cancel -> focus stays locked on btn_first
+        composeRule.onNodeWithTag("btn_first").performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.waitForIdle()
+        assertEquals("btn_first", focusedTag)
+
+        // Right is explicitly routed to btn_third, skipping geometric neighbor btn_second
+        composeRule.onNodeWithTag("btn_first").performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.waitForIdle()
+        assertEquals("btn_third", focusedTag)
+
+        // Left from btn_third explicitly returns to btn_first
+        composeRule.onNodeWithTag("btn_third").performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.waitForIdle()
+        assertEquals("btn_first", focusedTag)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class, ExperimentalTestApi::class)
+    @Config(qualifiers = "w1280dp-h720dp")
+    @Test
+    fun anchoredRollUpPopover_shiftsFocusToCascadingSubmenuAndBack() {
+        val director = TvDpadDirector()
+        val settings = NexusSettingsState()
+        val palette = settings.theme.toPalette(vibranceMode = settings.vibranceMode, oledBlackMode = settings.oledBlackMode)
+        var pickedLabel = ""
+        var focusedTag = ""
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalTvDpadDirector provides director) {
+                ProvideNexusResponsiveScale(userScaleFactor = 1.0f) {
+                    ProvideNexusDesignTokens(isLeanbackMode = true) {
+                        val registry = rememberPopoverAnchorRegistry()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .popoverAnchorHost(registry)
+                        ) {
+                            AnchoredRollUpPopover(
+                                visible = true,
+                                registry = registry,
+                                anchorKey = "tools_test",
+                                width = 280.dp,
+                                palette = palette,
+                                onDismiss = {},
+                                secondaryVisible = true,
+                                secondaryWidth = 280.dp,
+                                secondaryContent = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(200.dp, 48.dp)
+                                            .testTag("anchored_popover_secondary_item_track_en")
+                                            .onFocusChanged { if (it.isFocused) focusedTag = "secondary" }
+                                            .tvInteractive(onClick = { pickedLabel = "English CC" })
+                                    ) {
+                                        Text("English CC")
+                                    }
+                                }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(200.dp, 48.dp)
+                                        .testTag("anchored_popover_item_sub_item")
+                                        .onFocusChanged { if (it.isFocused) focusedTag = "primary" }
+                                        .tvInteractive(onClick = { pickedLabel = "Primary" })
+                                ) {
+                                    Text("Online Subtitles")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.mainClock.advanceTimeBy(120L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("anchored_popover_item_sub_item").assertIsDisplayed()
+        composeRule.onNodeWithTag("anchored_popover_secondary_item_track_en").assertIsDisplayed()
+
+        // Pressing D-Pad Center invokes the secondary item cleanly; D-Pad Left crosses back to primary pane
+        composeRule.onNodeWithTag("anchored_popover_secondary_item_track_en").performKeyInput {
+            pressKey(Key.DirectionCenter)
+            pressKey(Key.DirectionLeft)
+        }
+        composeRule.waitForIdle()
+        assertEquals("English CC", pickedLabel)
+        assertEquals("primary", focusedTag)
     }
 }

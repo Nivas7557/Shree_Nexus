@@ -3,8 +3,10 @@ package tv.shree.nexus.engine
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -153,6 +155,21 @@ object NexusHttpUtils {
             }
             fallbackAddr
         }.getOrNull()
+    }
+
+    // Read an InputStream up to maxBytes so corrupt or oversized HTTP bodies never trigger OOM on low-RAM TVs
+    fun readCappedBytes(input: InputStream, maxBytes: Int = 2 * 1024 * 1024): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (total < maxBytes) {
+            val toRead = minOf(buf.size, maxBytes - total)
+            val n = input.read(buf, 0, toRead)
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return out.toByteArray()
     }
 
     // Identify virtual/VPN/container interface names that should never be advertised as a LAN IP

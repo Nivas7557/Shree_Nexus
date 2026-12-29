@@ -100,13 +100,14 @@ fun Modifier.tvSkipFocus(): Modifier = this.focusProperties { canFocus = false }
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvFocusTrap(
     enabled: Boolean = true,
-    onDismiss: (() -> Unit)? = null
+    onDismiss: (() -> Unit)? = null,
+    modalLayer: TvDpadLayer? = null
 ): Modifier = composed {
     val latestDismiss by rememberUpdatedState(onDismiss)
     var backArmed by remember { mutableStateOf(false) }
 
     this
-        .tvDpadModalLayer(enabled = enabled)
+        .tvDpadModalLayer(enabled = enabled, externalLayer = modalLayer)
         .onFocusChanged { state ->
             if (!state.hasFocus) {
                 backArmed = false
@@ -152,10 +153,12 @@ fun Modifier.tvFocusTrap(
  */
 fun Modifier.tvModalSurface(
     onDismiss: (() -> Unit)? = null,
-    lockFocusExit: Boolean = true
+    lockFocusExit: Boolean = true,
+    modalLayer: TvDpadLayer? = null
 ): Modifier = this.tvFocusTrap(
     enabled = lockFocusExit,
-    onDismiss = onDismiss
+    onDismiss = onDismiss,
+    modalLayer = modalLayer
 )
 
 /**

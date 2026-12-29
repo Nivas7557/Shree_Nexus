@@ -83,6 +83,7 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
+import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
@@ -1188,8 +1189,7 @@ fun YourTubeScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(metrics.radiusXl))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .cinemaDialogSurface(palette = palette, cornerRadius = metrics.radiusXl)
                             .padding(horizontal = metrics.gapLg, vertical = metrics.gapLg)
                     ) {
                         CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(metrics.badgeSquareSize))
@@ -1259,8 +1259,7 @@ fun YourTubeScreen(
                         modifier = Modifier
                             .width(menuMetrics.dialogWidthCompact)
                             .heightIn(max = menuMetrics.dialogMaxHeight)
-                            .clip(RoundedCornerShape(menuTokens.radiusXl))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .cinemaDialogSurface(palette = palette, cornerRadius = menuTokens.radiusXl)
                             .tvModalSurface(onDismiss = { selectedChannelForMenu = null })
                             .padding(menuMetrics.dialogInnerPad),
                         verticalArrangement = Arrangement.spacedBy(menuMetrics.gapMd)
@@ -1330,16 +1329,22 @@ private fun YourTubeShimmerLoadingGrid(
     label: String
 ) {
     val metrics = LocalNexusMetrics.current
-    val transition = rememberInfiniteTransition(label = "ytShimmer")
-    val pulse by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.60f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 780, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ytShimmerAlpha"
-    )
+    val isLiteCrystal = tv.shree.nexus.ui.components.LocalCrystalQualityMode.current == tv.shree.nexus.model.CrystalQualityMode.LITE
+    val pulse = if (isLiteCrystal) {
+        0.42f
+    } else {
+        val transition = rememberInfiniteTransition(label = "ytShimmer")
+        val animatedPulse by transition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 0.60f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 780, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ytShimmerAlpha"
+        )
+        animatedPulse
+    }
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)

@@ -316,11 +316,7 @@ object ExoPlayerPool {
             .build()
             .apply {
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                videoChangeFrameRateStrategy = if (config.decoderPriority == DecoderPriority.AUTO) {
-                    C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
-                } else {
-                    C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
-                }
+                videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
             }
     }
 

@@ -194,7 +194,7 @@ fun LiveTvFullscreenControlsOverlay(
         modifier = Modifier
             .fillMaxSize()
             .tvFocusTrap(
-                enabled = !hasOpenSubOverlay,
+                enabled = true,
                 onDismiss = if (!hasOpenSubOverlay) onHideOsd else null
             )
     ) {
@@ -714,8 +714,7 @@ fun LiveTvFullscreenControlsOverlay(
             Column(
                 modifier = Modifier
                     .width(metrics.scaledDp(228f))
-                    .clip(RoundedCornerShape(tokens.radiusLg))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusLg)
                     .tvModalSurface(onDismiss = onDismissSleepMenu, lockFocusExit = true)
                     .padding(tokens.spaceMd),
                 verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
