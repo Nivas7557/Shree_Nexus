@@ -1,7 +1,6 @@
 package tv.shree.nexus.ui.components
 
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,8 +29,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.material3.LocalTextStyle
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -59,14 +56,12 @@ fun NexusSidebar(
     isCollapsed: Boolean = false,
     animateLogo: Boolean = false,
     externalFocusRequester: FocusRequester? = null,
-    focusGate: TvWorkspaceFocusGate? = null,
     onFocusWithinChanged: (Boolean) -> Unit = {},
     onSelect: (NavDestination) -> Unit,
     onEnterWorkspace: (NavDestination) -> Unit = onSelect
 ) {
     val tokens = LocalNexusTokens.current
     val metrics = LocalNexusMetrics.current
-    var sidebarHasFocus by remember { mutableStateOf(false) }
     val navRequesters = remember {
         NavDestination.entries.associateWith { FocusRequester() }
     }
@@ -93,20 +88,17 @@ fun NexusSidebar(
     BoxWithConstraints(
         modifier = modifier
             .tvDpadIsolate()
-            // Smoked-crystal frosted navigation rail melting cleanly into the atmospheric canvas
+            // Deep frosted rail melting cleanly into the atmospheric canvas (pure black in OLED mode)
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.92f) else palette.cardSurfaceBase.copy(alpha = 0.84f),
-                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.64f) else palette.bgMid.copy(alpha = 0.56f),
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.90f) else palette.solidBg.copy(alpha = 0.78f),
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.56f) else palette.bgMid.copy(alpha = 0.42f),
                         Color.Transparent
                     )
                 )
             )
-            .onFocusChanged { state ->
-                sidebarHasFocus = state.hasFocus
-                onFocusWithinChanged(state.hasFocus)
-            }
+            .onFocusChanged { state -> onFocusWithinChanged(state.hasFocus) }
     ) {
         val compactRail = isCollapsed || maxWidth < metrics.scaledDp(88f, 72f, 108f)
 
@@ -125,15 +117,9 @@ fun NexusSidebar(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    // Deterministic TV entry: Back from workspace lands cleanly on the active tab; reject accidental workspace leaks
+                    // Deterministic TV entry: Back from workspace lands cleanly on the active tab
                     .focusProperties {
-                        enter = {
-                            if (focusGate == null || sidebarHasFocus || focusGate.allowSidebarExitOnce) {
-                                activeItemRequester
-                            } else {
-                                FocusRequester.Cancel
-                            }
-                        }
+                        enter = { activeItemRequester }
                         left = FocusRequester.Cancel
                         right = FocusRequester.Cancel
                     }
@@ -242,7 +228,7 @@ fun NexusSidebar(
                 }
             }
 
-            // Crisp vertical crystal Fresnel light refraction seam between rail and workspace canvas
+            // Whisper-thin vertical edge light dissolve between rail and workspace canvas
             Box(
                 modifier = Modifier
                     .width(metrics.hairlineWidth)
@@ -251,9 +237,9 @@ fun NexusSidebar(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.White.copy(alpha = 0.30f),
-                                palette.accent.copy(alpha = 0.28f),
-                                Color.White.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.08f),
+                                palette.accent.copy(alpha = 0.16f),
+                                Color.White.copy(alpha = 0.06f),
                                 Color.Transparent
                             )
                         )
@@ -289,26 +275,24 @@ private fun SidebarNavItem(
     val metrics = LocalNexusMetrics.current
     var isFocused by remember { mutableStateOf(false) }
 
-    // Keep animation State handles so focus slide and bar-scale stay inside graphicsLayer with zero recomposition
-    val slideXState = animateDpAsState(
+    val slideX by animateDpAsState(
         targetValue = when {
             compactRail -> 0.dp
             isFocused -> metrics.gapXs * 0.85f
             isSelected -> metrics.gapXs * 0.35f
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "sidebarItemSlide"
     )
-    val maxIndicatorHeight = iconSize + metrics.gapXs
-    val indicatorScaleYState = animateFloatAsState(
+    val indicatorHeight by animateDpAsState(
         targetValue = when {
-            isFocused -> 1.0f
-            isSelected -> 0.85f
-            else -> 0f
+            isFocused -> iconSize + metrics.gapXs
+            isSelected -> iconSize
+            else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
-        label = "sidebarBarScale"
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
+        label = "sidebarBarHeight"
     )
 
     Row(
@@ -316,7 +300,7 @@ private fun SidebarNavItem(
             .fillMaxWidth()
             .height(itemHeight)
             .graphicsLayer {
-                translationX = slideXState.value.toPx()
+                translationX = slideX.toPx()
             }
             .focusProperties {
                 up = upRequester ?: FocusRequester.Cancel
@@ -374,13 +358,11 @@ private fun SidebarNavItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (compactRail) Arrangement.Center else Arrangement.spacedBy(itemSpacing)
     ) {
-        // Scale active/focused sidebar accent bar via GPU transform instead of relayouting DP height
         if (!compactRail && (isSelected || isFocused)) {
             Box(
                 modifier = Modifier
                     .width(if (isFocused) metrics.scaledDp(4f, 3f, 5f) else metrics.scaledDp(3.2f, 2.5f, 4f))
-                    .height(maxIndicatorHeight)
-                    .graphicsLayer { scaleY = indicatorScaleYState.value }
+                    .height(indicatorHeight)
                     .background(
                         brush = Brush.verticalGradient(
                             if (isFocused) {
@@ -437,7 +419,6 @@ private fun SidebarNavItem(
                 Text(
                     text = badge,
                     color = Color.Black,
-                    style = LocalTextStyle.current.copy(shadow = Shadow.None),
                     fontFamily = NexusMonoFont,
                     fontSize = metrics.microSp,
                     fontWeight = FontWeight.Bold,
@@ -471,7 +452,7 @@ fun NexusPhoneBottomNav(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        palette.cardSurfaceBase.copy(alpha = 0.90f),
+                        palette.solidBg.copy(alpha = 0.88f),
                         palette.solidBg.copy(alpha = 0.97f)
                     )
                 )
@@ -486,9 +467,7 @@ fun NexusPhoneBottomNav(
                     Brush.horizontalGradient(
                         listOf(
                             Color.Transparent,
-                            Color.White.copy(alpha = 0.42f),
-                            palette.accent.copy(alpha = 0.36f),
-                            Color.White.copy(alpha = 0.36f),
+                            palette.accent.copy(alpha = 0.32f),
                             Color.Transparent
                         )
                     )

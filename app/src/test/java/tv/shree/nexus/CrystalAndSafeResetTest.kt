@@ -71,9 +71,7 @@ import tv.shree.nexus.ui.components.TvDpadLayer
 import tv.shree.nexus.ui.components.popoverAnchorHost
 import tv.shree.nexus.ui.components.rememberPopoverAnchorRegistry
 import tv.shree.nexus.ui.components.resolveCrystalQuality
-import tv.shree.nexus.ui.components.shouldThrottleRepeatDpadKey
 import tv.shree.nexus.ui.components.toPalette
-import tv.shree.nexus.ui.components.tvFocusDirections
 import tv.shree.nexus.ui.components.tvInteractive
 import tv.shree.nexus.ui.components.tvModalSurface
 import java.io.File
@@ -224,19 +222,14 @@ class CrystalAndSafeResetTest {
     }
 
     @Test
-    fun dpadRepeatThrottle_blocksFastRepeatsAndDirectorDebugStateTracksLayers() {
-        assertFalse(shouldThrottleRepeatDpadKey(repeatCount = 0, nowMs = 1000L, lastDispatchMs = 995L))
-        assertTrue(shouldThrottleRepeatDpadKey(repeatCount = 1, nowMs = 1040L, lastDispatchMs = 1000L))
-        assertFalse(shouldThrottleRepeatDpadKey(repeatCount = 2, nowMs = 1100L, lastDispatchMs = 1000L))
-
+    fun directorModalStack_tracksOpenAndTopModal() {
         val director = TvDpadDirector()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         try {
             val layer = TvDpadLayer(layerId = "SettingsModal", scope = scope, rowTolerancePx = 24f)
             director.pushModalLayer(layer)
-            val debugState = director.debugFocusState()
-            assertTrue(debugState.contains("SettingsModal"))
-            assertTrue(debugState.contains("modals="))
+            assertTrue(director.hasOpenModal())
+            assertTrue(director.isTopModal(layer))
         } finally {
             scope.cancel()
         }
@@ -324,71 +317,7 @@ class CrystalAndSafeResetTest {
         }
     }
 
-    @OptIn(ExperimentalComposeUiApi::class, ExperimentalTestApi::class)
-    @Test
-    fun tvFocusDirections_honorsExplicitDpadTargetsAndCancelBeforeGeometricSearch() {
-        var focusedTag = ""
-        val director = TvDpadDirector()
 
-        composeRule.setContent {
-            CompositionLocalProvider(LocalTvDpadDirector provides director) {
-                val firstReq = remember { FocusRequester() }
-                val secondReq = remember { FocusRequester() }
-                val thirdReq = remember { FocusRequester() }
-                androidx.compose.runtime.LaunchedEffect(Unit) {
-                    firstReq.requestFocus()
-                }
-                Column(modifier = Modifier.fillMaxSize().tvModalSurface()) {
-                    Row {
-                        Box(
-                            modifier = Modifier
-                                .size(80.dp)
-                                .testTag("btn_first")
-                                .focusRequester(firstReq)
-                                .tvFocusDirections(right = thirdReq, left = FocusRequester.Cancel)
-                                .onFocusChanged { if (it.isFocused) focusedTag = "btn_first" }
-                                .tvInteractive {}
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(80.dp)
-                                .testTag("btn_second")
-                                .focusRequester(secondReq)
-                                .onFocusChanged { if (it.isFocused) focusedTag = "btn_second" }
-                                .tvInteractive {}
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(80.dp)
-                                .testTag("btn_third")
-                                .focusRequester(thirdReq)
-                                .tvFocusDirections(left = firstReq)
-                                .onFocusChanged { if (it.isFocused) focusedTag = "btn_third" }
-                                .tvInteractive {}
-                        )
-                    }
-                }
-            }
-        }
-
-        composeRule.waitForIdle()
-        assertEquals("btn_first", focusedTag)
-
-        // Left is explicitly Cancel -> focus stays locked on btn_first
-        composeRule.onNodeWithTag("btn_first").performKeyInput { pressKey(Key.DirectionLeft) }
-        composeRule.waitForIdle()
-        assertEquals("btn_first", focusedTag)
-
-        // Right is explicitly routed to btn_third, skipping geometric neighbor btn_second
-        composeRule.onNodeWithTag("btn_first").performKeyInput { pressKey(Key.DirectionRight) }
-        composeRule.waitForIdle()
-        assertEquals("btn_third", focusedTag)
-
-        // Left from btn_third explicitly returns to btn_first
-        composeRule.onNodeWithTag("btn_third").performKeyInput { pressKey(Key.DirectionLeft) }
-        composeRule.waitForIdle()
-        assertEquals("btn_first", focusedTag)
-    }
 
     @OptIn(ExperimentalComposeUiApi::class, ExperimentalTestApi::class)
     @Config(qualifiers = "w1280dp-h720dp")

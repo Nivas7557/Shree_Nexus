@@ -9,11 +9,10 @@ import tv.shree.nexus.model.ThemeSurfaceStyle
 import tv.shree.nexus.model.ThemeVibranceMode
 
 /**
- * Immutable runtime color and liquid-crystal dark cinema palette resolved from [NexusThemePreset],
+ * Immutable runtime color and jewel-tone dark cinema palette resolved from [NexusThemePreset],
  * [ThemeSurfaceStyle], [ThemeVibranceMode], and OLED Pure Black mode.
- * Pre-computes all smoked-crystal card fills, diagonal Fresnel specular rim borders, and glass
- * glazes once so 60fps Android TV grids allocate zero Brush objects per frame while preserving
- * crystal-clear text legibility across every screen.
+ * Pre-computes all card/border brushes once so 60fps Android TV grids allocate zero Brush objects
+ * per frame while applying crisp 60-30-10 focus contrast.
  */
 @Immutable
 data class NexusPalette(
@@ -27,165 +26,116 @@ data class NexusPalette(
     val secondary: Color,
     val danger: Color = Color(0xFFFF5C72),
     val textPrimary: Color = Color(0xFFFFFFFF),
-    val textSecondary: Color = Color(0xFFF1F6FB),
-    val textMuted: Color = Color(0xFFCBD7E3),
-    val glassHairline: Color = Color(0x46FFFFFF),
+    val textSecondary: Color = Color(0xFFD6DEE8),
+    val textMuted: Color = Color(0xFFA0AEBD),
+    val glassHairline: Color = Color(0x18FFFFFF),
     val isMultiGradient: Boolean = true,
     val vibranceMultiplier: Float = 1.0f,
     val oledBlackMode: Boolean = false,
     val rootGradient: Brush
 ) {
-    // Rich smoked-crystal glass base (dark enough behind white text for effortless 10-foot legibility)
+    // Rich dark glass surface base (drops cleanly to near-pure OLED black when OLED mode is active)
     val cardSurfaceBase: Color = if (oledBlackMode) {
-        lerp(Color(0xFF06080A), accent, (0.055f * vibranceMultiplier).coerceAtMost(0.11f))
+        lerp(Color(0xFF040406), accent, (0.045f * vibranceMultiplier).coerceAtMost(0.10f))
     } else {
         lerp(
-            lerp(Color(0xFF080D11), solidBg, 0.84f),
+            lerp(Color(0xFF080A0F), solidBg, 0.85f),
             accent,
-            (0.065f * vibranceMultiplier).coerceAtMost(0.14f)
+            (0.055f * vibranceMultiplier).coerceAtMost(0.12f)
         )
     }
 
-    // High-luminance readable accent tint for labels over dark frosted glass
-    val accentReadable: Color = lerp(accent, Color.White, 0.14f)
-
     // Vibrant luminous halo colors for unmistakable 10-foot Android TV focus glow rings
-    val focusHaloPrimary: Color = lerp(accent, Color.White, 0.28f)
+    val focusHaloPrimary: Color = lerp(accent, Color.White, 0.22f)
     val focusHaloSecondary: Color = if (isMultiGradient) {
-        lerp(secondary, glow, 0.42f)
+        lerp(secondary, glow, 0.40f)
     } else {
         lerp(glow, accent, 0.50f)
     }
 
-    // 60-30-10 focused crystal prism card fill: glossy specular jewel top + contrast-safe dark floor
+    // 60-30-10 focused card fill: bold jewel-tone gradient pop against quiet dark resting surfaces
     private val focusedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         val v = vibranceMultiplier
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(lerp(cardSurfaceBase, Color.White, 0.14f), accent, (0.36f * v).coerceIn(0.22f, 0.56f)).copy(alpha = 0.94f),
-                    lerp(cardSurfaceBase, secondary, (0.22f * v).coerceIn(0.12f, 0.38f)).copy(alpha = 0.90f),
-                    lerp(bgBottom, glow, (0.18f * v).coerceIn(0.08f, 0.30f)).copy(alpha = 0.96f)
+                    lerp(cardSurfaceBase, accent, (0.34f * v).coerceIn(0.20f, 0.56f)).copy(alpha = 0.96f),
+                    lerp(cardSurfaceBase, secondary, (0.24f * v).coerceIn(0.14f, 0.42f)).copy(alpha = 0.94f),
+                    lerp(bgBottom, glow, (0.20f * v).coerceIn(0.10f, 0.34f)).copy(alpha = 0.97f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    lerp(lerp(cardSurfaceBase, Color.White, 0.12f), accent, (0.32f * v).coerceIn(0.20f, 0.50f)).copy(alpha = 0.95f),
-                    lerp(cardSurfaceBase, glow, (0.16f * v).coerceIn(0.08f, 0.28f)).copy(alpha = 0.96f)
+                    lerp(cardSurfaceBase, accent, (0.30f * v).coerceIn(0.18f, 0.50f)).copy(alpha = 0.96f),
+                    lerp(cardSurfaceBase, glow, (0.16f * v).coerceIn(0.08f, 0.30f)).copy(alpha = 0.97f)
                 )
             )
         }
     }
 
-    // Selected crystal card fill: glowing translucent frosted tint with clean dark floor for white/accent text
+    // Selected card fill: clean translucent jewel wash separating active items/channels effortlessly
     private val selectedCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         val v = vibranceMultiplier
-        val frostLift = lerp(cardSurfaceBase, Color.White, 0.09f)
         if (isMultiGradient) {
             Brush.linearGradient(
                 colors = listOf(
-                    lerp(frostLift, accent, (0.22f * v).coerceIn(0.14f, 0.36f)).copy(alpha = 0.80f),
-                    lerp(cardSurfaceBase, secondary, (0.13f * v).coerceIn(0.07f, 0.24f)).copy(alpha = 0.76f),
-                    lerp(bgBottom, cardSurfaceBase, 0.72f).copy(alpha = 0.86f)
+                    lerp(cardSurfaceBase, accent, (0.20f * v).coerceIn(0.12f, 0.34f)).copy(alpha = 0.78f),
+                    lerp(cardSurfaceBase, secondary, (0.12f * v).coerceIn(0.06f, 0.24f)).copy(alpha = 0.72f),
+                    lerp(bgBottom, cardSurfaceBase, 0.72f).copy(alpha = 0.78f)
                 )
             )
         } else {
             Brush.verticalGradient(
                 colors = listOf(
-                    lerp(frostLift, accent, (0.20f * v).coerceIn(0.12f, 0.32f)).copy(alpha = 0.82f),
-                    cardSurfaceBase.copy(alpha = 0.88f)
+                    lerp(cardSurfaceBase, accent, (0.18f * v).coerceIn(0.10f, 0.30f)).copy(alpha = 0.78f),
+                    cardSurfaceBase.copy(alpha = 0.80f)
                 )
             )
         }
     }
 
-    // Frosted smoked-crystal resting surface: diagonal top light frost + high-contrast optical depth for white text
+    // Quiet resting dark glass surface so ONLY focused/selected items burst with jewel color
     private val idleCardBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
-        val topAlpha = if (oledBlackMode) 0.54f else 0.62f
-        val midAlpha = if (oledBlackMode) 0.48f else 0.54f
-        val botAlpha = if (oledBlackMode) 0.68f else 0.72f
-        val frostedTop = lerp(cardSurfaceBase, Color.White, if (oledBlackMode) 0.08f else 0.12f)
-        val midTint = lerp(cardSurfaceBase, secondary, if (isMultiGradient) 0.07f else 0.03f)
-        val deepFloor = if (oledBlackMode) Color(0xFF040507) else lerp(bgBottom, Color(0xFF05080B), 0.34f)
-        Brush.linearGradient(
+        val topAlpha = if (oledBlackMode) 0.34f else 0.42f
+        val botAlpha = if (oledBlackMode) 0.46f else 0.54f
+        val frostedTop = lerp(cardSurfaceBase, Color.White, 0.045f)
+        val deepFloor = if (oledBlackMode) Color(0xFF030304) else lerp(bgBottom, Color(0xFF050608), 0.40f)
+        Brush.verticalGradient(
             colors = listOf(
                 frostedTop.copy(alpha = topAlpha),
-                midTint.copy(alpha = midAlpha),
                 deepFloor.copy(alpha = botAlpha)
             )
         )
     }
 
-    // Elevated frosted crystal pane brush for Settings cards, telemetry pills, and glass side rails
-    val crystalPanelBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
-        val topAlpha = if (oledBlackMode) 0.46f else 0.56f
-        val midAlpha = if (oledBlackMode) 0.38f else 0.46f
-        val botAlpha = if (oledBlackMode) 0.58f else 0.64f
-        val frostHighlight = lerp(cardSurfaceBase, Color.White, if (oledBlackMode) 0.07f else 0.11f)
-        val midQuartz = lerp(cardSurfaceBase, glow, if (isMultiGradient) 0.06f else 0.03f)
-        val deepFloor = if (oledBlackMode) Color(0xFF030406) else lerp(bgBottom, cardSurfaceBase, 0.60f)
-        Brush.linearGradient(
-            colors = listOf(
-                frostHighlight.copy(alpha = topAlpha),
-                midQuartz.copy(alpha = midAlpha),
-                deepFloor.copy(alpha = botAlpha)
-            )
-        )
-    }
-
-    // Diagonal Fresnel liquid-crystal focus border: crisp corner highlights + luminous accent band
+    // Crisp specular jewel-tone focus rim engineered for instant legibility from 10 feet away
     private val focusedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
         val v = vibranceMultiplier
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = (0.92f * v).coerceIn(0.75f, 1.0f)),
-                lerp(Color.White, accent, 0.38f).copy(alpha = (0.68f * v).coerceIn(0.50f, 0.92f)),
-                focusHaloSecondary.copy(alpha = (0.58f * v).coerceIn(0.42f, 0.85f)),
-                lerp(Color.White, secondary, 0.35f).copy(alpha = (0.72f * v).coerceIn(0.52f, 0.95f)),
-                Color.White.copy(alpha = (0.86f * v).coerceIn(0.68f, 0.98f))
+                Color.White.copy(alpha = (0.82f * v).coerceIn(0.58f, 0.96f)),
+                lerp(Color.White, accent, 0.45f).copy(alpha = (0.90f * v).coerceIn(0.65f, 1.0f)),
+                focusHaloSecondary.copy(alpha = (0.72f * v).coerceIn(0.48f, 0.94f)),
+                accent.copy(alpha = (0.85f * v).coerceIn(0.60f, 1.0f))
             )
         )
     }
 
-    // Selected crystal rim: distinct jewel corner glint separating active channels/tiles effortlessly
     private val selectedBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
-        val v = vibranceMultiplier
-        Brush.linearGradient(
+        Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = (0.64f * v).coerceIn(0.46f, 0.82f)),
-                accent.copy(alpha = (0.48f * v).coerceIn(0.32f, 0.72f)),
-                secondary.copy(alpha = (0.24f * v).coerceIn(0.16f, 0.42f)),
-                accent.copy(alpha = (0.42f * v).coerceIn(0.28f, 0.64f)),
-                Color.White.copy(alpha = (0.52f * v).coerceIn(0.36f, 0.72f))
+                accent.copy(alpha = 0.24f),
+                Color.Transparent
             )
         )
     }
 
-    // Resting Fresnel crystal rim: signature white-mist top-left & bottom-right glass refraction edge
     private val idleBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
-        val damp = if (oledBlackMode) 0.72f else 1.0f
-        Brush.linearGradient(
+        Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.44f * damp),
-                lerp(Color.White, secondary, 0.28f).copy(alpha = 0.16f * damp),
-                accent.copy(alpha = 0.08f * damp),
-                lerp(Color.White, accent, 0.24f).copy(alpha = 0.18f * damp),
-                Color.White.copy(alpha = 0.36f * damp)
-            )
-        )
-    }
-
-    // Soft subtle crystal rim for large structural containers & dialogs
-    val crystalPanelBorderBrush: Brush by lazy(LazyThreadSafetyMode.NONE) {
-        val damp = if (oledBlackMode) 0.76f else 1.0f
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.38f * damp),
-                Color.White.copy(alpha = 0.12f * damp),
-                accent.copy(alpha = 0.14f * damp),
-                Color.White.copy(alpha = 0.10f * damp),
-                Color.White.copy(alpha = 0.30f * damp)
+                Color.White.copy(alpha = 0.06f),
+                Color.Transparent
             )
         )
     }

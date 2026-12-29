@@ -1,6 +1,8 @@
 package tv.shree.nexus.ui.screens
 
 import android.net.Uri
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -266,77 +268,82 @@ private fun LeanbackHeroSpotlightCard(
             .background(heroBgBrush)
             .padding(horizontal = metrics.padH, vertical = metrics.padV)
     ) {
-        // Update hero spotlight directly without Crossfade subtree teardown during rapid D-pad browsing
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+        Crossfade(
+            targetState = spotlight,
+            animationSpec = tween(durationMillis = 135),
+            label = "leanback_hero_crossfade"
+        ) { activeSpotlight ->
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = spotlight.badge,
-                            color = Color.Black,
-                            fontFamily = NexusMonoFont,
-                            fontSize = metrics.microSp,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(metrics.radiusPill))
-                                .background(palette.accent)
-                                .padding(horizontal = metrics.gapMd, vertical = metrics.scaledDp(2.5f))
-                        )
-                        Text(
-                            text = spotlight.hint,
-                            color = palette.accent,
-                            fontSize = metrics.labelSp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                        ) {
+                            Text(
+                                text = activeSpotlight.badge,
+                                color = Color.Black,
+                                fontFamily = NexusMonoFont,
+                                fontSize = metrics.microSp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(metrics.radiusPill))
+                                    .background(palette.accent)
+                                    .padding(horizontal = metrics.gapMd, vertical = metrics.scaledDp(2.5f))
+                            )
+                            Text(
+                                text = activeSpotlight.hint,
+                                color = palette.accent,
+                                fontSize = metrics.labelSp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        ShreeVpnTriggerPill(
+                            settings = settings,
+                            palette = palette,
+                            modifier = Modifier.testTag("video_hub_leanback_vpn_btn"),
+                            onClick = onOpenVpn
                         )
                     }
-                    ShreeVpnTriggerPill(
-                        settings = settings,
-                        palette = palette,
-                        modifier = Modifier.testTag("video_hub_leanback_vpn_btn"),
-                        onClick = onOpenVpn
+                    Text(
+                        text = activeSpotlight.title,
+                        color = palette.textPrimary,
+                        fontFamily = NexusDisplayFont,
+                        fontSize = metrics.heroTitleSp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = activeSpotlight.subtitle,
+                        color = palette.textSecondary,
+                        fontSize = metrics.bodySp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = spotlight.title,
-                    color = palette.textPrimary,
-                    fontFamily = NexusDisplayFont,
-                    fontSize = metrics.heroTitleSp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = spotlight.subtitle,
-                    color = palette.textSecondary,
-                    fontSize = metrics.bodySp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                val progressFraction = activeSpotlight.progress
+                LinearProgressIndicator(
+                    progress = { progressFraction ?: 0f },
+                    color = palette.accent,
+                    trackColor = Color(0x28FFFFFF),
+                    modifier = Modifier
+                        .fillMaxWidth(0.45f)
+                        .height(metrics.progressBarHeight)
+                        .alpha(if (progressFraction != null) 1f else 0f)
+                        .clip(RoundedCornerShape(metrics.radiusPill))
                 )
             }
-            val progressFraction = spotlight.progress
-            LinearProgressIndicator(
-                progress = { progressFraction ?: 0f },
-                color = palette.accent,
-                trackColor = Color(0x28FFFFFF),
-                modifier = Modifier
-                    .fillMaxWidth(0.45f)
-                    .height(metrics.progressBarHeight)
-                    .alpha(if (progressFraction != null) 1f else 0f)
-                    .clip(RoundedCornerShape(metrics.radiusPill))
-            )
         }
     }
 }
@@ -378,11 +385,7 @@ private fun LeanbackContinueWatchingShelf(
             contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            itemsIndexed(
-                items = stableHistory,
-                key = { _, item -> "lb_hist_${item.uri}" },
-                contentType = { _, _ -> "lb_history_card" }
-            ) { _, item ->
+            itemsIndexed(stableHistory, key = { _, item -> "lb_hist_${item.uri}" }) { _, item ->
                 val frac = if (item.durationMs > 0L) (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 Column(
                     modifier = Modifier
@@ -483,22 +486,14 @@ private fun LeanbackSavedStreamsShelf(
         val stableSavedStreams = remember(savedStreams) {
             savedStreams.distinctBy { it.id.ifBlank { it.url } }
         }
-        // Precompute O(1) resume map so horizontal scrolling never performs linear watchHistory scans
-        val watchPosByUri = remember(watchHistory) {
-            watchHistory.associate { it.uri to it.positionMs }
-        }
         LazyRow(
             state = rowState,
             modifier = Modifier.tvDpadScrollContainer(rowState, isVertical = false),
             contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            itemsIndexed(
-                items = stableSavedStreams,
-                key = { _, stream -> "lb_saved_${stream.id.ifBlank { stream.url }}" },
-                contentType = { _, _ -> "lb_saved_card" }
-            ) { _, stream ->
-                val resumeMs = watchPosByUri[stream.url] ?: 0L
+            itemsIndexed(stableSavedStreams, key = { _, stream -> "lb_saved_${stream.id.ifBlank { stream.url }}" }) { _, stream ->
+                val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                 val offlineRec = downloadManager.findOfflineRecord(stream.url)
                 val dlTask = activeDownloads[stream.url]
                 Column(
@@ -622,22 +617,14 @@ private fun LeanbackLocalFolderShelf(
         val stableLocalVideos = remember(videos) {
             videos.distinctBy { "${it.id}_${it.uri}" }
         }
-        // Precompute O(1) resume map so local folder scrolling avoids per-card linear lookups
-        val watchPosByUri = remember(watchHistory) {
-            watchHistory.associate { it.uri to it.positionMs }
-        }
         LazyRow(
             state = rowState,
             modifier = Modifier.tvDpadScrollContainer(rowState, isVertical = false),
             contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            itemsIndexed(
-                items = stableLocalVideos,
-                key = { _, video -> "lb_local_${video.id}_${video.uri}" },
-                contentType = { _, _ -> "lb_local_video_card" }
-            ) { _, video ->
-                val savedResume = watchPosByUri[video.uri] ?: 0L
+            itemsIndexed(stableLocalVideos, key = { _, video -> "lb_local_${video.id}_${video.uri}" }) { _, video ->
+                val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
                 VideoThumbnailCard(
                     video = video,
                     palette = palette,

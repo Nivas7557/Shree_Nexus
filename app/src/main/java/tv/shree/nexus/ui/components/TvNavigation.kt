@@ -43,9 +43,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import tv.shree.nexus.model.TvUiMode
-import java.util.concurrent.atomic.AtomicLong
-
-private val tvFocusTrapIdGen = AtomicLong(1L)
 
 // ============================================================================
 // SHREENEXUS TV FOCUS, D-PAD NAVIGATION & FOCUS-TRAP ENGINE
@@ -79,12 +76,11 @@ fun resolveLeanbackMode(context: Context, mode: TvUiMode): Boolean {
 }
 
 /**
- * Safe focus grouping marker kept binary/source-compatible without wrapping dynamic
- * lazy/animated containers in Compose focusGroup(), which can trigger
- * IllegalStateException: ActiveParent must have a focusedChild on Android TV.
- * TvDpadEngine tracks per-layer last-focused nodes safely outside Compose's FocusTarget tree.
+ * Safe focus grouping for navigation containers (sidebar rail, workspace shell, control panels).
+ * Intentionally omits Compose 1.7 experimental focusRestorer() which triggers a known
+ * LazyLayoutPinnableItem double-release IllegalStateException during Back-press unmounts on TV.
  */
-fun Modifier.tvFocusMemory(): Modifier = this
+fun Modifier.tvFocusMemory(): Modifier = this.focusGroup()
 
 /**
  * Excludes decorative, non-interactive, or touch-only elements from TV D-Pad traversal.
@@ -94,8 +90,8 @@ fun Modifier.tvSkipFocus(): Modifier = this.focusProperties { canFocus = false }
 /**
  * Ironclad TV D-Pad Focus Trap for dialogs, drawers, side panels, and fullscreen overlays.
  *
- * - Activates a dedicated [tvDpadModalLayer] while [enabled] is true so D-Pad navigation
- *   stays strictly inside the modal without wrapping dynamic children in `focusGroup()`.
+ * - Locks D-Pad exit (`exit = { FocusRequester.Cancel }`) while [enabled] is true so
+ *   pressing Up/Down/Left/Right at any edge stays cleanly inside the container.
  * - Handles Back / Escape via bottom-up `onKeyEvent` so child `TvGlassTextField` editors
  *   always intercept Back first to close the keyboard instead of dismissing the dialog.
  * - Absorbs pointer taps inside the surface without creating a focusable background node.
@@ -103,31 +99,25 @@ fun Modifier.tvSkipFocus(): Modifier = this.focusProperties { canFocus = false }
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.tvFocusTrap(
     enabled: Boolean = true,
-    onDismiss: (() -> Unit)? = null,
-    modalLayer: TvDpadLayer? = null
+    onDismiss: (() -> Unit)? = null
 ): Modifier = composed {
     val latestDismiss by rememberUpdatedState(onDismiss)
-    val director = LocalTvDpadDirector.current
-    val ownTrapId = remember { "trap_${tvFocusTrapIdGen.getAndIncrement()}" }
-    val ownTrapLayer = if (modalLayer == null) rememberTvDpadLayer(ownTrapId) else null
-    val activeModalLayer = modalLayer ?: ownTrapLayer
     var backArmed by remember { mutableStateOf(false) }
 
     this
-        .tvDpadModalLayer(enabled = enabled, externalLayer = activeModalLayer)
+        .tvDpadModalLayer(enabled = enabled)
+        .focusProperties {
+            if (enabled) {
+                exit = { FocusRequester.Cancel }
+            }
+        }
+        .focusGroup()
         .onFocusChanged { state ->
             if (!state.hasFocus) {
                 backArmed = false
             }
         }
         .onKeyEvent { event ->
-            val isTopActive = activeModalLayer == null || director == null || director.isTopOrDescendantOfTopModal(activeModalLayer)
-            if (!enabled || !isTopActive) {
-                return@onKeyEvent false
-            }
-            if (event.key == Key.Tab) {
-                return@onKeyEvent true
-            }
             val dismiss = latestDismiss ?: return@onKeyEvent false
             if (event.key != Key.Back && event.key != Key.Escape) {
                 return@onKeyEvent false
@@ -164,12 +154,10 @@ fun Modifier.tvFocusTrap(
  */
 fun Modifier.tvModalSurface(
     onDismiss: (() -> Unit)? = null,
-    lockFocusExit: Boolean = true,
-    modalLayer: TvDpadLayer? = null
+    lockFocusExit: Boolean = true
 ): Modifier = this.tvFocusTrap(
     enabled = lockFocusExit,
-    onDismiss = onDismiss,
-    modalLayer = modalLayer
+    onDismiss = onDismiss
 )
 
 /**

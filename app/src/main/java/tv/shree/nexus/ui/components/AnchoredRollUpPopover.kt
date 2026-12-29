@@ -35,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -141,7 +140,7 @@ fun BoxScope.AnchoredRollUpPopover(
     defaultHorizontalBias: Float = 0.5f,
     defaultBottomOffsetDp: Dp? = null,
     cornerRadius: Dp? = null,
-    containerColor: Color = palette.cardSurfaceBase.copy(alpha = 0.80f),
+    containerColor: Color = palette.cardSurfaceBase.copy(alpha = 0.96f),
     zIndexOrder: Float = 26f,
     secondaryVisible: Boolean = false,
     secondaryWidth: Dp? = null,
@@ -244,81 +243,50 @@ fun BoxScope.AnchoredRollUpPopover(
     ) {
         val popoverPrimaryLayer = rememberTvDpadLayer("popover_primary_$anchorKey")
         val popoverSecondaryLayer = rememberTvDpadLayer("popover_secondary_$anchorKey")
-        val sideBySideActive = secondaryContent != null && canShowSideBySide
-        popoverPrimaryLayer.wrapRightToNextRow = !sideBySideActive
-        popoverPrimaryLayer.onEdgeOverflow = if (sideBySideActive) {
-            { dir ->
-                if (dir == TvDpadDirection.RIGHT) {
-                    popoverSecondaryLayer.focusFirstItem()
-                    true
-                } else {
-                    false
-                }
-            }
-        } else {
-            null
-        }
-        androidx.compose.runtime.DisposableEffect(popoverPrimaryLayer, popoverSecondaryLayer, sideBySideActive) {
-            if (sideBySideActive) {
-                popoverPrimaryLayer.linkSubLayer(popoverSecondaryLayer)
-            } else {
-                popoverPrimaryLayer.unlinkSubLayer(popoverSecondaryLayer)
-            }
-            onDispose {
-                popoverPrimaryLayer.unlinkSubLayer(popoverSecondaryLayer)
-            }
-        }
-        LaunchedEffect(visible, sideBySideActive) {
-            if (visible && sideBySideActive) {
+        LaunchedEffect(visible, canShowSideBySide, secondaryContent != null) {
+            if (visible && secondaryContent != null && canShowSideBySide) {
                 kotlinx.coroutines.delay(36L)
-                if (!popoverSecondaryLayer.hasFocusedNode()) {
-                    popoverSecondaryLayer.focusFirstItem()
+                if (!popoverPrimaryLayer.hasFocusedNode() && !popoverSecondaryLayer.hasFocusedNode()) {
+                    popoverPrimaryLayer.focusFirstItem()
                 }
             }
-        }
-        val glossyGradient = remember(containerColor, palette.cardSurfaceBase, palette.bgBottom) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    androidx.compose.ui.graphics.lerp(containerColor, Color.White, 0.12f),
-                    containerColor,
-                    palette.bgBottom.copy(alpha = (containerColor.alpha + 0.06f).coerceAtMost(0.92f))
-                )
-            )
-        }
-        val glossyRimBrush = remember {
-            Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.56f),
-                    Color.White.copy(alpha = 0.16f),
-                    Color.White.copy(alpha = 0.40f)
-                )
-            )
         }
         androidx.compose.foundation.layout.Row(
-            modifier = Modifier.tvModalSurface(
-                onDismiss = onDismiss,
-                lockFocusExit = visible,
-                modalLayer = popoverPrimaryLayer
-            ),
+            modifier = Modifier.tvModalSurface(onDismiss = onDismiss, lockFocusExit = true),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(secondaryGapDp)
         ) {
-            // Primary rolled-up popover column + anchored downward pointer caret (translucent glossy crystal).
+            // Primary rolled-up popover column + anchored downward pointer caret (borderless tonal obsidian float).
             Column(
                 modifier = Modifier.width(resolvedPrimaryWidthDp),
                 horizontalAlignment = Alignment.Start
             ) {
-                val popoverShape = RoundedCornerShape(resolvedCornerRadius)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = maxCardHeightDp)
-                        .clip(popoverShape)
-                        .background(glossyGradient)
-                        .border(
-                            width = 0.95.dp,
-                            brush = glossyRimBrush,
-                            shape = popoverShape
+                        .clip(RoundedCornerShape(resolvedCornerRadius))
+                        .background(containerColor)
+                        .then(
+                            if (secondaryContent != null && canShowSideBySide) {
+                                Modifier.tvDpadPaneLayer(
+                                    layer = popoverPrimaryLayer,
+                                    isActive = true,
+                                    exitLeftToSidebar = false,
+                                    wrapRightToNextRow = false,
+                                    ignoreModalPause = true,
+                                    onEdgeOverflow = { dir ->
+                                        if (dir == TvDpadDirection.RIGHT) {
+                                            popoverSecondaryLayer.focusFirstItem()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                )
+                            } else {
+                                Modifier
+                            }
                         )
                         .padding(LocalNexusMetrics.current.gapLg),
                     content = if (secondaryContent != null && secondaryVisible && !canShowSideBySide) {
@@ -348,28 +316,22 @@ fun BoxScope.AnchoredRollUpPopover(
             }
 
             // Optional Side-by-Side Cascading Sub-Panel using the open canvas right beside the primary popover.
-            if (sideBySideActive) {
-                val secondaryShape = RoundedCornerShape(resolvedCornerRadius)
+            if (secondaryContent != null && canShowSideBySide) {
                 Column(
                     modifier = Modifier
                         .padding(bottom = caretHeightDp)
                         .width(resolvedSecondaryWidthDp)
                         .heightIn(max = maxCardHeightDp)
-                        .clip(secondaryShape)
-                        .background(glossyGradient)
-                        .border(
-                            width = 0.95.dp,
-                            brush = glossyRimBrush,
-                            shape = secondaryShape
-                        )
+                        .clip(RoundedCornerShape(resolvedCornerRadius))
+                        .background(containerColor)
                         .tvDpadPaneLayer(
                             layer = popoverSecondaryLayer,
-                            isActive = visible,
+                            isActive = true,
                             exitLeftToSidebar = false,
-                            parentModalLayer = popoverPrimaryLayer,
+                            ignoreModalPause = true,
                             onEdgeOverflow = { dir ->
                                 if (dir == TvDpadDirection.LEFT) {
-                                    popoverPrimaryLayer.restoreLastOrFirstFocus(forceSelfFocus = true)
+                                    popoverPrimaryLayer.restoreLastOrFirstFocus()
                                     true
                                 } else {
                                     false
@@ -377,7 +339,7 @@ fun BoxScope.AnchoredRollUpPopover(
                             }
                         )
                         .padding(LocalNexusMetrics.current.gapLg),
-                    content = secondaryContent!!
+                    content = secondaryContent
                 )
             }
         }

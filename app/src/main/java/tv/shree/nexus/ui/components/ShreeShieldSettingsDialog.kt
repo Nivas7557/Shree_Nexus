@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
@@ -19,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -230,14 +230,14 @@ fun ShreeShieldSettingsDialog(
                                 palette = palette,
                                 modifier = Modifier
                                     .focusRequester(tabFocusRequesters.getValue(tab))
-                                    .tvFocusDirections(
-                                        up = closeFocus,
+                                    .focusProperties {
+                                        up = closeFocus
                                         down = when (activeTab) {
                                             ShieldModalTab.FILTER_LISTS -> if (shieldState.lists.isNotEmpty()) filterFirstRowFocus else FocusRequester.Default
                                             ShieldModalTab.ADD_CUSTOM -> customNameFocus
                                             ShieldModalTab.MANUAL_RULES -> manualRuleFocus
                                         }
-                                    )
+                                    }
                             ) { activeTab = tab }
                         }
                     }
@@ -246,15 +246,12 @@ fun ShreeShieldSettingsDialog(
                 // Tab Body
                 when (activeTab) {
                     ShieldModalTab.FILTER_LISTS -> {
-                        val filterListState = rememberLazyListState()
                         LazyColumn(
-                            state = filterListState,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(safeTokens.radiusLg))
-                                .background(Color.White.copy(alpha = 0.03f))
-                                .tvDpadScrollContainer(filterListState, isVertical = true),
+                                .background(Color.White.copy(alpha = 0.03f)),
                             contentPadding = PaddingValues(safeMetrics.gapMd),
                             verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                         ) {
@@ -268,7 +265,7 @@ fun ShreeShieldSettingsDialog(
                                     modifier = if (idx == 0) {
                                         Modifier
                                             .focusRequester(filterFirstRowFocus)
-                                            .tvFocusDirections(up = tabFocusRequesters.getValue(ShieldModalTab.FILTER_LISTS))
+                                            .focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.FILTER_LISTS) }
                                     } else {
                                         Modifier
                                     },
@@ -322,7 +319,7 @@ fun ShreeShieldSettingsDialog(
                                 cornerRadius = safeTokens.radiusMd,
                                 backgroundColor = Color(0x55000000),
                                 focusRequester = customNameFocus,
-                                focusModifier = Modifier.tvFocusDirections(up = tabFocusRequesters.getValue(ShieldModalTab.ADD_CUSTOM)),
+                                focusModifier = Modifier.focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.ADD_CUSTOM) },
                                 modifier = Modifier.fillMaxWidth()
                             )
                             TvGlassTextField(
@@ -398,7 +395,7 @@ fun ShreeShieldSettingsDialog(
                                     cornerRadius = safeTokens.radiusMd,
                                     backgroundColor = Color(0x55000000),
                                     focusRequester = manualRuleFocus,
-                                    focusModifier = Modifier.tvFocusDirections(up = tabFocusRequesters.getValue(ShieldModalTab.MANUAL_RULES)),
+                                    focusModifier = Modifier.focusProperties { up = tabFocusRequesters.getValue(ShieldModalTab.MANUAL_RULES) },
                                     modifier = Modifier.weight(1f)
                                 )
                                 ShieldModalPill(
@@ -437,13 +434,8 @@ fun ShreeShieldSettingsDialog(
                                 val stableManualRules = remember(shieldState.manualRules) {
                                     shieldState.manualRules.distinct()
                                 }
-                                val manualRulesState = rememberLazyListState()
                                 LazyColumn(
-                                    state = manualRulesState,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .tvDpadScrollContainer(manualRulesState, isVertical = true),
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                                 ) {
                                     itemsIndexed(stableManualRules, key = { _, rule -> "shield_rule_$rule" }) { _, rule ->

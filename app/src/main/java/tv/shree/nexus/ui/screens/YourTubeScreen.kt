@@ -83,7 +83,6 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
-import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.formatTime
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
@@ -772,11 +771,7 @@ fun YourTubeScreen(
                 }
 
                 // Floating Capsule Category Discovery Tabs with Glow Underline
-                items(
-                    count = YOURTUBE_DISCOVERY_CATEGORIES.size,
-                    key = { idx -> "yt_cat_${YOURTUBE_DISCOVERY_CATEGORIES[idx].first}" },
-                    contentType = { "yt_discovery_pill" }
-                ) { idx ->
+                items(YOURTUBE_DISCOVERY_CATEGORIES.size) { idx ->
                     val (label, query) = YOURTUBE_DISCOVERY_CATEGORIES[idx]
                     val isSelected = activeSearchLabel.equals(label, ignoreCase = true)
                     CinemaFloatingTabPill(
@@ -791,11 +786,7 @@ fun YourTubeScreen(
                 }
 
                 // Pinned Channels in the ribbon with Monogram avatar
-                items(
-                    count = pinnedChannels.size,
-                    key = { idx -> "yt_pin_${pinnedChannels[idx].channelId}" },
-                    contentType = { "yt_pinned_channel_pill" }
-                ) { idx ->
+                items(pinnedChannels.size) { idx ->
                     val ch = pinnedChannels[idx]
                     val isSelected = selectedChannelId == ch.channelId
                     Row(
@@ -862,11 +853,7 @@ fun YourTubeScreen(
                             fontWeight = FontWeight.Medium
                         )
                     }
-                    items(
-                        count = recentSearches.size,
-                        key = { idx -> "yt_rs_${recentSearches[idx]}" },
-                        contentType = { "yt_recent_search_chip" }
-                    ) { idx ->
+                    items(recentSearches.size) { idx ->
                         val query = recentSearches[idx]
                         Row(
                             modifier = Modifier
@@ -990,11 +977,7 @@ fun YourTubeScreen(
                                     .fillMaxWidth()
                                     .tvDpadScrollContainer(cwOnlyGridState)
                             ) {
-                                gridItemsIndexed(
-                                    items = cwPreviewList,
-                                    key = { _, v -> "cw_${v.videoId}" },
-                                    contentType = { _, _ -> "yt_cw_card" }
-                                ) { _, video ->
+                                gridItemsIndexed(cwPreviewList, key = { _, v -> "cw_${v.videoId}" }) { _, video ->
                                     YourTubeVideoCard(
                                         video = video,
                                         palette = palette,
@@ -1138,11 +1121,7 @@ fun YourTubeScreen(
                                         }
                                     }
                                 }
-                                gridItemsIndexed(
-                                    items = cwPreviewList,
-                                    key = { _, v -> "home_rw_${v.videoId}" },
-                                    contentType = { _, _ -> "yt_cw_card" }
-                                ) { _, video ->
+                                gridItemsIndexed(cwPreviewList, key = { _, v -> "home_rw_${v.videoId}" }) { _, video ->
                                     YourTubeVideoCard(
                                         video = video,
                                         palette = palette,
@@ -1150,7 +1129,7 @@ fun YourTubeScreen(
                                         onLongClick = { removeRecentWatch(video.videoId) }
                                     )
                                 }
-                                item(key = "home_feed_header", span = { GridItemSpan(3) }, contentType = "yt_section_header") {
+                                item(key = "home_feed_header", span = { GridItemSpan(3) }) {
                                     Text(
                                         text = "Latest Feeds",
                                         color = palette.textSecondary,
@@ -1161,11 +1140,7 @@ fun YourTubeScreen(
                                 }
                             }
 
-                            gridItemsIndexed(
-                                items = videos,
-                                key = { _, v -> v.videoId },
-                                contentType = { _, _ -> "yt_feed_card" }
-                            ) { _, video ->
+                            gridItemsIndexed(videos, key = { _, v -> v.videoId }) { _, video ->
                                 val savedWatch = recentWatchesById[video.videoId]
                                 val displayVideo = if (savedWatch != null && savedWatch.lastPositionMs > 5_000L) {
                                     video.copy(
@@ -1213,7 +1188,8 @@ fun YourTubeScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
                         modifier = Modifier
-                            .cinemaDialogSurface(palette = palette, cornerRadius = metrics.radiusXl)
+                            .clip(RoundedCornerShape(metrics.radiusXl))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                             .padding(horizontal = metrics.gapLg, vertical = metrics.gapLg)
                     ) {
                         CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(metrics.badgeSquareSize))
@@ -1283,7 +1259,8 @@ fun YourTubeScreen(
                         modifier = Modifier
                             .width(menuMetrics.dialogWidthCompact)
                             .heightIn(max = menuMetrics.dialogMaxHeight)
-                            .cinemaDialogSurface(palette = palette, cornerRadius = menuTokens.radiusXl)
+                            .clip(RoundedCornerShape(menuTokens.radiusXl))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                             .tvModalSurface(onDismiss = { selectedChannelForMenu = null })
                             .padding(menuMetrics.dialogInnerPad),
                         verticalArrangement = Arrangement.spacedBy(menuMetrics.gapMd)
@@ -1353,22 +1330,16 @@ private fun YourTubeShimmerLoadingGrid(
     label: String
 ) {
     val metrics = LocalNexusMetrics.current
-    val isLiteCrystal = tv.shree.nexus.ui.components.LocalCrystalQualityMode.current == tv.shree.nexus.model.CrystalQualityMode.LITE
-    val pulse = if (isLiteCrystal) {
-        0.42f
-    } else {
-        val transition = rememberInfiniteTransition(label = "ytShimmer")
-        val animatedPulse by transition.animateFloat(
-            initialValue = 0.25f,
-            targetValue = 0.60f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 780, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "ytShimmerAlpha"
-        )
-        animatedPulse
-    }
+    val transition = rememberInfiniteTransition(label = "ytShimmer")
+    val pulse by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.60f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 780, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ytShimmerAlpha"
+    )
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd)

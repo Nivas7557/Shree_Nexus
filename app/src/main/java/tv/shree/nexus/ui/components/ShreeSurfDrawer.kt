@@ -284,10 +284,10 @@ fun ShreeSurfDrawerDialog(
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(streamTabFocus)
-                            .tvFocusDirections(
-                                down = activeBodyTopTarget,
+                            .focusProperties {
+                                down = activeBodyTopTarget
                                 right = shieldTabFocus
-                            )
+                            }
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = activeTab == RightPanelTab.STREAM_RADAR,
@@ -312,11 +312,11 @@ fun ShreeSurfDrawerDialog(
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(shieldTabFocus)
-                            .tvFocusDirections(
-                                left = streamTabFocus,
-                                down = activeBodyTopTarget,
+                            .focusProperties {
+                                left = streamTabFocus
+                                down = activeBodyTopTarget
                                 right = closeFocus
-                            )
+                            }
                             .tvGlassFocusable(
                                 palette = palette,
                                 isSelected = activeTab == RightPanelTab.SHREE_SHIELD,
@@ -341,10 +341,10 @@ fun ShreeSurfDrawerDialog(
                         modifier = Modifier
                             .size(safeMetrics.toolbarBtnHeight)
                             .focusRequester(closeFocus)
-                            .tvFocusDirections(
-                                left = shieldTabFocus,
+                            .focusProperties {
+                                left = shieldTabFocus
                                 down = activeBodyTopTarget
-                            )
+                            }
                             .cinemaCircleFocusable(palette.accent) { onClose() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -359,10 +359,10 @@ fun ShreeSurfDrawerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(rescanFocus)
-                                .tvFocusDirections(
-                                    up = streamTabFocus,
+                                .focusProperties {
+                                    up = streamTabFocus
                                     down = if (detectedMediaList.isNotEmpty()) firstStreamPlayFocus else FocusRequester.Default
-                                )
+                                }
                                 .tvGlassFocusable(palette = palette, cornerRadius = safeTokens.radiusMd) {
                                     onRescanPage()
                                 }
@@ -479,7 +479,7 @@ fun ShreeSurfDrawerDialog(
                                                         if (idx == 0) {
                                                             Modifier
                                                                 .focusRequester(firstStreamPlayFocus)
-                                                                .tvFocusDirections(up = rescanFocus)
+                                                                .focusProperties { up = rescanFocus }
                                                         } else {
                                                             Modifier
                                                         }
@@ -572,7 +572,7 @@ fun ShreeSurfDrawerDialog(
                                 palette = palette,
                                 modifier = Modifier
                                     .focusRequester(shieldMasterFocus)
-                                    .tvFocusDirections(up = shieldTabFocus)
+                                    .focusProperties { up = shieldTabFocus }
                             ) { onToggleShield() }
 
                             if (currentHost.isNotBlank()) {

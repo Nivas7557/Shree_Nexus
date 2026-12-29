@@ -275,10 +275,9 @@ fun TvGlassTextField(
     val isEmbeddedTransparent = backgroundColor == Color.Transparent
     val isDpadDisplayFocused = isDisplayFocused
     val shape = remember(resolvedCornerRadius) { RoundedCornerShape(resolvedCornerRadius) }
-    // Read focus scale only inside graphicsLayer so text input never recomposes during focus animations
-    val fieldFocusScaleState = animateFloatAsState(
+    val fieldFocusScale by animateFloatAsState(
         targetValue = if (isEditing || isDpadDisplayFocused) 1.018f else 1.0f,
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "tvTextFieldScale"
     )
     val activeBorder = when {
@@ -308,9 +307,8 @@ fun TvGlassTextField(
     }
 
     val scaledModifier = modifier.graphicsLayer {
-        val s = fieldFocusScaleState.value
-        scaleX = s
-        scaleY = s
+        scaleX = fieldFocusScale
+        scaleY = fieldFocusScale
     }
 
     val borderedContainer = if (activeBorderWidth > 0.dp) {

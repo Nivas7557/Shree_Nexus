@@ -194,7 +194,7 @@ fun LiveTvFullscreenControlsOverlay(
         modifier = Modifier
             .fillMaxSize()
             .tvFocusTrap(
-                enabled = true,
+                enabled = !hasOpenSubOverlay,
                 onDismiss = if (!hasOpenSubOverlay) onHideOsd else null
             )
     ) {
@@ -709,16 +709,14 @@ fun LiveTvFullscreenControlsOverlay(
                 .zIndex(28f)
         ) {
             val sleepMenuFocus = remember { FocusRequester() }
-            androidx.activity.compose.BackHandler(enabled = showSleepMenu) {
-                onDismissSleepMenu()
-            }
             TvModalFocusAnchor(focusRequester = sleepMenuFocus, enabled = showSleepMenu, keys = arrayOf("liveSleepRollDown"))
             val sleepOptions = remember { listOf(0 to "Off (Disabled)", 15 to "15 minutes", 30 to "30 minutes", 60 to "60 minutes", 90 to "90 minutes") }
             Column(
                 modifier = Modifier
                     .width(metrics.scaledDp(228f))
-                    .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusLg)
-                    .tvModalSurface(onDismiss = onDismissSleepMenu, lockFocusExit = showSleepMenu)
+                    .clip(RoundedCornerShape(tokens.radiusLg))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                    .tvModalSurface(onDismiss = onDismissSleepMenu, lockFocusExit = true)
                     .padding(tokens.spaceMd),
                 verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
             ) {

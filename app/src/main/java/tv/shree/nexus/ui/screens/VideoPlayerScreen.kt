@@ -10,7 +10,6 @@ import android.util.Size as AndroidSize
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -49,7 +48,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -70,7 +68,6 @@ import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.VideoSubSection
 import tv.shree.nexus.model.WatchHistoryItem
-import tv.shree.nexus.ui.components.CrystalCardTextScrim
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.NexusDisplayFont
 import tv.shree.nexus.ui.components.NexusMonoFont
@@ -538,26 +535,22 @@ internal fun VideoThumbnailCard(
                 VectorIcon("VIDEO", palette.accent.copy(alpha = 0.65f), Modifier.size(metrics.iconLg))
             }
 
-            CrystalCardTextScrim(
-                modifier = Modifier.fillMaxSize(),
-                strength = 0.90f
-            )
-
-            // Fade focused play badge in the GPU render layer so rapid D-pad sweeps avoid node mount/unmount churn
-            val focusedBadgeAlphaState = animateFloatAsState(
-                targetValue = if (isFocused) 1f else 0f,
-                animationSpec = tween(durationMillis = 120),
-                label = "video_card_play_badge_alpha"
-            )
             Box(
                 modifier = Modifier
-                    .size(metrics.playerControlSize)
-                    .graphicsLayer { alpha = focusedBadgeAlphaState.value }
-                    .clip(CircleShape)
-                    .background(palette.accent.copy(alpha = 0.92f)),
-                contentAlignment = Alignment.Center
-            ) {
-                VectorIcon("PLAY", Color.Black, Modifier.size(metrics.iconMd))
+                    .fillMaxSize()
+                    .background(vignetteBrush)
+            )
+
+            if (isFocused) {
+                Box(
+                    modifier = Modifier
+                        .size(metrics.playerControlSize)
+                        .clip(CircleShape)
+                        .background(palette.accent.copy(alpha = 0.92f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VectorIcon("PLAY", Color.Black, Modifier.size(metrics.iconMd))
+                }
             }
 
             Text(

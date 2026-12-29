@@ -83,8 +83,7 @@ internal fun LiveStatsHudSettingRow(
         label = "Show Live Player Stats HUD (FPS / Drops / TG Ring)",
         subtitle = "Displays real-time video resolution, codec, dropped frames, buffer depth & Telegram Virtual-RAM ring usage during playback",
         checked = settings.showLivePlayerStats,
-        palette = palette,
-        modifier = Modifier.testTag("settings_live_player_stats_toggle")
+        palette = palette
     ) { enabled ->
         onUpdateSettings(settings.copy(showLivePlayerStats = enabled))
     }

@@ -62,7 +62,6 @@ import tv.shree.nexus.ui.components.TvItemInfoDialog
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvRenameItemDialog
 import tv.shree.nexus.ui.components.VectorIcon
-import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
 import tv.shree.nexus.ui.components.tvDpadWorkspaceLayer
 import tv.shree.nexus.ui.components.tvGlassFocusable
@@ -336,7 +335,7 @@ fun FileManagerScreen(
             verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
         ) {
             // 1. Unified Cinema Top Command Bar: Title + Drives + Live Storage & RAM Telemetry
-            CinemaCommandBar(palette = palette) {
+            CinemaCommandBar(palette = palette, modifier = Modifier.focusGroup()) {
                 // Luminous orbital folder emblem + Outfit heading & monospace item telemetry
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -383,11 +382,7 @@ fun FileManagerScreen(
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(
-                        items = stableStorageRoots,
-                        key = { _, (_, f) -> "fm_drive_${f.absolutePath}" },
-                        contentType = { _, _ -> "fm_drive_pill" }
-                    ) { _, (label, rootFile) ->
+                    itemsIndexed(stableStorageRoots, key = { _, (_, f) -> "fm_drive_${f.absolutePath}" }) { _, (label, rootFile) ->
                         val active = currentDir.absolutePath.startsWith(rootFile.absolutePath)
                         Row(
                             modifier = Modifier
@@ -447,7 +442,8 @@ fun FileManagerScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(metrics.radiusLg))
                         .background(palette.cardSurfaceBase.copy(alpha = 0.52f))
-                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
+                        .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -490,7 +486,9 @@ fun FileManagerScreen(
             var showSortMenu by remember { mutableStateOf(false) }
             BackHandler(enabled = isScreenActive && showSortMenu) { showSortMenu = false }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
@@ -616,11 +614,7 @@ fun FileManagerScreen(
                                         .fillMaxSize()
                                         .tvDpadScrollContainer(fileGridState)
                                 ) {
-                                    itemsIndexed(
-                                        items = stableFiles,
-                                        key = { _, entry -> "fm_grid_${entry.path}" },
-                                        contentType = { _, entry -> if (entry.isDirectory) "fm_grid_dir" else "fm_grid_file" }
-                                    ) { _, entry ->
+                                    itemsIndexed(stableFiles, key = { _, entry -> "fm_grid_${entry.path}" }) { _, entry ->
                                         CinemaFileGridCard(
                                             entry = entry,
                                             palette = palette,
@@ -639,11 +633,7 @@ fun FileManagerScreen(
                                         .fillMaxSize()
                                         .tvDpadScrollContainer(fileListState, isVertical = true)
                                 ) {
-                                    itemsIndexed(
-                                        items = stableFiles,
-                                        key = { _, entry -> "fm_list_${entry.path}" },
-                                        contentType = { _, entry -> if (entry.isDirectory) "fm_list_dir" else "fm_list_file" }
-                                    ) { _, entry ->
+                                    itemsIndexed(stableFiles, key = { _, entry -> "fm_list_${entry.path}" }) { _, entry ->
                                         CinemaFileListRow(
                                             entry = entry,
                                             palette = palette,
@@ -669,15 +659,13 @@ fun FileManagerScreen(
                         .zIndex(20f)
                 ) {
                     val sortFocus = remember { FocusRequester() }
-                    androidx.activity.compose.BackHandler(enabled = showSortMenu) {
-                        showSortMenu = false
-                    }
                     TvModalFocusAnchor(focusRequester = sortFocus, enabled = showSortMenu, keys = arrayOf("fmSortRollDown"))
                     Column(
                         modifier = Modifier
                             .width(metrics.scaledDp(196f))
-                            .cinemaDialogSurface(palette = palette, cornerRadius = metrics.radiusLg)
-                            .tvModalSurface(onDismiss = { showSortMenu = false }, lockFocusExit = showSortMenu)
+                            .clip(RoundedCornerShape(metrics.radiusLg))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                            .tvModalSurface(onDismiss = { showSortMenu = false }, lockFocusExit = true)
                             .padding(metrics.gapSm),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {

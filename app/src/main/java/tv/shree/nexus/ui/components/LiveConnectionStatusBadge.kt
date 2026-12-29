@@ -214,32 +214,26 @@ fun LiveConnectionStatusBadge(
         label = "statusDotColor"
     )
 
-    val isLiteCrystal = LocalCrystalQualityMode.current == tv.shree.nexus.model.CrystalQualityMode.LITE
-    val (pulseScale, pulseAlpha) = if (isLiteCrystal || !network.isConnected) {
-        1.0f to 0f
-    } else {
-        // Smooth subtle pulse animation on the outer halo when connected or streaming
-        val pulseTransition = rememberInfiniteTransition(label = "liveStatusPulse")
-        val animScale by pulseTransition.animateFloat(
-            initialValue = 1.0f,
-            targetValue = if (isActivelyStreaming) 1.85f else 1.45f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = if (isActivelyStreaming) 1050 else 1700, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "pulseScale"
-        )
-        val animAlpha by pulseTransition.animateFloat(
-            initialValue = 0.65f,
-            targetValue = 0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = if (isActivelyStreaming) 1050 else 1700, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "pulseAlpha"
-        )
-        animScale to animAlpha
-    }
+    // Smooth subtle pulse animation on the outer halo when connected or streaming
+    val pulseTransition = rememberInfiniteTransition(label = "liveStatusPulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = if (isActivelyStreaming) 1.85f else if (network.isConnected) 1.45f else 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isActivelyStreaming) 1050 else 1700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseScale"
+    )
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = if (network.isConnected) 0.65f else 0f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isActivelyStreaming) 1050 else 1700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulseAlpha"
+    )
 
     // Subtle GPU-only pointer hover lift animation (no animated shadow elevation thrashing)
     val hoverScale by animateFloatAsState(

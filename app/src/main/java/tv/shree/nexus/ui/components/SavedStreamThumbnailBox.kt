@@ -23,11 +23,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.material3.LocalTextStyle
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import tv.shree.nexus.engine.StreamThumbnailExtractor
 import tv.shree.nexus.model.SavedStream
 
@@ -69,12 +66,11 @@ fun SavedStreamThumbnailBox(
             .background(
                 Brush.linearGradient(
                     listOf(
-                        accentTint.copy(alpha = 0.20f),
-                        palette.cardSurfaceBase.copy(alpha = 0.90f)
+                        accentTint.copy(alpha = 0.18f),
+                        palette.cardSurfaceBase.copy(alpha = 0.88f)
                     )
                 )
-            )
-            .border(0.85.dp, palette.crystalPanelBorderBrush, shape),
+            ),
         contentAlignment = Alignment.Center
     ) {
         val bmp = thumbBitmap
@@ -85,9 +81,14 @@ fun SavedStreamThumbnailBox(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            CrystalCardTextScrim(
-                modifier = Modifier.fillMaxSize(),
-                strength = 0.88f
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0x8A030709))
+                        )
+                    )
             )
         } else {
             VectorIcon(
@@ -101,7 +102,6 @@ fun SavedStreamThumbnailBox(
         Text(
             text = stream.format.ifBlank { "STREAM" },
             color = Color.Black,
-            style = LocalTextStyle.current.copy(shadow = Shadow.None),
             fontSize = metrics.microSp,
             fontWeight = FontWeight.ExtraBold,
             modifier = Modifier

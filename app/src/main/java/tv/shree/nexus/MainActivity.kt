@@ -148,7 +148,6 @@ import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.TvWorkspaceFocusGate
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.WarmBrowserHost
-import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.resolveCrystalQuality
 import tv.shree.nexus.ui.components.resolveLeanbackMode
 import tv.shree.nexus.ui.components.toPalette
@@ -322,7 +321,7 @@ class MainActivity : ComponentActivity() {
             if (e.message?.contains("ActiveParent must have a focusedChild") == true) {
                 CrashLogger.recordEvent(
                     tag = "FOCUS_GUARD",
-                    detail = "key=${event.keyCode} action=${event.action} screen=$activeScreenLabel ${activityDpadDirector?.debugFocusState() ?: "director=none"}"
+                    detail = "key=${event.keyCode} action=${event.action} screen=$activeScreenLabel modalOpen=${activityDpadDirector?.hasOpenModal() ?: false}"
                 )
                 runCatching { window?.decorView?.clearFocus() }
                 true
@@ -1401,7 +1400,6 @@ fun ShreeNexusApp(
                         isCollapsed = shouldCollapseRail,
                         animateLogo = settings.sidebarAnimateLogo,
                         externalFocusRequester = sidebarFocusRequester,
-                        focusGate = workspaceFocusGate,
                         onFocusWithinChanged = { hasFocus -> isSidebarFocused = hasFocus },
                         onSelect = { dest -> selectDestination(dest) },
                         onEnterWorkspace = { dest -> enterWorkspaceFromSidebar(dest) }
@@ -1837,7 +1835,8 @@ private fun RemotePairingDialog(
                 Column(
                     modifier = Modifier
                         .widthIn(min = metrics.scaledDp(340f), max = metrics.dialogWidthMedium)
-                        .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
+                        .clip(RoundedCornerShape(tokens.radiusXl))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                         .tvModalSurface(onDismiss = onDismiss)
                         .padding(metrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
@@ -2059,7 +2058,8 @@ private fun ExitAppConfirmDialog(
                 Column(
                     modifier = Modifier
                         .widthIn(min = metrics.scaledDp(320f), max = metrics.dialogWidthCompact)
-                        .cinemaDialogSurface(palette = palette, cornerRadius = tokens.radiusXl)
+                        .clip(RoundedCornerShape(tokens.radiusXl))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                         .tvModalSurface(onDismiss = onDismiss)
                         .padding(metrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(metrics.gapMd)

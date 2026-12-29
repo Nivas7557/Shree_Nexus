@@ -32,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -43,7 +42,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.Key
@@ -65,7 +63,6 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import tv.shree.nexus.engine.DeviceHardwareCapabilities
 import tv.shree.nexus.BuildConfig
 import tv.shree.nexus.data.NexusStore
 import tv.shree.nexus.engine.AppUpdateUiState
@@ -83,7 +80,6 @@ import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.BrowserNavMode
 import tv.shree.nexus.model.BrowserVpnMode
-import tv.shree.nexus.model.CrystalQualityMode
 import tv.shree.nexus.model.DISPLAY_SCALE_STEP
 import tv.shree.nexus.model.DisplayScalePreset
 import tv.shree.nexus.model.LiveTvUiMode
@@ -105,7 +101,6 @@ import tv.shree.nexus.ui.components.NexusMonoFont
 import tv.shree.nexus.ui.components.CinemaCommandBar
 import tv.shree.nexus.ui.components.CrashLogViewerDialog
 import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
-import tv.shree.nexus.ui.components.LocalCrystalQualityMode
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusDialogProperties
@@ -119,10 +114,7 @@ import tv.shree.nexus.ui.components.TvGlassTextField
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
-import tv.shree.nexus.ui.components.cinemaDialogSurface
-import tv.shree.nexus.ui.components.drawMultiLayerCrystalRefraction
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
-import tv.shree.nexus.ui.components.rememberCrystalTouchRippleState
 import tv.shree.nexus.ui.components.rememberTvDpadLayer
 import tv.shree.nexus.ui.components.tvDpadPaneLayer
 import tv.shree.nexus.ui.components.tvDpadScrollContainer
@@ -367,19 +359,24 @@ fun SettingsScreen(
                 .weight(1f),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            val railShape = remember(metrics.radiusXl) { RoundedCornerShape(metrics.radiusXl) }
             Column(
                 modifier = Modifier
                     .width(railWidth)
                     .fillMaxHeight()
-                    .clip(railShape)
-                    .background(palette.crystalPanelBrush)
-                    .border(0.95.dp, palette.crystalPanelBorderBrush, railShape)
+                    .clip(RoundedCornerShape(metrics.radiusXl))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                palette.cardSurfaceBase.copy(alpha = 0.42f),
+                                palette.solidBg.copy(alpha = 0.26f)
+                            )
+                        )
+                    )
                     .tvDpadWorkspaceLayer(
                         layerId = "settings_rail",
                         externalLayer = railLayer,
-                        isScreenActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog && !showVpnDialog,
-                        entryEnabled = !showCrashLogsDialog && !showResetDefaultsDialog && !showVpnDialog,
+                        isScreenActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
+                        entryEnabled = !showCrashLogsDialog && !showResetDefaultsDialog,
                         wrapRightToNextRow = false,
                         onEnterOverride = {
                             runCatching {
@@ -502,7 +499,7 @@ fun SettingsScreen(
                     .fillMaxHeight()
                     .tvDpadPaneLayer(
                         layer = detailLayer,
-                        isActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog && !showVpnDialog,
+                        isActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
                         exitLeftToSidebar = false,
                         onEdgeOverflow = { dir ->
                             if (dir == TvDpadDirection.LEFT) {
@@ -515,10 +512,9 @@ fun SettingsScreen(
                     )
                     .onFocusChanged { isRightDetailFocused = it.hasFocus }
             ) {
-            // Fast 95ms crossfade prevents dual-pane layout overlap lag when navigating Settings categories
             Crossfade(
                 targetState = selectedCategory,
-                animationSpec = tween(durationMillis = 95),
+                animationSpec = tween(durationMillis = 175),
                 label = "settings_category_crossfade"
             ) { activeCategory ->
                 val detailScrollState = rememberScrollState()
@@ -773,28 +769,6 @@ fun SettingsScreen(
                                 ) { enabled ->
                                     onUpdateSettings(settings.copy(dynamicAmbientTint = enabled))
                                 }
-
-                                SettingsSubLabel("CRYSTAL GLASS QUALITY (1 GB TV GPU GUARD)", palette)
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
-                                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
-                                    CrystalQualityMode.entries.forEach { cqMode ->
-                                        GlassOptionPill(
-                                            label = cqMode.label,
-                                            isSelected = settings.crystalQualityMode == cqMode,
-                                            palette = palette,
-                                            modifier = Modifier.testTag("settings_crystal_quality_${cqMode.id}")
-                                        ) {
-                                            onUpdateSettings(settings.copy(crystalQualityModeId = cqMode.id))
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = settings.crystalQualityMode.subtitle,
-                                    color = palette.textMuted,
-                                    fontSize = metrics.captionSp
-                                )
                             }
 
                             // 3. UI Icon Style Interactive Tiles (Full untruncated subtitles)
@@ -1304,21 +1278,7 @@ fun SettingsScreen(
                         }
 
                         SettingsCategory.VIDEO_AI -> {
-                            val hwContext = LocalContext.current
-                            val hwSnapshot = remember(hwContext) { DeviceHardwareCapabilities.inspect(hwContext) }
                             SettingsGlassCard(palette = palette) {
-                                SettingsSubLabel("TV HARDWARE & DECODER CAPABILITIES", palette)
-                                Text(
-                                    text = hwSnapshot.capabilitySummary,
-                                    color = palette.accent,
-                                    fontSize = metrics.bodySp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = hwSnapshot.recommendationHint,
-                                    color = palette.textMuted,
-                                    fontSize = metrics.captionSp
-                                )
                                 SettingsSubLabel("AI+ GPU ENHANCEMENT PRESET", palette)
                                 val aiCols = if (isCompactDetail) 2 else AiEnhanceMode.entries.size.coerceAtMost(4)
                                 Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
@@ -1468,20 +1428,7 @@ fun SettingsScreen(
                                     checked = settings.autoHideSidebarInFullscreen,
                                     palette = palette
                                 ) { onUpdateSettings(settings.copy(autoHideSidebarInFullscreen = it)) }
-
-                                LiveStatsHudSettingRow(
-                                    settings = settings,
-                                    palette = palette,
-                                    onUpdateSettings = onUpdateSettings
-                                )
                             }
-
-                            SafeVideoAudioResetCard(
-                                context = hwContext,
-                                settings = settings,
-                                palette = palette,
-                                onUpdateSettings = onUpdateSettings
-                            )
 
                             SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("LIVE TV STREAM CHECK & AUTO-RETRY", palette)
@@ -1842,24 +1789,121 @@ fun SettingsScreen(
                                 }
                             }
 
-                            // Live Storage Hygiene Monitor (5-tile breakdown with protected App Data & Logins)
-                            StorageBreakdownCard(
-                                context = context,
-                                store = store,
-                                scope = scope,
-                                palette = palette,
-                                isCompactDetail = isCompactDetail,
-                                storageSnapshot = storageSnapshot,
-                                systemMemory = systemMemory,
-                                isCleaningCache = isCleaningCache,
-                                activeDownloadUrls = activeDownloadUrls,
-                                onCleaningChange = { isCleaningCache = it },
-                                onClearBrowserCacheNow = onClearBrowserCacheNow,
-                                onSnapshotsUpdated = { snap, mem ->
-                                    storageSnapshot = snap
-                                    systemMemory = mem
+                            // Live Storage Hygiene Monitor (Elevated glass card)
+                            SettingsGlassCard(palette = palette) {
+                                Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f).padding(end = metrics.gapSm),
+                                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
+                                        ) {
+                                            Text(
+                                                text = "STORAGE HYGIENE & CACHE MONITOR",
+                                                color = palette.accent,
+                                                fontSize = metrics.labelSp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = metrics.scaledSp(0.7f, min = 0.4f, max = 1.1f)
+                                            )
+                                            Text(
+                                                text = "Removes temporary browser/Telegram caches only — logins, cookies & offline videos stay safe",
+                                                color = palette.textMuted,
+                                                fontSize = metrics.captionSp
+                                            )
+                                        }
+                                        GlassOptionPill(
+                                            label = if (isCleaningCache) "Cleaning..." else "Clean Cache Now",
+                                            isSelected = !isCleaningCache,
+                                            palette = palette
+                                        ) {
+                                            if (!isCleaningCache) {
+                                                isCleaningCache = true
+                                                onClearBrowserCacheNow()
+                                                scope.launch {
+                                                    TelegramStreamProxy.cleanupIdleCache(context, activeDownloadUrls)
+                                                    val protectedTg = TelegramStreamProxy.getProtectedCacheFilePaths(activeDownloadUrls)
+                                                    val result = StorageHygieneEngine.runSafeAutoHygiene(
+                                                        context = context,
+                                                        store = store,
+                                                        clearWebViewDiskCache = true,
+                                                        activeDownloadUrls = activeDownloadUrls,
+                                                        activeTelegramFiles = protectedTg
+                                                    )
+                                                    storageSnapshot = StorageHygieneEngine.inspectStorageUsage(context)
+                                                    systemMemory = StorageHygieneEngine.inspectSystemMemory(context)
+                                                    isCleaningCache = false
+                                                    val msg = if (result.bytesFreed > 0L) {
+                                                        "Cleaned ${StorageHygieneEngine.formatBytes(result.bytesFreed)} (${result.filesRemoved} files) • Logins kept safe"
+                                                    } else {
+                                                        "Already clean! Zero unwanted cache found"
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    val memSnap = systemMemory
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                    ) {
+                                        SystemResourceMeterTile(
+                                            title = "INTERNAL STORAGE",
+                                            primaryText = memSnap?.takeIf { it.internalTotalBytes > 0L }?.let {
+                                                "${StorageHygieneEngine.formatBytes(it.internalUsedBytes)} / ${StorageHygieneEngine.formatBytes(it.internalTotalBytes)}"
+                                            } ?: "...",
+                                            trailingText = memSnap?.takeIf { it.internalTotalBytes > 0L }?.let {
+                                                "${StorageHygieneEngine.formatBytes(it.internalFreeBytes)} free"
+                                            } ?: "",
+                                            progress = memSnap?.internalUsedRatio ?: 0f,
+                                            barColor = palette.accent,
+                                            palette = palette,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        SystemResourceMeterTile(
+                                            title = "DEVICE RAM",
+                                            primaryText = memSnap?.takeIf { it.totalRamBytes > 0L }?.let {
+                                                "${StorageHygieneEngine.formatBytes(it.usedRamBytes)} / ${StorageHygieneEngine.formatBytes(it.totalRamBytes)}"
+                                            } ?: "...",
+                                            trailingText = memSnap?.takeIf { it.totalRamBytes > 0L }?.let {
+                                                "${StorageHygieneEngine.formatBytes(it.availableRamBytes)} free"
+                                            } ?: "",
+                                            progress = memSnap?.ramUsedRatio ?: 0f,
+                                            barColor = if ((memSnap?.ramUsedRatio ?: 0f) > 0.85f) palette.danger else palette.secondary,
+                                            palette = palette,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    val snap = storageSnapshot
+                                    val statEntries = listOf(
+                                        "Browser Cache" to (snap?.let { StorageHygieneEngine.formatBytes(it.webViewCacheBytes) } ?: "..."),
+                                        "Telegram Temp" to (snap?.let { StorageHygieneEngine.formatBytes(it.telegramTempBytes) } ?: "..."),
+                                        "IPTV Cache" to (snap?.let { StorageHygieneEngine.formatBytes(it.iptvCacheBytes) } ?: "..."),
+                                        "Offline Videos" to (snap?.let { StorageHygieneEngine.formatBytes(it.downloadsBytes) } ?: "...")
+                                    )
+                                    val statCols = if (isCompactDetail) 2 else 4
+                                    Column(verticalArrangement = Arrangement.spacedBy(metrics.gapSm)) {
+                                        statEntries.chunked(statCols).forEach { rowStats ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                            ) {
+                                                rowStats.forEach { (label, value) ->
+                                                    StorageStatTile(
+                                                        label = label,
+                                                        value = value,
+                                                        palette = palette,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                            )
                         }
 
                         SettingsCategory.SHREE_VPN -> {
@@ -2583,7 +2627,8 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .width(dlgMetrics.dialogWidthCompact)
-                            .cinemaDialogSurface(palette = palette, cornerRadius = dlgMetrics.radiusXl)
+                            .clip(RoundedCornerShape(dlgMetrics.radiusXl))
+                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
                             .tvModalSurface(onDismiss = { showResetDefaultsDialog = false })
                             .padding(dlgMetrics.dialogInnerPad),
                         verticalArrangement = Arrangement.spacedBy(dlgMetrics.gapLg)
@@ -2698,21 +2743,44 @@ internal fun Modifier.settingsInteractiveSurface(
         palette.glossyCardBrush(focused = false, selected = true)
     }
     val idleBrush = remember(idleFill, palette) {
-        palette.glossyCardBrush(focused = false, selected = false)
+        val softBase = if (idleFill.alpha > 0.5f) {
+            Color.White.copy(alpha = 0.045f)
+        } else {
+            idleFill.copy(alpha = idleFill.alpha.coerceAtMost(0.06f))
+        }
+        Brush.verticalGradient(listOf(softBase, softBase.copy(alpha = softBase.alpha * 0.65f)))
     }
 
-    // Keep animation State handles directly so focus transitions never recompose Settings tiles
-    val focusProgressState = animateFloatAsState(
+    // Smooth critically-damped spring scale, lift & outer glow aura on TV D-Pad focus and pointer hover
+    val scale by animateFloatAsState(
         targetValue = when {
-            isFocused -> 1.0f
-            isHovered -> 0.60f
+            isFocused -> tokens.focusScaleCard
+            isHovered -> 1.018f
+            else -> 1.0f
+        },
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
+        label = "settingsTileScale"
+    )
+    val liftY by animateFloatAsState(
+        targetValue = when {
+            isFocused -> -2.0f
+            isHovered -> -1.2f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
-        label = "settingsTileFocus"
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
+        label = "settingsTileLift"
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = when {
+            isFocused -> 1.0f
+            isHovered -> 0.6f
+            else -> 0f
+        },
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
+        label = "settingsTileGlow"
     )
     val zeroDp = remember { Dp(0f) }
-    val slideXState = animateDpAsState(
+    val slideX by animateDpAsState(
         targetValue = when {
             slideOnFocusDp <= zeroDp -> zeroDp
             isFocused -> slideOnFocusDp
@@ -2720,10 +2788,9 @@ internal fun Modifier.settingsInteractiveSurface(
             isSelected -> slideOnFocusDp * 0.30f
             else -> zeroDp
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
         label = "settingsTileSlideX"
     )
-    val rippleState = rememberCrystalTouchRippleState()
     val bgBrush = when {
         isFocused -> focusedBrush
         isHovered -> hoveredBrush
@@ -2731,107 +2798,84 @@ internal fun Modifier.settingsInteractiveSurface(
         else -> idleBrush
     }
 
-    val crystalQuality = LocalCrystalQualityMode.current
-    // Apply GPU transform, cached outer focus halo, and crystal refraction without recomposing per frame
     val base = this
         .zIndex(if (isFocused) 6f else if (isHovered) 4f else if (isSelected) 1f else 0f)
         .graphicsLayer {
-            val fp = focusProgressState.value
-            val press = rippleState.pressProgress.value
-            val targetScale = tokens.focusScaleCard
-            val pressDip = 1f - (press * 0.022f)
-            val computedScale = (1.0f + (targetScale - 1.0f) * fp) * pressDip
-            scaleX = computedScale
-            scaleY = computedScale
-            translationX = slideXState.value.toPx()
-            translationY = (-2.0f * fp) + (press * 1.5f)
+            scaleX = scale
+            scaleY = scale
+            translationX = slideX.toPx()
+            translationY = liftY
             clip = false
         }
-        .drawWithCache {
-            val v = palette.vibranceMultiplier
-            val baseCr = resolvedCorner.toPx()
-            val spreadOuter = (tokens.focusHaloWidth * 2.25f).toPx()
-            val spreadMid = (tokens.focusHaloWidth * 1.30f).toPx()
-            val spreadInner = (tokens.focusHaloWidth * 0.58f).toPx()
-            val outerCr = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
-            val midCr = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
-            val innerCr = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
-            val outerSize = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f)
-            val midSize = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f)
-            val innerSize = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f)
-            onDrawBehind {
-                val glowAlpha = focusProgressState.value
-                if (glowAlpha > 0.01f) {
-                    // Draw dual-tone focus halo synced with theme vibrance mode
-                    drawRoundRect(
-                        color = palette.focusHaloSecondary.copy(alpha = (0.14f * v * glowAlpha).coerceAtMost(0.32f)),
-                        topLeft = Offset(-spreadOuter, -spreadOuter),
-                        size = outerSize,
-                        cornerRadius = outerCr
-                    )
-                    drawRoundRect(
-                        color = palette.accent.copy(alpha = (0.24f * v * glowAlpha).coerceAtMost(0.46f)),
-                        topLeft = Offset(-spreadMid, -spreadMid),
-                        size = midSize,
-                        cornerRadius = midCr
-                    )
-                    drawRoundRect(
-                        color = palette.focusHaloPrimary.copy(alpha = (0.34f * v * glowAlpha).coerceAtMost(0.60f)),
-                        topLeft = Offset(-spreadInner, -spreadInner),
-                        size = innerSize,
-                        cornerRadius = innerCr
-                    )
-                }
-            }
-        }
-        .background(bgBrush, shape)
-        // Render multi-layer crystal refraction and touch ripple inside draw cache
-        .drawWithCache {
-            val crPx = resolvedCorner.toPx()
-            onDrawBehind {
-                drawMultiLayerCrystalRefraction(
-                    palette = palette,
-                    cornerRadiusPx = crPx,
-                    focusProgress = focusProgressState.value,
-                    isHighlighted = isFocused || isHovered,
-                    isSelected = isSelected,
-                    pressProgress = rippleState.pressProgress.value,
-                    rippleOrigin = rippleState.pressOrigin,
-                    rippleProgress = rippleState.rippleProgress.value,
-                    rippleAlpha = rippleState.rippleAlpha.value,
-                    qualityMode = crystalQuality
+        .drawBehind {
+            if (glowAlpha > 0.01f) {
+                // Vibrant dual-tone focus halo synced with TvFocusModifiers and theme vibrance mode
+                val v = palette.vibranceMultiplier
+                val baseCr = resolvedCorner.toPx()
+                val spreadOuter = (tokens.focusHaloWidth * 2.25f).toPx()
+                drawRoundRect(
+                    color = palette.focusHaloSecondary.copy(alpha = (0.14f * v * glowAlpha).coerceAtMost(0.32f)),
+                    topLeft = Offset(-spreadOuter, -spreadOuter),
+                    size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
+                    cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
+                )
+                val spreadMid = (tokens.focusHaloWidth * 1.30f).toPx()
+                drawRoundRect(
+                    color = palette.accent.copy(alpha = (0.24f * v * glowAlpha).coerceAtMost(0.46f)),
+                    topLeft = Offset(-spreadMid, -spreadMid),
+                    size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
+                    cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
+                )
+                val spreadInner = (tokens.focusHaloWidth * 0.58f).toPx()
+                drawRoundRect(
+                    color = palette.focusHaloPrimary.copy(alpha = (0.34f * v * glowAlpha).coerceAtMost(0.60f)),
+                    topLeft = Offset(-spreadInner, -spreadInner),
+                    size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
+                    cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
                 )
             }
         }
+        .background(bgBrush, shape)
+        // Crisp top specular highlight synced with vibrance mode
+        .drawBehind {
+            val baseCr = resolvedCorner.toPx()
+            val sheenAlpha = when {
+                isFocused -> (0.22f * palette.vibranceMultiplier).coerceAtMost(0.32f)
+                isHovered -> (0.14f * palette.vibranceMultiplier).coerceAtMost(0.24f)
+                isSelected -> 0.09f
+                else -> 0.035f
+            }
+            val sheenH = (size.height * 0.28f).coerceAtMost(20.dp.toPx())
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = sheenAlpha), Color.Transparent),
+                    startY = 0f,
+                    endY = sheenH
+                ),
+                topLeft = Offset.Zero,
+                size = Size(size.width, sheenH),
+                cornerRadius = CornerRadius(baseCr, baseCr)
+            )
+        }
 
-    // Liquid-crystal Fresnel border across resting, selected, hovered, and focused tiles
+    // Draw specular border ONLY when focused or hovered so resting cards remain silky & borderless
     val styled = when {
         isFocused -> base.border(
-            width = tokens.focusBorderWidth * 1.15f,
+            width = tokens.focusBorderWidth,
             brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
             shape = shape
         )
         isHovered -> base.border(
-            width = tokens.focusBorderWidth * 0.95f,
+            width = tokens.focusBorderWidth * 0.85f,
             brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
             shape = shape
         )
-        isSelected -> base.border(
-            width = (tokens.selectedBorderWidth * 1.25f).coerceAtLeast(1.0.dp),
-            brush = palette.glossyBorderBrush(focused = false, selected = true),
-            shape = shape
-        )
-        else -> base.border(
-            width = (tokens.idleBorderWidth * 1.1f).coerceAtLeast(0.85.dp),
-            brush = palette.glossyBorderBrush(focused = false, selected = false),
-            shape = shape
-        )
+        else -> base
     }
 
     styled
         .hoverable(interactionSource = hoverSource)
         .tvInteractive(
-            rippleState = rippleState,
             onFocusStateChanged = { focused ->
                 isFocused = focused
                 onFocusStateChanged?.invoke(focused)
@@ -2851,7 +2895,7 @@ private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
     )
 }
 
-// Smoked-crystal section container with soft frosted depth, internal studio glaze & diagonal Fresnel rim
+// Open, calm borderless section surface eliminating boxed-inside-boxed visual noise
 @Composable
 internal fun SettingsGlassCard(
     palette: NexusPalette,
@@ -2865,13 +2909,18 @@ internal fun SettingsGlassCard(
         if (highlighted) {
             Brush.linearGradient(
                 listOf(
-                    palette.accent.copy(alpha = 0.16f),
-                    palette.cardSurfaceBase.copy(alpha = 0.62f),
-                    palette.bgBottom.copy(alpha = 0.68f)
+                    palette.accent.copy(alpha = 0.11f),
+                    palette.secondary.copy(alpha = 0.05f),
+                    Color.White.copy(alpha = 0.02f)
                 )
             )
         } else {
-            palette.crystalPanelBrush
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.032f),
+                    Color.White.copy(alpha = 0.014f)
+                )
+            )
         }
     }
     Column(
@@ -2879,65 +2928,6 @@ internal fun SettingsGlassCard(
             .fillMaxWidth()
             .clip(shape)
             .background(bgBrush)
-            .drawWithCache {
-                val cr = metrics.radiusXl.toPx()
-                val sheenH = (size.height * 0.24f).coerceIn(14.dp.toPx(), 42.dp.toPx())
-                val sheenBrush = Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = if (highlighted) 0.18f else 0.11f),
-                        Color.Transparent
-                    ),
-                    startY = 0f,
-                    endY = sheenH
-                )
-                val bottomH = (size.height * 0.12f).coerceIn(8.dp.toPx(), 20.dp.toPx())
-                val bottomBrush = Brush.verticalGradient(
-                    listOf(Color.Transparent, Color.White.copy(alpha = if (highlighted) 0.10f else 0.055f)),
-                    startY = size.height - bottomH,
-                    endY = size.height
-                )
-                val insetPx = 1.6.dp.toPx()
-                val innerCr = (cr - insetPx).coerceAtLeast(2f)
-                val bevelStroke = Stroke(width = 0.7.dp.toPx())
-                val bevelBrush = Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = if (highlighted) 0.30f else 0.18f),
-                        Color.Transparent,
-                        palette.secondary.copy(alpha = if (highlighted) 0.18f else 0.10f),
-                        Color.White.copy(alpha = if (highlighted) 0.22f else 0.13f)
-                    )
-                )
-                val outerCorner = CornerRadius(cr, cr)
-                val innerCorner = CornerRadius(innerCr, innerCr)
-                onDrawBehind {
-                    drawRoundRect(
-                        brush = sheenBrush,
-                        topLeft = Offset.Zero,
-                        size = Size(size.width, sheenH),
-                        cornerRadius = outerCorner
-                    )
-                    drawRoundRect(
-                        brush = bottomBrush,
-                        topLeft = Offset(0f, size.height - bottomH),
-                        size = Size(size.width, bottomH),
-                        cornerRadius = outerCorner
-                    )
-                    if (size.width > insetPx * 4f && size.height > insetPx * 4f) {
-                        drawRoundRect(
-                            brush = bevelBrush,
-                            topLeft = Offset(insetPx, insetPx),
-                            size = Size(size.width - insetPx * 2f, size.height - insetPx * 2f),
-                            cornerRadius = innerCorner,
-                            style = bevelStroke
-                        )
-                    }
-                }
-            }
-            .border(
-                width = 0.95.dp,
-                brush = if (highlighted) palette.glossyBorderBrush(focused = false, selected = true) else palette.crystalPanelBorderBrush,
-                shape = shape
-            )
             .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
         content = content
@@ -3037,12 +3027,11 @@ internal fun GlassToggleRow(
     subtitle: String,
     checked: Boolean,
     palette: NexusPalette,
-    modifier: Modifier = Modifier,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = metrics.rowHeightStandard)
             .settingsInteractiveSurface(
@@ -3088,12 +3077,10 @@ internal fun SystemResourceMeterTile(
     modifier: Modifier = Modifier
 ) {
     val metrics = LocalNexusMetrics.current
-    val meterShape = remember(metrics.radiusLg) { RoundedCornerShape(metrics.radiusLg) }
     Column(
         modifier = modifier
-            .clip(meterShape)
-            .background(palette.crystalPanelBrush)
-            .border(0.85.dp, palette.crystalPanelBorderBrush, meterShape)
+            .clip(RoundedCornerShape(metrics.radiusLg))
+            .background(Color.White.copy(alpha = 0.045f))
             .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {

@@ -29,8 +29,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -292,36 +290,6 @@ fun BrowserVpnPanel(
             val safeMetrics = LocalNexusMetrics.current
             val safeTokens = LocalNexusTokens.current
             val isSplitDesktop = !safeMetrics.isCompact
-
-            // Dedicated root modal container plus 4 isolated sub-panes for split-screen TV navigation.
-            val vpnModalLayer = rememberTvDpadLayer("vpn_modal_root")
-            val vpnHeaderLayer = rememberTvDpadLayer("vpn_header")
-            val vpnControlLayer = rememberTvDpadLayer("vpn_control")
-            val vpnTabsLayer = rememberTvDpadLayer("vpn_tabs")
-            val vpnBodyLayer = rememberTvDpadLayer("vpn_body")
-            var lastRightPane by remember { mutableStateOf<TvDpadLayer?>(null) }
-
-            vpnModalLayer.preferredInitialLayer = if (isSplitDesktop) vpnControlLayer else null
-            DisposableEffect(vpnModalLayer, vpnHeaderLayer, vpnControlLayer, vpnTabsLayer, vpnBodyLayer, isSplitDesktop) {
-                if (isSplitDesktop) {
-                    vpnModalLayer.linkSubLayer(vpnHeaderLayer)
-                    vpnModalLayer.linkSubLayer(vpnControlLayer)
-                    vpnModalLayer.linkSubLayer(vpnTabsLayer)
-                    vpnModalLayer.linkSubLayer(vpnBodyLayer)
-                } else {
-                    vpnModalLayer.unlinkSubLayer(vpnHeaderLayer)
-                    vpnModalLayer.unlinkSubLayer(vpnControlLayer)
-                    vpnModalLayer.unlinkSubLayer(vpnTabsLayer)
-                    vpnModalLayer.unlinkSubLayer(vpnBodyLayer)
-                }
-                onDispose {
-                    vpnModalLayer.unlinkSubLayer(vpnHeaderLayer)
-                    vpnModalLayer.unlinkSubLayer(vpnControlLayer)
-                    vpnModalLayer.unlinkSubLayer(vpnTabsLayer)
-                    vpnModalLayer.unlinkSubLayer(vpnBodyLayer)
-                }
-            }
-
             BackHandler(enabled = true) { onClose() }
             TvModalFocusAnchor(focusRequester = heroToggleFocus, enabled = true, keys = arrayOf("vpnCommandCenter"))
 
@@ -342,41 +310,13 @@ fun BrowserVpnPanel(
                             cornerRadius = tokens.radiusXl,
                             borderColor = Color.Transparent
                         )
-                        .tvModalSurface(onDismiss = onClose, modalLayer = vpnModalLayer)
+                        .tvModalSurface(onDismiss = onClose)
                         .padding(safeMetrics.dialogInnerPad),
                     verticalArrangement = Arrangement.spacedBy(safeTokens.spaceMd)
                 ) {
-                    // 1. Sleek Borderless Command Header Bar (isolated pane in split TV mode)
+                    // 1. Sleek Borderless Command Header Bar
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (isSplitDesktop) {
-                                    Modifier.tvDpadPaneLayer(
-                                        layer = vpnHeaderLayer,
-                                        isActive = true,
-                                        exitLeftToSidebar = false,
-                                        wrapRightToNextRow = false,
-                                        parentModalLayer = vpnModalLayer,
-                                        onEdgeOverflow = { dir ->
-                                            when (dir) {
-                                                TvDpadDirection.DOWN -> {
-                                                    val target = lastRightPane ?: vpnTabsLayer
-                                                    target.restoreLastOrFirstFocus(forceSelfFocus = true)
-                                                    true
-                                                }
-                                                TvDpadDirection.LEFT -> {
-                                                    vpnControlLayer.restoreLastOrFirstFocus(forceSelfFocus = true)
-                                                    true
-                                                }
-                                                else -> false
-                                            }
-                                        }
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            ),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -520,27 +460,6 @@ fun BrowserVpnPanel(
                                 modifier = Modifier
                                     .weight(0.38f)
                                     .fillMaxHeight()
-                                    .tvDpadPaneLayer(
-                                        layer = vpnControlLayer,
-                                        isActive = true,
-                                        exitLeftToSidebar = false,
-                                        wrapRightToNextRow = false,
-                                        parentModalLayer = vpnModalLayer,
-                                        onEdgeOverflow = { dir ->
-                                            when (dir) {
-                                                TvDpadDirection.UP -> {
-                                                    vpnHeaderLayer.restoreLastOrFirstFocus(forceSelfFocus = true)
-                                                    true
-                                                }
-                                                TvDpadDirection.RIGHT -> {
-                                                    val preferred = lastRightPane ?: vpnTabsLayer
-                                                    preferred.restoreLastOrFirstFocus(forceSelfFocus = true)
-                                                    true
-                                                }
-                                                else -> false
-                                            }
-                                        }
-                                    )
                             )
 
                             VpnRightWorkspacePane(
@@ -563,12 +482,6 @@ fun BrowserVpnPanel(
                                 onToggleBookmarkVpn = onToggleBookmarkVpn,
                                 onOpenBookmarkWithVpn = onOpenBookmarkWithVpn,
                                 onRefreshSystemVpn = onRefreshSystemVpn,
-                                parentModalLayer = vpnModalLayer,
-                                headerLayer = vpnHeaderLayer,
-                                controlLayer = vpnControlLayer,
-                                tabsLayer = vpnTabsLayer,
-                                bodyLayer = vpnBodyLayer,
-                                onRightPaneActive = { lastRightPane = it },
                                 modifier = Modifier
                                     .weight(0.62f)
                                     .fillMaxHeight()
@@ -869,13 +782,7 @@ private fun VpnRightWorkspacePane(
     onToggleBookmarkVpn: (String) -> Unit,
     onOpenBookmarkWithVpn: (BrowserBookmark) -> Unit,
     onRefreshSystemVpn: () -> Unit,
-    modifier: Modifier = Modifier,
-    parentModalLayer: TvDpadLayer? = null,
-    headerLayer: TvDpadLayer? = null,
-    controlLayer: TvDpadLayer? = null,
-    tabsLayer: TvDpadLayer? = null,
-    bodyLayer: TvDpadLayer? = null,
-    onRightPaneActive: ((TvDpadLayer) -> Unit)? = null
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val metrics = LocalNexusMetrics.current
@@ -890,52 +797,13 @@ private fun VpnRightWorkspacePane(
         }
     }
 
-    // Reset right-pane scroll position on tab switch so new tab controls start neatly at the top.
-    LaunchedEffect(activeTab) {
-        rightScroll.scrollTo(0)
-    }
-
-    val splitPanesEnabled = parentModalLayer != null && tabsLayer != null && bodyLayer != null
-
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
     ) {
-        // Floating borderless workspace capsule tab strip (isolated pane in split TV mode).
+        // Floating borderless workspace capsule tab strip with luminous underline indicator
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (splitPanesEnabled) {
-                        Modifier.tvDpadPaneLayer(
-                            layer = tabsLayer!!,
-                            isActive = true,
-                            exitLeftToSidebar = false,
-                            wrapRightToNextRow = false,
-                            parentModalLayer = parentModalLayer,
-                            onEdgeOverflow = { dir ->
-                                when (dir) {
-                                    TvDpadDirection.UP -> {
-                                        headerLayer?.restoreLastOrFirstFocus(forceSelfFocus = true)
-                                        headerLayer != null
-                                    }
-                                    TvDpadDirection.DOWN -> {
-                                        onRightPaneActive?.invoke(bodyLayer!!)
-                                        bodyLayer!!.focusFirstItem()
-                                        true
-                                    }
-                                    TvDpadDirection.LEFT -> {
-                                        controlLayer?.restoreLastOrFirstFocus(forceSelfFocus = true)
-                                        controlLayer != null
-                                    }
-                                    else -> false
-                                }
-                            }
-                        )
-                    } else {
-                        Modifier
-                    }
-                ),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -947,46 +815,16 @@ private fun VpnRightWorkspacePane(
                     palette = palette,
                     modifier = Modifier.weight(1f)
                 ) {
-                    if (splitPanesEnabled) {
-                        onRightPaneActive?.invoke(tabsLayer!!)
-                    }
                     onSelectTab(tab)
                 }
             }
         }
 
-        // Scrollable Tab Body wired into its own isolated TvDpadLayer in split TV mode.
+        // Scrollable Tab Body wired into TvDpadEngine container
         Column(
             modifier = Modifier
                 .weight(1f, fill = false)
                 .fillMaxWidth()
-                .then(
-                    if (splitPanesEnabled) {
-                        Modifier.tvDpadPaneLayer(
-                            layer = bodyLayer!!,
-                            isActive = true,
-                            exitLeftToSidebar = false,
-                            wrapRightToNextRow = true,
-                            parentModalLayer = parentModalLayer,
-                            onEdgeOverflow = { dir ->
-                                when (dir) {
-                                    TvDpadDirection.UP -> {
-                                        onRightPaneActive?.invoke(tabsLayer!!)
-                                        tabsLayer!!.restoreLastOrFirstFocus(forceSelfFocus = true)
-                                        true
-                                    }
-                                    TvDpadDirection.LEFT -> {
-                                        controlLayer?.restoreLastOrFirstFocus(forceSelfFocus = true)
-                                        controlLayer != null
-                                    }
-                                    else -> false
-                                }
-                            }
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
                 .tvDpadScrollContainer(rightScroll, isVertical = true)
                 .verticalScroll(rightScroll),
             verticalArrangement = Arrangement.spacedBy(tokens.spaceSm)
@@ -1091,11 +929,8 @@ private fun VpnRightWorkspacePane(
                         }
                     }
 
-                    // Smooth borderless slide-in Sort & Auto-Ping selector as a true nested modal layer.
+                    // Smooth borderless slide-in Sort & Auto-Ping selector with D-Pad FocusAnchor
                     val locationsSortFirstFocus = remember { FocusRequester() }
-                    BackHandler(enabled = showLocationsSortMenu) {
-                        showLocationsSortMenu = false
-                    }
                     AnimatedVisibility(
                         visible = showLocationsSortMenu,
                         enter = slideInVertically(tween(180)) { -it / 3 } + fadeIn(tween(140)),
@@ -1106,17 +941,13 @@ private fun VpnRightWorkspacePane(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(tokens.radiusMd))
                                 .background(Color(0xD8050B11))
-                                .tvModalSurface(
-                                    onDismiss = { showLocationsSortMenu = false },
-                                    lockFocusExit = showLocationsSortMenu
-                                )
                                 .padding(tokens.spaceSm),
                             verticalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                         ) {
                             TvModalFocusAnchor(
                                 focusRequester = locationsSortFirstFocus,
                                 enabled = showLocationsSortMenu,
-                                keys = arrayOf("vpnLocationsSort", showLocationsSortMenu)
+                                keys = arrayOf(showLocationsSortMenu)
                             )
                             VpnSortOption.entries.forEachIndexed { index, option ->
                                 val isChosen = activeSort == option
@@ -1481,11 +1312,8 @@ private fun VpnRightWorkspacePane(
                         }
                     }
 
-                    // Borderless OpenVPN sort menu as a true nested modal layer with isolated Back handling.
+                    // Borderless OpenVPN sort menu with slide-in transition and D-Pad FocusAnchor
                     val openVpnSortFirstFocus = remember { FocusRequester() }
-                    BackHandler(enabled = showOpenVpnSortMenu) {
-                        showOpenVpnSortMenu = false
-                    }
                     AnimatedVisibility(
                         visible = showOpenVpnSortMenu,
                         enter = slideInVertically(tween(180)) { -it / 3 } + fadeIn(tween(140)),
@@ -1496,17 +1324,13 @@ private fun VpnRightWorkspacePane(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(tokens.radiusMd))
                                 .background(Color(0xD8050B11))
-                                .tvModalSurface(
-                                    onDismiss = { showOpenVpnSortMenu = false },
-                                    lockFocusExit = showOpenVpnSortMenu
-                                )
                                 .padding(tokens.spaceXs),
                             horizontalArrangement = Arrangement.spacedBy(tokens.spaceXs)
                         ) {
                             TvModalFocusAnchor(
                                 focusRequester = openVpnSortFirstFocus,
                                 enabled = showOpenVpnSortMenu,
-                                keys = arrayOf("vpnOpenVpnSort", showOpenVpnSortMenu)
+                                keys = arrayOf(showOpenVpnSortMenu)
                             )
                             OpenVpnSortOption.entries.forEachIndexed { index, option ->
                                 val isChosen = openVpnSort == option

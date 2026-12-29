@@ -725,7 +725,7 @@ fun CrystalFrostedTextPlate(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .border(0.85.dp, palette.crystalPanelBorderBrush, shape)
+                .border(0.85.dp, palette.glassHairline, shape)
         )
         content()
     }

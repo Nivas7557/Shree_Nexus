@@ -412,11 +412,7 @@ private fun ClassicLocalVideosContent(
                     .fillMaxSize()
                     .tvDpadScrollContainer(classicFolderGridState, isVertical = true)
             ) {
-                itemsIndexed(
-                    items = stableFolders,
-                    key = { _, folder -> "classic_folder_$folder" },
-                    contentType = { _, _ -> "classic_folder_card" }
-                ) { _, folder ->
+                itemsIndexed(stableFolders, key = { _, folder -> "classic_folder_$folder" }) { _, folder ->
                     val list = folderVideos[folder].orEmpty()
                     val firstVideo = list.firstOrNull()
                     Column(
@@ -481,10 +477,6 @@ private fun ClassicLocalVideosContent(
             val stableFolderVideos = remember(activeFolderList) {
                 activeFolderList.distinctBy { "${it.id}_${it.uri}" }
             }
-            // Precompute O(1) resume map to keep grid scroll jitter-free on low-RAM TVs
-            val watchPosByUri = remember(watchHistory) {
-                watchHistory.associate { it.uri to it.positionMs }
-            }
             LazyVerticalGrid(
                 state = classicVideoGridState,
                 columns = GridCells.Fixed(videoCols),
@@ -495,12 +487,8 @@ private fun ClassicLocalVideosContent(
                     .fillMaxSize()
                     .tvDpadScrollContainer(classicVideoGridState, isVertical = true)
             ) {
-                itemsIndexed(
-                    items = stableFolderVideos,
-                    key = { _, video -> "local_${video.id}_${video.uri}" },
-                    contentType = { _, _ -> "classic_local_video_card" }
-                ) { _, video ->
-                    val savedResume = watchPosByUri[video.uri] ?: 0L
+                itemsIndexed(stableFolderVideos, key = { _, video -> "local_${video.id}_${video.uri}" }) { _, video ->
+                    val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
                     VideoThumbnailCard(
                         video = video,
                         palette = palette,
@@ -559,10 +547,6 @@ private fun ClassicSavedStreamsContent(
         val stableSavedStreams = remember(savedStreams) {
             savedStreams.distinctBy { it.id.ifBlank { it.url } }
         }
-        // Precompute O(1) resume map for Saved Streams grid items
-        val watchPosByUri = remember(watchHistory) {
-            watchHistory.associate { it.uri to it.positionMs }
-        }
         LazyVerticalGrid(
             state = classicSavedGridState,
             columns = GridCells.Fixed(streamCols),
@@ -573,12 +557,8 @@ private fun ClassicSavedStreamsContent(
                 .fillMaxSize()
                 .tvDpadScrollContainer(classicSavedGridState, isVertical = true)
         ) {
-            itemsIndexed(
-                items = stableSavedStreams,
-                key = { _, stream -> "saved_${stream.id.ifBlank { stream.url }}" },
-                contentType = { _, _ -> "classic_saved_stream_card" }
-            ) { _, stream ->
-                val resumeMs = watchPosByUri[stream.url] ?: 0L
+            itemsIndexed(stableSavedStreams, key = { _, stream -> "saved_${stream.id.ifBlank { stream.url }}" }) { _, stream ->
+                val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
                 val offlineRec = downloadManager.findOfflineRecord(stream.url)
                 val dlTask = activeDownloads[stream.url]
                 val isExpiredLocal = offlineRec == null && TelegramStreamProxy.isDeadLocalProxyUrl(stream.url)
@@ -861,11 +841,7 @@ private fun ClassicWatchHistoryContent(
                 .fillMaxSize()
                 .tvDpadScrollContainer(classicHistoryGridState, isVertical = true)
         ) {
-            itemsIndexed(
-                items = stableWatchHistory,
-                key = { _, item -> "hist_${item.uri}" },
-                contentType = { _, _ -> "classic_history_card" }
-            ) { _, item ->
+            itemsIndexed(stableWatchHistory, key = { _, item -> "hist_${item.uri}" }) { _, item ->
                 val progress = if (item.durationMs > 0L) (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 val isExpiredLocal = TelegramStreamProxy.isDeadLocalProxyUrl(item.uri)
                 val isHistNetwork = item.uri.startsWith("http", ignoreCase = true)

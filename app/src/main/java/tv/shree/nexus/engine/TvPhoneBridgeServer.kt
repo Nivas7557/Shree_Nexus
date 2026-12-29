@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -33,9 +34,7 @@ import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
 import tv.shree.nexus.ui.components.VectorIcon
 import tv.shree.nexus.ui.components.cinemaCircleFocusable
-import tv.shree.nexus.ui.components.cinemaDialogSurface
 import tv.shree.nexus.ui.components.nexusDialogSafePadding
-import tv.shree.nexus.ui.components.tvFocusDirections
 import tv.shree.nexus.ui.components.tvGlassFocusable
 import tv.shree.nexus.ui.components.tvModalSurface
 import tv.shree.nexus.ui.components.tvScrimDismiss
@@ -576,11 +575,9 @@ fun TvQrRemoteInputDialog(
                 modifier = Modifier
                     .width(metrics.dialogWidthMedium)
                     .heightIn(max = metrics.dialogMaxHeight)
-                    .cinemaDialogSurface(
-                        palette = palette,
-                        cornerRadius = tokens.radiusXl,
-                        borderColor = palette.accent.copy(alpha = 0.55f)
-                    )
+                    .clip(RoundedCornerShape(tokens.radiusXl))
+                    .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                    .border(metrics.hairlineWidth * 1.3f, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusXl))
                     .tvModalSurface(onDismiss = onDismiss)
                     .padding(metrics.dialogInnerPad),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -602,7 +599,7 @@ fun TvQrRemoteInputDialog(
                         modifier = Modifier
                             .size(metrics.toolbarBtnHeight)
                             .focusRequester(closeFocus)
-                            .tvFocusDirections(down = refreshFocus)
+                            .focusProperties { down = refreshFocus }
                             .cinemaCircleFocusable(palette.accent) { onDismiss() },
                         contentAlignment = Alignment.Center
                     ) {
@@ -667,7 +664,7 @@ fun TvQrRemoteInputDialog(
                     Row(
                         modifier = Modifier
                             .focusRequester(refreshFocus)
-                            .tvFocusDirections(up = closeFocus)
+                            .focusProperties { up = closeFocus }
                             .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) {
                                 refreshNonce++
                             }
@@ -686,7 +683,7 @@ fun TvQrRemoteInputDialog(
 
                     Row(
                         modifier = Modifier
-                            .tvFocusDirections(up = closeFocus, left = refreshFocus)
+                            .focusProperties { up = closeFocus; left = refreshFocus }
                             .tvGlassFocusable(palette = palette, cornerRadius = tokens.radiusMd) {
                                 onDismiss()
                             }
