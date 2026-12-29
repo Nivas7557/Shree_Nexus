@@ -1,8 +1,6 @@
 package tv.shree.nexus.ui.screens
 
 import android.net.Uri
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -268,82 +266,77 @@ private fun LeanbackHeroSpotlightCard(
             .background(heroBgBrush)
             .padding(horizontal = metrics.padH, vertical = metrics.padV)
     ) {
-        Crossfade(
-            targetState = spotlight,
-            animationSpec = tween(durationMillis = 135),
-            label = "leanback_hero_crossfade"
-        ) { activeSpotlight ->
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+        // Update hero spotlight directly without Crossfade subtree teardown during rapid D-pad browsing
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(metrics.gapXs)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                        ) {
-                            Text(
-                                text = activeSpotlight.badge,
-                                color = Color.Black,
-                                fontFamily = NexusMonoFont,
-                                fontSize = metrics.microSp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(metrics.radiusPill))
-                                    .background(palette.accent)
-                                    .padding(horizontal = metrics.gapMd, vertical = metrics.scaledDp(2.5f))
-                            )
-                            Text(
-                                text = activeSpotlight.hint,
-                                color = palette.accent,
-                                fontSize = metrics.labelSp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        ShreeVpnTriggerPill(
-                            settings = settings,
-                            palette = palette,
-                            modifier = Modifier.testTag("video_hub_leanback_vpn_btn"),
-                            onClick = onOpenVpn
+                        Text(
+                            text = spotlight.badge,
+                            color = Color.Black,
+                            fontFamily = NexusMonoFont,
+                            fontSize = metrics.microSp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(metrics.radiusPill))
+                                .background(palette.accent)
+                                .padding(horizontal = metrics.gapMd, vertical = metrics.scaledDp(2.5f))
+                        )
+                        Text(
+                            text = spotlight.hint,
+                            color = palette.accent,
+                            fontSize = metrics.labelSp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = activeSpotlight.title,
-                        color = palette.textPrimary,
-                        fontFamily = NexusDisplayFont,
-                        fontSize = metrics.heroTitleSp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = activeSpotlight.subtitle,
-                        color = palette.textSecondary,
-                        fontSize = metrics.bodySp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    ShreeVpnTriggerPill(
+                        settings = settings,
+                        palette = palette,
+                        modifier = Modifier.testTag("video_hub_leanback_vpn_btn"),
+                        onClick = onOpenVpn
                     )
                 }
-                val progressFraction = activeSpotlight.progress
-                LinearProgressIndicator(
-                    progress = { progressFraction ?: 0f },
-                    color = palette.accent,
-                    trackColor = Color(0x28FFFFFF),
-                    modifier = Modifier
-                        .fillMaxWidth(0.45f)
-                        .height(metrics.progressBarHeight)
-                        .alpha(if (progressFraction != null) 1f else 0f)
-                        .clip(RoundedCornerShape(metrics.radiusPill))
+                Text(
+                    text = spotlight.title,
+                    color = palette.textPrimary,
+                    fontFamily = NexusDisplayFont,
+                    fontSize = metrics.heroTitleSp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = spotlight.subtitle,
+                    color = palette.textSecondary,
+                    fontSize = metrics.bodySp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            val progressFraction = spotlight.progress
+            LinearProgressIndicator(
+                progress = { progressFraction ?: 0f },
+                color = palette.accent,
+                trackColor = Color(0x28FFFFFF),
+                modifier = Modifier
+                    .fillMaxWidth(0.45f)
+                    .height(metrics.progressBarHeight)
+                    .alpha(if (progressFraction != null) 1f else 0f)
+                    .clip(RoundedCornerShape(metrics.radiusPill))
+            )
         }
     }
 }

@@ -1,6 +1,7 @@
 package tv.shree.nexus.ui.components
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -288,24 +289,26 @@ private fun SidebarNavItem(
     val metrics = LocalNexusMetrics.current
     var isFocused by remember { mutableStateOf(false) }
 
-    val slideX by animateDpAsState(
+    // Keep animation State handles so focus slide and bar-scale stay inside graphicsLayer with zero recomposition
+    val slideXState = animateDpAsState(
         targetValue = when {
             compactRail -> 0.dp
             isFocused -> metrics.gapXs * 0.85f
             isSelected -> metrics.gapXs * 0.35f
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
         label = "sidebarItemSlide"
     )
-    val indicatorHeight by animateDpAsState(
+    val maxIndicatorHeight = iconSize + metrics.gapXs
+    val indicatorScaleYState = animateFloatAsState(
         targetValue = when {
-            isFocused -> iconSize + metrics.gapXs
-            isSelected -> iconSize
-            else -> 0.dp
+            isFocused -> 1.0f
+            isSelected -> 0.85f
+            else -> 0f
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
-        label = "sidebarBarHeight"
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
+        label = "sidebarBarScale"
     )
 
     Row(
@@ -313,7 +316,7 @@ private fun SidebarNavItem(
             .fillMaxWidth()
             .height(itemHeight)
             .graphicsLayer {
-                translationX = slideX.toPx()
+                translationX = slideXState.value.toPx()
             }
             .focusProperties {
                 up = upRequester ?: FocusRequester.Cancel
@@ -371,11 +374,13 @@ private fun SidebarNavItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (compactRail) Arrangement.Center else Arrangement.spacedBy(itemSpacing)
     ) {
+        // Scale active/focused sidebar accent bar via GPU transform instead of relayouting DP height
         if (!compactRail && (isSelected || isFocused)) {
             Box(
                 modifier = Modifier
                     .width(if (isFocused) metrics.scaledDp(4f, 3f, 5f) else metrics.scaledDp(3.2f, 2.5f, 4f))
-                    .height(indicatorHeight)
+                    .height(maxIndicatorHeight)
+                    .graphicsLayer { scaleY = indicatorScaleYState.value }
                     .background(
                         brush = Brush.verticalGradient(
                             if (isFocused) {

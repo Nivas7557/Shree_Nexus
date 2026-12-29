@@ -515,9 +515,10 @@ fun SettingsScreen(
                     )
                     .onFocusChanged { isRightDetailFocused = it.hasFocus }
             ) {
+            // Fast 95ms crossfade prevents dual-pane layout overlap lag when navigating Settings categories
             Crossfade(
                 targetState = selectedCategory,
-                animationSpec = tween(durationMillis = 175),
+                animationSpec = tween(durationMillis = 95),
                 label = "settings_category_crossfade"
             ) { activeCategory ->
                 val detailScrollState = rememberScrollState()
@@ -2700,36 +2701,18 @@ internal fun Modifier.settingsInteractiveSurface(
         palette.glossyCardBrush(focused = false, selected = false)
     }
 
-    // Smooth critically-damped spring scale, lift & outer glow aura on TV D-Pad focus and pointer hover
-    val scale by animateFloatAsState(
-        targetValue = when {
-            isFocused -> tokens.focusScaleCard
-            isHovered -> 1.018f
-            else -> 1.0f
-        },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
-        label = "settingsTileScale"
-    )
-    val liftY by animateFloatAsState(
-        targetValue = when {
-            isFocused -> -2.0f
-            isHovered -> -1.2f
-            else -> 0f
-        },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
-        label = "settingsTileLift"
-    )
-    val glowAlpha by animateFloatAsState(
+    // Keep animation State handles directly so focus transitions never recompose Settings tiles
+    val focusProgressState = animateFloatAsState(
         targetValue = when {
             isFocused -> 1.0f
-            isHovered -> 0.6f
+            isHovered -> 0.60f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
-        label = "settingsTileGlow"
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
+        label = "settingsTileFocus"
     )
     val zeroDp = remember { Dp(0f) }
-    val slideX by animateDpAsState(
+    val slideXState = animateDpAsState(
         targetValue = when {
             slideOnFocusDp <= zeroDp -> zeroDp
             isFocused -> slideOnFocusDp
@@ -2737,7 +2720,7 @@ internal fun Modifier.settingsInteractiveSurface(
             isSelected -> slideOnFocusDp * 0.30f
             else -> zeroDp
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
         label = "settingsTileSlideX"
     )
     val rippleState = rememberCrystalTouchRippleState()
@@ -2749,59 +2732,76 @@ internal fun Modifier.settingsInteractiveSurface(
     }
 
     val crystalQuality = LocalCrystalQualityMode.current
+    // Apply GPU transform, cached outer focus halo, and crystal refraction without recomposing per frame
     val base = this
         .zIndex(if (isFocused) 6f else if (isHovered) 4f else if (isSelected) 1f else 0f)
         .graphicsLayer {
-            val pressDip = 1f - (rippleState.pressProgress.value * 0.022f)
-            scaleX = scale * pressDip
-            scaleY = scale * pressDip
-            translationX = slideX.toPx()
-            translationY = liftY + (rippleState.pressProgress.value * 1.5f)
+            val fp = focusProgressState.value
+            val press = rippleState.pressProgress.value
+            val targetScale = tokens.focusScaleCard
+            val pressDip = 1f - (press * 0.022f)
+            val computedScale = (1.0f + (targetScale - 1.0f) * fp) * pressDip
+            scaleX = computedScale
+            scaleY = computedScale
+            translationX = slideXState.value.toPx()
+            translationY = (-2.0f * fp) + (press * 1.5f)
             clip = false
         }
-        .drawBehind {
-            if (glowAlpha > 0.01f) {
-                // Vibrant dual-tone focus halo synced with TvFocusModifiers and theme vibrance mode
-                val v = palette.vibranceMultiplier
-                val baseCr = resolvedCorner.toPx()
-                val spreadOuter = (tokens.focusHaloWidth * 2.25f).toPx()
-                drawRoundRect(
-                    color = palette.focusHaloSecondary.copy(alpha = (0.14f * v * glowAlpha).coerceAtMost(0.32f)),
-                    topLeft = Offset(-spreadOuter, -spreadOuter),
-                    size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
-                    cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
-                )
-                val spreadMid = (tokens.focusHaloWidth * 1.30f).toPx()
-                drawRoundRect(
-                    color = palette.accent.copy(alpha = (0.24f * v * glowAlpha).coerceAtMost(0.46f)),
-                    topLeft = Offset(-spreadMid, -spreadMid),
-                    size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
-                    cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
-                )
-                val spreadInner = (tokens.focusHaloWidth * 0.58f).toPx()
-                drawRoundRect(
-                    color = palette.focusHaloPrimary.copy(alpha = (0.34f * v * glowAlpha).coerceAtMost(0.60f)),
-                    topLeft = Offset(-spreadInner, -spreadInner),
-                    size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
-                    cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
-                )
+        .drawWithCache {
+            val v = palette.vibranceMultiplier
+            val baseCr = resolvedCorner.toPx()
+            val spreadOuter = (tokens.focusHaloWidth * 2.25f).toPx()
+            val spreadMid = (tokens.focusHaloWidth * 1.30f).toPx()
+            val spreadInner = (tokens.focusHaloWidth * 0.58f).toPx()
+            val outerCr = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
+            val midCr = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
+            val innerCr = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
+            val outerSize = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f)
+            val midSize = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f)
+            val innerSize = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f)
+            onDrawBehind {
+                val glowAlpha = focusProgressState.value
+                if (glowAlpha > 0.01f) {
+                    // Draw dual-tone focus halo synced with theme vibrance mode
+                    drawRoundRect(
+                        color = palette.focusHaloSecondary.copy(alpha = (0.14f * v * glowAlpha).coerceAtMost(0.32f)),
+                        topLeft = Offset(-spreadOuter, -spreadOuter),
+                        size = outerSize,
+                        cornerRadius = outerCr
+                    )
+                    drawRoundRect(
+                        color = palette.accent.copy(alpha = (0.24f * v * glowAlpha).coerceAtMost(0.46f)),
+                        topLeft = Offset(-spreadMid, -spreadMid),
+                        size = midSize,
+                        cornerRadius = midCr
+                    )
+                    drawRoundRect(
+                        color = palette.focusHaloPrimary.copy(alpha = (0.34f * v * glowAlpha).coerceAtMost(0.60f)),
+                        topLeft = Offset(-spreadInner, -spreadInner),
+                        size = innerSize,
+                        cornerRadius = innerCr
+                    )
+                }
             }
         }
         .background(bgBrush, shape)
-        // Multi-layer crystal refraction, dynamic specular sweep & touch-reactive liquid ripple
-        .drawBehind {
-            drawMultiLayerCrystalRefraction(
-                palette = palette,
-                cornerRadiusPx = resolvedCorner.toPx(),
-                focusProgress = glowAlpha,
-                isHighlighted = isFocused || isHovered,
-                isSelected = isSelected,
-                pressProgress = rippleState.pressProgress.value,
-                rippleOrigin = rippleState.pressOrigin,
-                rippleProgress = rippleState.rippleProgress.value,
-                rippleAlpha = rippleState.rippleAlpha.value,
-                qualityMode = crystalQuality
-            )
+        // Render multi-layer crystal refraction and touch ripple inside draw cache
+        .drawWithCache {
+            val crPx = resolvedCorner.toPx()
+            onDrawBehind {
+                drawMultiLayerCrystalRefraction(
+                    palette = palette,
+                    cornerRadiusPx = crPx,
+                    focusProgress = focusProgressState.value,
+                    isHighlighted = isFocused || isHovered,
+                    isSelected = isSelected,
+                    pressProgress = rippleState.pressProgress.value,
+                    rippleOrigin = rippleState.pressOrigin,
+                    rippleProgress = rippleState.rippleProgress.value,
+                    rippleAlpha = rippleState.rippleAlpha.value,
+                    qualityMode = crystalQuality
+                )
+            }
         }
 
     // Liquid-crystal Fresnel border across resting, selected, hovered, and focused tiles

@@ -341,47 +341,31 @@ private fun PluginRepositoryListCard(
     val isHighlighted = isFocused || isHovered
     val cardShape = remember(tokens.radiusLg) { RoundedCornerShape(tokens.radiusLg) }
 
-    val cardScale by animateFloatAsState(
-        targetValue = when {
-            isFocused -> tokens.focusScaleCard
-            isHovered -> 1.018f
-            else -> 1.0f
-        },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
-        label = "pluginRepoScale"
-    )
-    val cardLiftY by animateFloatAsState(
-        targetValue = when {
-            isFocused -> -2.0f
-            isHovered -> -1.2f
-            else -> 0f
-        },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
-        label = "pluginRepoLift"
-    )
-    val glowAlpha by animateFloatAsState(
+    // Keep focus and bar-scale State handles so animations run purely in GPU Layer/Draw phases
+    val focusProgressState = animateFloatAsState(
         targetValue = when {
             isFocused -> 1.0f
-            isHovered -> 0.6f
+            isHovered -> 0.60f
             else -> 0f
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
-        label = "pluginRepoGlow"
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
+        label = "pluginRepoFocus"
     )
     val borderWidth = when {
         isFocused -> tokens.focusBorderWidth
         isHovered -> tokens.focusBorderWidth * 0.85f
         else -> 0.dp
     }
-    val accentBarHeight by animateDpAsState(
+    val maxAccentBarHeight = metrics.scaledDp(30f, 22f, 36f)
+    val accentBarScaleYState = animateFloatAsState(
         targetValue = when {
-            isFocused -> metrics.scaledDp(30f, 22f, 36f)
-            isHovered -> metrics.scaledDp(24f, 18f, 28f)
-            isActive -> metrics.scaledDp(20f, 15f, 24f)
-            else -> metrics.scaledDp(10f, 8f, 14f)
+            isFocused -> 1.0f
+            isHovered -> 0.80f
+            isActive -> 0.67f
+            else -> 0.34f
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
-        label = "pluginRepoBarHeight"
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
+        label = "pluginRepoBarScale"
     )
 
     val statusPillText = when {
@@ -410,12 +394,15 @@ private fun PluginRepositoryListCard(
                 .weight(1f)
                 .testTag(testTag)
                 .graphicsLayer {
-                    scaleX = cardScale
-                    scaleY = cardScale
-                    translationY = cardLiftY
+                    val fp = focusProgressState.value
+                    val s = 1.0f + (tokens.focusScaleCard - 1.0f) * fp
+                    scaleX = s
+                    scaleY = s
+                    translationY = -2.0f * fp
                     clip = false
                 }
                 .drawBehind {
+                    val glowAlpha = focusProgressState.value
                     if (glowAlpha > 0.01f) {
                         val baseCr = tokens.radiusLg.toPx()
                         val spreadOuter = (tokens.focusHaloWidth * 2.15f).toPx()
@@ -465,10 +452,12 @@ private fun PluginRepositoryListCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(tokens.spaceSm)
         ) {
+            // Animate indicator bar height on GPU scaleY instead of triggering layout pass
             Box(
                 modifier = Modifier
                     .width(metrics.scaledDp(3.5f, 2.5f, 4.5f))
-                    .height(accentBarHeight)
+                    .height(maxAccentBarHeight)
+                    .graphicsLayer { scaleY = accentBarScaleYState.value }
                     .clip(RoundedCornerShape(tokens.radiusPill))
                     .background(
                         if (isHighlighted || isActive) {

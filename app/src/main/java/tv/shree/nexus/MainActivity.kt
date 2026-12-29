@@ -33,15 +33,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -57,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -1099,11 +1097,8 @@ fun ShreeNexusApp(
             val expandedSidebarWidth = maxWidth * settings.sidebarRatio
             val collapsedRailWidth = tokens.sidebarCollapsedWidth
             val useOverlayExpandRail = isLeanbackMode && settings.leanbackAutoCollapseRail
-            val animatedSidebarWidth by animateDpAsState(
-                targetValue = if (shouldCollapseRail) collapsedRailWidth else expandedSidebarWidth,
-                animationSpec = tween(durationMillis = tokens.animFastMs, easing = FastOutSlowInEasing),
-                label = "sidebarWidth"
-            )
+            // Resolve overlay rail width directly so BoxWithConstraints inside NexusSidebar never re-measures per frame
+            val overlaySidebarWidth = if (shouldCollapseRail) collapsedRailWidth else expandedSidebarWidth
             val workspaceStartPad = when {
                 !showLeftRail -> 0.dp
                 useOverlayExpandRail -> collapsedRailWidth
@@ -1118,21 +1113,12 @@ fun ShreeNexusApp(
                         .tvWorkspaceFocusLock(enabled = showLeftRail, focusGate = workspaceFocusGate)
                 ) {
                     if (currentDestination != NavDestination.BROWSER && currentDestination != NavDestination.VIDEO) {
-                        // Balanced GPU crossfade + gentle directional glide between top-level TV workspaces
+                        // Fast opacity-only crossfade avoids heavy full-screen slide overdraw on ARMv7a TVs
                         AnimatedContent(
                             targetState = currentDestination,
                             transitionSpec = {
-                                (fadeIn(animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)) +
-                                    slideInHorizontally(
-                                        animationSpec = tween(durationMillis = 270, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { fullWidth -> (fullWidth / 36).coerceAtLeast(18) }
-                                    )) togetherWith (
-                                    fadeOut(animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)) +
-                                        slideOutHorizontally(
-                                            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
-                                            targetOffsetX = { fullWidth -> -(fullWidth / 52).coerceAtLeast(10) }
-                                        )
-                                    )
+                                fadeIn(animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing))
                             },
                             label = "workspaceScreenTransition",
                             modifier = Modifier
@@ -1405,7 +1391,7 @@ fun ShreeNexusApp(
                     NexusSidebar(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .width(if (useOverlayExpandRail) animatedSidebarWidth else expandedSidebarWidth)
+                            .width(if (useOverlayExpandRail) overlaySidebarWidth else expandedSidebarWidth)
                             .fillMaxHeight()
                             .zIndex(30f)
                             .then(railBgMod),
@@ -2340,33 +2326,38 @@ private fun FeelGoodAuroraVectorBackground(
                 }
         )
 
-        // Smooth dynamic ambient color bloom reacting to focused Live TV / Video / YourTube cards
+        // Dynamic ambient color bloom read strictly inside draw phase to avoid background recompositions
         val ambientController = tv.shree.nexus.ui.components.LocalAmbientGlow.current
+        val isLiteCrystal = tv.shree.nexus.ui.components.LocalCrystalQualityMode.current == tv.shree.nexus.model.CrystalQualityMode.LITE
         val targetAmbientColor = ambientController?.tintColor ?: Color.Transparent
-        val smoothAmbientColor by animateColorAsState(
+        val smoothAmbientColorState = animateColorAsState(
             targetValue = targetAmbientColor,
-            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = if (isLiteCrystal) 140 else 360, easing = FastOutSlowInEasing),
             label = "dynamicAmbientColor"
         )
-        if (smoothAmbientColor.alpha > 0.01f) {
+        if (!isLiteCrystal && targetAmbientColor.alpha > 0.01f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .drawWithCache {
-                        val w = size.width
-                        val h = size.height
-                        val alphaScale = (0.20f * palette.vibranceMultiplier).coerceAtMost(0.30f)
-                        val bloom = Brush.radialGradient(
-                            colors = listOf(
-                                smoothAmbientColor.copy(alpha = alphaScale),
-                                smoothAmbientColor.copy(alpha = alphaScale * 0.42f),
-                                Color.Transparent
-                            ),
-                            center = Offset(w * 0.58f, h * 0.36f),
-                            radius = maxOf(w, h) * 0.62f
-                        )
-                        onDrawBehind {
-                            drawRect(brush = bloom)
+                    .drawBehind {
+                        val ambientColor = smoothAmbientColorState.value
+                        if (ambientColor.alpha > 0.01f) {
+                            val w = size.width
+                            val h = size.height
+                            val alphaScale = (0.18f * palette.vibranceMultiplier).coerceAtMost(0.28f)
+                            val c = Offset(w * 0.58f, h * 0.36f)
+                            val r = maxOf(w, h) * 0.62f
+                            // Render two soft concentric circles without per-frame Brush allocations
+                            drawCircle(
+                                color = ambientColor.copy(alpha = alphaScale * 0.24f),
+                                radius = r,
+                                center = c
+                            )
+                            drawCircle(
+                                color = ambientColor.copy(alpha = alphaScale * 0.42f),
+                                radius = r * 0.55f,
+                                center = c
+                            )
                         }
                     }
             )

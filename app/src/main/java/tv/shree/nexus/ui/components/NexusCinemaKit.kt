@@ -1,10 +1,9 @@
 package tv.shree.nexus.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -28,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -36,6 +34,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -64,23 +63,29 @@ fun CinemaCommandBar(
             .fillMaxWidth()
             .clip(shape)
     ) {
+        // Cache upper specular glaze Brush per bar dimensions (zero draw-frame allocations)
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .background(palette.crystalPanelBrush)
-                .drawBehind {
+                .drawWithCache {
                     val cr = cornerRadius.toPx()
+                    val corner = CornerRadius(cr, cr)
                     val sheenH = (size.height * 0.36f).coerceIn(6.dp.toPx(), 18.dp.toPx())
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
-                            startY = 0f,
-                            endY = sheenH
-                        ),
-                        topLeft = Offset.Zero,
-                        size = Size(size.width, sheenH),
-                        cornerRadius = CornerRadius(cr, cr)
+                    val sheenSize = Size(size.width, sheenH)
+                    val sheenBrush = Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                        startY = 0f,
+                        endY = sheenH
                     )
+                    onDrawBehind {
+                        drawRoundRect(
+                            brush = sheenBrush,
+                            topLeft = Offset.Zero,
+                            size = sheenSize,
+                            cornerRadius = corner
+                        )
+                    }
                 }
         )
         Box(
@@ -150,25 +155,22 @@ fun CinemaFloatingTabPill(
     val tokens = LocalNexusTokens.current
     var isFocused by remember { mutableStateOf(false) }
 
-    // Smoothly animate underline pill width when selected or D-Pad focused
-    val indicatorWidth by animateDpAsState(
+    // Animate underline indicator via GPU scaleX State so focus moves cause zero layout/recomposition
+    val maxIndicatorWidth = metrics.scaledDp(30f, 22f, 38f)
+    val indicatorScaleXState = animateFloatAsState(
         targetValue = when {
-            isFocused -> metrics.scaledDp(30f, 22f, 38f)
-            isSelected -> metrics.scaledDp(22f, 16f, 28f)
-            else -> 0.dp
+            isFocused -> 1.0f
+            isSelected -> 0.74f
+            else -> 0f
         },
-        animationSpec = spring(dampingRatio = 1.0f, stiffness = 380f),
+        animationSpec = spring(dampingRatio = 1.0f, stiffness = 540f),
         label = "floatingTabIndicator"
     )
-    val labelColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> Color.White
-            isSelected -> palette.accent
-            else -> palette.textSecondary
-        },
-        animationSpec = tween(160),
-        label = "floatingTabText"
-    )
+    val labelColor = when {
+        isFocused -> Color.White
+        isSelected -> palette.accent
+        else -> palette.textSecondary
+    }
 
     Column(
         modifier = modifier
@@ -216,11 +218,12 @@ fun CinemaFloatingTabPill(
                 )
             }
         }
-        // Luminous floating accent pill indicator beneath active/focused tab
+        // Luminous floating accent pill indicator scaled cleanly in GPU layer
         Box(
             modifier = Modifier
-                .width(indicatorWidth)
+                .width(maxIndicatorWidth)
                 .height(metrics.scaledDp(2.5f, 2f, 3.5f))
+                .graphicsLayer { scaleX = indicatorScaleXState.value }
                 .clip(CircleShape)
                 .background(
                     Brush.horizontalGradient(

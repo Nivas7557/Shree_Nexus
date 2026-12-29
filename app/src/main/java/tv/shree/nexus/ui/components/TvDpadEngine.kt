@@ -90,7 +90,8 @@ enum class TvDpadDirection {
     UP
 }
 
-internal const val DPAD_REPEAT_MIN_INTERVAL_MS = 95L
+// Snappy 55ms repeat gate balances fast remote scrolling with Lazy list recycling safety
+internal const val DPAD_REPEAT_MIN_INTERVAL_MS = 55L
 
 /**
  * Throttles held D-Pad repeat KeyDown events so fast remote repeats never outpace
@@ -855,7 +856,7 @@ class TvDpadLayer(
                 val canMore = if (forward) container.canScrollForward() else container.canScrollBackward()
                 if (!canMore) break
                 runCatching { container.scrollByPx(stepPx) }
-                withFrameNanos { }
+                // Wait a single composition/layout frame so revealed off-screen bounds settle
                 withFrameNanos { }
                 val freshRows = computeDynamicRows()
                 val freshPos = locateNode(freshRows, fromNode.id)
@@ -898,7 +899,7 @@ class TvDpadLayer(
                 val canMore = if (forward) container.canScrollForward() else container.canScrollBackward()
                 if (!canMore) break
                 runCatching { container.scrollByPx(deltaPx) }
-                withFrameNanos { }
+                // Yield one frame so LazyColumn/LazyGrid updates node bounds immediately
                 withFrameNanos { }
                 val freshRows = computeDynamicRows()
                 if (freshRows.isEmpty()) continue
@@ -1307,7 +1308,8 @@ fun Modifier.tvDpadScrollContainer(
             canScrollForward = { state.canScrollForward },
             canScrollBackward = { state.canScrollBackward },
             scrollByPx = { delta ->
-                state.animateScrollBy(delta, tween(durationMillis = 105, easing = FastOutSlowInEasing))
+                // Snappy 65ms scroll-ahead keeps off-screen D-pad navigation responsive on TVs
+                state.animateScrollBy(delta, tween(durationMillis = 65, easing = FastOutSlowInEasing))
             }
         )
     }
@@ -1345,7 +1347,8 @@ fun Modifier.tvDpadScrollContainer(
             canScrollForward = { state.canScrollForward },
             canScrollBackward = { state.canScrollBackward },
             scrollByPx = { delta ->
-                state.animateScrollBy(delta, tween(durationMillis = 105, easing = FastOutSlowInEasing))
+                // Snappy 65ms scroll-ahead keeps off-screen D-pad navigation responsive on TVs
+                state.animateScrollBy(delta, tween(durationMillis = 65, easing = FastOutSlowInEasing))
             }
         )
     }
@@ -1383,7 +1386,8 @@ fun Modifier.tvDpadScrollContainer(
             canScrollForward = { state.canScrollForward },
             canScrollBackward = { state.canScrollBackward },
             scrollByPx = { delta ->
-                state.animateScrollBy(delta, tween(durationMillis = 105, easing = FastOutSlowInEasing))
+                // Snappy 65ms scroll-ahead keeps off-screen D-pad navigation responsive on TVs
+                state.animateScrollBy(delta, tween(durationMillis = 65, easing = FastOutSlowInEasing))
             }
         )
     }

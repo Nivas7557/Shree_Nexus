@@ -66,6 +66,11 @@ private val CRYSTAL_LEAN_LENS_GLAZE_UNIT_BRUSH = Brush.verticalGradient(
     1.0f to Color.Transparent
 )
 
+// Thread-local reusable clip Path to prevent per-frame Path object allocations during draw passes
+private val CRYSTAL_REUSABLE_CLIP_PATH: ThreadLocal<Path> = object : ThreadLocal<Path>() {
+    override fun initialValue(): Path = Path()
+}
+
 /**
  * Resolves [CrystalQualityMode.AUTO] against physical device RAM tier so 1 GB TV boxes
  * default cleanly to [CrystalQualityMode.LITE] while retaining manual overrides.
@@ -170,17 +175,28 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
     val damp = if (palette.oledBlackMode) 0.72f else 1.0f
     val cr = if (isCircle) minOf(w, h) * 0.5f else cornerRadiusPx
     val hasActiveRipple = rippleAlpha > 0.01f && rippleProgress > 0.01f
-    val useLeanPath = qualityMode == CrystalQualityMode.LITE ||
-        (qualityMode == CrystalQualityMode.BALANCED && !isHighlighted && !isSelected && !hasActiveRipple && pressProgress <= 0.01f)
+    // Use zero-allocation lean crystal pass for LITE and BALANCED modes to lock 60fps on TV GPUs
+    val useLeanPath = qualityMode != CrystalQualityMode.VIVID
 
     if (useLeanPath) {
-        // Clip-free fast crystal pass for 1 GB TVs & resting cards (zero Path / Brush allocation)
+        // Draw smoked-quartz optical depth floor using pre-allocated gradient brush
         drawRoundRect(
             brush = CRYSTAL_SMOKED_FLOOR_BRUSH,
             topLeft = Offset.Zero,
             size = Size(w, h),
             cornerRadius = CornerRadius(cr, cr)
         )
+        // Add lightweight focus tint glow without allocating any Brush object
+        if (focusProgress > 0.01f) {
+            drawRoundRect(
+                color = palette.accent,
+                topLeft = Offset.Zero,
+                size = Size(w, h),
+                cornerRadius = CornerRadius(cr, cr),
+                alpha = (0.12f * focusProgress * v).coerceAtMost(0.22f)
+            )
+        }
+        // Draw upper studio crystal catchlight glaze with static unit brush
         val leanSheenAlpha = when {
             isHighlighted -> (0.30f * v).coerceAtMost(0.40f)
             isSelected -> 0.19f * damp
@@ -194,6 +210,7 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
             cornerRadius = CornerRadius(cr, cr),
             alpha = leanSheenAlpha
         )
+        // Draw crisp inset crystal bevel border
         val insetPx = 1.5.dp.toPx()
         if (w > insetPx * 4f && h > insetPx * 4f) {
             val innerCr = (cr - insetPx).coerceAtLeast(2f)
@@ -206,8 +223,12 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
                 style = Stroke(width = 0.65.dp.toPx())
             )
         }
+        // Render touch/OK ripple ring using thread-local reusable clip Path (zero Path allocation)
         if (hasActiveRipple) {
-            val rippleClip = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(cr, cr))) }
+            val rippleClip = CRYSTAL_REUSABLE_CLIP_PATH.get()!!.apply {
+                rewind()
+                addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(cr, cr)))
+            }
             clipPath(rippleClip) {
                 val origin = if (rippleOrigin == Offset.Unspecified) Offset(w * 0.5f, h * 0.5f)
                 else Offset(rippleOrigin.x.coerceIn(0f, w), rippleOrigin.y.coerceIn(0f, h))
@@ -230,7 +251,9 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
         return
     }
 
-    val clipShapePath = Path().apply {
+    // Reuse thread-local Path for full VIVID crystal clip boundary
+    val clipShapePath = CRYSTAL_REUSABLE_CLIP_PATH.get()!!.apply {
+        rewind()
         addRoundRect(
             RoundRect(
                 left = 0f,
@@ -264,23 +287,15 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
             )
         )
 
-        // 2. High-contrast smoked-quartz optical floor behind text so complex gloss never washes out letters
+        // 2. High-contrast smoked-quartz optical floor behind text using pre-allocated brush
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color(0x3803070A),
-                    Color(0x52020608)
-                ),
-                startY = h * 0.15f,
-                endY = h
-            ),
+            brush = CRYSTAL_SMOKED_FLOOR_BRUSH,
             topLeft = Offset.Zero,
             size = Size(w, h),
             cornerRadius = CornerRadius(cr, cr)
         )
 
-        // 3. Upper curved studio crystal glaze
+        // 3. Upper curved studio crystal glaze using pre-allocated unit brush
         val sheenAlpha = when {
             isHighlighted -> (0.34f * v).coerceAtMost(0.44f)
             isSelected -> 0.20f * damp
@@ -288,18 +303,11 @@ fun DrawScope.drawMultiLayerCrystalRefraction(
         } + (pressProgress * 0.08f)
         val sheenH = (h * 0.40f).coerceIn(10.dp.toPx(), 34.dp.toPx())
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = sheenAlpha),
-                    Color.White.copy(alpha = sheenAlpha * 0.34f),
-                    Color.Transparent
-                ),
-                startY = 0f,
-                endY = sheenH
-            ),
+            brush = CRYSTAL_LEAN_SHEEN_UNIT_BRUSH,
             topLeft = Offset.Zero,
             size = Size(w, sheenH),
-            cornerRadius = CornerRadius(cr, cr)
+            cornerRadius = CornerRadius(cr, cr),
+            alpha = sheenAlpha.coerceIn(0f, 1f)
         )
 
         // 4. Dynamic specular light sweep across crystal face (reacts dynamically to focus & touch)
@@ -487,10 +495,19 @@ fun DrawScope.drawCircleCrystalRefraction(
     if (w <= 1f || h <= 1f) return
     val cr = minOf(w, h) * 0.5f
     val hasActiveRipple = rippleAlpha > 0.01f && rippleProgress > 0.01f
-    val useLeanPath = qualityMode == CrystalQualityMode.LITE ||
-        (qualityMode == CrystalQualityMode.BALANCED && !isHighlighted && !isActive && !hasActiveRipple && pressProgress <= 0.01f)
+    // Use zero-allocation lean crystal orb pass for LITE and BALANCED modes
+    val useLeanPath = qualityMode != CrystalQualityMode.VIVID
 
     if (useLeanPath) {
+        // Draw subtle accent illumination when focused/active without allocating brushes
+        if (focusProgress > 0.01f) {
+            drawCircle(
+                color = accentColor,
+                radius = cr,
+                alpha = (0.14f * focusProgress).coerceAtMost(0.24f)
+            )
+        }
+        // Draw upper studio lens glaze with pre-allocated unit gradient brush
         val glazeAlpha = if (isHighlighted) 0.28f else if (isActive) 0.17f else 0.12f
         drawRoundRect(
             brush = CRYSTAL_LEAN_LENS_GLAZE_UNIT_BRUSH,
@@ -499,6 +516,7 @@ fun DrawScope.drawCircleCrystalRefraction(
             cornerRadius = CornerRadius(cr, cr),
             alpha = glazeAlpha
         )
+        // Draw circular inset rim bevel
         val inset = 1.5.dp.toPx()
         if (w > inset * 4f) {
             val innerR = (cr - inset).coerceAtLeast(2f)
@@ -510,6 +528,7 @@ fun DrawScope.drawCircleCrystalRefraction(
                 style = Stroke(width = 0.65.dp.toPx())
             )
         }
+        // Draw press ripple ring inside circle bounds
         if (hasActiveRipple) {
             val origin = if (rippleOrigin == Offset.Unspecified) Offset(w * 0.5f, h * 0.5f)
             else Offset(rippleOrigin.x.coerceIn(0f, w), rippleOrigin.y.coerceIn(0f, h))
@@ -524,7 +543,9 @@ fun DrawScope.drawCircleCrystalRefraction(
         return
     }
 
-    val clipCircle = Path().apply {
+    // Reuse thread-local Path for full VIVID circular lens clipping
+    val clipCircle = CRYSTAL_REUSABLE_CLIP_PATH.get()!!.apply {
+        rewind()
         addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(cr, cr)))
     }
     clipPath(clipCircle) {

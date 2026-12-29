@@ -21,7 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -57,7 +57,8 @@ import kotlinx.coroutines.launch
 
 private const val TV_LONG_PRESS_MS = 480L
 private const val TV_SPRING_DAMPING = 1.0f
-private const val TV_SPRING_STIFFNESS = 380f
+// Snappy critically-damped spring for responsive TV D-pad focus transitions
+private const val TV_SPRING_STIFFNESS = 540f
 
 /**
  * Process-wide OK/Enter release guard shared by TV cards, modals, and the ShreeSurf
@@ -285,8 +286,8 @@ fun Modifier.tvGlassFocusable(
         0.62f
     }
 
-    // Single-coroutine GPU spring driving scale + lift + outer halo glow (cuts animation state allocations 3x)
-    val focusProgress by animateFloatAsState(
+    // Keep State handle directly so focus frames never recompose the card tree
+    val focusProgressState = animateFloatAsState(
         targetValue = when {
             isDpadFocused -> 1.0f
             isHovered -> targetHoverProgress
@@ -296,10 +297,6 @@ fun Modifier.tvGlassFocusable(
         label = "tvCardFocus"
     )
     val rippleState = rememberCrystalTouchRippleState()
-    val scale = (idleScale + (targetFocusedScale - idleScale) * focusProgress -
-        (rippleState.pressProgress.value * 0.016f)).coerceAtLeast(0.95f)
-    val liftY = -2.0f * focusProgress + (rippleState.pressProgress.value * 1.1f)
-    val glowAlpha = focusProgress
 
     val showSurface = isHighlighted || isSelected || !borderlessWhenIdle
     // Liquid crystal glass Fresnel rim: crisp edge highlight even at rest on cards/pills, pure white-accent pop on highlight
@@ -311,40 +308,53 @@ fun Modifier.tvGlassFocusable(
         else -> 0.dp
     }
 
+    // Apply GPU transform & multi-ring outer halo inside Layer/Draw phases only (zero recomposition per frame)
     val baseModifier = this
         .zIndex(if (isDpadFocused) 7f else if (isHovered) 5f else if (isSelected) 1f else 0f)
         .graphicsLayer {
+            val fp = focusProgressState.value
+            val press = rippleState.pressProgress.value
+            val scale = (idleScale + (targetFocusedScale - idleScale) * fp - (press * 0.016f)).coerceAtLeast(0.95f)
             scaleX = scale
             scaleY = scale
-            translationY = liftY
+            translationY = -2.0f * fp + (press * 1.1f)
             clip = false
         }
-        .drawBehind {
-            if (glowAlpha > 0.01f) {
-                // Vibrant dual-tone Android TV focus halo scaled dynamically by theme vibrance mode
-                val v = palette.vibranceMultiplier
-                val baseCr = resolvedCornerRadius.toPx()
-                val spreadOuter = (tokens.focusHaloWidth * 2.25f).toPx()
-                drawRoundRect(
-                    color = palette.focusHaloSecondary.copy(alpha = (0.14f * v * glowAlpha).coerceAtMost(0.32f)),
-                    topLeft = Offset(-spreadOuter, -spreadOuter),
-                    size = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f),
-                    cornerRadius = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
-                )
-                val spreadMid = (tokens.focusHaloWidth * 1.30f).toPx()
-                drawRoundRect(
-                    color = palette.accent.copy(alpha = (0.24f * v * glowAlpha).coerceAtMost(0.46f)),
-                    topLeft = Offset(-spreadMid, -spreadMid),
-                    size = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f),
-                    cornerRadius = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
-                )
-                val spreadInner = (tokens.focusHaloWidth * 0.58f).toPx()
-                drawRoundRect(
-                    color = palette.focusHaloPrimary.copy(alpha = (0.34f * v * glowAlpha).coerceAtMost(0.60f)),
-                    topLeft = Offset(-spreadInner, -spreadInner),
-                    size = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f),
-                    cornerRadius = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
-                )
+        .drawWithCache {
+            val v = palette.vibranceMultiplier
+            val baseCr = resolvedCornerRadius.toPx()
+            val spreadOuter = (tokens.focusHaloWidth * 2.25f).toPx()
+            val spreadMid = (tokens.focusHaloWidth * 1.30f).toPx()
+            val spreadInner = (tokens.focusHaloWidth * 0.58f).toPx()
+            val outerCr = CornerRadius(baseCr + spreadOuter, baseCr + spreadOuter)
+            val midCr = CornerRadius(baseCr + spreadMid, baseCr + spreadMid)
+            val innerCr = CornerRadius(baseCr + spreadInner, baseCr + spreadInner)
+            val outerSize = Size(size.width + spreadOuter * 2f, size.height + spreadOuter * 2f)
+            val midSize = Size(size.width + spreadMid * 2f, size.height + spreadMid * 2f)
+            val innerSize = Size(size.width + spreadInner * 2f, size.height + spreadInner * 2f)
+            onDrawBehind {
+                val glowAlpha = focusProgressState.value
+                if (glowAlpha > 0.01f) {
+                    // Draw dual-tone TV focus halo scaled dynamically by theme vibrance mode
+                    drawRoundRect(
+                        color = palette.focusHaloSecondary.copy(alpha = (0.14f * v * glowAlpha).coerceAtMost(0.32f)),
+                        topLeft = Offset(-spreadOuter, -spreadOuter),
+                        size = outerSize,
+                        cornerRadius = outerCr
+                    )
+                    drawRoundRect(
+                        color = palette.accent.copy(alpha = (0.24f * v * glowAlpha).coerceAtMost(0.46f)),
+                        topLeft = Offset(-spreadMid, -spreadMid),
+                        size = midSize,
+                        cornerRadius = midCr
+                    )
+                    drawRoundRect(
+                        color = palette.focusHaloPrimary.copy(alpha = (0.34f * v * glowAlpha).coerceAtMost(0.60f)),
+                        topLeft = Offset(-spreadInner, -spreadInner),
+                        size = innerSize,
+                        cornerRadius = innerCr
+                    )
+                }
             }
         }
 
@@ -354,37 +364,43 @@ fun Modifier.tvGlassFocusable(
                 brush = palette.glossyCardBrush(focused = isHighlighted, selected = isSelected),
                 shape = shape
             )
-            .drawBehind {
-                drawMultiLayerCrystalRefraction(
-                    palette = palette,
-                    cornerRadiusPx = resolvedCornerRadius.toPx(),
-                    focusProgress = focusProgress,
-                    isHighlighted = isHighlighted,
-                    isSelected = isSelected,
-                    pressProgress = rippleState.pressProgress.value,
-                    rippleOrigin = rippleState.pressOrigin,
-                    rippleProgress = rippleState.rippleProgress.value,
-                    rippleAlpha = rippleState.rippleAlpha.value,
-                    isCircle = false,
-                    qualityMode = crystalQuality
-                )
+            .drawWithCache {
+                val crPx = resolvedCornerRadius.toPx()
+                onDrawBehind {
+                    drawMultiLayerCrystalRefraction(
+                        palette = palette,
+                        cornerRadiusPx = crPx,
+                        focusProgress = focusProgressState.value,
+                        isHighlighted = isHighlighted,
+                        isSelected = isSelected,
+                        pressProgress = rippleState.pressProgress.value,
+                        rippleOrigin = rippleState.pressOrigin,
+                        rippleProgress = rippleState.rippleProgress.value,
+                        rippleAlpha = rippleState.rippleAlpha.value,
+                        isCircle = false,
+                        qualityMode = crystalQuality
+                    )
+                }
             }
     } else {
-        baseModifier.drawBehind {
-            if (rippleState.rippleAlpha.value > 0.01f) {
-                drawMultiLayerCrystalRefraction(
-                    palette = palette,
-                    cornerRadiusPx = resolvedCornerRadius.toPx(),
-                    focusProgress = focusProgress,
-                    isHighlighted = false,
-                    isSelected = false,
-                    pressProgress = rippleState.pressProgress.value,
-                    rippleOrigin = rippleState.pressOrigin,
-                    rippleProgress = rippleState.rippleProgress.value,
-                    rippleAlpha = rippleState.rippleAlpha.value,
-                    isCircle = false,
-                    qualityMode = crystalQuality
-                )
+        baseModifier.drawWithCache {
+            val crPx = resolvedCornerRadius.toPx()
+            onDrawBehind {
+                if (rippleState.rippleAlpha.value > 0.01f) {
+                    drawMultiLayerCrystalRefraction(
+                        palette = palette,
+                        cornerRadiusPx = crPx,
+                        focusProgress = focusProgressState.value,
+                        isHighlighted = false,
+                        isSelected = false,
+                        pressProgress = rippleState.pressProgress.value,
+                        rippleOrigin = rippleState.pressOrigin,
+                        rippleProgress = rippleState.rippleProgress.value,
+                        rippleAlpha = rippleState.rippleAlpha.value,
+                        isCircle = false,
+                        qualityMode = crystalQuality
+                    )
+                }
             }
         }
     }
@@ -432,8 +448,8 @@ fun Modifier.cinemaCircleFocusable(
     val isHovered by hoverInteractionSource.collectIsHoveredAsState()
     val isHighlighted = isDpadFocused || isHovered
 
-    // Single-coroutine GPU spring driving scale, lift, and glow alpha for OSD circle buttons
-    val focusProgress by animateFloatAsState(
+    // Keep State handle so OSD button focus animations never trigger recompositions
+    val focusProgressState = animateFloatAsState(
         targetValue = when {
             isDpadFocused -> 1.0f
             isHovered -> 0.6f
@@ -444,10 +460,6 @@ fun Modifier.cinemaCircleFocusable(
     )
     val rippleState = rememberCrystalTouchRippleState()
     val restScale = if (isActive) 1.02f else tokens.idleScaleCircle
-    val scale = (restScale + (tokens.focusScaleCircle - restScale) * focusProgress -
-        (rippleState.pressProgress.value * 0.022f)).coerceAtLeast(0.93f)
-    val liftY = -3.0f * focusProgress + (rippleState.pressProgress.value * 1.4f)
-    val glowAlpha = focusProgress
 
     val orbBrush = remember(accentColor, isDpadFocused, isHovered, isActive) {
         when {
@@ -522,46 +534,56 @@ fun Modifier.cinemaCircleFocusable(
         else -> 1.0.dp
     }
 
+    // Transform orb scale/lift and draw cached radial halo strictly in Layer/Draw phases
     this
         .zIndex(if (isDpadFocused) 8f else if (isHovered) 6f else if (isActive) 2f else 0f)
         .graphicsLayer {
+            val fp = focusProgressState.value
+            val press = rippleState.pressProgress.value
+            val scale = (restScale + (tokens.focusScaleCircle - restScale) * fp - (press * 0.022f)).coerceAtLeast(0.93f)
             scaleX = scale
             scaleY = scale
-            translationY = liftY
+            translationY = -3.0f * fp + (press * 1.4f)
             shape = CircleShape
             clip = false
         }
-        .drawBehind {
-            if (glowAlpha > 0.01f) {
-                // Crisp multi-ring radial glow halo sized to stay cleanly within OSD bar gutters
-                val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 2.35f).toPx()
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.36f * glowAlpha),
-                            accentColor.copy(alpha = 0.46f * glowAlpha),
-                            accentColor.copy(alpha = 0.18f * glowAlpha),
-                            Color.Transparent
-                        ),
-                        radius = outerRadius
-                    ),
-                    radius = outerRadius
-                )
+        .drawWithCache {
+            val outerRadius = (size.minDimension * 0.5f) + (tokens.focusHaloWidth * 2.35f).toPx()
+            val cachedHaloBrush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.36f),
+                    accentColor.copy(alpha = 0.46f),
+                    accentColor.copy(alpha = 0.18f),
+                    Color.Transparent
+                ),
+                radius = outerRadius.coerceAtLeast(1f)
+            )
+            onDrawBehind {
+                val glowAlpha = focusProgressState.value
+                if (glowAlpha > 0.01f) {
+                    drawCircle(
+                        brush = cachedHaloBrush,
+                        radius = outerRadius,
+                        alpha = glowAlpha.coerceIn(0f, 1f)
+                    )
+                }
             }
         }
         .background(orbBrush, CircleShape)
-        .drawBehind {
-            drawCircleCrystalRefraction(
-                accentColor = accentColor,
-                focusProgress = focusProgress,
-                isHighlighted = isHighlighted,
-                isActive = isActive,
-                pressProgress = rippleState.pressProgress.value,
-                rippleOrigin = rippleState.pressOrigin,
-                rippleProgress = rippleState.rippleProgress.value,
-                rippleAlpha = rippleState.rippleAlpha.value,
-                qualityMode = crystalQuality
-            )
+        .drawWithCache {
+            onDrawBehind {
+                drawCircleCrystalRefraction(
+                    accentColor = accentColor,
+                    focusProgress = focusProgressState.value,
+                    isHighlighted = isHighlighted,
+                    isActive = isActive,
+                    pressProgress = rippleState.pressProgress.value,
+                    rippleOrigin = rippleState.pressOrigin,
+                    rippleProgress = rippleState.rippleProgress.value,
+                    rippleAlpha = rippleState.rippleAlpha.value,
+                    qualityMode = crystalQuality
+                )
+            }
         }
         .border(borderWidth, rimBrush, CircleShape)
         .hoverable(interactionSource = hoverInteractionSource)
