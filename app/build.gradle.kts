@@ -9,17 +9,21 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-// Compute incremental build number (e.g., 5 -> 0.0.5, 57 -> 0.5.7) from -PNEXUS_BUILD_NUMBER, APP_VERSION_CODE, or CI run number
+// Resolve monotonic CI versionCode first so gradle.properties floor (NEXUS_BUILD_NUMBER=6) never overrides CI builds
+val ciVersionCode: Int? = providers.environmentVariable("APP_VERSION_CODE").orNull?.trim()?.toIntOrNull()
+val propBuildNumber: Int? = providers.gradleProperty("NEXUS_BUILD_NUMBER").orNull?.trim()?.toIntOrNull()
+val ciRunNumber: Int? = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.trim()?.toIntOrNull()
 val nexusBuildNumber: Int = (
-    project.findProperty("NEXUS_BUILD_NUMBER")?.toString()?.toIntOrNull()
-        ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
-        ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    ciVersionCode
+        ?: propBuildNumber
+        ?: ciRunNumber
         ?: 6
     ).coerceAtLeast(1)
 
-// Resolve app versionName from CI APP_VERSION_NAME when present, otherwise format from nexusBuildNumber
+// Resolve app versionName from Gradle property or CI APP_VERSION_NAME when present, otherwise format from nexusBuildNumber
 val nexusVersionName: String =
-    System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+    providers.gradleProperty("NEXUS_VERSION_NAME").orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: providers.environmentVariable("APP_VERSION_NAME").orNull?.trim()?.takeIf { it.isNotEmpty() }
         ?: "${nexusBuildNumber / 100}.${(nexusBuildNumber / 10) % 10}.${nexusBuildNumber % 10}"
 
 // Resolve permanent signing keystore from CI private-storage env vars first, then tracked local fallback

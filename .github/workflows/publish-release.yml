@@ -982,7 +982,8 @@ jobs:
           BUILD_ALL_ABIS: ${{ steps.cfg.outputs.build_all_abis }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           REPORT_WEBHOOK_URL: ${{ secrets.REPORT_WEBHOOK_URL || '' }}
-        run: gradle assembleRelease --build-cache --parallel --no-daemon --stacktrace
+        # Pass monotonic versionCode/versionName as explicit Gradle properties to override gradle.properties floor
+        run: gradle assembleRelease -PNEXUS_BUILD_NUMBER="${APP_VERSION_CODE}" -PNEXUS_VERSION_NAME="${APP_VERSION_NAME}" --build-cache --parallel --no-daemon --stacktrace
 
       - name: Stage, Sign & Verify All Official APKs
         id: apk

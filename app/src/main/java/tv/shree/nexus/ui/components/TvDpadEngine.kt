@@ -17,6 +17,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -185,32 +186,53 @@ internal class TvDpadScrollContainerEntry(
  * automatically restores D-Pad focus to the exact item previously focused underneath.
  */
 class TvDpadDirector {
-    private val modalStack = ArrayList<TvDpadLayer>()
+    // Compose-observable modal stack so covered workspaces and dialogs recompose immediately.
+    private val modalStack = mutableStateListOf<TvDpadLayer>()
     private var activeWorkspaceLayer: TvDpadLayer? = null
+
+    // Synchronizes active flags so only the topmost modal (or workspace when no modal is open) handles D-Pad keys.
+    private fun syncLayerActiveStates() {
+        val topModal = modalStack.lastOrNull()
+        activeWorkspaceLayer?.setEffectiveActive(topModal == null)
+        for (i in modalStack.indices) {
+            val modal = modalStack[i]
+            modal.setEffectiveActive(modal === topModal)
+        }
+    }
 
     // Tracks the active screen workspace layer for automatic focus restoration.
     fun setActiveWorkspace(layer: TvDpadLayer) {
-        activeWorkspaceLayer = layer
+        if (activeWorkspaceLayer !== layer) {
+            activeWorkspaceLayer?.setEffectiveActive(false)
+            activeWorkspaceLayer = layer
+        }
+        syncLayerActiveStates()
     }
 
     // Detaches the workspace layer when the screen unmounts or becomes inactive.
     fun clearActiveWorkspace(layer: TvDpadLayer) {
         if (activeWorkspaceLayer === layer) {
+            activeWorkspaceLayer?.setEffectiveActive(false)
             activeWorkspaceLayer = null
         }
+        syncLayerActiveStates()
     }
 
-    // Pushes a new popup/modal layer onto the top of the D-Pad focus stack.
+    // Pushes a new popup/modal layer onto the top of the D-Pad focus stack and pauses everything beneath it.
     fun pushModalLayer(layer: TvDpadLayer) {
-        if (!modalStack.contains(layer)) {
+        if (modalStack.lastOrNull() !== layer) {
+            modalStack.remove(layer)
             modalStack.add(layer)
         }
+        syncLayerActiveStates()
     }
 
-    // Pops a closed modal layer and restores focus only when the topmost modal closed.
+    // Pops a closed modal layer, re-activates the underlying layer immediately, and restores focus if it was on top.
     fun popModalLayer(layer: TvDpadLayer, restoreUnderlyingFocus: Boolean = true) {
         val wasTop = modalStack.lastOrNull() === layer
         val removed = modalStack.remove(layer)
+        layer.setEffectiveActive(false)
+        syncLayerActiveStates()
         if (removed && wasTop && restoreUnderlyingFocus) {
             val targetLayer = modalStack.lastOrNull() ?: activeWorkspaceLayer
             targetLayer?.restoreLastOrFirstFocus()
@@ -223,11 +245,20 @@ class TvDpadDirector {
     // Returns true when any popup, drawer, or modal layer is open above workspaces.
     fun hasOpenModal(): Boolean = modalStack.isNotEmpty()
 
+    // Returns the currently active topmost modal layer, or null if none is open.
+    fun topModalLayer(): TvDpadLayer? = modalStack.lastOrNull()
+
     // Checks whether any node inside the topmost modal layer already owns D-Pad focus.
     fun topModalHasFocusedNode(): Boolean = modalStack.lastOrNull()?.hasFocusedNode() == true
 
     // Returns true when the given modal layer is currently the topmost active modal.
     fun isTopModal(layer: TvDpadLayer): Boolean = modalStack.lastOrNull() === layer
+
+    // Returns true when the layer is the topmost modal or a linked sub-pane belonging to the topmost modal.
+    fun isTopOrDescendantOfTopModal(layer: TvDpadLayer): Boolean {
+        val top = modalStack.lastOrNull() ?: return false
+        return layer === top || layer.rootLayer() === top
+    }
 
     // Compact telemetry string recorded if Android TV focus guard intercepts a detached Lazy child.
     fun debugFocusState(): String {
@@ -235,12 +266,12 @@ class TvDpadDirector {
         val wsSummary = if (ws == null) {
             "workspace=none"
         } else {
-            "workspace=${ws.layerId}(nodes=${ws.nodeCount()},focused=${ws.hasFocusedNode()})"
+            "workspace=${ws.layerId}(nodes=${ws.nodeCount()},focused=${ws.hasFocusedNode()},active=${ws.isActive})"
         }
         val modalSummary = if (modalStack.isEmpty()) {
             "modals=none"
         } else {
-            "modals=" + modalStack.joinToString(">") { "${it.layerId}(${it.nodeCount()})" }
+            "modals=" + modalStack.joinToString(">") { "${it.layerId}(${it.nodeCount()},active=${it.isActive})" }
         }
         return "$wsSummary; $modalSummary"
     }
@@ -255,24 +286,74 @@ class TvDpadLayer(
     private val scope: CoroutineScope,
     private val rowTolerancePx: Float
 ) {
+    // True when the host composable considers this layer enabled (independent of modal stack pausing).
+    internal var hostEnabled: Boolean = true
     var isActive: Boolean = true
     var exitLeftToSidebar: Boolean = false
     var wrapRightToNextRow: Boolean = true
     var onExitLeft: (() -> Unit)? = null
     var onEdgeOverflow: ((TvDpadDirection) -> Boolean)? = null
+    // Preferred sub-pane to receive focus first when this layer acts as a multi-pane container.
+    var preferredInitialLayer: TvDpadLayer? = null
+    internal var parentLayer: TvDpadLayer? = null
+    internal var lastActiveSubLayer: TvDpadLayer? = null
 
     private val nodes = LinkedHashMap<Long, TvDpadNodeEntry>()
     private val scrollContainers = LinkedHashMap<Long, TvDpadScrollContainerEntry>()
     internal val linkedLayers = LinkedHashSet<TvDpadLayer>()
     private var lastFocusedNodeId: Long? = null
+    private var lastFocusedWasSelf: Boolean = true
     private var pendingFocusJob: Job? = null
 
-    internal fun linkSubLayer(sub: TvDpadLayer) {
-        if (sub !== this) linkedLayers.add(sub)
+    // Walks up the parent chain safely (cycle-guarded) to find the owning root modal or workspace layer.
+    internal fun rootLayer(): TvDpadLayer {
+        var current: TvDpadLayer = this
+        var guard = 0
+        while (guard < 16) {
+            val next = current.parentLayer ?: return current
+            if (next === this) return current
+            current = next
+            guard++
+        }
+        return current
     }
 
+    // Updates effective active state for this layer and propagates modal pause/resume to all linked sub-panes.
+    internal fun setEffectiveActive(allowedByDirector: Boolean) {
+        val nextActive = hostEnabled && allowedByDirector
+        isActive = nextActive
+        val visited = HashSet<TvDpadLayer>()
+        visited.add(this)
+        propagateActiveToSubLayers(nextActive, visited)
+    }
+
+    private fun propagateActiveToSubLayers(parentAllowed: Boolean, visited: MutableSet<TvDpadLayer>) {
+        for (sub in linkedLayers) {
+            if (!visited.add(sub)) continue
+            val subAllowed = parentAllowed && sub.hostEnabled
+            sub.isActive = subAllowed
+            sub.propagateActiveToSubLayers(subAllowed, visited)
+        }
+    }
+
+    // Links a child pane layer under this container so pausing, restoring, and focus lookups stay coordinated.
+    internal fun linkSubLayer(sub: TvDpadLayer) {
+        if (sub === this) return
+        sub.parentLayer = this
+        linkedLayers.add(sub)
+        sub.setEffectiveActive(isActive)
+    }
+
+    // Unlinks a child pane layer and clears dangling parent/last-active pointers.
     internal fun unlinkSubLayer(sub: TvDpadLayer) {
         linkedLayers.remove(sub)
+        if (sub.parentLayer === this) {
+            sub.parentLayer = null
+        }
+        if (lastActiveSubLayer === sub) {
+            lastActiveSubLayer = null
+            lastFocusedWasSelf = true
+        }
     }
 
     internal fun registerNode(entry: TvDpadNodeEntry) {
@@ -291,10 +372,21 @@ class TvDpadLayer(
         scrollContainers.remove(entry.id)
     }
 
+    // Bubbles child-pane focus history upward so dismissing a nested modal restores the exact pane & control.
+    private fun onChildLayerFocused(sub: TvDpadLayer, visited: MutableSet<TvDpadLayer> = HashSet()) {
+        if (!visited.add(this)) return
+        lastActiveSubLayer = sub
+        lastFocusedWasSelf = false
+        parentLayer?.onChildLayerFocused(this, visited)
+    }
+
+    // Records live focus changes and keeps parent container memory synchronized with the focused node.
     internal fun onNodeFocusChanged(entry: TvDpadNodeEntry, focused: Boolean) {
         entry.isFocused = focused
         if (focused) {
             lastFocusedNodeId = entry.id
+            lastFocusedWasSelf = true
+            parentLayer?.onChildLayerFocused(this)
         }
     }
 
@@ -481,10 +573,15 @@ class TvDpadLayer(
         return false
     }
 
-    private fun findRegisteredNode(requester: FocusRequester): TvDpadNodeEntry? {
+    // Recursively locates a registered node matching the given FocusRequester across this layer and linked panes.
+    private fun findRegisteredNode(
+        requester: FocusRequester,
+        visited: MutableSet<TvDpadLayer> = HashSet()
+    ): TvDpadNodeEntry? {
+        if (!visited.add(this)) return null
         nodes.values.firstOrNull { it.requester === requester }?.let { return it }
         for (sub in linkedLayers) {
-            sub.nodes.values.firstOrNull { it.requester === requester }?.let { return it }
+            sub.findRegisteredNode(requester, visited)?.let { return it }
         }
         return null
     }
@@ -928,9 +1025,36 @@ class TvDpadLayer(
         }
     }
 
+    // Resolves the best direct focus target node inside this layer (remembered or first dynamic item).
+    private fun resolveSelfTarget(preferRemembered: Boolean): TvDpadNodeEntry? {
+        if (preferRemembered) {
+            val remembered = lastFocusedNodeId?.let { nodes[it] }
+                ?.takeIf { it.isEnabled && it.isVisible && it.bounds.height >= 4f && it.bounds.width >= 4f }
+            if (remembered != null) return remembered
+        }
+        return computeDynamicRows()
+            .firstOrNull()
+            ?.firstOrNull { it.bounds.height >= 4f && it.bounds.width >= 4f }
+    }
+
+    // Builds an ordered list of enabled linked sub-layers favoring preferred initial or last active pane.
+    private fun orderedSubLayers(preferLastActive: Boolean): List<TvDpadLayer> {
+        if (linkedLayers.isEmpty()) return emptyList()
+        val ordered = LinkedHashSet<TvDpadLayer>()
+        if (preferLastActive) {
+            lastActiveSubLayer?.takeIf { it in linkedLayers && it.hostEnabled }?.let { ordered.add(it) }
+            preferredInitialLayer?.takeIf { it in linkedLayers && it.hostEnabled }?.let { ordered.add(it) }
+        } else {
+            preferredInitialLayer?.takeIf { it in linkedLayers && it.hostEnabled }?.let { ordered.add(it) }
+            lastActiveSubLayer?.takeIf { it in linkedLayers && it.hostEnabled }?.let { ordered.add(it) }
+        }
+        linkedLayers.filterTo(ordered) { it.hostEnabled }
+        return ordered.toList()
+    }
+
     /**
-     * Focuses dynamic (0, 0) — the top-leftmost visible control in this layer — with lightweight
-     * frame-aligned retries for crossfading screens, slide-in popovers, or newly opened modals.
+     * Focuses dynamic (0, 0) — the top-leftmost visible control in this layer (or preferred linked
+     * sub-pane for multi-pane containers) — with frame-aligned retries for newly opened modals.
      */
     fun focusFirstItem(onFocused: (() -> Unit)? = null) {
         pendingFocusJob?.cancel()
@@ -944,33 +1068,39 @@ class TvDpadLayer(
                     onFocused?.invoke()
                     return@launch
                 }
-                val rows = computeDynamicRows()
-                val first = rows.firstOrNull()?.firstOrNull { it.bounds.height >= 4f && it.bounds.width >= 4f }
-                if (first != null && requestNodeFocus(first)) {
+                val firstSelf = resolveSelfTarget(preferRemembered = false)
+                if (firstSelf != null && requestNodeFocus(firstSelf)) {
                     onFocused?.invoke()
                     return@launch
+                }
+                // Delegate cleanly to linked sub-panes when this layer acts as a multi-pane root container.
+                for (sub in orderedSubLayers(preferLastActive = false)) {
+                    val subTarget = sub.resolveSelfTarget(preferRemembered = false)
+                        ?: sub.orderedSubLayers(preferLastActive = false).firstNotNullOfOrNull { it.resolveSelfTarget(false) }
+                    if (subTarget != null && requestNodeFocus(subTarget)) {
+                        onFocused?.invoke()
+                        return@launch
+                    }
                 }
             }
         }
     }
 
     /**
-     * Restores focus to the last focused control in this layer if still mounted, otherwise falls
-     * back cleanly to (0, 0). Called automatically when an overlay modal/drawer closes.
+     * Restores focus to the last focused control in this layer (or the exact linked sub-pane where
+     * the user left off) if still mounted, otherwise falls back cleanly to the first available item.
      */
     fun restoreLastOrFirstFocus(forceSelfFocus: Boolean = false) {
         pendingFocusJob?.cancel()
         if (forceSelfFocus) {
-            val rememberedNow = lastFocusedNodeId?.let { nodes[it] }
-                ?.takeIf { it.isEnabled && it.isVisible && it.bounds.height >= 4f }
-            val immediateTarget = rememberedNow ?: computeDynamicRows().firstOrNull()?.firstOrNull()
+            val immediateTarget = resolveSelfTarget(preferRemembered = true)
             if (immediateTarget != null && requestNodeFocus(immediateTarget)) {
                 return
             }
         }
         pendingFocusJob = scope.launch {
             // Wait a frame after overlay unmount before restoring focus to underlying items.
-            val retryDelays = longArrayOf(0L, 28L, 72L, 140L)
+            val retryDelays = longArrayOf(0L, 28L, 72L, 140L, 220L)
             for (waitMs in retryDelays) {
                 if (waitMs == 0L) withFrameNanos { } else delay(waitMs)
                 if (!isActive) return@launch
@@ -980,11 +1110,28 @@ class TvDpadLayer(
                     hasFocusedNode()
                 }
                 if (alreadyFocused) return@launch
-                val remembered = lastFocusedNodeId?.let { nodes[it] }
-                    ?.takeIf { it.isEnabled && it.isVisible && it.bounds.height >= 4f }
-                val target = remembered ?: computeDynamicRows().firstOrNull()?.firstOrNull()
+
+                if (!forceSelfFocus && !lastFocusedWasSelf) {
+                    val sub = lastActiveSubLayer?.takeIf { it in linkedLayers && it.hostEnabled }
+                    val subTarget = sub?.resolveSelfTarget(preferRemembered = true)
+                    if (subTarget != null && requestNodeFocus(subTarget)) {
+                        return@launch
+                    }
+                }
+
+                val target = resolveSelfTarget(preferRemembered = true)
                 if (target != null && requestNodeFocus(target)) {
                     return@launch
+                }
+
+                if (!forceSelfFocus) {
+                    for (sub in orderedSubLayers(preferLastActive = true)) {
+                        val subTarget = sub.resolveSelfTarget(preferRemembered = true)
+                            ?: sub.orderedSubLayers(preferLastActive = true).firstNotNullOfOrNull { it.resolveSelfTarget(true) }
+                        if (subTarget != null && requestNodeFocus(subTarget)) {
+                            return@launch
+                        }
+                    }
                 }
             }
         }
@@ -1047,7 +1194,8 @@ fun Modifier.tvDpadWorkspaceLayer(
     var lastHandledNonce by remember(layerId) { mutableIntStateOf(0) }
 
     // Automatically pause workspace routing whenever a modal or popover sits above it.
-    layer.isActive = isScreenActive && (director?.hasOpenModal() != true)
+    layer.hostEnabled = isScreenActive
+    layer.setEffectiveActive(director?.hasOpenModal() != true)
     layer.exitLeftToSidebar = exitLeftToSidebar
     layer.wrapRightToNextRow = wrapRightToNextRow
     layer.onExitLeft = { latestOnExitLeft() }
@@ -1086,6 +1234,7 @@ fun Modifier.tvDpadPaneLayer(
     exitLeftToSidebar: Boolean = false,
     wrapRightToNextRow: Boolean = true,
     ignoreModalPause: Boolean = false,
+    parentModalLayer: TvDpadLayer? = null,
     onExitLeft: (() -> Unit)? = null,
     onEdgeOverflow: ((TvDpadDirection) -> Boolean)? = null
 ): Modifier = composed {
@@ -1094,8 +1243,15 @@ fun Modifier.tvDpadPaneLayer(
     val latestOnExitLeft by rememberUpdatedState(onExitLeft ?: returnToSidebar)
     val latestOnEdgeOverflow by rememberUpdatedState(onEdgeOverflow)
 
-    // Allow pane layers hosted inside a modal/popover to opt out of workspace modal pausing.
-    layer.isActive = isActive && (ignoreModalPause || director?.hasOpenModal() != true)
+    // Obey the owning modal layer when nested popups open on top so covered sub-panes pause immediately.
+    val allowedByDirector = when {
+        director == null -> true
+        parentModalLayer != null -> director.isTopOrDescendantOfTopModal(parentModalLayer)
+        ignoreModalPause -> true
+        else -> !director.hasOpenModal()
+    }
+    layer.hostEnabled = isActive
+    layer.setEffectiveActive(allowedByDirector)
     layer.exitLeftToSidebar = exitLeftToSidebar
     layer.wrapRightToNextRow = wrapRightToNextRow
     layer.onExitLeft = { latestOnExitLeft() }
@@ -1123,7 +1279,9 @@ fun Modifier.tvDpadModalLayer(
     val layer = externalLayer ?: rememberTvDpadLayer(modalId)
     val director = LocalTvDpadDirector.current
 
-    layer.isActive = true
+    // Only the topmost modal (and its linked sub-panes) stays active while nested modals are stacked.
+    layer.hostEnabled = true
+    layer.setEffectiveActive(director == null || director.isTopModal(layer))
     layer.exitLeftToSidebar = false
     if (externalLayer == null) {
         layer.onExitLeft = null
@@ -1142,6 +1300,7 @@ fun Modifier.tvDpadModalLayer(
         // Yield briefly so explicit TvModalFocusAnchor targets claim priority if mounted, then fall back to item (0,0).
         withFrameNanos { }
         delay(36L)
+        if (!layer.isActive) return@LaunchedEffect
         if (!layer.hasFocusedNode()) {
             layer.focusFirstItem()
         }
@@ -1237,6 +1396,10 @@ fun Modifier.tvDpadAutoNode(
     DisposableEffect(currentLayer, nodeEntry) {
         val registered = currentLayer
         registered?.registerNode(nodeEntry)
+        // Flush any focus state reported on frame 0 before modifierLocalConsumer attached this layer.
+        if (nodeEntry.isFocused) {
+            registered?.onNodeFocusChanged(nodeEntry, true)
+        }
         onDispose {
             bumpJob?.cancel()
             registered?.unregisterNode(nodeEntry)
@@ -1267,6 +1430,8 @@ fun Modifier.tvDpadAutoNode(
         }
         .then(if (needsAttachRequester) Modifier.focusRequester(activeRequester) else Modifier)
         .onFocusChanged { state ->
+            // Persist focus locally first so frame-0 focus inside newly opened Dialogs is never dropped.
+            nodeEntry.isFocused = state.isFocused
             currentLayer?.onNodeFocusChanged(nodeEntry, state.isFocused)
         }
         .onPreviewKeyEvent { event ->

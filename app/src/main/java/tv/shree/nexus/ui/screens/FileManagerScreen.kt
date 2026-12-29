@@ -669,12 +669,15 @@ fun FileManagerScreen(
                         .zIndex(20f)
                 ) {
                     val sortFocus = remember { FocusRequester() }
+                    androidx.activity.compose.BackHandler(enabled = showSortMenu) {
+                        showSortMenu = false
+                    }
                     TvModalFocusAnchor(focusRequester = sortFocus, enabled = showSortMenu, keys = arrayOf("fmSortRollDown"))
                     Column(
                         modifier = Modifier
                             .width(metrics.scaledDp(196f))
                             .cinemaDialogSurface(palette = palette, cornerRadius = metrics.radiusLg)
-                            .tvModalSurface(onDismiss = { showSortMenu = false }, lockFocusExit = true)
+                            .tvModalSurface(onDismiss = { showSortMenu = false }, lockFocusExit = showSortMenu)
                             .padding(metrics.gapSm),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {

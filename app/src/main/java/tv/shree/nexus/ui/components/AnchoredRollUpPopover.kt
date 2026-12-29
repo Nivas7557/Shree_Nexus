@@ -297,7 +297,7 @@ fun BoxScope.AnchoredRollUpPopover(
         androidx.compose.foundation.layout.Row(
             modifier = Modifier.tvModalSurface(
                 onDismiss = onDismiss,
-                lockFocusExit = true,
+                lockFocusExit = visible,
                 modalLayer = popoverPrimaryLayer
             ),
             verticalAlignment = Alignment.Bottom,
@@ -364,9 +364,9 @@ fun BoxScope.AnchoredRollUpPopover(
                         )
                         .tvDpadPaneLayer(
                             layer = popoverSecondaryLayer,
-                            isActive = true,
+                            isActive = visible,
                             exitLeftToSidebar = false,
-                            ignoreModalPause = true,
+                            parentModalLayer = popoverPrimaryLayer,
                             onEdgeOverflow = { dir ->
                                 if (dir == TvDpadDirection.LEFT) {
                                     popoverPrimaryLayer.restoreLastOrFirstFocus(forceSelfFocus = true)

@@ -635,12 +635,15 @@ jobs:
             fi
           fi
 
-          # 3. Cross-check ALL recent GitHub Releases (both beta & stable)
-          RELEASES_JSON="$(gh api "repos/${REPO_FULL}/releases?per_page=15" 2>/dev/null || echo '[]')"
+          # 3. Cross-check ALL recent GitHub Releases (both beta & stable) for signing SHA-256 and shared monotonic versionCode
+          RELEASES_JSON="$(gh api "repos/${REPO_FULL}/releases?per_page=100" 2>/dev/null || echo '[]')"
           while IFS=$'\t' read -r rtag rbody; do
             [ -z "$rtag" ] && continue
             EXTRACTED_SHA="$(printf '%s' "$rbody" | sed -nE 's/.*Signing SHA-256[^A-F0-9a-f]*([A-Fa-f0-9]{64}).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
             [ -n "$EXTRACTED_SHA" ] && add_baseline "$EXTRACTED_SHA" "GitHub Release ${rtag}"
+            # Keep testing versionCode strictly above any published Beta/Stable GitHub release versionCode
+            TAG_VC="$(printf '%s' "$rtag" | sed -nE 's/^v[0-9]+\.(0|(beta|b)[0-9]+)\.([0-9]{6,})$/\3/p' | head -n 1 || true)"
+            [ -n "$TAG_VC" ] && bump_last_vc "$TAG_VC"
           done < <(printf '%s' "$RELEASES_JSON" | jq -r '.[] | [.tag_name, (.body // "" | gsub("[\\r\\n]+"; " "))] | @tsv' 2>/dev/null || true)
 
           # Priority: 1. GitHub Secrets -> 2. Private Storage Repo -> 3. Auto-generate ONLY if NO baseline & NO key
@@ -811,7 +814,8 @@ jobs:
           BUILD_ALL_ABIS: ${{ steps.cfg.outputs.build_all_abis }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           REPORT_WEBHOOK_URL: ${{ secrets.REPORT_WEBHOOK_URL || '' }}
-        run: gradle assembleRelease --build-cache --parallel --no-daemon --stacktrace
+        # Pass monotonic versionCode/versionName as explicit Gradle properties to override gradle.properties floor
+        run: gradle assembleRelease -PNEXUS_BUILD_NUMBER="${APP_VERSION_CODE}" -PNEXUS_VERSION_NAME="${APP_VERSION_NAME}" --build-cache --parallel --no-daemon --stacktrace
 
       - name: Stage & Verify Official Test APK(s)
         id: apks

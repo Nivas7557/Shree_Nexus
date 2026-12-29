@@ -494,6 +494,9 @@ fun LiveTvCinemaStageLayout(
                         .zIndex(20f)
                 ) {
                     val stageSleepFocus = remember { FocusRequester() }
+                    androidx.activity.compose.BackHandler(enabled = showStageSleepMenu) {
+                        showStageSleepMenu = false
+                    }
                     TvModalFocusAnchor(focusRequester = stageSleepFocus, enabled = showStageSleepMenu, keys = arrayOf("stageSleepRollDown"))
                     val sleepChoices = remember { listOf(0 to "Off", 15 to "15m", 30 to "30m", 60 to "60m", 90 to "90m") }
                     Column(
@@ -501,7 +504,7 @@ fun LiveTvCinemaStageLayout(
                             .width(metrics.scaledDp(156f))
                             .clip(RoundedCornerShape(metrics.radiusLg))
                             .background(Color(0xF0071116))
-                            .tvModalSurface(onDismiss = { showStageSleepMenu = false }, lockFocusExit = true)
+                            .tvModalSurface(onDismiss = { showStageSleepMenu = false }, lockFocusExit = showStageSleepMenu)
                             .padding(metrics.gapXs),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {

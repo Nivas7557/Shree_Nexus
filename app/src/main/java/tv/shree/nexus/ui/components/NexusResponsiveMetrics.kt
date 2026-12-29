@@ -21,8 +21,10 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import tv.shree.nexus.engine.TvRemoteBridge
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
@@ -226,20 +228,26 @@ fun NexusResponsiveDialogHost(
     content: @Composable () -> Unit
 ) {
     val parentMetrics = LocalNexusMetrics.current
+    val context = LocalContext.current
     val hostView = LocalView.current
+    val inputModeManager = LocalInputModeManager.current
     val dialogWindow = (hostView.parent as? DialogWindowProvider)?.window
 
-    // Register open modal root with TvRemoteBridge so external simulator KeyEvents target active dialogs
+    // Register open modal root with TvRemoteBridge and enable immediate remote D-pad focus on Dialog windows.
     DisposableEffect(hostView) {
         val rootView = hostView.rootView
+        hostView.isFocusable = true
+        hostView.isFocusableInTouchMode = true
+        rootView.isFocusable = true
+        rootView.isFocusableInTouchMode = true
         TvRemoteBridge.registerDialogWindowRoot(rootView)
         onDispose {
             TvRemoteBridge.unregisterDialogWindowRoot(rootView)
         }
     }
 
-    // Configure dialog window flags, cutout mode, and full-viewport layout once per dialog window instance
-    LaunchedEffect(dialogWindow) {
+    // Configure dialog window flags, cutout mode, full-viewport layout, and Keyboard mode for TV remotes.
+    LaunchedEffect(dialogWindow, inputModeManager) {
         dialogWindow?.let { win ->
             WindowCompat.setDecorFitsSystemWindows(win, false)
             val attrs = win.attributes
@@ -255,6 +263,12 @@ fun NexusResponsiveDialogHost(
             }
             win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             win.setDimAmount(0f)
+        }
+        val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTvDevice = uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        if (isTvDevice || inputModeManager.inputMode == InputMode.Keyboard) {
+            inputModeManager.requestInputMode(InputMode.Keyboard)
         }
     }
 

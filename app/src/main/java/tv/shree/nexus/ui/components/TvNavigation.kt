@@ -43,6 +43,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import tv.shree.nexus.model.TvUiMode
+import java.util.concurrent.atomic.AtomicLong
+
+private val tvFocusTrapIdGen = AtomicLong(1L)
 
 // ============================================================================
 // SHREENEXUS TV FOCUS, D-PAD NAVIGATION & FOCUS-TRAP ENGINE
@@ -104,17 +107,25 @@ fun Modifier.tvFocusTrap(
     modalLayer: TvDpadLayer? = null
 ): Modifier = composed {
     val latestDismiss by rememberUpdatedState(onDismiss)
+    val director = LocalTvDpadDirector.current
+    val ownTrapId = remember { "trap_${tvFocusTrapIdGen.getAndIncrement()}" }
+    val ownTrapLayer = if (modalLayer == null) rememberTvDpadLayer(ownTrapId) else null
+    val activeModalLayer = modalLayer ?: ownTrapLayer
     var backArmed by remember { mutableStateOf(false) }
 
     this
-        .tvDpadModalLayer(enabled = enabled, externalLayer = modalLayer)
+        .tvDpadModalLayer(enabled = enabled, externalLayer = activeModalLayer)
         .onFocusChanged { state ->
             if (!state.hasFocus) {
                 backArmed = false
             }
         }
         .onKeyEvent { event ->
-            if (enabled && event.key == Key.Tab) {
+            val isTopActive = activeModalLayer == null || director == null || director.isTopOrDescendantOfTopModal(activeModalLayer)
+            if (!enabled || !isTopActive) {
+                return@onKeyEvent false
+            }
+            if (event.key == Key.Tab) {
                 return@onKeyEvent true
             }
             val dismiss = latestDismiss ?: return@onKeyEvent false

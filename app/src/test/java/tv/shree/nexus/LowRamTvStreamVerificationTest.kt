@@ -557,4 +557,74 @@ class LowRamTvStreamVerificationTest {
         assertTrue(tv.shree.nexus.ui.components.shouldThrottleRepeatDpadKey(repeatCount = 1, nowMs = 1056L, lastDispatchMs = 1000L))
         assertFalse(tv.shree.nexus.ui.components.shouldThrottleRepeatDpadKey(repeatCount = 1, nowMs = 1064L, lastDispatchMs = 1000L))
     }
+
+    @Test
+    fun `nested modal stack pauses covered layers and restores multi-pane focus cleanly`() {
+        val testScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        val director = tv.shree.nexus.ui.components.TvDpadDirector()
+        val workspace = tv.shree.nexus.ui.components.TvDpadLayer("workspace", testScope, 12f)
+        val vpnRoot = tv.shree.nexus.ui.components.TvDpadLayer("vpn_modal_root", testScope, 12f)
+        val vpnControl = tv.shree.nexus.ui.components.TvDpadLayer("vpn_control", testScope, 12f)
+        val vpnBody = tv.shree.nexus.ui.components.TvDpadLayer("vpn_body", testScope, 12f)
+        val sortMenuModal = tv.shree.nexus.ui.components.TvDpadLayer("vpn_sort_menu", testScope, 12f)
+
+        vpnRoot.linkSubLayer(vpnControl)
+        vpnRoot.linkSubLayer(vpnBody)
+        vpnRoot.preferredInitialLayer = vpnControl
+
+        // Workspace starts active until a modal is pushed above it
+        director.setActiveWorkspace(workspace)
+        assertTrue(workspace.isActive)
+        assertFalse(director.hasOpenModal())
+
+        // Opening VPN Manager pauses workspace and activates VPN root + linked sub-panes
+        director.pushModalLayer(vpnRoot)
+        assertFalse(workspace.isActive)
+        assertTrue(vpnRoot.isActive)
+        assertTrue(vpnControl.isActive)
+        assertTrue(vpnBody.isActive)
+        assertTrue(director.isTopOrDescendantOfTopModal(vpnBody))
+
+        // Record focus inside the VPN body pane (e.g., Sort button) before opening nested Sort menu
+        val sortBtnNode = tv.shree.nexus.ui.components.TvDpadNodeEntry(requester = androidx.compose.ui.focus.FocusRequester()).apply {
+            bounds = androidx.compose.ui.geometry.Rect(420f, 120f, 560f, 168f)
+            isVisible = true
+            isEnabled = true
+        }
+        vpnBody.registerNode(sortBtnNode)
+        vpnBody.onNodeFocusChanged(sortBtnNode, true)
+        assertTrue(vpnRoot.hasFocusedNode())
+        assertTrue(director.topModalHasFocusedNode())
+
+        // Opening nested Sort menu pauses VPN root and all linked sub-panes immediately
+        director.pushModalLayer(sortMenuModal)
+        assertFalse(workspace.isActive)
+        assertFalse(vpnRoot.isActive)
+        assertFalse(vpnControl.isActive)
+        assertFalse(vpnBody.isActive)
+        assertTrue(sortMenuModal.isActive)
+        assertFalse(director.isTopOrDescendantOfTopModal(vpnBody))
+        assertTrue(director.isTopOrDescendantOfTopModal(sortMenuModal))
+
+        // Closing nested Sort menu reactivates VPN root + linked panes while keeping workspace paused
+        director.popModalLayer(sortMenuModal, restoreUnderlyingFocus = false)
+        assertFalse(workspace.isActive)
+        assertTrue(vpnRoot.isActive)
+        assertTrue(vpnControl.isActive)
+        assertTrue(vpnBody.isActive)
+        assertFalse(sortMenuModal.isActive)
+
+        // Closing VPN Manager reactivates workspace cleanly
+        director.popModalLayer(vpnRoot, restoreUnderlyingFocus = false)
+        assertTrue(workspace.isActive)
+        assertFalse(vpnRoot.isActive)
+        assertFalse(vpnControl.isActive)
+        assertFalse(vpnBody.isActive)
+        assertFalse(director.hasOpenModal())
+
+        // Parent link cleanup clears root ownership and last-active sub-pane pointers
+        vpnRoot.unlinkSubLayer(vpnBody)
+        assertEquals(vpnBody, vpnBody.rootLayer())
+    }
 }
+

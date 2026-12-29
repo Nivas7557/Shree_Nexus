@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
@@ -245,12 +246,15 @@ fun ShreeShieldSettingsDialog(
                 // Tab Body
                 when (activeTab) {
                     ShieldModalTab.FILTER_LISTS -> {
+                        val filterListState = rememberLazyListState()
                         LazyColumn(
+                            state = filterListState,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(safeTokens.radiusLg))
-                                .background(Color.White.copy(alpha = 0.03f)),
+                                .background(Color.White.copy(alpha = 0.03f))
+                                .tvDpadScrollContainer(filterListState, isVertical = true),
                             contentPadding = PaddingValues(safeMetrics.gapMd),
                             verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                         ) {
@@ -433,8 +437,13 @@ fun ShreeShieldSettingsDialog(
                                 val stableManualRules = remember(shieldState.manualRules) {
                                     shieldState.manualRules.distinct()
                                 }
+                                val manualRulesState = rememberLazyListState()
                                 LazyColumn(
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    state = manualRulesState,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .tvDpadScrollContainer(manualRulesState, isVertical = true),
                                     verticalArrangement = Arrangement.spacedBy(safeMetrics.gapSm)
                                 ) {
                                     itemsIndexed(stableManualRules, key = { _, rule -> "shield_rule_$rule" }) { _, rule ->
