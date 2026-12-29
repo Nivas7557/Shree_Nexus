@@ -231,11 +231,11 @@ enum class BufferProfile(
     }
 }
 
-// ExoPlayer codec decoder priority selectable in Player Settings
+// ExoPlayer codec decoder priority selectable in Player Settings (HW never blocks automatic SW fallback)
 enum class DecoderPriority(val id: String, val label: String) {
-    HW_FIRST("hw_first", "Hardware First"),
+    HW_FIRST("hw_first", "HW + Fallback"),
     AUTO("auto", "Auto Balanced"),
-    SW_FALLBACK("sw_fallback", "Software Fallback");
+    SW_FALLBACK("sw_fallback", "Software First");
 
     companion object {
         fun fromId(id: String?): DecoderPriority = entries.find { it.id == id } ?: AUTO

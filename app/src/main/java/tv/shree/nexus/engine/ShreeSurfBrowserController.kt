@@ -887,7 +887,7 @@ class ShreeSurfSession(
         wv.evaluateJavascript(js, null)
     }
 
-    // Creates and configures a hardware-accelerated WebView instance bound to a specific tab ID.
+    // Creates a WebView tab without forcing hardware texture layers so low-RAM TVs fall back to SW safely.
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebViewForTab(tabId: String, viewContext: Context): WebView {
         StorageHygieneEngine.sanitizeStaleWebViewSeeds(viewContext)
@@ -897,7 +897,8 @@ class ShreeSurfSession(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // Use non-forced layer type (LAYER_TYPE_NONE) instead of locking GPU hardware textures
+            setLayerType(DeviceHardwareCapabilities.resolveWebViewLayerType(viewContext), null)
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = true

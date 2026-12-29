@@ -56,9 +56,9 @@ import kotlinx.coroutines.launch
 // ============================================================================
 
 private const val TV_LONG_PRESS_MS = 480L
-private const val TV_SPRING_DAMPING = 1.0f
-// Snappy critically-damped spring for responsive TV D-pad focus transitions
-private const val TV_SPRING_STIFFNESS = 540f
+// Smoothly damped GPU focus spring (~140ms settle) for silky D-pad card & pill glide
+private const val TV_SPRING_DAMPING = 0.90f
+private const val TV_SPRING_STIFFNESS = 460f
 
 /**
  * Process-wide OK/Enter release guard shared by TV cards, modals, and the ShreeSurf

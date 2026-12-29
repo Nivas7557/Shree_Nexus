@@ -383,7 +383,11 @@ fun FileManagerScreen(
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(stableStorageRoots, key = { _, (_, f) -> "fm_drive_${f.absolutePath}" }) { _, (label, rootFile) ->
+                    itemsIndexed(
+                        items = stableStorageRoots,
+                        key = { _, (_, f) -> "fm_drive_${f.absolutePath}" },
+                        contentType = { _, _ -> "fm_drive_pill" }
+                    ) { _, (label, rootFile) ->
                         val active = currentDir.absolutePath.startsWith(rootFile.absolutePath)
                         Row(
                             modifier = Modifier
@@ -612,7 +616,11 @@ fun FileManagerScreen(
                                         .fillMaxSize()
                                         .tvDpadScrollContainer(fileGridState)
                                 ) {
-                                    itemsIndexed(stableFiles, key = { _, entry -> "fm_grid_${entry.path}" }) { _, entry ->
+                                    itemsIndexed(
+                                        items = stableFiles,
+                                        key = { _, entry -> "fm_grid_${entry.path}" },
+                                        contentType = { _, entry -> if (entry.isDirectory) "fm_grid_dir" else "fm_grid_file" }
+                                    ) { _, entry ->
                                         CinemaFileGridCard(
                                             entry = entry,
                                             palette = palette,
@@ -631,7 +639,11 @@ fun FileManagerScreen(
                                         .fillMaxSize()
                                         .tvDpadScrollContainer(fileListState, isVertical = true)
                                 ) {
-                                    itemsIndexed(stableFiles, key = { _, entry -> "fm_list_${entry.path}" }) { _, entry ->
+                                    itemsIndexed(
+                                        items = stableFiles,
+                                        key = { _, entry -> "fm_list_${entry.path}" },
+                                        contentType = { _, entry -> if (entry.isDirectory) "fm_list_dir" else "fm_list_file" }
+                                    ) { _, entry ->
                                         CinemaFileListRow(
                                             entry = entry,
                                             palette = palette,

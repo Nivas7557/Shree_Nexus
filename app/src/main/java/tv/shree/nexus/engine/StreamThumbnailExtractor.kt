@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
@@ -126,6 +127,7 @@ object StreamThumbnailExtractor {
         runCatching { File(path).delete() }
     }
 
+    // Extracts a lightweight thumbnail using scaled decode on API 27+ to avoid full-resolution codec buffers.
     private fun extractFrameBitmap(
         context: Context,
         streamUrl: String,
@@ -146,7 +148,28 @@ object StreamThumbnailExtractor {
                     retriever.setDataSource(streamUrl)
                 }
             }
-            retriever.getFrameAtTime(3_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            val scaledPrimary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                runCatching {
+                    retriever.getScaledFrameAtTime(
+                        3_000_000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        320,
+                        180
+                    )
+                }.getOrNull()
+                    ?: runCatching {
+                        retriever.getScaledFrameAtTime(
+                            0L,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            320,
+                            180
+                        )
+                    }.getOrNull()
+            } else {
+                null
+            }
+            scaledPrimary
+                ?: retriever.getFrameAtTime(3_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.embeddedPicture?.let { bytes ->
                     val opts = BitmapFactory.Options().apply {

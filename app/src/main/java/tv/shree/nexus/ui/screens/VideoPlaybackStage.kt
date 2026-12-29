@@ -77,6 +77,7 @@ import tv.shree.nexus.engine.ActiveDownloadProgress
 import tv.shree.nexus.engine.AudioAiEngine
 import tv.shree.nexus.engine.AudioEnhancerEffect
 import tv.shree.nexus.engine.BrowserVpnManager
+import tv.shree.nexus.engine.DeviceHardwareCapabilities
 import tv.shree.nexus.engine.ExoPlayerPool
 import tv.shree.nexus.engine.OnlineSubtitleEngine
 import tv.shree.nexus.engine.StreamDownloadManager
@@ -87,6 +88,7 @@ import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.BrowserVpnMode
 import tv.shree.nexus.model.CentralPlayerFlavor
+import tv.shree.nexus.model.DecoderPriority
 import tv.shree.nexus.model.DownloadedStreamRecord
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.PendingRecaptureRequest
@@ -192,6 +194,8 @@ internal fun ActiveVideoPlaybackStage(
 
     var rehydratedStreamUri by remember(activeSession.uri) { mutableStateOf<String?>(null) }
     var sessionReloadNonce by remember(activeSession.uri) { mutableIntStateOf(0) }
+    // Tracks per-session automatic software decoder fallback when hardware MediaCodec or GL processing fails
+    var forceSoftwareFallback by remember(activeSession.uri) { mutableStateOf(false) }
     val baseStreamUri = rehydratedStreamUri ?: activeSession.uri
 
     val effectiveStreamUri = remember(
@@ -226,6 +230,7 @@ internal fun ActiveVideoPlaybackStage(
     val playerConfigKey = remember(
         effectiveStreamUri,
         sessionReloadNonce,
+        forceSoftwareFallback,
         settings.minBufferSec,
         settings.maxBufferSec,
         settings.startBufferMs,
@@ -235,7 +240,7 @@ internal fun ActiveVideoPlaybackStage(
         activeTranscoderToken,
         activeTunnelRevision
     ) {
-        "$effectiveStreamUri|$sessionReloadNonce|${settings.minBufferSec}|${settings.maxBufferSec}|${settings.startBufferMs}|${settings.rebufferMs}|${settings.bufferSizeMb}|${settings.decoderPriorityId}|$activeTranscoderToken|$activeTunnelRevision"
+        "$effectiveStreamUri|$sessionReloadNonce|$forceSoftwareFallback|${settings.minBufferSec}|${settings.maxBufferSec}|${settings.startBufferMs}|${settings.rebufferMs}|${settings.bufferSizeMb}|${settings.decoderPriorityId}|$activeTranscoderToken|$activeTunnelRevision"
     }
 
     var playbackErrorMessage by remember(playerConfigKey) {
@@ -264,7 +269,8 @@ internal fun ActiveVideoPlaybackStage(
                 isTelegramProgressiveOnly = isTelegramProgressiveOnly,
                 isDeadLocalProxy = isDeadLocalProxy,
                 useCloudTranscoder = useCloudTranscoder,
-                initialResumeMs = livePositionRef.longValue
+                initialResumeMs = livePositionRef.longValue,
+                forceSoftwareFallback = forceSoftwareFallback
             )
 
             override fun onRemembered() = Unit
@@ -513,6 +519,29 @@ internal fun ActiveVideoPlaybackStage(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // Automatically switch to SW MediaCodec + FFmpeg if hardware decoding or GL video processing fails
+                if (DeviceHardwareCapabilities.isDecoderOrVideoProcessingError(error) &&
+                    !forceSoftwareFallback &&
+                    settings.decoderPriority != DecoderPriority.SW_FALLBACK
+                ) {
+                    val resumePos = runCatching { exoPlayer.currentPosition }
+                        .getOrDefault(0L)
+                        .coerceAtLeast(livePositionRef.longValue)
+                    if (resumePos > 0L) livePositionRef.longValue = resumePos
+                    if (DeviceHardwareCapabilities.isVideoProcessingError(error) && settings.aiEnhanceEnabled) {
+                        onUpdateSettings(settings.copy(aiEnhanceEnabled = false))
+                    }
+                    forceSoftwareFallback = true
+                    playbackErrorMessage = null
+                    playerFailureDiagnostic = null
+                    Toast.makeText(
+                        context,
+                        "Hardware decoder unsupported — switched to software fallback",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return
+                }
+
                 val deadProxyNow = TelegramStreamProxy.isDeadLocalProxyUrl(effectiveStreamUri)
                 if (isTelegramLiveProxy && deadProxyNow && activeSession.telegramSourceUrl.isNotBlank() && liveAutoRetries < 2) {
                     liveAutoRetries++
@@ -736,13 +765,22 @@ internal fun ActiveVideoPlaybackStage(
             )
         }
 
+        // Sync GL fallback callback so direct SurfaceView downgrade also updates Video AI toggle
+        LaunchedEffect(aiSurfaceRef, settings) {
+            aiSurfaceRef?.onGlFallbackToDirect = {
+                if (settings.aiEnhanceEnabled) {
+                    onUpdateSettings(settings.copy(aiEnhanceEnabled = false))
+                }
+            }
+        }
+
         if (!isOsPipMode && !isMiniPopupMode) {
             val hudMetrics = LocalNexusMetrics.current
             LivePlayerStatsHud(
                 visible = settings.showLivePlayerStats,
                 player = exoPlayer,
                 streamUri = effectiveStreamUri,
-                decoderPriority = settings.decoderPriority,
+                decoderPriority = if (forceSoftwareFallback) DecoderPriority.SW_FALLBACK else settings.decoderPriority,
                 palette = palette,
                 modifier = Modifier
                     .align(Alignment.TopEnd)

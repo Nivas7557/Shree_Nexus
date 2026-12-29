@@ -378,7 +378,11 @@ private fun LeanbackContinueWatchingShelf(
             contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            itemsIndexed(stableHistory, key = { _, item -> "lb_hist_${item.uri}" }) { _, item ->
+            itemsIndexed(
+                items = stableHistory,
+                key = { _, item -> "lb_hist_${item.uri}" },
+                contentType = { _, _ -> "lb_history_card" }
+            ) { _, item ->
                 val frac = if (item.durationMs > 0L) (item.positionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 Column(
                     modifier = Modifier
@@ -479,14 +483,22 @@ private fun LeanbackSavedStreamsShelf(
         val stableSavedStreams = remember(savedStreams) {
             savedStreams.distinctBy { it.id.ifBlank { it.url } }
         }
+        // Precompute O(1) resume map so horizontal scrolling never performs linear watchHistory scans
+        val watchPosByUri = remember(watchHistory) {
+            watchHistory.associate { it.uri to it.positionMs }
+        }
         LazyRow(
             state = rowState,
             modifier = Modifier.tvDpadScrollContainer(rowState, isVertical = false),
             contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            itemsIndexed(stableSavedStreams, key = { _, stream -> "lb_saved_${stream.id.ifBlank { stream.url }}" }) { _, stream ->
-                val resumeMs = watchHistory.find { it.uri == stream.url }?.positionMs ?: 0L
+            itemsIndexed(
+                items = stableSavedStreams,
+                key = { _, stream -> "lb_saved_${stream.id.ifBlank { stream.url }}" },
+                contentType = { _, _ -> "lb_saved_card" }
+            ) { _, stream ->
+                val resumeMs = watchPosByUri[stream.url] ?: 0L
                 val offlineRec = downloadManager.findOfflineRecord(stream.url)
                 val dlTask = activeDownloads[stream.url]
                 Column(
@@ -610,14 +622,22 @@ private fun LeanbackLocalFolderShelf(
         val stableLocalVideos = remember(videos) {
             videos.distinctBy { "${it.id}_${it.uri}" }
         }
+        // Precompute O(1) resume map so local folder scrolling avoids per-card linear lookups
+        val watchPosByUri = remember(watchHistory) {
+            watchHistory.associate { it.uri to it.positionMs }
+        }
         LazyRow(
             state = rowState,
             modifier = Modifier.tvDpadScrollContainer(rowState, isVertical = false),
             contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
             horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
         ) {
-            itemsIndexed(stableLocalVideos, key = { _, video -> "lb_local_${video.id}_${video.uri}" }) { _, video ->
-                val savedResume = watchHistory.find { it.uri == video.uri }?.positionMs ?: 0L
+            itemsIndexed(
+                items = stableLocalVideos,
+                key = { _, video -> "lb_local_${video.id}_${video.uri}" },
+                contentType = { _, _ -> "lb_local_video_card" }
+            ) { _, video ->
+                val savedResume = watchPosByUri[video.uri] ?: 0L
                 VideoThumbnailCard(
                     video = video,
                     palette = palette,

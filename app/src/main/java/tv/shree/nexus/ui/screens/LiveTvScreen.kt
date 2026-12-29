@@ -763,15 +763,20 @@ fun LiveTvScreen(
         }
     }
 
+    // Automatically switch Live TV session to SW decoder if HW MediaCodec fails on current channel
+    var forceLiveSoftwareFallback by remember(activeChannel?.id) { mutableStateOf(false) }
+
     val livePoolConfig = remember(
         settings.liveTvBufferProfileId,
         settings.liveTvTimeshiftMinutes,
-        settings.liveTvDecoderPriorityId
+        settings.liveTvDecoderPriorityId,
+        forceLiveSoftwareFallback
     ) {
         LivePlayerPoolConfig.from(
             profile = settings.liveTvBufferProfile,
             timeshiftMinutes = settings.liveTvTimeshiftMinutes,
-            decoderPriority = settings.liveTvDecoderPriority
+            decoderPriority = settings.liveTvDecoderPriority,
+            forceSoftwareFallback = forceLiveSoftwareFallback
         )
     }
 
@@ -1038,10 +1043,24 @@ fun LiveTvScreen(
                 }
             }
 
-            // Classify stream errors: auto-failover proxy relays, surface actionable geo-block recovery card, or reconnect transient drops
+            // Classify stream errors: auto-fallback to SW on decoder failures, rotate proxy relays, or reconnect transient drops
             override fun onPlayerError(error: PlaybackException) {
                 val failing = activeChannel
                 if (shouldPlayLive && failing != null) {
+                    // Automatically drop to software MediaCodec + FFmpeg if HW decoder or GL pass fails
+                    if (DeviceHardwareCapabilities.isDecoderOrVideoProcessingError(error) &&
+                        !forceLiveSoftwareFallback &&
+                        settings.liveTvDecoderPriority != DecoderPriority.SW_FALLBACK
+                    ) {
+                        if (DeviceHardwareCapabilities.isVideoProcessingError(error) && settings.aiEnhanceEnabled) {
+                            onUpdateSettings(settings.copy(aiEnhanceEnabled = false))
+                        }
+                        forceLiveSoftwareFallback = true
+                        liveFailureDiagnostic = null
+                        failedChannelForDiagnostic = null
+                        zapBannerText = "${failing.name}: Switched to software decoder fallback"
+                        return
+                    }
                     val maxRetries = settings.liveTvMaxAutoRetries.coerceIn(0, 5)
                     val retryDelayMs = settings.liveTvAutoRetryDelaySec.coerceIn(1, 8) * 1000L
                     val diag = BrowserVpnManager.classifyPlaybackFailure(
@@ -1135,14 +1154,20 @@ fun LiveTvScreen(
         aiSurfaceRef?.attachPlayer(livePlayer)
     }
 
-    // Instant <1ms GPU GLSL shader update for Live TV AI+ modes, strength, and Before | After Split Compare
+    // Instant <1ms GPU GLSL shader update + automatic SurfaceView downgrade callback on GL failure
     LaunchedEffect(
         settings.aiEnhanceEnabled,
         settings.aiEnhanceModeId,
         settings.aiEnhanceStrength,
         splitCompareEnabled,
-        aiSurfaceRef
+        aiSurfaceRef,
+        settings
     ) {
+        aiSurfaceRef?.onGlFallbackToDirect = {
+            if (settings.aiEnhanceEnabled) {
+                onUpdateSettings(settings.copy(aiEnhanceEnabled = false))
+            }
+        }
         aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
         aiSurfaceRef?.setEnhanceStrength(settings.aiEnhanceStrength)
         aiSurfaceRef?.setSplitCompare(splitCompareEnabled)
@@ -1404,7 +1429,7 @@ fun LiveTvScreen(
                     visible = true,
                     player = livePlayer,
                     streamUri = ch.streamUrl,
-                    decoderPriority = settings.decoderPriority,
+                    decoderPriority = if (forceLiveSoftwareFallback) DecoderPriority.SW_FALLBACK else settings.liveTvDecoderPriority,
                     palette = palette,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -2192,7 +2217,11 @@ private fun LiveTvFullscreenChannelDrawer(
                             horizontalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            itemsIndexed(stableDrawerRecent, key = { _, rec -> "drawer_rec_${rec.id}_${rec.streamUrl}" }) { _, rec ->
+                            itemsIndexed(
+                                items = stableDrawerRecent,
+                                key = { _, rec -> "drawer_rec_${rec.id}_${rec.streamUrl}" },
+                                contentType = { _, _ -> "live_drawer_recent_pill" }
+                            ) { _, rec ->
                                 val isCur = rec.id == activeChannel?.id
                                 Box(
                                     modifier = Modifier
@@ -2225,7 +2254,11 @@ private fun LiveTvFullscreenChannelDrawer(
                             },
                         verticalArrangement = Arrangement.spacedBy(drawerSafeMetrics.gapSm)
                     ) {
-                        itemsIndexed(stableDrawerChannels, key = { _, item -> "drawer_ch_${item.id}_${item.streamUrl}" }) { _, item ->
+                        itemsIndexed(
+                            items = stableDrawerChannels,
+                            key = { _, item -> "drawer_ch_${item.id}_${item.streamUrl}" },
+                            contentType = { _, _ -> "live_drawer_channel_row" }
+                        ) { _, item ->
                             val isCurrent = item.id == activeChannel?.id
                             val itemFav = item.streamUrl in favorites
                             val (itemNow, _) = resolveNowNext(item)
@@ -2391,7 +2424,11 @@ private fun LiveTvClassicSplitWorkspace(
                         .tvDpadScrollContainer(classicSourceRowState, isVertical = false),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
-                    itemsIndexed(stableClassicSources, key = { _, src -> "classic_src_${src.id}" }) { _, src ->
+                    itemsIndexed(
+                        items = stableClassicSources,
+                        key = { _, src -> "classic_src_${src.id}" },
+                        contentType = { _, _ -> "live_classic_src_pill" }
+                    ) { _, src ->
                         val selected = src.id == activeSource?.id
                         Box(
                             modifier = Modifier
@@ -2576,7 +2613,11 @@ private fun LiveTvClassicSplitWorkspace(
                             .tvDpadScrollContainer(classicRecentRowState, isVertical = false),
                         horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                     ) {
-                        itemsIndexed(stableClassicRecent, key = { _, rec -> "recent_${rec.id}_${rec.streamUrl}" }) { _, rec ->
+                        itemsIndexed(
+                            items = stableClassicRecent,
+                            key = { _, rec -> "recent_${rec.id}_${rec.streamUrl}" },
+                            contentType = { _, _ -> "live_classic_recent_pill" }
+                        ) { _, rec ->
                             val isCur = activeChannel?.id == rec.id
                             Row(
                                 modifier = Modifier
@@ -2756,7 +2797,11 @@ private fun LiveTvClassicSplitWorkspace(
                         modifier = Modifier.tvDpadScrollContainer(classicCatListState, isVertical = true),
                         verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
                     ) {
-                        itemsIndexed(stableClassicCategories, key = { _, cat -> "classic_cat_$cat" }) { _, cat ->
+                        itemsIndexed(
+                            items = stableClassicCategories,
+                            key = { _, cat -> "classic_cat_$cat" },
+                            contentType = { _, _ -> "live_classic_cat_row" }
+                        ) { _, cat ->
                             val isSelected = selectedCategory == cat
                             val count = when (cat) {
                                 "All" -> categoryCounts["all"] ?: 0
@@ -2852,7 +2897,11 @@ private fun LiveTvClassicSplitWorkspace(
                             modifier = Modifier.tvDpadScrollContainer(classicChListState, isVertical = true),
                             verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                         ) {
-                            itemsIndexed(stableClassicChannels, key = { _, channel -> "classic_ch_${channel.id}_${channel.streamUrl}" }) { _, channel ->
+                            itemsIndexed(
+                                items = stableClassicChannels,
+                                key = { _, channel -> "classic_ch_${channel.id}_${channel.streamUrl}" },
+                                contentType = { _, _ -> "live_classic_channel_row" }
+                            ) { _, channel ->
                                 val isCurrent = activeChannel?.id == channel.id
                                 val isFav = channel.streamUrl in favorites
                                 val (nowProg, _) = resolveNowNext(channel)
@@ -4263,7 +4312,11 @@ private fun IptvSourcesManagerSheet(
                                     .heightIn(max = modalMetrics.pctH(0.48f, min = modalMetrics.scaledDp(180f), max = modalMetrics.scaledDp(290f))),
                                 verticalArrangement = Arrangement.spacedBy(modalMetrics.gapSm)
                             ) {
-                                itemsIndexed(stableSavedSources, key = { _, src -> "saved_src_${src.id}" }) { idx, src ->
+                                itemsIndexed(
+                                    items = stableSavedSources,
+                                    key = { _, src -> "saved_src_${src.id}" },
+                                    contentType = { _, _ -> "live_saved_source_row" }
+                                ) { idx, src ->
                                     val isCurrentSource = src.id == activeSourceId
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),

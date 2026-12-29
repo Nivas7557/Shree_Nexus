@@ -39,13 +39,16 @@ data class LivePlayerPoolConfig(
     val startBufferMs: Int,
     val rebufferMs: Int,
     val timeshiftMinutes: Int,
-    val decoderPriority: DecoderPriority
+    val decoderPriority: DecoderPriority,
+    val forceSoftwareFallback: Boolean = false
 ) {
     companion object {
+        // Build pooled Live TV config including runtime software fallback flag
         fun from(
             profile: LiveTvBufferProfile,
             timeshiftMinutes: Int,
-            decoderPriority: DecoderPriority
+            decoderPriority: DecoderPriority,
+            forceSoftwareFallback: Boolean = false
         ): LivePlayerPoolConfig {
             return LivePlayerPoolConfig(
                 bufferProfileId = profile.id,
@@ -54,7 +57,8 @@ data class LivePlayerPoolConfig(
                 startBufferMs = profile.startBufferMs,
                 rebufferMs = profile.rebufferMs,
                 timeshiftMinutes = timeshiftMinutes.coerceIn(0, 20),
-                decoderPriority = decoderPriority
+                decoderPriority = decoderPriority,
+                forceSoftwareFallback = forceSoftwareFallback
             )
         }
     }
@@ -254,6 +258,15 @@ object ExoPlayerPool {
         val dataSourceFactory = DefaultDataSource.Factory(appContext, dynamicHttpFactory)
         val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+        // Configure Live TV renderers with automatic software MediaCodec + FFmpeg fallback
+        val codecSelector = DeviceHardwareCapabilities.createMediaCodecSelector(
+            priority = config.decoderPriority,
+            forceSoftwareFallback = config.forceSoftwareFallback
+        )
+        val extMode = DeviceHardwareCapabilities.resolveExtensionRendererMode(
+            priority = config.decoderPriority,
+            forceSoftwareFallback = config.forceSoftwareFallback
+        )
         val renderersFactory = object : DefaultRenderersFactory(appContext) {
             override fun buildAudioSink(
                 context: Context,
@@ -268,11 +281,7 @@ object ExoPlayerPool {
             }
         }.apply {
             setEnableDecoderFallback(true)
-            val extMode = when (config.decoderPriority) {
-                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
-                DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-            }
+            setMediaCodecSelector(codecSelector)
             setExtensionRendererMode(extMode)
         }
         // trimOnReset = true ensures stop() + clearMediaItems() immediately frees allocated buffer chunks

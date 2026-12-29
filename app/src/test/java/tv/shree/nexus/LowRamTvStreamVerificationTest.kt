@@ -490,4 +490,71 @@ class LowRamTvStreamVerificationTest {
         assertFalse(ringDir.exists())
         fakeWv.destroy()
     }
+
+    // Verify non-forced HW policies: FFmpeg SW extension never OFF, SW codecs promoted on fallback, WebView layer NONE, and 64ms D-pad gate
+    @Test
+    fun `non-forced hardware policies keep automatic SW fallback, WebView NONE layer, and 64ms D-pad gate`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // Extension renderer mode must never disable SW fallback, and must prefer SW when fallback is triggered
+        assertEquals(
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+            tv.shree.nexus.engine.DeviceHardwareCapabilities.resolveExtensionRendererMode(DecoderPriority.AUTO, forceSoftwareFallback = false)
+        )
+        assertEquals(
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+            tv.shree.nexus.engine.DeviceHardwareCapabilities.resolveExtensionRendererMode(DecoderPriority.HW_FIRST, forceSoftwareFallback = false)
+        )
+        assertEquals(
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER,
+            tv.shree.nexus.engine.DeviceHardwareCapabilities.resolveExtensionRendererMode(DecoderPriority.HW_FIRST, forceSoftwareFallback = true)
+        )
+        assertEquals(
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER,
+            tv.shree.nexus.engine.DeviceHardwareCapabilities.resolveExtensionRendererMode(DecoderPriority.SW_FALLBACK, forceSoftwareFallback = false)
+        )
+
+        // Ordering decoder candidates puts SW codecs first when requested while preserving HW fallbacks
+        val rawCodecs = listOf("OMX.amlogic.hevc.decoder", "c2.android.hevc.decoder", "OMX.google.hevc.decoder")
+        val reordered = tv.shree.nexus.engine.DeviceHardwareCapabilities.orderMediaCodecCandidates(
+            candidates = rawCodecs,
+            preferSoftware = true
+        ) { name -> tv.shree.nexus.engine.DeviceHardwareCapabilities.isSoftwareCodecName(name) }
+        assertEquals(
+            listOf("c2.android.hevc.decoder", "OMX.google.hevc.decoder", "OMX.amlogic.hevc.decoder"),
+            reordered
+        )
+
+        // Decoder & GL video-processing errors trigger SW fallback, whereas network drops do not
+        val decoderErr = androidx.media3.common.PlaybackException(
+            "Decoder init failed",
+            null,
+            androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+        )
+        val glErr = androidx.media3.common.PlaybackException(
+            "VideoFrameProcessor failed",
+            null,
+            androidx.media3.common.PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
+        )
+        val networkErr = androidx.media3.common.PlaybackException(
+            "Network timeout",
+            null,
+            androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        )
+        assertTrue(tv.shree.nexus.engine.DeviceHardwareCapabilities.isDecoderOrVideoProcessingError(decoderErr))
+        assertFalse(tv.shree.nexus.engine.DeviceHardwareCapabilities.isVideoProcessingError(decoderErr))
+        assertTrue(tv.shree.nexus.engine.DeviceHardwareCapabilities.isDecoderOrVideoProcessingError(glErr))
+        assertTrue(tv.shree.nexus.engine.DeviceHardwareCapabilities.isVideoProcessingError(glErr))
+        assertFalse(tv.shree.nexus.engine.DeviceHardwareCapabilities.isDecoderOrVideoProcessingError(networkErr))
+
+        // WebView never forces LAYER_TYPE_HARDWARE
+        assertEquals(
+            android.view.View.LAYER_TYPE_NONE,
+            tv.shree.nexus.engine.DeviceHardwareCapabilities.resolveWebViewLayerType(context)
+        )
+
+        // 64ms D-pad repeat gate allows 60fps scroll-ahead animations (56ms) to finish cleanly without jitter
+        assertTrue(tv.shree.nexus.ui.components.shouldThrottleRepeatDpadKey(repeatCount = 1, nowMs = 1056L, lastDispatchMs = 1000L))
+        assertFalse(tv.shree.nexus.ui.components.shouldThrottleRepeatDpadKey(repeatCount = 1, nowMs = 1064L, lastDispatchMs = 1000L))
+    }
 }

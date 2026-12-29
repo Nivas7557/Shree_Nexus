@@ -46,6 +46,7 @@ object VideoPlayerEngine {
         val mediaSourceFactory: DefaultMediaSourceFactory
     )
 
+    // Creates a clean VOD playback session with non-forced decoder selection and optional runtime SW fallback
     fun createPlaybackSession(
         context: Context,
         session: ActiveMediaSession,
@@ -56,7 +57,8 @@ object VideoPlayerEngine {
         isTelegramProgressiveOnly: Boolean,
         isDeadLocalProxy: Boolean,
         useCloudTranscoder: Boolean,
-        initialResumeMs: Long
+        initialResumeMs: Long,
+        forceSoftwareFallback: Boolean = false
     ): BuiltPlayerSession {
         // Free any parked or checked-out Live TV ExoPlayer immediately to prevent hardware MediaCodec contention
         ExoPlayerPool.evictForVodPlayback()
@@ -109,6 +111,15 @@ object VideoPlayerEngine {
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 
+        // Configure renderers with decoder fallback enabled and software-first selector on fallback
+        val codecSelector = DeviceHardwareCapabilities.createMediaCodecSelector(
+            priority = settings.decoderPriority,
+            forceSoftwareFallback = forceSoftwareFallback
+        )
+        val extMode = DeviceHardwareCapabilities.resolveExtensionRendererMode(
+            priority = settings.decoderPriority,
+            forceSoftwareFallback = forceSoftwareFallback
+        )
         val renderersFactory = object : DefaultRenderersFactory(appCtx) {
             override fun buildAudioSink(
                 context: Context,
@@ -123,11 +134,7 @@ object VideoPlayerEngine {
             }
         }.apply {
             setEnableDecoderFallback(true)
-            val extMode = when (settings.decoderPriority) {
-                DecoderPriority.HW_FIRST -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
-                DecoderPriority.AUTO -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                DecoderPriority.SW_FALLBACK -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-            }
+            setMediaCodecSelector(codecSelector)
             setExtensionRendererMode(extMode)
         }
 

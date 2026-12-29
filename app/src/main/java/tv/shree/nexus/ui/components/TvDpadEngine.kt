@@ -90,8 +90,8 @@ enum class TvDpadDirection {
     UP
 }
 
-// Snappy 55ms repeat gate balances fast remote scrolling with Lazy list recycling safety
-internal const val DPAD_REPEAT_MIN_INTERVAL_MS = 55L
+// 64ms repeat gate lets each 56ms smooth scroll-ahead finish before the next held repeat fires
+internal const val DPAD_REPEAT_MIN_INTERVAL_MS = 64L
 
 /**
  * Throttles held D-Pad repeat KeyDown events so fast remote repeats never outpace
@@ -1308,8 +1308,8 @@ fun Modifier.tvDpadScrollContainer(
             canScrollForward = { state.canScrollForward },
             canScrollBackward = { state.canScrollBackward },
             scrollByPx = { delta ->
-                // Snappy 65ms scroll-ahead keeps off-screen D-pad navigation responsive on TVs
-                state.animateScrollBy(delta, tween(durationMillis = 65, easing = FastOutSlowInEasing))
+                // 56ms smooth scroll-ahead finishes cleanly inside the 64ms repeat gate without canceling in-flight motion
+                state.animateScrollBy(delta, tween(durationMillis = 56, easing = FastOutSlowInEasing))
             }
         )
     }
@@ -1347,8 +1347,8 @@ fun Modifier.tvDpadScrollContainer(
             canScrollForward = { state.canScrollForward },
             canScrollBackward = { state.canScrollBackward },
             scrollByPx = { delta ->
-                // Snappy 65ms scroll-ahead keeps off-screen D-pad navigation responsive on TVs
-                state.animateScrollBy(delta, tween(durationMillis = 65, easing = FastOutSlowInEasing))
+                // 56ms smooth scroll-ahead finishes cleanly inside the 64ms repeat gate without canceling in-flight motion
+                state.animateScrollBy(delta, tween(durationMillis = 56, easing = FastOutSlowInEasing))
             }
         )
     }
@@ -1386,8 +1386,8 @@ fun Modifier.tvDpadScrollContainer(
             canScrollForward = { state.canScrollForward },
             canScrollBackward = { state.canScrollBackward },
             scrollByPx = { delta ->
-                // Snappy 65ms scroll-ahead keeps off-screen D-pad navigation responsive on TVs
-                state.animateScrollBy(delta, tween(durationMillis = 65, easing = FastOutSlowInEasing))
+                // 56ms smooth scroll-ahead finishes cleanly inside the 64ms repeat gate without canceling in-flight motion
+                state.animateScrollBy(delta, tween(durationMillis = 56, easing = FastOutSlowInEasing))
             }
         )
     }

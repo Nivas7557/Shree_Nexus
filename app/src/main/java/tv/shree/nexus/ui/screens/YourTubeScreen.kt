@@ -772,7 +772,11 @@ fun YourTubeScreen(
                 }
 
                 // Floating Capsule Category Discovery Tabs with Glow Underline
-                items(YOURTUBE_DISCOVERY_CATEGORIES.size) { idx ->
+                items(
+                    count = YOURTUBE_DISCOVERY_CATEGORIES.size,
+                    key = { idx -> "yt_cat_${YOURTUBE_DISCOVERY_CATEGORIES[idx].first}" },
+                    contentType = { "yt_discovery_pill" }
+                ) { idx ->
                     val (label, query) = YOURTUBE_DISCOVERY_CATEGORIES[idx]
                     val isSelected = activeSearchLabel.equals(label, ignoreCase = true)
                     CinemaFloatingTabPill(
@@ -787,7 +791,11 @@ fun YourTubeScreen(
                 }
 
                 // Pinned Channels in the ribbon with Monogram avatar
-                items(pinnedChannels.size) { idx ->
+                items(
+                    count = pinnedChannels.size,
+                    key = { idx -> "yt_pin_${pinnedChannels[idx].channelId}" },
+                    contentType = { "yt_pinned_channel_pill" }
+                ) { idx ->
                     val ch = pinnedChannels[idx]
                     val isSelected = selectedChannelId == ch.channelId
                     Row(
@@ -854,7 +862,11 @@ fun YourTubeScreen(
                             fontWeight = FontWeight.Medium
                         )
                     }
-                    items(recentSearches.size) { idx ->
+                    items(
+                        count = recentSearches.size,
+                        key = { idx -> "yt_rs_${recentSearches[idx]}" },
+                        contentType = { "yt_recent_search_chip" }
+                    ) { idx ->
                         val query = recentSearches[idx]
                         Row(
                             modifier = Modifier
@@ -978,7 +990,11 @@ fun YourTubeScreen(
                                     .fillMaxWidth()
                                     .tvDpadScrollContainer(cwOnlyGridState)
                             ) {
-                                gridItemsIndexed(cwPreviewList, key = { _, v -> "cw_${v.videoId}" }) { _, video ->
+                                gridItemsIndexed(
+                                    items = cwPreviewList,
+                                    key = { _, v -> "cw_${v.videoId}" },
+                                    contentType = { _, _ -> "yt_cw_card" }
+                                ) { _, video ->
                                     YourTubeVideoCard(
                                         video = video,
                                         palette = palette,
@@ -1122,7 +1138,11 @@ fun YourTubeScreen(
                                         }
                                     }
                                 }
-                                gridItemsIndexed(cwPreviewList, key = { _, v -> "home_rw_${v.videoId}" }) { _, video ->
+                                gridItemsIndexed(
+                                    items = cwPreviewList,
+                                    key = { _, v -> "home_rw_${v.videoId}" },
+                                    contentType = { _, _ -> "yt_cw_card" }
+                                ) { _, video ->
                                     YourTubeVideoCard(
                                         video = video,
                                         palette = palette,
@@ -1130,7 +1150,7 @@ fun YourTubeScreen(
                                         onLongClick = { removeRecentWatch(video.videoId) }
                                     )
                                 }
-                                item(key = "home_feed_header", span = { GridItemSpan(3) }) {
+                                item(key = "home_feed_header", span = { GridItemSpan(3) }, contentType = "yt_section_header") {
                                     Text(
                                         text = "Latest Feeds",
                                         color = palette.textSecondary,
@@ -1141,7 +1161,11 @@ fun YourTubeScreen(
                                 }
                             }
 
-                            gridItemsIndexed(videos, key = { _, v -> v.videoId }) { _, video ->
+                            gridItemsIndexed(
+                                items = videos,
+                                key = { _, v -> v.videoId },
+                                contentType = { _, _ -> "yt_feed_card" }
+                            ) { _, video ->
                                 val savedWatch = recentWatchesById[video.videoId]
                                 val displayVideo = if (savedWatch != null && savedWatch.lastPositionMs > 5_000L) {
                                     video.copy(

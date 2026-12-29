@@ -179,6 +179,10 @@ class AiEnhanceVideoView @JvmOverloads constructor(
     @Volatile
     private var surfaceClearedOnDetach: Boolean = false
 
+    // Optional callback notified if EGL/GL processing fails and auto-falls back to direct SurfaceView
+    @Volatile
+    var onGlFallbackToDirect: (() -> Unit)? = null
+
     private val deferredGlReleaseRunnable = Runnable {
         if (!isAttachedToWindow) {
             glShaderView?.forceRelease()
@@ -319,6 +323,7 @@ class AiEnhanceVideoView @JvmOverloads constructor(
         removeView(sv)
     }
 
+    // Mounts the GLSL SurfaceTexture view and downgrades automatically to direct SurfaceView if EGL fails
     private fun mountGlShaderView(): GlAiTextureView {
         if (directSurfaceView != null) unmountDirectSurfaceView()
         glShaderView?.let { return it }
@@ -328,6 +333,18 @@ class AiEnhanceVideoView @JvmOverloads constructor(
             setEnhanceStrength(currentStrength)
             setSplitCompare(splitCompareEnabled)
             updateVideoDimensions(videoW, videoH)
+            onPipelineFailure = {
+                post {
+                    if (currentMode != AiEnhanceMode.OFF) {
+                        // Fall back cleanly to zero-copy direct SurfaceView if GPU shader pipeline fails
+                        currentMode = AiEnhanceMode.OFF
+                        unmountGlShaderView()
+                        val sv = mountDirectSurfaceView()
+                        boundPlayer?.let { player -> runCatching { player.setVideoSurfaceView(sv) } }
+                        onGlFallbackToDirect?.invoke()
+                    }
+                }
+            }
         }
         glShaderView = gl
         addView(gl)
@@ -459,6 +476,11 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
     @Volatile
     private var videoH: Int = 720
 
+    // Invoked on GL pipeline/swap failure so parent switches safely to direct SurfaceView
+    @Volatile
+    var onPipelineFailure: (() -> Unit)? = null
+
+    private val isConstrainedTv: Boolean
     private val maxSafeTexWidth: Int
     private val maxSafeTexHeight: Int
 
@@ -466,7 +488,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         isOpaque = true
         surfaceTextureListener = this
         val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        val isConstrainedTv = am?.isLowRamDevice == true || (am?.memoryClass ?: 192) <= 256
+        isConstrainedTv = am?.isLowRamDevice == true || (am?.memoryClass ?: 192) <= 256
         maxSafeTexWidth = if (isConstrainedTv) 1280 else 1920
         maxSafeTexHeight = if (isConstrainedTv) 720 else 1080
     }
@@ -641,7 +663,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
         }
     }
 
-    /** Fall back to direct TextureView Surface if EGL/shader fails; bind direct surface on UI thread before releasing old GL surface. */
+    /** Fall back to direct TextureView Surface if EGL/shader fails and notify parent to drop GL pass cleanly. */
     private fun activateDirectFallback(outputSurfaceTexture: SurfaceTexture, expectedEpoch: Long = pipelineEpoch.get()) {
         if (released.get() || expectedEpoch != pipelineEpoch.get()) return
         fallbackDirectMode = true
@@ -656,6 +678,7 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
             if (oldFallback !== direct) {
                 runCatching { oldFallback?.release() }
             }
+            onPipelineFailure?.invoke()
         }
         if (oldHandles != null) {
             releaseGlPipeline(oldHandles, keepFallbackDirectSurface = true)
@@ -856,7 +879,8 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 // Drain queued frames up to latest decoded image so BufferQueue never backlogs or stutters
                 val count = pendingFrames.getAndSet(0)
                 if (count > 0) {
-                    val drainSteps = count.coerceAtMost(8)
+                    val maxSteps = if (isConstrainedTv) 4 else 8
+                    val drainSteps = count.coerceAtMost(maxSteps)
                     for (i in 0 until drainSteps) {
                         st.updateTexImage()
                     }
@@ -914,7 +938,8 @@ private class GlAiTextureView(context: Context) : TextureView(context), TextureV
                 val swapped = eglInst.eglSwapBuffers(handles.eglDisplay, handles.eglSurface)
                 if (!swapped) {
                     consecutiveSwapErrors++
-                    if (consecutiveSwapErrors >= 3) {
+                    // Downgrade immediately after 2 failed swaps so unsupported GPUs stop stuttering
+                    if (consecutiveSwapErrors >= 2) {
                         val outTex = outputTextureRef
                         if (outTex != null) {
                             activateDirectFallback(outTex)

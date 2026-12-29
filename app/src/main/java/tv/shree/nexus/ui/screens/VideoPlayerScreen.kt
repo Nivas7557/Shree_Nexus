@@ -10,6 +10,7 @@ import android.util.Size as AndroidSize
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -48,6 +49,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -541,16 +543,21 @@ internal fun VideoThumbnailCard(
                 strength = 0.90f
             )
 
-            if (isFocused) {
-                Box(
-                    modifier = Modifier
-                        .size(metrics.playerControlSize)
-                        .clip(CircleShape)
-                        .background(palette.accent.copy(alpha = 0.92f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    VectorIcon("PLAY", Color.Black, Modifier.size(metrics.iconMd))
-                }
+            // Fade focused play badge in the GPU render layer so rapid D-pad sweeps avoid node mount/unmount churn
+            val focusedBadgeAlphaState = animateFloatAsState(
+                targetValue = if (isFocused) 1f else 0f,
+                animationSpec = tween(durationMillis = 120),
+                label = "video_card_play_badge_alpha"
+            )
+            Box(
+                modifier = Modifier
+                    .size(metrics.playerControlSize)
+                    .graphicsLayer { alpha = focusedBadgeAlphaState.value }
+                    .clip(CircleShape)
+                    .background(palette.accent.copy(alpha = 0.92f)),
+                contentAlignment = Alignment.Center
+            ) {
+                VectorIcon("PLAY", Color.Black, Modifier.size(metrics.iconMd))
             }
 
             Text(
