@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import tv.shree.nexus.engine.NexusFormatters
@@ -209,16 +210,24 @@ fun LiveTvCinemaStageLayout(
                 }
             }
 
-            // Sleek Borderless Frosted Search Capsule
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(metrics.radiusPill))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.45f))
-                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-            ) {
+            // Mode-aware Search Surface (open underline in Open Canvas, floating pill in Pill Glass, smoked bar in Classic)
+            val searchUiStyle = LocalAppUiStyle.current
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(if (searchUiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) 0.dp else metrics.radiusPill))
+                        .background(
+                            when (searchUiStyle) {
+                                tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> Color.Transparent
+                                tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> Color.White.copy(alpha = 0.08f)
+                                tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> palette.cardSurfaceBase.copy(alpha = 0.62f)
+                            }
+                        )
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                ) {
                 VectorIcon("SEARCH", palette.accent, Modifier.size(metrics.iconSm))
                 TvGlassTextField(
                     value = searchQuery,
@@ -243,6 +252,19 @@ fun LiveTvCinemaStageLayout(
                     ) {
                         VectorIcon("CLOSE", palette.textSecondary, Modifier.size(metrics.iconXs))
                     }
+                }
+                }
+                if (searchUiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(metrics.hairlineWidth)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(palette.accent.copy(alpha = 0.42f), Color.White.copy(alpha = 0.14f), Color.Transparent)
+                                )
+                            )
+                    )
                 }
             }
 
@@ -644,11 +666,19 @@ fun LiveTvCinemaStageLayout(
 
             // Horizontal Floating Channel Ribbon Cards
             if (displayChannels.isEmpty()) {
+                val emptyStyle = LocalAppUiStyle.current
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(metrics.radiusLg))
-                        .background(palette.glossyCardBrush(false, false)),
+                        .then(
+                            if (emptyStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) {
+                                Modifier
+                            } else {
+                                Modifier
+                                    .clip(RoundedCornerShape(LocalNexusTokens.current.radiusLg))
+                                    .background(palette.glossyCardBrush(false, false))
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

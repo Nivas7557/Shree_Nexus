@@ -1,6 +1,7 @@
 package tv.shree.nexus.ui.screens
 
 import android.content.Intent
+import androidx.compose.ui.unit.dp
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
@@ -437,11 +438,26 @@ fun FileManagerScreen(
 
             // Frosted smoked-glass storage permission callout with rounded pill actions
             if (!hasStoragePermission || needsAllFilesGrant) {
+                val fmUiStyle = tv.shree.nexus.ui.components.LocalAppUiStyle.current
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(metrics.radiusLg))
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.52f))
+                        .clip(
+                            RoundedCornerShape(
+                                when (fmUiStyle) {
+                                    tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> 0.dp
+                                    tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.4f
+                                    tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusLg
+                                }
+                            )
+                        )
+                        .background(
+                            when (fmUiStyle) {
+                                tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> palette.accent.copy(alpha = 0.08f)
+                                tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> Color.White.copy(alpha = 0.06f)
+                                tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> palette.cardSurfaceBase.copy(alpha = 0.62f)
+                            }
+                        )
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
                         .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),

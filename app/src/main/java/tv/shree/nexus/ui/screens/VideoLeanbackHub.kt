@@ -1,6 +1,7 @@
 package tv.shree.nexus.ui.screens
 
 import android.net.Uri
+import androidx.compose.ui.unit.dp
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -48,9 +49,12 @@ import tv.shree.nexus.model.ActiveMediaSession
 import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.model.WatchHistoryItem
+import androidx.compose.foundation.border
 import tv.shree.nexus.ui.components.CinemaCommandBar
 import tv.shree.nexus.ui.components.CinemaSectionHeader
+import tv.shree.nexus.ui.components.LocalAppUiStyle
 import tv.shree.nexus.ui.components.LocalNexusMetrics
+import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusDisplayFont
 import tv.shree.nexus.ui.components.NexusMonoFont
 import tv.shree.nexus.ui.components.NexusPalette
@@ -251,22 +255,51 @@ private fun LeanbackHeroSpotlightCard(
     onOpenVpn: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
-    val heroBgBrush = remember(palette) {
-        Brush.linearGradient(
-            listOf(
-                palette.cardSurfaceBase.copy(alpha = 0.72f),
-                palette.bgMid.copy(alpha = 0.56f),
-                palette.accent.copy(alpha = 0.20f)
+    val tokens = LocalNexusTokens.current
+    val uiStyle = LocalAppUiStyle.current
+    val heroCorner = when (uiStyle) {
+        tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> 0.dp
+        tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.45f
+        tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusXl
+    }
+    val heroShape = remember(heroCorner) { RoundedCornerShape(heroCorner) }
+    val heroBgBrush = remember(palette, uiStyle) {
+        when (uiStyle) {
+            tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> Brush.horizontalGradient(
+                listOf(palette.accent.copy(alpha = 0.08f), Color.Transparent)
             )
-        )
+            tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.065f),
+                    palette.accent.copy(alpha = 0.14f)
+                )
+            )
+            tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> Brush.linearGradient(
+                listOf(
+                    palette.cardSurfaceBase.copy(alpha = 0.78f),
+                    palette.bgMid.copy(alpha = 0.60f),
+                    palette.accent.copy(alpha = 0.22f)
+                )
+            )
+        }
     }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = metrics.pctH(0.21f, min = metrics.scaledDp(108f), max = metrics.scaledDp(142f)))
-            .clip(RoundedCornerShape(metrics.radiusXl))
+            .clip(heroShape)
             .background(heroBgBrush)
-            .padding(horizontal = metrics.padH, vertical = metrics.padV)
+            .then(
+                if (uiStyle == tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC) {
+                    Modifier.border(tokens.idleBorderWidth, palette.glassHairline, heroShape)
+                } else {
+                    Modifier
+                }
+            )
+            .padding(
+                horizontal = if (uiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) metrics.gapSm else metrics.padH,
+                vertical = metrics.padV
+            )
     ) {
         Crossfade(
             targetState = spotlight,

@@ -993,7 +993,10 @@ fun ShreeNexusApp(
     }
 
     tv.shree.nexus.ui.components.ProvideNexusResponsiveScale(userScaleFactor = settings.effectiveDisplayScale) {
-    ProvideNexusDesignTokens(isLeanbackMode = isLeanbackMode) {
+    ProvideNexusDesignTokens(
+        isLeanbackMode = isLeanbackMode,
+        uiStyleMode = settings.appUiStyleMode
+    ) {
     MaterialTheme(typography = NexusMaterialTypography) {
     CompositionLocalProvider(
         LocalTextStyle provides NexusDefaultTextStyle,

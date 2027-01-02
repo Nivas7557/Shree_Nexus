@@ -1,6 +1,7 @@
 package tv.shree.nexus.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -509,14 +510,22 @@ fun YourTubeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
             ) {
-                // Sleek Borderless YourTube Brand Capsule
+                val ytUiStyle = tv.shree.nexus.ui.components.LocalAppUiStyle.current
+                // YourTube Brand Header (unboxed inline in Open Canvas, capsule in Pill Glass / Classic)
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(metrics.radiusPill))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(palette.accent.copy(alpha = 0.24f), palette.cardSurfaceBase.copy(alpha = 0.56f))
-                            )
+                        .then(
+                            if (ytUiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) {
+                                Modifier
+                            } else {
+                                Modifier
+                                    .clip(RoundedCornerShape(metrics.radiusPill))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(palette.accent.copy(alpha = 0.24f), palette.cardSurfaceBase.copy(alpha = 0.56f))
+                                        )
+                                    )
+                            }
                         )
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
                     contentAlignment = Alignment.Center
@@ -536,12 +545,18 @@ fun YourTubeScreen(
                     }
                 }
 
-                // Wide Search Capsule with airy frosted glass styling
+                // Wide Search Surface aligned with active UI Layout Mode
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(metrics.radiusPill))
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.48f))
+                        .clip(RoundedCornerShape(if (ytUiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) 0.dp else metrics.radiusPill))
+                        .background(
+                            when (ytUiStyle) {
+                                tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> Color.Transparent
+                                tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> Color.White.copy(alpha = 0.08f)
+                                tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> palette.cardSurfaceBase.copy(alpha = 0.62f)
+                            }
+                        )
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs / 2),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)

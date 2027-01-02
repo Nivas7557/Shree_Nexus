@@ -81,6 +81,7 @@ import tv.shree.nexus.engine.ShreeSurfSession
 import tv.shree.nexus.engine.SmartTubeBridge
 import tv.shree.nexus.engine.TvQrRemoteInputDialog
 import tv.shree.nexus.engine.rememberShreeSurfSession
+import tv.shree.nexus.model.AppUiStyleMode
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserHistoryItem
 import tv.shree.nexus.model.BrowserNavMode
@@ -90,6 +91,7 @@ import tv.shree.nexus.model.NexusSettingsState
 import tv.shree.nexus.model.PendingRecaptureRequest
 import tv.shree.nexus.model.SavedStream
 import tv.shree.nexus.ui.components.BrowserHistoryDialog
+import tv.shree.nexus.ui.components.LocalAppUiStyle
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.LocalReturnToSidebar
@@ -600,11 +602,20 @@ private fun BrowserDesktopHeader(
     val context = LocalContext.current
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
+    val browserUiStyle = LocalAppUiStyle.current
     val maxAllowedTabs = settings.browserMaxTabs.coerceIn(1, 3)
     val isStartPage = session.isStartPage
     val barGap = metrics.browserGap
-    val tabStripBg = lerp(palette.bgTop, Color(0xFF040709), 0.36f).copy(alpha = 0.92f)
-    val commandBarBg = lerp(palette.cardSurfaceBase, palette.bgMid, 0.30f).copy(alpha = 0.94f)
+    val tabStripBg = when (browserUiStyle) {
+        AppUiStyleMode.OPEN_CANVAS -> Color.Transparent
+        AppUiStyleMode.PILL_GLASS -> lerp(palette.bgTop, Color(0xFF040709), 0.25f).copy(alpha = 0.48f)
+        AppUiStyleMode.CINEMA_CLASSIC -> lerp(palette.bgTop, Color(0xFF040709), 0.36f).copy(alpha = 0.92f)
+    }
+    val commandBarBg = when (browserUiStyle) {
+        AppUiStyleMode.OPEN_CANVAS -> lerp(palette.cardSurfaceBase, palette.bgMid, 0.30f).copy(alpha = 0.36f)
+        AppUiStyleMode.PILL_GLASS -> lerp(palette.cardSurfaceBase, palette.bgMid, 0.22f).copy(alpha = 0.58f)
+        AppUiStyleMode.CINEMA_CLASSIC -> lerp(palette.cardSurfaceBase, palette.bgMid, 0.30f).copy(alpha = 0.94f)
+    }
     val navBtnH = metrics.browserNavBtnHeight
     val navIconSz = metrics.browserNavIconSize
     val tabCloseSize = (metrics.browserTabHeight - tokens.spaceXs * 1.5f).coerceAtLeast(metrics.iconMd)

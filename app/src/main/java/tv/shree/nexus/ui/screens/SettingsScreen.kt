@@ -77,6 +77,7 @@ import tv.shree.nexus.engine.SystemMemorySnapshot
 import tv.shree.nexus.engine.TelegramStreamProxy
 import tv.shree.nexus.engine.YourTubePluginLoader
 import tv.shree.nexus.model.AiEnhanceMode
+import tv.shree.nexus.model.AppUiStyleMode
 import tv.shree.nexus.model.AudioEnhanceMode
 import tv.shree.nexus.model.BrowserNavMode
 import tv.shree.nexus.model.BrowserVpnMode
@@ -101,6 +102,7 @@ import tv.shree.nexus.ui.components.NexusMonoFont
 import tv.shree.nexus.ui.components.CinemaCommandBar
 import tv.shree.nexus.ui.components.CrashLogViewerDialog
 import tv.shree.nexus.ui.components.LiveTvUiModePreviewThumbnail
+import tv.shree.nexus.ui.components.LocalAppUiStyle
 import tv.shree.nexus.ui.components.LocalNexusMetrics
 import tv.shree.nexus.ui.components.LocalNexusTokens
 import tv.shree.nexus.ui.components.NexusDialogProperties
@@ -528,6 +530,138 @@ fun SettingsScreen(
                 ) {
                     when (activeCategory) {
                         SettingsCategory.APPEARANCE -> {
+                            // 0. Global UI Layout Mode (Open Canvas / Pill Glass / Cinema Classic)
+                            SettingsGlassCard(palette = palette, highlighted = true) {
+                                SettingsSubLabel("UI LAYOUT MODE", palette)
+                                val uiModeCols = if (metrics.isCompact) 1 else 3
+                                AppUiStyleMode.entries.chunked(uiModeCols).forEach { rowModes ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+                                    ) {
+                                        rowModes.forEach { mode ->
+                                            val isSelected = settings.appUiStyleMode == mode
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("app_ui_style_${mode.id}")
+                                                    .settingsInteractiveSurface(
+                                                        palette = palette,
+                                                        isSelected = isSelected,
+                                                        cornerRadius = when (mode) {
+                                                            AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.4f
+                                                            AppUiStyleMode.OPEN_CANVAS -> metrics.radiusMd
+                                                            AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusLg
+                                                        },
+                                                        idleFill = Color(0x14FFFFFF)
+                                                    ) {
+                                                        onUpdateSettings(settings.copy(appUiStyleModeId = mode.id))
+                                                    }
+                                                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapMd),
+                                                verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                            ) {
+                                                // Mini layout preview showing unboxed canvas vs pill capsules vs classic cards
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(metrics.scaledDp(28f, 24f, 34f)),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                                ) {
+                                                    when (mode) {
+                                                        AppUiStyleMode.OPEN_CANVAS -> {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .fillMaxHeight()
+                                                                    .padding(vertical = metrics.gapXs),
+                                                                contentAlignment = Alignment.BottomStart
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth(0.75f)
+                                                                        .height(metrics.scaledDp(6f))
+                                                                        .align(Alignment.TopStart)
+                                                                        .clip(CircleShape)
+                                                                        .background(palette.accent.copy(alpha = 0.72f))
+                                                                )
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .height(metrics.scaledDp(1.5f))
+                                                                        .background(
+                                                                            Brush.horizontalGradient(
+                                                                                listOf(palette.accent.copy(alpha = 0.65f), Color.Transparent)
+                                                                            )
+                                                                        )
+                                                                )
+                                                            }
+                                                        }
+                                                        AppUiStyleMode.PILL_GLASS -> {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .height(metrics.scaledDp(16f))
+                                                                    .clip(CircleShape)
+                                                                    .background(palette.accent.copy(alpha = 0.28f))
+                                                            )
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .weight(0.65f)
+                                                                    .height(metrics.scaledDp(16f))
+                                                                    .clip(CircleShape)
+                                                                    .background(Color.White.copy(alpha = 0.14f))
+                                                            )
+                                                        }
+                                                        AppUiStyleMode.CINEMA_CLASSIC -> {
+                                                            repeat(2) { idx ->
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .height(metrics.scaledDp(20f))
+                                                                        .clip(RoundedCornerShape(metrics.radiusSm))
+                                                                        .background(palette.cardSurfaceBase.copy(alpha = 0.85f))
+                                                                        .border(
+                                                                            metrics.hairlineWidth,
+                                                                            if (idx == 0) palette.accent.copy(alpha = 0.50f) else palette.glassHairline,
+                                                                            RoundedCornerShape(metrics.radiusSm)
+                                                                        )
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = mode.label,
+                                                        color = if (isSelected) palette.accent else palette.textPrimary,
+                                                        fontSize = metrics.headingSp,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    ActiveSelectionDot(isSelected = isSelected, accent = palette.accent)
+                                                }
+                                                Text(
+                                                    text = mode.subtitle,
+                                                    color = palette.textMuted,
+                                                    fontSize = metrics.captionSp,
+                                                    lineHeight = metrics.scaledSp(13.5f),
+                                                    maxLines = 3
+                                                )
+                                            }
+                                        }
+                                        repeat(uiModeCols - rowModes.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
                             // 1. Theme Surface Style (Gradient Aura vs Pure Solid Glass)
                             SettingsGlassCard(palette = palette) {
                                 SettingsSubLabel("THEME", palette)
@@ -2721,15 +2855,31 @@ internal fun Modifier.settingsInteractiveSurface(
 ): Modifier = composed {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val resolvedCorner = if (cornerRadius == Dp.Unspecified) metrics.radiusLg else cornerRadius
+    val uiStyle = LocalAppUiStyle.current
+    val rawCorner = if (cornerRadius == Dp.Unspecified) metrics.radiusLg else cornerRadius
+    val resolvedCorner = when (uiStyle) {
+        AppUiStyleMode.PILL_GLASS -> rawCorner.coerceAtLeast(tokens.radiusLg)
+        AppUiStyleMode.OPEN_CANVAS -> rawCorner
+        AppUiStyleMode.CINEMA_CLASSIC -> rawCorner
+    }
     var isFocused by remember { mutableStateOf(false) }
     val hoverSource = remember { MutableInteractionSource() }
     val isHovered by hoverSource.collectIsHoveredAsState()
     val shape = remember(resolvedCorner) { RoundedCornerShape(resolvedCorner) }
 
-    // Pre-cache multi-stop glassmorphism gradient fills synced with AURORA_GRADIENT vs SOLID_GLASS
-    val focusedBrush = remember(palette) {
-        palette.glossyCardBrush(focused = true, selected = false)
+    // Pre-cache multi-stop glassmorphism gradient fills synced with UI Layout Mode
+    val focusedBrush = remember(palette, uiStyle) {
+        if (uiStyle == AppUiStyleMode.OPEN_CANVAS) {
+            Brush.horizontalGradient(
+                listOf(
+                    palette.accent.copy(alpha = (0.28f * palette.vibranceMultiplier).coerceIn(0.20f, 0.42f)),
+                    palette.secondary.copy(alpha = (0.14f * palette.vibranceMultiplier).coerceIn(0.10f, 0.24f)),
+                    palette.cardSurfaceBase.copy(alpha = 0.20f)
+                )
+            )
+        } else {
+            palette.glossyCardBrush(focused = true, selected = false)
+        }
     }
     val hoveredBrush = remember(palette) {
         Brush.linearGradient(
@@ -2739,16 +2889,35 @@ internal fun Modifier.settingsInteractiveSurface(
             )
         )
     }
-    val selectedBrush = remember(palette) {
-        palette.glossyCardBrush(focused = false, selected = true)
-    }
-    val idleBrush = remember(idleFill, palette) {
-        val softBase = if (idleFill.alpha > 0.5f) {
-            Color.White.copy(alpha = 0.045f)
+    val selectedBrush = remember(palette, uiStyle) {
+        if (uiStyle == AppUiStyleMode.OPEN_CANVAS) {
+            Brush.horizontalGradient(
+                listOf(
+                    palette.accent.copy(alpha = 0.16f),
+                    palette.accent.copy(alpha = 0.05f),
+                    Color.Transparent
+                )
+            )
         } else {
-            idleFill.copy(alpha = idleFill.alpha.coerceAtMost(0.06f))
+            palette.glossyCardBrush(focused = false, selected = true)
         }
-        Brush.verticalGradient(listOf(softBase, softBase.copy(alpha = softBase.alpha * 0.65f)))
+    }
+    val idleBrush = remember(idleFill, palette, uiStyle) {
+        when (uiStyle) {
+            AppUiStyleMode.OPEN_CANVAS -> Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+            AppUiStyleMode.PILL_GLASS -> {
+                val softBase = Color.White.copy(alpha = if (palette.oledBlackMode) 0.055f else 0.072f)
+                Brush.verticalGradient(listOf(softBase, softBase.copy(alpha = softBase.alpha * 0.55f)))
+            }
+            AppUiStyleMode.CINEMA_CLASSIC -> {
+                val softBase = if (idleFill.alpha > 0.5f) {
+                    Color.White.copy(alpha = 0.055f)
+                } else {
+                    idleFill.copy(alpha = idleFill.alpha.coerceAtMost(0.08f))
+                }
+                Brush.verticalGradient(listOf(softBase, softBase.copy(alpha = softBase.alpha * 0.65f)))
+            }
+        }
     }
 
     // Smooth critically-damped spring scale, lift & outer glow aura on TV D-Pad focus and pointer hover
@@ -2858,7 +3027,7 @@ internal fun Modifier.settingsInteractiveSurface(
             )
         }
 
-    // Draw specular border ONLY when focused or hovered so resting cards remain silky & borderless
+    // Draw specular border on focused/hovered everywhere, plus subtle bevel on Cinema Classic resting tiles
     val styled = when {
         isFocused -> base.border(
             width = tokens.focusBorderWidth,
@@ -2868,6 +3037,11 @@ internal fun Modifier.settingsInteractiveSurface(
         isHovered -> base.border(
             width = tokens.focusBorderWidth * 0.85f,
             brush = palette.glossyBorderBrush(focused = true, selected = isSelected),
+            shape = shape
+        )
+        uiStyle == AppUiStyleMode.CINEMA_CLASSIC -> base.border(
+            width = tokens.idleBorderWidth,
+            color = if (isSelected) palette.accent.copy(alpha = 0.30f) else palette.glassHairline,
             shape = shape
         )
         else -> base
@@ -2895,7 +3069,10 @@ private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
     )
 }
 
-// Open, calm borderless section surface eliminating boxed-inside-boxed visual noise
+// Mode-aware section surface:
+// - OPEN_CANVAS: completely unboxed transparent flow with whisper-thin gradient bottom rule
+// - PILL_GLASS: soft rounded frosted sheet floating gently on the backdrop
+// - CINEMA_CLASSIC: structured dark glass card container with subtle hairline bevel
 @Composable
 internal fun SettingsGlassCard(
     palette: NexusPalette,
@@ -2904,34 +3081,94 @@ internal fun SettingsGlassCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
-    val shape = remember(metrics.radiusXl) { RoundedCornerShape(metrics.radiusXl) }
-    val bgBrush = remember(palette, highlighted) {
-        if (highlighted) {
-            Brush.linearGradient(
-                listOf(
-                    palette.accent.copy(alpha = 0.11f),
-                    palette.secondary.copy(alpha = 0.05f),
-                    Color.White.copy(alpha = 0.02f)
+    val tokens = LocalNexusTokens.current
+    val uiStyle = LocalAppUiStyle.current
+    val corner = when (uiStyle) {
+        AppUiStyleMode.OPEN_CANVAS -> 0.dp
+        AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.4f
+        AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusXl
+    }
+    val shape = remember(corner) { RoundedCornerShape(corner) }
+    val bgBrush = remember(palette, highlighted, uiStyle) {
+        when (uiStyle) {
+            AppUiStyleMode.OPEN_CANVAS -> if (highlighted) {
+                Brush.horizontalGradient(
+                    listOf(palette.accent.copy(alpha = 0.06f), Color.Transparent)
                 )
-            )
-        } else {
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.032f),
-                    Color.White.copy(alpha = 0.014f)
+            } else {
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+            }
+            AppUiStyleMode.PILL_GLASS -> if (highlighted) {
+                Brush.linearGradient(
+                    listOf(
+                        palette.accent.copy(alpha = 0.12f),
+                        Color.White.copy(alpha = 0.045f)
+                    )
                 )
+            } else {
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.048f),
+                        Color.White.copy(alpha = 0.022f)
+                    )
+                )
+            }
+            AppUiStyleMode.CINEMA_CLASSIC -> if (highlighted) {
+                Brush.linearGradient(
+                    listOf(
+                        palette.accent.copy(alpha = 0.14f),
+                        palette.cardSurfaceBase.copy(alpha = 0.72f),
+                        palette.cardSurfaceBase.copy(alpha = 0.62f)
+                    )
+                )
+            } else {
+                Brush.verticalGradient(
+                    listOf(
+                        palette.cardSurfaceBase.copy(alpha = 0.74f),
+                        palette.cardSurfaceBase.copy(alpha = 0.56f)
+                    )
+                )
+            }
+        }
+    }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(bgBrush)
+                .then(
+                    if (uiStyle == AppUiStyleMode.CINEMA_CLASSIC) {
+                        Modifier.border(tokens.idleBorderWidth, palette.glassHairline, shape)
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(
+                    horizontal = if (uiStyle == AppUiStyleMode.OPEN_CANVAS) metrics.gapXs else metrics.gapLg,
+                    vertical = if (uiStyle == AppUiStyleMode.OPEN_CANVAS) metrics.gapSm else metrics.gapMd
+                ),
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+            content = content
+        )
+        if (uiStyle == AppUiStyleMode.OPEN_CANVAS) {
+            Spacer(Modifier.height(metrics.gapSm))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(metrics.hairlineWidth)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                palette.accent.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.10f),
+                                Color.Transparent
+                            )
+                        )
+                    )
             )
         }
     }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(bgBrush)
-            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
-        verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
-        content = content
-    )
 }
 
 @Composable
@@ -3077,11 +3314,31 @@ internal fun SystemResourceMeterTile(
     modifier: Modifier = Modifier
 ) {
     val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    val uiStyle = LocalAppUiStyle.current
+    val meterShape = RoundedCornerShape(
+        when (uiStyle) {
+            AppUiStyleMode.OPEN_CANVAS -> 0.dp
+            AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.2f
+            AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusLg
+        }
+    )
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(metrics.radiusLg))
-            .background(Color.White.copy(alpha = 0.045f))
-            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
+            .clip(meterShape)
+            .then(
+                when (uiStyle) {
+                    AppUiStyleMode.OPEN_CANVAS -> Modifier
+                    AppUiStyleMode.PILL_GLASS -> Modifier.background(Color.White.copy(alpha = 0.055f))
+                    AppUiStyleMode.CINEMA_CLASSIC -> Modifier
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.64f))
+                        .border(tokens.idleBorderWidth, palette.glassHairline, meterShape)
+                }
+            )
+            .padding(
+                horizontal = if (uiStyle == AppUiStyleMode.OPEN_CANVAS) metrics.gapXs else metrics.gapLg,
+                vertical = metrics.gapMd
+            ),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         Row(

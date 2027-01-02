@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import tv.shree.nexus.model.AiEnhanceMode
 import tv.shree.nexus.model.AudioEnhanceMode
+import tv.shree.nexus.model.AppUiStyleMode
 import tv.shree.nexus.model.BrowserBookmark
 import tv.shree.nexus.model.BrowserHistoryItem
 import tv.shree.nexus.model.BrowserNavMode
@@ -207,6 +208,8 @@ class NexusStore(context: Context) {
                 ?: ThemeVibranceMode.BALANCED.id,
             crystalQualityModeId = prefs.getString("crystal_quality_mode", CrystalQualityMode.AUTO.id)
                 ?: CrystalQualityMode.AUTO.id,
+            appUiStyleModeId = prefs.getString("app_ui_style_mode", AppUiStyleMode.OPEN_CANVAS.id)
+                ?: AppUiStyleMode.OPEN_CANVAS.id,
             showLivePlayerStats = prefs.getBoolean("show_live_player_stats", false),
             oledBlackMode = prefs.getBoolean("oled_black_mode", false),
             dynamicAmbientTint = prefs.getBoolean("dynamic_ambient_tint", true),
@@ -423,6 +426,7 @@ class NexusStore(context: Context) {
                 .putString("theme_surface_style", state.themeSurfaceStyleId)
                 .putString("theme_vibrance_mode", state.themeVibranceModeId)
                 .putString("crystal_quality_mode", state.crystalQualityModeId)
+                .putString("app_ui_style_mode", state.appUiStyleModeId)
                 .putBoolean("show_live_player_stats", state.showLivePlayerStats)
                 .putBoolean("oled_black_mode", state.oledBlackMode)
                 .putBoolean("dynamic_ambient_tint", state.dynamicAmbientTint)

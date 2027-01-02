@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import tv.shree.nexus.model.AppUiStyleMode
 
 /**
  * Unified Cinema Obsidian Command Bar surface shared across all ShreeNexus TV screens
@@ -49,22 +50,47 @@ fun CinemaCommandBar(
     content: @Composable RowScope.() -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
-    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
-    // Light, airy floating glass veil instead of a heavy boxed dark container so screens breathe openly
-    val bgBrush = remember(palette) {
-        Brush.horizontalGradient(
-            listOf(
-                palette.cardSurfaceBase.copy(alpha = 0.44f),
-                palette.bgMid.copy(alpha = 0.28f),
-                palette.cardSurfaceBase.copy(alpha = 0.44f)
+    val tokens = LocalNexusTokens.current
+    val uiStyle = LocalAppUiStyle.current
+    val resolvedCorner = when (uiStyle) {
+        AppUiStyleMode.OPEN_CANVAS -> 0.dp
+        AppUiStyleMode.PILL_GLASS -> cornerRadius.coerceAtLeast(metrics.scaledDp(26f, 20f, 34f))
+        AppUiStyleMode.CINEMA_CLASSIC -> cornerRadius
+    }
+    val shape = remember(resolvedCorner) { RoundedCornerShape(resolvedCorner) }
+    val bgBrush = remember(palette, uiStyle) {
+        when (uiStyle) {
+            AppUiStyleMode.OPEN_CANVAS -> Brush.horizontalGradient(
+                listOf(Color.Transparent, Color.Transparent)
             )
-        )
+            AppUiStyleMode.PILL_GLASS -> Brush.horizontalGradient(
+                listOf(
+                    Color.White.copy(alpha = if (palette.oledBlackMode) 0.06f else 0.075f),
+                    palette.accent.copy(alpha = 0.05f),
+                    Color.White.copy(alpha = if (palette.oledBlackMode) 0.05f else 0.065f)
+                )
+            )
+            AppUiStyleMode.CINEMA_CLASSIC -> Brush.horizontalGradient(
+                listOf(
+                    palette.cardSurfaceBase.copy(alpha = 0.62f),
+                    palette.bgMid.copy(alpha = 0.44f),
+                    palette.cardSurfaceBase.copy(alpha = 0.62f)
+                )
+            )
+        }
     }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(bgBrush)
+            .then(
+                if (uiStyle == AppUiStyleMode.CINEMA_CLASSIC) {
+                    Modifier.border(tokens.idleBorderWidth, palette.glassHairline, shape)
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Row(
             modifier = Modifier
@@ -74,22 +100,24 @@ fun CinemaCommandBar(
             horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
             content = content
         )
-        // Soft luminous aurora horizon fade along bottom edge instead of enclosed box border
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(metrics.hairlineWidth)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            palette.accent.copy(alpha = 0.26f),
-                            palette.secondary.copy(alpha = 0.18f),
-                            Color.Transparent
+        // Soft luminous aurora horizon fade along bottom edge (Open Canvas & Classic; Pill Glass floats cleanly)
+        if (uiStyle != AppUiStyleMode.PILL_GLASS) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(metrics.hairlineWidth)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                palette.accent.copy(alpha = if (uiStyle == AppUiStyleMode.OPEN_CANVAS) 0.34f else 0.24f),
+                                palette.secondary.copy(alpha = 0.20f),
+                                Color.Transparent
+                            )
                         )
                     )
-                )
-        )
+            )
+        }
     }
 }
 
@@ -207,19 +235,43 @@ fun CinemaTelemetryPill(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val shape = remember(tokens.radiusLg) { RoundedCornerShape(tokens.radiusLg) }
+    val uiStyle = LocalAppUiStyle.current
+    val resolvedCorner = when (uiStyle) {
+        AppUiStyleMode.OPEN_CANVAS -> 0.dp
+        AppUiStyleMode.PILL_GLASS -> tokens.radiusPill
+        AppUiStyleMode.CINEMA_CLASSIC -> tokens.radiusLg
+    }
+    val shape = remember(resolvedCorner) { RoundedCornerShape(resolvedCorner) }
     Column(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        accentColor.copy(alpha = 0.14f),
-                        palette.cardSurfaceBase.copy(alpha = 0.54f)
+            .then(
+                when (uiStyle) {
+                    AppUiStyleMode.OPEN_CANVAS -> Modifier
+                    AppUiStyleMode.PILL_GLASS -> Modifier.background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                accentColor.copy(alpha = 0.16f),
+                                Color.White.copy(alpha = 0.06f)
+                            )
+                        )
                     )
-                )
+                    AppUiStyleMode.CINEMA_CLASSIC -> Modifier
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    accentColor.copy(alpha = 0.14f),
+                                    palette.cardSurfaceBase.copy(alpha = 0.64f)
+                                )
+                            )
+                        )
+                        .border(tokens.idleBorderWidth, palette.glassHairline, shape)
+                }
             )
-            .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+            .padding(
+                horizontal = if (uiStyle == AppUiStyleMode.OPEN_CANVAS) metrics.gapSm else metrics.gapMd,
+                vertical = metrics.gapXs
+            ),
         verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f, 2f, 4.5f))
     ) {
         Row(
@@ -346,19 +398,39 @@ fun CinemaEmptyStateCard(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val shape = remember(tokens.radiusXl) { RoundedCornerShape(tokens.radiusXl) }
+    val uiStyle = LocalAppUiStyle.current
+    val shape = remember(tokens.radiusXl, uiStyle) {
+        RoundedCornerShape(if (uiStyle == AppUiStyleMode.PILL_GLASS) tokens.radiusXl * 1.35f else tokens.radiusXl)
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        palette.accent.copy(alpha = 0.10f),
-                        palette.cardSurfaceBase.copy(alpha = 0.62f),
-                        palette.bgBottom.copy(alpha = 0.72f)
-                    )
-                )
+            .then(
+                when (uiStyle) {
+                    AppUiStyleMode.OPEN_CANVAS -> Modifier
+                    AppUiStyleMode.PILL_GLASS -> Modifier
+                        .clip(shape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    palette.accent.copy(alpha = 0.10f),
+                                    Color.White.copy(alpha = 0.04f)
+                                )
+                            )
+                        )
+                    AppUiStyleMode.CINEMA_CLASSIC -> Modifier
+                        .clip(shape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    palette.accent.copy(alpha = 0.10f),
+                                    palette.cardSurfaceBase.copy(alpha = 0.68f),
+                                    palette.bgBottom.copy(alpha = 0.78f)
+                                )
+                            )
+                        )
+                        .border(tokens.idleBorderWidth, palette.glassHairline, shape)
+                }
             )
             .padding(horizontal = metrics.scaledDp(28f, 20f, 36f), vertical = metrics.scaledDp(32f, 22f, 40f)),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -430,6 +502,7 @@ fun CinemaShimmerGrid(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
+    val uiStyle = LocalAppUiStyle.current
     val transition = rememberInfiniteTransition(label = "cinema_shimmer_grid")
     val pulse by transition.animateFloat(
         initialValue = 0.30f,
@@ -440,6 +513,11 @@ fun CinemaShimmerGrid(
         ),
         label = "cinema_shimmer_pulse"
     )
+    val shimmerFill = when (uiStyle) {
+        AppUiStyleMode.OPEN_CANVAS -> Color.White.copy(alpha = 0.032f)
+        AppUiStyleMode.PILL_GLASS -> Color.White.copy(alpha = 0.055f)
+        AppUiStyleMode.CINEMA_CLASSIC -> palette.cardSurfaceBase.copy(alpha = 0.68f)
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns.coerceAtLeast(1)),
         horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
@@ -453,7 +531,7 @@ fun CinemaShimmerGrid(
                     .fillMaxWidth()
                     .height(cardHeight)
                     .clip(RoundedCornerShape(tokens.radiusLg))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.68f))
+                    .background(shimmerFill)
                     .padding(metrics.gapMd),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {

@@ -29,12 +29,22 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Calendar
+import java.util.Locale
+import kotlinx.coroutines.delay
 import tv.shree.nexus.BuildConfig
+import tv.shree.nexus.model.AppUiStyleMode
 import tv.shree.nexus.model.NavDestination
 
 /**
@@ -62,6 +72,7 @@ fun NexusSidebar(
 ) {
     val tokens = LocalNexusTokens.current
     val metrics = LocalNexusMetrics.current
+    val uiStyle = LocalAppUiStyle.current
     val navRequesters = remember {
         NavDestination.entries.associateWith { FocusRequester() }
     }
@@ -85,15 +96,26 @@ fun NexusSidebar(
     // Always resolve the active destination's FocusRequester for deterministic Back-to-Sidebar return
     val activeItemRequester = resolveRequester(currentDestination)
 
+    val railAlphaStart = when (uiStyle) {
+        AppUiStyleMode.OPEN_CANVAS -> if (palette.oledBlackMode) 0.72f else 0.36f
+        AppUiStyleMode.PILL_GLASS -> if (palette.oledBlackMode) 0.80f else 0.56f
+        AppUiStyleMode.CINEMA_CLASSIC -> if (palette.oledBlackMode) 0.90f else 0.78f
+    }
+    val railAlphaMid = when (uiStyle) {
+        AppUiStyleMode.OPEN_CANVAS -> if (palette.oledBlackMode) 0.36f else 0.14f
+        AppUiStyleMode.PILL_GLASS -> if (palette.oledBlackMode) 0.44f else 0.28f
+        AppUiStyleMode.CINEMA_CLASSIC -> if (palette.oledBlackMode) 0.56f else 0.42f
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .tvDpadIsolate()
-            // Deep frosted rail melting cleanly into the atmospheric canvas (pure black in OLED mode)
+            // Atmospheric rail dissolving cleanly into the open canvas (adapts to UI Layout Mode)
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.90f) else palette.solidBg.copy(alpha = 0.78f),
-                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.56f) else palette.bgMid.copy(alpha = 0.42f),
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = railAlphaStart) else palette.solidBg.copy(alpha = railAlphaStart),
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = railAlphaMid) else palette.bgMid.copy(alpha = railAlphaMid),
                         Color.Transparent
                     )
                 )
@@ -101,6 +123,8 @@ fun NexusSidebar(
             .onFocusChanged { state -> onFocusWithinChanged(state.hasFocus) }
     ) {
         val compactRail = isCollapsed || maxWidth < metrics.scaledDp(88f, 72f, 108f)
+        val railWidth = maxWidth
+        val headerGap = (maxHeight * 0.016f).coerceIn(metrics.gapXs, metrics.gapMd)
 
         val padH = if (compactRail) tokens.spaceSm else (maxWidth * 0.068f).coerceIn(metrics.scaledDp(10f, 8f, 14f), metrics.scaledDp(20f, 14f, 26f))
         val padEndExtra = if (compactRail) 0.dp else metrics.gapXs
@@ -128,33 +152,54 @@ fun NexusSidebar(
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = if (compactRail) Alignment.CenterHorizontally else Alignment.Start
             ) {
-                // Header: Compact glowing "S" monogram when collapsed, or full Srinivas Signature Logo when expanded
-                if (compactRail) {
-                    Box(
-                        modifier = Modifier
-                            .size(metrics.scaledDp(40f, 34f, 48f))
-                            .clip(RoundedCornerShape(tokens.radiusMd))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(palette.accent.copy(alpha = 0.24f), palette.secondary.copy(alpha = 0.14f))
+                // Header: Signature Logo + Large Digital Clock (HH:MM with ½-size superscript AM/PM)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (compactRail) metrics.gapSm else headerGap
+                    )
+                ) {
+                    if (compactRail) {
+                        Box(
+                            modifier = Modifier
+                                .size(metrics.scaledDp(40f, 34f, 48f))
+                                .clip(RoundedCornerShape(tokens.radiusMd))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(palette.accent.copy(alpha = 0.24f), palette.secondary.copy(alpha = 0.14f))
+                                    )
                                 )
+                                .then(
+                                    if (uiStyle == AppUiStyleMode.CINEMA_CLASSIC) {
+                                        Modifier.border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusMd))
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "S",
+                                color = palette.accent,
+                                fontFamily = NexusDisplayFont,
+                                fontSize = metrics.titleSp,
+                                fontWeight = FontWeight.ExtraBold
                             )
-                            .border(metrics.hairlineWidth, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(tokens.radiusMd)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "S",
-                            color = palette.accent,
-                            fontFamily = NexusDisplayFont,
-                            fontSize = metrics.titleSp,
-                            fontWeight = FontWeight.ExtraBold
+                        }
+                    } else {
+                        SrinivasSignatureLogo(
+                            palette = palette,
+                            subtitle = "TV WORKSPACE",
+                            animate = animateLogo,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                } else {
-                    SrinivasSignatureLogo(
+
+                    SidebarDigitalClock(
                         palette = palette,
-                        subtitle = "TV WORKSPACE",
-                        animate = animateLogo,
+                        compactRail = compactRail,
+                        railWidth = railWidth,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -273,7 +318,14 @@ private fun SidebarNavItem(
 ) {
     val tokens = LocalNexusTokens.current
     val metrics = LocalNexusMetrics.current
+    val uiStyle = LocalAppUiStyle.current
     var isFocused by remember { mutableStateOf(false) }
+
+    val navCorner = when (uiStyle) {
+        AppUiStyleMode.PILL_GLASS -> tokens.radiusPill
+        AppUiStyleMode.OPEN_CANVAS -> tokens.radiusMd
+        AppUiStyleMode.CINEMA_CLASSIC -> tokens.radiusLg
+    }
 
     val slideX by animateDpAsState(
         targetValue = when {
@@ -331,7 +383,7 @@ private fun SidebarNavItem(
             .tvGlassFocusable(
                 palette = palette,
                 isSelected = isSelected,
-                cornerRadius = tokens.radiusLg,
+                cornerRadius = navCorner,
                 scaleOnFocus = if (compactRail) 1.04f else 1.032f,
                 borderlessWhenIdle = true,
                 onFocusStateChanged = { isFocused = it },
@@ -339,7 +391,7 @@ private fun SidebarNavItem(
             )
             // Crisp horizontal light wash fading gently across the active or focused navigation row
             .then(
-                if (!compactRail && (isSelected || isFocused)) {
+                if (!compactRail && (isSelected || isFocused) && uiStyle != AppUiStyleMode.PILL_GLASS) {
                     Modifier.background(
                         brush = Brush.horizontalGradient(
                             colors = listOf(
@@ -348,7 +400,7 @@ private fun SidebarNavItem(
                                 Color.Transparent
                             )
                         ),
-                        shape = RoundedCornerShape(tokens.radiusLg)
+                        shape = RoundedCornerShape(navCorner)
                     )
                 } else {
                     Modifier
@@ -550,4 +602,154 @@ fun NexusPhoneBottomNav(
         }
     }
 }
+
+/**
+ * Large, crisp 12-hour digital clock anchored beneath the Srinivas signature logo and above the nav tabs.
+ * Renders HH:MM with AM/PM as a superscript at exact 50% (½) of the main time font size.
+ * Uses a lightweight minute-aligned coroutine ticker (zero per-second CPU wakeups on low-RAM TVs).
+ */
+@Composable
+private fun SidebarDigitalClock(
+    palette: NexusPalette,
+    compactRail: Boolean,
+    railWidth: Dp,
+    modifier: Modifier = Modifier
+) {
+    val metrics = LocalNexusMetrics.current
+    var clockPair by remember { mutableStateOf(formatCurrentClock12Hour()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            clockPair = formatCurrentClock12Hour()
+            val nowMs = System.currentTimeMillis()
+            val msUntilNextMinute = (60_000L - (nowMs % 60_000L)).coerceIn(250L, 60_000L) + 120L
+            delay(msUntilNextMinute)
+        }
+    }
+
+    val (timeText, amPmText) = clockPair
+
+    if (compactRail) {
+        val compactTimeSp = metrics.scaledSp(12.5f, min = 10.5f, max = 15f)
+        val compactAmPmSp = compactTimeSp * 0.5f
+        Column(
+            modifier = modifier
+                .testTag("sidebar_digital_clock")
+                .padding(vertical = metrics.gapXs * 0.5f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = timeText,
+                color = palette.textPrimary,
+                style = TextStyle(
+                    fontFamily = NexusDisplayFont,
+                    fontSize = compactTimeSp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = amPmText,
+                color = palette.accent.copy(alpha = 0.92f),
+                style = TextStyle(
+                    fontFamily = NexusDisplayFont,
+                    fontSize = compactAmPmSp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.6.sp
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    } else {
+        // Bold, prominent time scaled dynamically to sidebar width with exact ½-size superscript AM/PM
+        val timeSp = metrics.scaledSp(
+            (railWidth.value * 0.165f).coerceIn(24f, 36f),
+            min = 21f,
+            max = 40f
+        )
+        val amPmSp = timeSp * 0.5f
+        val clockAnnotated = remember(timeText, amPmText, timeSp, amPmSp, palette.accent, palette.textPrimary) {
+            buildAnnotatedString {
+                withStyle(
+                    SpanStyle(
+                        color = palette.textPrimary,
+                        fontFamily = NexusDisplayFont,
+                        fontSize = timeSp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.4.sp
+                    )
+                ) {
+                    append(timeText)
+                }
+                withStyle(SpanStyle(fontSize = timeSp * 0.18f)) {
+                    append(" ")
+                }
+                withStyle(
+                    SpanStyle(
+                        color = palette.accent.copy(alpha = 0.92f),
+                        fontFamily = NexusDisplayFont,
+                        fontSize = amPmSp,
+                        fontWeight = FontWeight.SemiBold,
+                        baselineShift = BaselineShift.Superscript,
+                        letterSpacing = 0.8.sp
+                    )
+                ) {
+                    append(amPmText)
+                }
+            }
+        }
+        Column(
+            modifier = modifier
+                .testTag("sidebar_digital_clock")
+                .padding(top = metrics.gapXs * 0.5f, bottom = metrics.gapXs),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+        ) {
+            Text(
+                text = clockAnnotated,
+                style = TextStyle(
+                    fontFamily = NexusDisplayFont,
+                    fontSize = timeSp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
+            // Delicate fading divider separating clock from the workspace navigation tabs
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.76f)
+                    .height(metrics.hairlineWidth)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.16f),
+                                palette.accent.copy(alpha = 0.34f),
+                                Color.White.copy(alpha = 0.16f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
+    }
+}
+
+private fun formatCurrentClock12Hour(): Pair<String, String> {
+    val cal = Calendar.getInstance()
+    val hour24 = cal.get(Calendar.HOUR_OF_DAY)
+    val minute = cal.get(Calendar.MINUTE)
+    val hour12 = when (val h = hour24 % 12) {
+        0 -> 12
+        else -> h
+    }
+    val amPm = if (hour24 < 12) "AM" else "PM"
+    return String.format(Locale.US, "%02d:%02d", hour12, minute) to amPm
+}
+
 

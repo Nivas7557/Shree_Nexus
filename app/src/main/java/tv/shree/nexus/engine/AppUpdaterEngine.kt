@@ -72,6 +72,7 @@ sealed class AppUpdateUiState {
 object AppUpdaterEngine {
 
     private const val STARTUP_CHECK_COOLDOWN_MS = 6L * 60L * 60L * 1000L
+    private const val SILENT_FAILURE_RETRY_COOLDOWN_MS = 15L * 60L * 1000L
     private const val UPDATE_CACHE_DIR = "app_updates"
     private const val MIN_VALID_APK_BYTES = 1L * 1024L * 1024L
 
@@ -80,8 +81,17 @@ object AppUpdaterEngine {
     private var activeDownloadJob: Job? = null
     // Tracks the open APK download socket so Cancel unblocks InputStream.read() immediately
     private val activeDownloadConn = AtomicReference<HttpURLConnection?>(null)
+    // In-memory deduplication guards preventing overlapping silent checks or repeat popups for the same tag
+    @Volatile
+    private var lastSilentAttemptMs: Long = 0L
+    @Volatile
+    private var lastPromptedTagInSession: String? = null
+
     private val SAFE_VER_REGEX = Regex("[^A-Za-z0-9._-]")
     private val REPO_SEGMENT_REGEX = Regex("[A-Za-z0-9._-]+")
+    private val NEXUS_BETA_REGEX = Regex("""(\d+\.(?:beta|b)(\d+)\.(\d+))""", RegexOption.IGNORE_CASE)
+    private val NEXUS_STABLE_REGEX = Regex("""(\d+\.0\.(\d+))""")
+    private val NEXUS_TESTING_REGEX = Regex("""(testing\.(\d+))""", RegexOption.IGNORE_CASE)
     private val VERSION_REGEX = Regex("""(\d+\.\d+(?:\.\d+)*)""")
     private val BUILD_TAG_REGEX = Regex("""(?:\+|build[._-]?)(\d+)""", RegexOption.IGNORE_CASE)
 
@@ -109,7 +119,7 @@ object AppUpdaterEngine {
         }
     }
 
-    // Check GitHub Releases for a newer APK; silent mode respects startup cooldown, toggle, channel preference & skipped version
+    // Check GitHub Releases for a newer APK; prevents duplicate in-flight checks, repeat silent popups, and respects cooldown/channel/skipped tag
     suspend fun checkForUpdates(
         context: Context,
         store: NexusStore,
@@ -119,40 +129,64 @@ object AppUpdaterEngine {
         val appCtx = context.applicationContext
         val settings = overrideSettings ?: store.loadSettings()
 
-        if (!manual) {
-            if (!settings.autoCheckAppUpdates) return@withContext _state.value
-            val lastCheck = store.getLastApkCheckAtMs()
-            if ((System.currentTimeMillis() - lastCheck) < STARTUP_CHECK_COOLDOWN_MS) {
-                return@withContext _state.value
+        if (!manual && !settings.autoCheckAppUpdates) {
+            return@withContext _state.value
+        }
+
+        // Skip immediately if another update check is already running (prevents duplicate concurrent GitHub API calls)
+        if (!checkMutex.tryLock()) {
+            return@withContext _state.value
+        }
+
+        try {
+            val nowBefore = System.currentTimeMillis()
+            if (!manual) {
+                val lastCheck = store.getLastApkCheckAtMs()
+                if ((nowBefore - lastCheck) < STARTUP_CHECK_COOLDOWN_MS) {
+                    return@withContext _state.value
+                }
+                if ((nowBefore - lastSilentAttemptMs) < SILENT_FAILURE_RETRY_COOLDOWN_MS) {
+                    return@withContext _state.value
+                }
+                lastSilentAttemptMs = nowBefore
             }
-        }
 
-        // Clean any leftover partial/old installers before starting a fresh lookup
-        if (_state.value !is AppUpdateUiState.Downloading) {
-            cleanupCachedApks(appCtx)
-        }
+            // Never clobber an active download / ready installer during a silent background check
+            val existingState = _state.value
+            val isActiveInstallFlow = existingState is AppUpdateUiState.Downloading ||
+                existingState is AppUpdateUiState.PermissionRequired ||
+                existingState is AppUpdateUiState.ReadyToInstall
+            if (!manual && isActiveInstallFlow) {
+                return@withContext existingState
+            }
 
-        val repoSlug = normalizeRepoSlug(settings.githubReleaseRepo)
-        if (repoSlug == null) {
-            val err = AppUpdateUiState.Error("Invalid GitHub repo format. Use owner/repo")
-            if (manual) _state.value = err
-            return@withContext err
-        }
+            // Clean any leftover partial/old installers before starting a fresh lookup
+            if (!isActiveInstallFlow) {
+                cleanupCachedApks(appCtx)
+            }
 
-        return@withContext checkMutex.withLock {
+            val repoSlug = normalizeRepoSlug(settings.githubReleaseRepo)
+            if (repoSlug == null) {
+                val err = AppUpdateUiState.Error("Invalid GitHub repo format. Use owner/repo")
+                if (manual) _state.value = err
+                return@withContext err
+            }
+
             if (manual) {
                 _state.value = AppUpdateUiState.Checking
             }
 
             val result = fetchLatestReleaseFromGitHub(
                 repoSlug = repoSlug,
-                includeBeta = settings.joinBetaUpdates
+                includeBeta = settings.joinBetaUpdates,
+                forceRefresh = manual
             )
             val now = System.currentTimeMillis()
 
             result.fold(
                 onSuccess = { release ->
                     store.setLastApkCheckAtMs(now)
+                    lastSilentAttemptMs = now
                     val isNewer = isRemoteVersionNewer(
                         remoteVersion = release.versionName,
                         remoteTag = release.tagName,
@@ -166,9 +200,18 @@ object AppUpdaterEngine {
                     } else if (!manual && release.tagName.equals(settings.skippedUpdateTag, ignoreCase = true)) {
                         // Silent startup check honors skipped release tag until user checks manually
                         _state.value
+                    } else if (!manual && isSameReleaseInProgress(_state.value, release.tagName)) {
+                        // Avoid duplicating state updates or re-opening modal for the exact same active release
+                        _state.value
+                    } else if (!manual && release.tagName.equals(lastPromptedTagInSession, ignoreCase = true)) {
+                        // Keep UpdateAvailable state for Settings card without popping the dialog again in this session
+                        val available = AppUpdateUiState.UpdateAvailable(release)
+                        _state.value = available
+                        available
                     } else {
                         val available = AppUpdateUiState.UpdateAvailable(release)
                         _state.value = available
+                        lastPromptedTagInSession = release.tagName
                         _showPromptModal.value = true
                         available
                     }
@@ -179,7 +222,19 @@ object AppUpdaterEngine {
                     err
                 }
             )
+        } finally {
+            checkMutex.unlock()
         }
+    }
+
+    private fun isSameReleaseInProgress(current: AppUpdateUiState, tagName: String): Boolean {
+        val activeTag = when (current) {
+            is AppUpdateUiState.Downloading -> current.release.tagName
+            is AppUpdateUiState.PermissionRequired -> current.release.tagName
+            is AppUpdateUiState.ReadyToInstall -> current.release.tagName
+            else -> null
+        }
+        return activeTag != null && activeTag.equals(tagName, ignoreCase = true)
     }
 
     // Stream-download the selected GitHub Release APK, verify ZIP/APK magic header, and hand off to installer
@@ -370,19 +425,34 @@ object AppUpdaterEngine {
         }
     }
 
+    @Volatile
     private var cachedRelease: ReleaseUpdateInfo? = null
+    @Volatile
+    private var cachedRepoSlug: String? = null
+    @Volatile
+    private var cachedIncludeBeta: Boolean? = null
+    @Volatile
     private var cachedReleaseTime = 0L
     private const val RELEASE_CACHE_TTL_MS = 30L * 60L * 1000L // 30 minutes
+
+    private fun matchingCachedRelease(repoSlug: String, includeBeta: Boolean): ReleaseUpdateInfo? {
+        val cached = cachedRelease ?: return null
+        val sameRepo = cachedRepoSlug.equals(repoSlug, ignoreCase = true)
+        val sameChannel = cachedIncludeBeta == includeBeta
+        return if (sameRepo && sameChannel) cached else null
+    }
 
     // Fetch latest release metadata from GitHub Releases REST API (zero auth required for public repos)
     // - includeBeta == false: queries releases list and picks newest non-draft Stable release with valid APK
     // - includeBeta == true: queries releases list and picks newest non-draft Stable or Beta release with valid APK
     private fun fetchLatestReleaseFromGitHub(
         repoSlug: String,
-        includeBeta: Boolean
+        includeBeta: Boolean,
+        forceRefresh: Boolean
     ): Result<ReleaseUpdateInfo> {
-        if (cachedRelease != null && (System.currentTimeMillis() - cachedReleaseTime) < RELEASE_CACHE_TTL_MS) {
-            return Result.success(cachedRelease!!)
+        val existingCached = matchingCachedRelease(repoSlug, includeBeta)
+        if (!forceRefresh && existingCached != null && (System.currentTimeMillis() - cachedReleaseTime) < RELEASE_CACHE_TTL_MS) {
+            return Result.success(existingCached)
         }
         return runCatching {
             val apiUrl = "https://api.github.com/repos/$repoSlug/releases?per_page=15"
@@ -403,14 +473,14 @@ object AppUpdaterEngine {
                     error("No GitHub Releases published yet for $shownRepo")
                 }
                 if (code == 403 || code == 429) {
-                    if (cachedRelease != null) {
-                        return@runCatching cachedRelease!!
+                    if (existingCached != null) {
+                        return@runCatching existingCached
                     }
                     error("GitHub API rate limit reached (60 req/hr per IP). Please wait a few minutes or use Custom release source.")
                 }
                 if (code !in 200..299) {
-                    if (cachedRelease != null) {
-                        return@runCatching cachedRelease!!
+                    if (existingCached != null) {
+                        return@runCatching existingCached
                     }
                     error("GitHub Releases returned HTTP $code")
                 }
@@ -424,6 +494,8 @@ object AppUpdaterEngine {
                     val parsed = parseReleaseJson(entry)
                     if (parsed != null) {
                         cachedRelease = parsed
+                        cachedRepoSlug = repoSlug
+                        cachedIncludeBeta = includeBeta
                         cachedReleaseTime = System.currentTimeMillis()
                         return@runCatching parsed
                     }
@@ -504,11 +576,22 @@ object AppUpdaterEngine {
     }
 
     private fun extractVersionString(raw: String): String {
+        NEXUS_BETA_REGEX.find(raw)?.groupValues?.getOrNull(1)?.let { return it }
+        NEXUS_STABLE_REGEX.find(raw)?.groupValues?.getOrNull(1)?.let { return it }
+        NEXUS_TESTING_REGEX.find(raw)?.groupValues?.getOrNull(1)?.let { return it }
         val match = VERSION_REGEX.find(raw)
         return match?.groupValues?.getOrNull(1).orEmpty()
     }
 
-    // Compare release versions: prioritizes explicit +build suffix, repo CI v{M}.{m}.{BUILD} vs local versionCode, and standard SemVer
+    // Extract monotonic CI build number from Nexus Stable (1.0.100003), Beta (1.beta2.100005), or Testing (testing.100001) tags
+    private fun extractNexusBuildNumber(raw: String): Int? {
+        NEXUS_BETA_REGEX.find(raw)?.groupValues?.getOrNull(3)?.toIntOrNull()?.let { return it }
+        NEXUS_STABLE_REGEX.find(raw)?.groupValues?.getOrNull(2)?.toIntOrNull()?.let { return it }
+        NEXUS_TESTING_REGEX.find(raw)?.groupValues?.getOrNull(2)?.toIntOrNull()?.let { return it }
+        return null
+    }
+
+    // Compare release versions: prioritizes explicit +build suffix, Nexus CI monotonic build numbers, and standard SemVer
     internal fun isRemoteVersionNewer(
         remoteVersion: String,
         remoteTag: String,
@@ -522,35 +605,38 @@ object AppUpdaterEngine {
             return explicitRemoteBuild > localVersionCode
         }
 
+        // 2. Nexus CI monotonic scheme (Stable vM.0.BUILD, Beta vM.betaB.BUILD, Testing testing.BUILD)
+        // All channels share one strictly monotonic versionCode, so comparing build number handles
+        // Beta <-> Stable <-> Testing <-> Dev upgrades cleanly with zero false-positive beta regex bugs.
+        val remoteNexusBuild = extractNexusBuildNumber(remoteTag) ?: extractNexusBuildNumber(remoteVersion)
+        if (remoteNexusBuild != null && localVersionCode > 0) {
+            val isLocalTesting = NEXUS_TESTING_REGEX.containsMatchIn(localVersion)
+            val isRemoteBeta = NEXUS_BETA_REGEX.containsMatchIn(remoteTag) || NEXUS_BETA_REGEX.containsMatchIn(remoteVersion)
+            if (isLocalTesting || isRemoteBeta || remoteNexusBuild >= 100_000) {
+                return remoteNexusBuild > localVersionCode
+            }
+        }
+
         val remoteParts = parseSemVerParts(remoteVersion)
         val localParts = parseSemVerParts(localVersion)
 
         if (remoteParts.isEmpty()) return false
 
-        // 2. Repository CI release scheme: v{MAJOR}.{MINOR}.{BUILD_NUM} (from publish-release.yml)
-        // In this project, releases are tagged with the APK's monotonic build number in the 3rd component.
-        // When local is a development/main APK (versionName 0.x.y where localVersionCode is the monotonic build number),
-        // or when comparing release builds:
+        // 3. Legacy CI scheme: v{MAJOR}.{MINOR}.{BUILD_NUM} where build < 100000
         if (remoteParts.size >= 3 && localVersionCode > 0) {
             val remoteBuild = remoteParts[2]
-            // If local is 0.x.y (build-apk.yml format for build < 100):
             if (localParts.firstOrNull() == 0) {
-                // If the remote release's build number is less than or equal to local build code,
-                // it is an older or same build (e.g. remote v2.0.30 vs local v0.3.9 • Build 39).
                 return remoteBuild > localVersionCode
             }
-            // If both local and remote have the same major & minor release version, compare the build component:
             if (localParts.size >= 3 && remoteParts[0] == localParts[0] && remoteParts[1] == localParts[1]) {
                 return remoteBuild > maxOf(localParts[2], localVersionCode)
             }
-            // Guard against downgrade: if remote build is strictly less than or equal to local build code,
-            // never trigger an update prompt (Android PackageInstaller will reject lower versionCodes).
             if (remoteBuild in 1..localVersionCode) {
                 return false
             }
         }
 
-        // 3. Standard SemVer comparison (major.minor.patch)
+        // 4. Standard SemVer comparison (major.minor.patch)
         if (remoteParts.isNotEmpty() && localParts.isNotEmpty()) {
             val len = maxOf(remoteParts.size, localParts.size)
             for (i in 0 until len) {
@@ -566,6 +652,7 @@ object AppUpdaterEngine {
     private fun parseSemVerParts(ver: String): List<Int> {
         val clean = extractVersionString(ver)
         if (clean.isBlank()) return emptyList()
+        if (NEXUS_BETA_REGEX.matches(clean) || NEXUS_TESTING_REGEX.matches(clean)) return emptyList()
         return clean.split('.').mapNotNull { it.toIntOrNull() }
     }
 }

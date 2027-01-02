@@ -53,6 +53,30 @@ enum class CrystalQualityMode(val id: String, val label: String, val subtitle: S
     }
 }
 
+// Global unboxed / capsule / classic UI surface architecture selectable live in Settings -> Appearance
+enum class AppUiStyleMode(val id: String, val label: String, val subtitle: String) {
+    OPEN_CANVAS(
+        id = "open_canvas",
+        label = "Open Canvas",
+        subtitle = "Fresh unboxed layout directly on the backdrop with whisper-thin dividers"
+    ),
+    PILL_GLASS(
+        id = "pill_glass",
+        label = "Pill Glass",
+        subtitle = "Soft floating rounded capsules with frosted translucent depth"
+    ),
+    CINEMA_CLASSIC(
+        id = "cinema_classic",
+        label = "Cinema Classic",
+        subtitle = "Structured dark glass cards with subtle bevel edges for comparison"
+    );
+
+    companion object {
+        fun fromId(id: String?): AppUiStyleMode = entries.find { it.id == id } ?: OPEN_CANVAS
+    }
+}
+
+
 // Floating sub-sections inside the Video Player module
 enum class VideoSubSection(val label: String, val iconType: String) {
     LOCAL_VIDEOS("Videos", "FOLDER"),
@@ -858,6 +882,7 @@ data class NexusSettingsState(
     val themeSurfaceStyleId: String = CompiledSettingDefaults.themeSurfaceStyleId,
     val themeVibranceModeId: String = ThemeVibranceMode.BALANCED.id,
     val crystalQualityModeId: String = CrystalQualityMode.AUTO.id,
+    val appUiStyleModeId: String = AppUiStyleMode.OPEN_CANVAS.id,
     val showLivePlayerStats: Boolean = false,
     val oledBlackMode: Boolean = false,
     val dynamicAmbientTint: Boolean = true,
@@ -1002,6 +1027,7 @@ data class NexusSettingsState(
     val surfaceStyle: ThemeSurfaceStyle get() = ThemeSurfaceStyle.fromId(themeSurfaceStyleId)
     val vibranceMode: ThemeVibranceMode get() = ThemeVibranceMode.fromId(themeVibranceModeId)
     val crystalQualityMode: CrystalQualityMode get() = CrystalQualityMode.fromId(crystalQualityModeId)
+    val appUiStyleMode: AppUiStyleMode get() = AppUiStyleMode.fromId(appUiStyleModeId)
     val searchEngine: SearchEnginePreset get() = SearchEnginePreset.fromId(searchEngineId)
     val browserNavMode: BrowserNavMode get() = BrowserNavMode.fromId(browserNavModeId)
     val decoderPriority: DecoderPriority get() = DecoderPriority.fromId(decoderPriorityId)
