@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -353,158 +354,275 @@ fun SettingsScreen(
             }
         }
 
-        // 2-Column Cinema Glass Settings Console: Soft airy frosted category rail + open detail canvas
+        // Structural Settings Navigation:
+        // - TOP_DOCK: Horizontal underline category tabs across top + full-width unboxed ledger
+        // - OPEN_CANVAS: Frameless text index left rail + unboxed hairline ledger
+        // - CINEMA_CLASSIC: Classic dark glass rounded rail + structured card containers
+        val activeUiStyle = LocalAppUiStyle.current
+        val isTopCategoryMode = activeUiStyle == AppUiStyleMode.TOP_DOCK
+        val isOpenSettingsMode = activeUiStyle != AppUiStyleMode.CINEMA_CLASSIC
         val railWidth = metrics.pctW(0.24f, metrics.scaledDp(176f), metrics.scaledDp(242f))
-        Row(
+
+        SettingsAdaptiveContainer(
+            isTopMode = isTopCategoryMode,
+            showOpenDivider = isOpenSettingsMode,
+            palette = palette,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(railWidth)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(metrics.radiusXl))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                palette.cardSurfaceBase.copy(alpha = 0.42f),
-                                palette.solidBg.copy(alpha = 0.26f)
-                            )
-                        )
-                    )
-                    .tvDpadWorkspaceLayer(
-                        layerId = "settings_rail",
-                        externalLayer = railLayer,
-                        isScreenActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
-                        entryEnabled = !showCrashLogsDialog && !showResetDefaultsDialog,
-                        wrapRightToNextRow = false,
-                        onEnterOverride = {
-                            runCatching {
-                                categoryFocusRequesters[selectedCategory]?.requestFocus()
-                                true
-                            }.getOrDefault(false)
-                        },
-                        onEdgeOverflow = { dir ->
-                            if (dir == TvDpadDirection.RIGHT) {
-                                focusedCategory?.let { selectedCategory = it }
-                                detailLayer.focusFirstItem()
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    )
-                    .tvDpadScrollContainer(railScrollState, isVertical = true)
-                    .verticalScroll(railScrollState)
-                    .padding(metrics.gapSm),
-                verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
-            ) {
-                SettingsCategory.entries.forEach { category ->
-                    val isSelected = selectedCategory == category
-                    val badgeText = when (category) {
-                        SettingsCategory.APPEARANCE -> settings.theme.label.substringBefore(" ")
-                        SettingsCategory.TV_CONTROLS -> settings.tvUiMode.label.substringBefore(" ")
-                        SettingsCategory.REMOTE_PIP -> if (settings.videoMiniPopupEnabled) "PiP + Mini" else if (settings.pipAutoEnterOnHome) "PiP Auto" else "Keys"
-                        SettingsCategory.VIDEO_AI -> settings.effectiveAiEnhanceMode.shortLabel
-                        SettingsCategory.YOURTUBE -> if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
-                        SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
-                        SettingsCategory.SHREE_VPN -> when {
-                            settings.browserVpnEnabled -> "ON"
-                            isSystemVpnActive -> "SYS"
-                            else -> "OFF"
-                        }
-                        SettingsCategory.BETA_LABS -> if (settings.transcoderEnabled) "Active" else "Off"
-                        SettingsCategory.UPDATES_SYNC -> if (settings.joinBetaUpdates) "Beta" else "Stable"
-                        SettingsCategory.DIAGNOSTICS -> if (crashLogCount > 0) "$crashLogCount" else "Clean"
-                    }
-
-                    var isItemFocused by remember { mutableStateOf(false) }
+            topCategoryBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .focusRequester(categoryFocusRequesters.getValue(category))
-                            .settingsInteractiveSurface(
-                                palette = palette,
-                                isSelected = isSelected,
-                                cornerRadius = metrics.radiusLg,
-                                idleFill = Color(0x0DFFFFFF),
-                                slideOnFocusDp = metrics.gapXs * 0.7f,
-                                onFocusStateChanged = { focused ->
-                                    isItemFocused = focused
-                                    if (focused) focusedCategory = category
+                            .tvDpadWorkspaceLayer(
+                                layerId = "settings_rail",
+                                externalLayer = railLayer,
+                                isScreenActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
+                                entryEnabled = !showCrashLogsDialog && !showResetDefaultsDialog,
+                                wrapRightToNextRow = false,
+                                onEnterOverride = {
+                                    runCatching {
+                                        categoryFocusRequesters[selectedCategory]?.requestFocus()
+                                        true
+                                    }.getOrDefault(false)
+                                },
+                                onEdgeOverflow = { dir ->
+                                    if (dir == TvDpadDirection.DOWN) {
+                                        focusedCategory?.let { selectedCategory = it }
+                                        detailLayer.focusFirstItem()
+                                        true
+                                    } else {
+                                        false
+                                    }
                                 }
-                            ) {
-                                selectedCategory = category
-                                detailLayer.focusFirstItem()
-                            }
-                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                            )
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = metrics.gapXs),
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapLg),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(metrics.scaledDp(3f, min = 2.5f, max = 4f))
-                                .height(if (isItemFocused) metrics.iconMd * 1.15f else if (isSelected) metrics.iconMd else metrics.iconXs)
-                                .clip(CircleShape)
-                                .background(if (isItemFocused) Color.White else if (isSelected) palette.accent else Color(0x28FFFFFF))
-                        )
-                        // Soft circular icon medallion inside category rail tile
-                        Box(
-                            modifier = Modifier
-                                .size(metrics.scaledDp(30f, min = 26f, max = 36f))
-                                .clip(CircleShape)
-                                .background(
-                                    if (isItemFocused) palette.accent.copy(alpha = 0.28f)
-                                    else if (isSelected) palette.accent.copy(alpha = 0.16f)
-                                    else Color(0x14FFFFFF)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            VectorIcon(
-                                type = category.iconKey,
-                                tint = if (isItemFocused) Color.White else if (isSelected) palette.accent else palette.textSecondary,
-                                modifier = Modifier.size(metrics.iconSm)
+                        SettingsCategory.entries.forEach { category ->
+                            val isSelected = selectedCategory == category
+                            var isItemFocused by remember { mutableStateOf(false) }
+                            val lineW by animateDpAsState(
+                                targetValue = when {
+                                    isItemFocused -> metrics.scaledDp(34f, 26f, 44f)
+                                    isSelected -> metrics.scaledDp(22f, 16f, 30f)
+                                    else -> 0.dp
+                                },
+                                animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
+                                label = "settingsTopCatLine"
                             )
+                            Column(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .focusRequester(categoryFocusRequesters.getValue(category))
+                                    .tvInteractive(
+                                        onFocusStateChanged = { focused ->
+                                            isItemFocused = focused
+                                            if (focused) focusedCategory = category
+                                        },
+                                        onClick = {
+                                            selectedCategory = category
+                                            detailLayer.focusFirstItem()
+                                        }
+                                    )
+                                    .padding(vertical = metrics.gapSm),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                            ) {
+                                Text(
+                                    text = category.title,
+                                    color = when {
+                                        isItemFocused -> Color.White
+                                        isSelected -> palette.accent
+                                        else -> palette.textSecondary.copy(alpha = 0.85f)
+                                    },
+                                    fontFamily = NexusDisplayFont,
+                                    fontSize = metrics.bodySp,
+                                    fontWeight = if (isItemFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(lineW)
+                                        .height(metrics.scaledDp(2.5f, 2f, 3.5f))
+                                        .clip(CircleShape)
+                                        .background(if (isItemFocused) Color.White else palette.accent)
+                                )
+                            }
                         }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.25f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(metrics.hairlineWidth)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(palette.accent.copy(alpha = 0.30f), Color.White.copy(alpha = 0.12f), Color.Transparent)
+                                )
+                            )
+                    )
+                }
+            },
+            leftCategoryRail = {
+                Column(
+                    modifier = Modifier
+                        .width(railWidth)
+                        .fillMaxHeight()
+                        .then(
+                            if (!isOpenSettingsMode) {
+                                Modifier
+                                    .clip(RoundedCornerShape(metrics.radiusXl))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                palette.cardSurfaceBase.copy(alpha = 0.42f),
+                                                palette.solidBg.copy(alpha = 0.26f)
+                                            )
+                                        )
+                                    )
+                                    .border(tokens.idleBorderWidth, palette.glassHairline, RoundedCornerShape(metrics.radiusXl))
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .tvDpadWorkspaceLayer(
+                            layerId = "settings_rail",
+                            externalLayer = railLayer,
+                            isScreenActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
+                            entryEnabled = !showCrashLogsDialog && !showResetDefaultsDialog,
+                            wrapRightToNextRow = false,
+                            onEnterOverride = {
+                                runCatching {
+                                    categoryFocusRequesters[selectedCategory]?.requestFocus()
+                                    true
+                                }.getOrDefault(false)
+                            },
+                            onEdgeOverflow = { dir ->
+                                if (dir == TvDpadDirection.RIGHT) {
+                                    focusedCategory?.let { selectedCategory = it }
+                                    detailLayer.focusFirstItem()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        )
+                        .tvDpadScrollContainer(railScrollState, isVertical = true)
+                        .verticalScroll(railScrollState)
+                        .padding(if (isOpenSettingsMode) 0.dp else metrics.gapSm),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                ) {
+                    SettingsCategory.entries.forEach { category ->
+                        val isSelected = selectedCategory == category
+                        val badgeText = when (category) {
+                            SettingsCategory.APPEARANCE -> settings.appUiStyleMode.label.substringBefore(" ")
+                            SettingsCategory.TV_CONTROLS -> settings.tvUiMode.label.substringBefore(" ")
+                            SettingsCategory.REMOTE_PIP -> if (settings.videoMiniPopupEnabled) "PiP + Mini" else if (settings.pipAutoEnterOnHome) "PiP Auto" else "Keys"
+                            SettingsCategory.VIDEO_AI -> settings.effectiveAiEnhanceMode.shortLabel
+                            SettingsCategory.YOURTUBE -> if (settings.yourTubeMode == YourTubeMode.SMARTTUBE_HYBRID) "Hybrid" else ".dex"
+                            SettingsCategory.BROWSER_SHIELD -> if (settings.shieldEnabled) "ON" else "OFF"
+                            SettingsCategory.SHREE_VPN -> when {
+                                settings.browserVpnEnabled -> "ON"
+                                isSystemVpnActive -> "SYS"
+                                else -> "OFF"
+                            }
+                            SettingsCategory.BETA_LABS -> if (settings.transcoderEnabled) "Active" else "Off"
+                            SettingsCategory.UPDATES_SYNC -> if (settings.joinBetaUpdates) "Beta" else "Stable"
+                            SettingsCategory.DIAGNOSTICS -> if (crashLogCount > 0) "$crashLogCount" else "Clean"
+                        }
+
+                        var isItemFocused by remember { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(categoryFocusRequesters.getValue(category))
+                                .settingsInteractiveSurface(
+                                    palette = palette,
+                                    isSelected = isSelected,
+                                    cornerRadius = metrics.radiusLg,
+                                    idleFill = Color(0x0DFFFFFF),
+                                    slideOnFocusDp = metrics.gapXs * 0.7f,
+                                    onFocusStateChanged = { focused ->
+                                        isItemFocused = focused
+                                        if (focused) focusedCategory = category
+                                    }
+                                ) {
+                                    selectedCategory = category
+                                    detailLayer.focusFirstItem()
+                                }
+                                .padding(horizontal = metrics.gapSm, vertical = metrics.gapSm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                         ) {
-                            Text(
-                                text = category.title,
-                                color = if (isItemFocused) Color.White else if (isSelected) palette.accent else palette.textPrimary,
-                                fontFamily = NexusDisplayFont,
-                                fontSize = metrics.bodySp,
-                                fontWeight = if (isItemFocused || isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Box(
+                                modifier = Modifier
+                                    .width(metrics.scaledDp(3f, min = 2.5f, max = 4f))
+                                    .height(if (isItemFocused) metrics.iconMd * 1.15f else if (isSelected) metrics.iconMd else metrics.iconXs)
+                                    .clip(CircleShape)
+                                    .background(if (isItemFocused) Color.White else if (isSelected) palette.accent else Color.Transparent)
                             )
-                            Text(
-                                text = badgeText,
-                                color = if (isItemFocused) Color.White.copy(alpha = 0.90f) else if (isSelected) palette.accent.copy(alpha = 0.88f) else palette.textMuted,
-                                fontFamily = NexusMonoFont,
-                                fontSize = metrics.captionSp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (!isOpenSettingsMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(metrics.scaledDp(30f, min = 26f, max = 36f))
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isItemFocused) palette.accent.copy(alpha = 0.28f)
+                                            else if (isSelected) palette.accent.copy(alpha = 0.16f)
+                                            else Color(0x14FFFFFF)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    VectorIcon(
+                                        type = category.iconKey,
+                                        tint = if (isItemFocused) Color.White else if (isSelected) palette.accent else palette.textSecondary,
+                                        modifier = Modifier.size(metrics.iconSm)
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.25f)
+                            ) {
+                                Text(
+                                    text = category.title,
+                                    color = if (isItemFocused) Color.White else if (isSelected) palette.accent else palette.textPrimary,
+                                    fontFamily = NexusDisplayFont,
+                                    fontSize = metrics.bodySp,
+                                    fontWeight = if (isItemFocused || isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = badgeText,
+                                    color = if (isItemFocused) Color.White.copy(alpha = 0.90f) else if (isSelected) palette.accent.copy(alpha = 0.88f) else palette.textMuted,
+                                    fontFamily = NexusMonoFont,
+                                    fontSize = metrics.captionSp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
             }
-
+        ) { detailMod ->
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
+                modifier = detailMod
                     .tvDpadPaneLayer(
                         layer = detailLayer,
                         isActive = isScreenActive && !showCrashLogsDialog && !showResetDefaultsDialog,
                         exitLeftToSidebar = false,
                         onEdgeOverflow = { dir ->
-                            if (dir == TvDpadDirection.LEFT) {
+                            if (dir == TvDpadDirection.LEFT && !isTopCategoryMode) {
+                                runCatching { categoryFocusRequesters[selectedCategory]?.requestFocus() }
+                                true
+                            } else if (dir == TvDpadDirection.UP && isTopCategoryMode) {
                                 runCatching { categoryFocusRequesters[selectedCategory]?.requestFocus() }
                                 true
                             } else {
@@ -548,11 +666,7 @@ fun SettingsScreen(
                                                     .settingsInteractiveSurface(
                                                         palette = palette,
                                                         isSelected = isSelected,
-                                                        cornerRadius = when (mode) {
-                                                            AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.4f
-                                                            AppUiStyleMode.OPEN_CANVAS -> metrics.radiusMd
-                                                            AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusLg
-                                                        },
+                                                        cornerRadius = metrics.radiusMd,
                                                         idleFill = Color(0x14FFFFFF)
                                                     ) {
                                                         onUpdateSettings(settings.copy(appUiStyleModeId = mode.id))
@@ -560,73 +674,127 @@ fun SettingsScreen(
                                                     .padding(horizontal = metrics.gapMd, vertical = metrics.gapMd),
                                                 verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
                                             ) {
-                                                // Mini layout preview showing unboxed canvas vs pill capsules vs classic cards
-                                                Row(
+                                                // Structural layout wireframe showing Top Bar Stage vs Editorial Rail vs Classic Cards
+                                                Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .height(metrics.scaledDp(28f, 24f, 34f)),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                                                        .height(metrics.scaledDp(36f, 30f, 44f))
+                                                        .padding(vertical = 2.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                                 ) {
                                                     when (mode) {
-                                                        AppUiStyleMode.OPEN_CANVAS -> {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .weight(1f)
-                                                                    .fillMaxHeight()
-                                                                    .padding(vertical = metrics.gapXs),
-                                                                contentAlignment = Alignment.BottomStart
+                                                        AppUiStyleMode.TOP_DOCK -> {
+                                                            // Full-width top navigation bar
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                                verticalAlignment = Alignment.CenterVertically
                                                             ) {
                                                                 Box(
                                                                     modifier = Modifier
-                                                                        .fillMaxWidth(0.75f)
-                                                                        .height(metrics.scaledDp(6f))
-                                                                        .align(Alignment.TopStart)
+                                                                        .width(metrics.scaledDp(18f))
+                                                                        .height(metrics.scaledDp(4.5f))
                                                                         .clip(CircleShape)
-                                                                        .background(palette.accent.copy(alpha = 0.72f))
+                                                                        .background(palette.accent)
                                                                 )
-                                                                Box(
-                                                                    modifier = Modifier
-                                                                        .fillMaxWidth()
-                                                                        .height(metrics.scaledDp(1.5f))
-                                                                        .background(
-                                                                            Brush.horizontalGradient(
-                                                                                listOf(palette.accent.copy(alpha = 0.65f), Color.Transparent)
-                                                                            )
-                                                                        )
-                                                                )
+                                                                repeat(3) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .weight(1f)
+                                                                            .height(metrics.scaledDp(3f))
+                                                                            .clip(CircleShape)
+                                                                            .background(Color.White.copy(alpha = 0.28f))
+                                                                    )
+                                                                }
+                                                            }
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(1.dp)
+                                                                    .background(palette.accent.copy(alpha = 0.50f))
+                                                            )
+                                                            // Full-width open borderless content lines
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .weight(1f),
+                                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                repeat(3) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .weight(1f)
+                                                                            .fillMaxHeight()
+                                                                            .clip(RoundedCornerShape(3.dp))
+                                                                            .background(palette.accent.copy(alpha = 0.16f))
+                                                                    )
+                                                                }
                                                             }
                                                         }
-                                                        AppUiStyleMode.PILL_GLASS -> {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .weight(1f)
-                                                                    .height(metrics.scaledDp(16f))
-                                                                    .clip(CircleShape)
-                                                                    .background(palette.accent.copy(alpha = 0.28f))
-                                                            )
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .weight(0.65f)
-                                                                    .height(metrics.scaledDp(16f))
-                                                                    .clip(CircleShape)
-                                                                    .background(Color.White.copy(alpha = 0.14f))
-                                                            )
+                                                        AppUiStyleMode.OPEN_CANVAS -> {
+                                                            // Frameless left rail + horizontal hairline ledger
+                                                            Row(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                            ) {
+                                                                Column(
+                                                                    modifier = Modifier.width(metrics.scaledDp(16f)).fillMaxHeight(),
+                                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                                ) {
+                                                                    Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(palette.accent))
+                                                                    Box(Modifier.fillMaxWidth(0.75f).height(2.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f)))
+                                                                    Box(Modifier.fillMaxWidth(0.85f).height(2.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.20f)))
+                                                                }
+                                                                Box(Modifier.width(1.dp).fillMaxHeight().background(palette.accent.copy(alpha = 0.40f)))
+                                                                Column(
+                                                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                                                    verticalArrangement = Arrangement.SpaceEvenly
+                                                                ) {
+                                                                    repeat(3) {
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .height(1.dp)
+                                                                                .background(Color.White.copy(alpha = 0.28f))
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                         AppUiStyleMode.CINEMA_CLASSIC -> {
-                                                            repeat(2) { idx ->
+                                                            // Left rail + classic bordered glass cards
+                                                            Row(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                            ) {
                                                                 Box(
                                                                     modifier = Modifier
-                                                                        .weight(1f)
-                                                                        .height(metrics.scaledDp(20f))
-                                                                        .clip(RoundedCornerShape(metrics.radiusSm))
-                                                                        .background(palette.cardSurfaceBase.copy(alpha = 0.85f))
-                                                                        .border(
-                                                                            metrics.hairlineWidth,
-                                                                            if (idx == 0) palette.accent.copy(alpha = 0.50f) else palette.glassHairline,
-                                                                            RoundedCornerShape(metrics.radiusSm)
-                                                                        )
+                                                                        .width(metrics.scaledDp(16f))
+                                                                        .fillMaxHeight()
+                                                                        .clip(RoundedCornerShape(4.dp))
+                                                                        .background(palette.cardSurfaceBase.copy(alpha = 0.90f))
+                                                                        .border(1.dp, palette.glassHairline, RoundedCornerShape(4.dp))
                                                                 )
+                                                                Row(
+                                                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    repeat(2) { idx ->
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .weight(1f)
+                                                                                .fillMaxHeight()
+                                                                                .clip(RoundedCornerShape(4.dp))
+                                                                                .background(palette.cardSurfaceBase.copy(alpha = 0.85f))
+                                                                                .border(
+                                                                                    1.dp,
+                                                                                    if (idx == 0) palette.accent.copy(alpha = 0.65f) else palette.glassHairline,
+                                                                                    RoundedCornerShape(4.dp)
+                                                                                )
+                                                                        )
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -2856,25 +3024,21 @@ internal fun Modifier.settingsInteractiveSurface(
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
     val uiStyle = LocalAppUiStyle.current
-    val rawCorner = if (cornerRadius == Dp.Unspecified) metrics.radiusLg else cornerRadius
-    val resolvedCorner = when (uiStyle) {
-        AppUiStyleMode.PILL_GLASS -> rawCorner.coerceAtLeast(tokens.radiusLg)
-        AppUiStyleMode.OPEN_CANVAS -> rawCorner
-        AppUiStyleMode.CINEMA_CLASSIC -> rawCorner
-    }
+    val isOpenLayout = uiStyle != AppUiStyleMode.CINEMA_CLASSIC
+    val resolvedCorner = if (cornerRadius == Dp.Unspecified) metrics.radiusLg else cornerRadius
     var isFocused by remember { mutableStateOf(false) }
     val hoverSource = remember { MutableInteractionSource() }
     val isHovered by hoverSource.collectIsHoveredAsState()
     val shape = remember(resolvedCorner) { RoundedCornerShape(resolvedCorner) }
 
-    // Pre-cache multi-stop glassmorphism gradient fills synced with UI Layout Mode
-    val focusedBrush = remember(palette, uiStyle) {
-        if (uiStyle == AppUiStyleMode.OPEN_CANVAS) {
+    // Pre-cache fills synced with structural layout mode (zero idle boxes in TOP_DOCK & OPEN_CANVAS!)
+    val focusedBrush = remember(palette, isOpenLayout) {
+        if (isOpenLayout) {
             Brush.horizontalGradient(
                 listOf(
                     palette.accent.copy(alpha = (0.28f * palette.vibranceMultiplier).coerceIn(0.20f, 0.42f)),
                     palette.secondary.copy(alpha = (0.14f * palette.vibranceMultiplier).coerceIn(0.10f, 0.24f)),
-                    palette.cardSurfaceBase.copy(alpha = 0.20f)
+                    palette.cardSurfaceBase.copy(alpha = 0.18f)
                 )
             )
         } else {
@@ -2889,12 +3053,12 @@ internal fun Modifier.settingsInteractiveSurface(
             )
         )
     }
-    val selectedBrush = remember(palette, uiStyle) {
-        if (uiStyle == AppUiStyleMode.OPEN_CANVAS) {
+    val selectedBrush = remember(palette, isOpenLayout) {
+        if (isOpenLayout) {
             Brush.horizontalGradient(
                 listOf(
-                    palette.accent.copy(alpha = 0.16f),
-                    palette.accent.copy(alpha = 0.05f),
+                    palette.accent.copy(alpha = 0.14f),
+                    palette.accent.copy(alpha = 0.04f),
                     Color.Transparent
                 )
             )
@@ -2902,21 +3066,16 @@ internal fun Modifier.settingsInteractiveSurface(
             palette.glossyCardBrush(focused = false, selected = true)
         }
     }
-    val idleBrush = remember(idleFill, palette, uiStyle) {
-        when (uiStyle) {
-            AppUiStyleMode.OPEN_CANVAS -> Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-            AppUiStyleMode.PILL_GLASS -> {
-                val softBase = Color.White.copy(alpha = if (palette.oledBlackMode) 0.055f else 0.072f)
-                Brush.verticalGradient(listOf(softBase, softBase.copy(alpha = softBase.alpha * 0.55f)))
+    val idleBrush = remember(idleFill, palette, isOpenLayout) {
+        if (isOpenLayout) {
+            Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+        } else {
+            val softBase = if (idleFill.alpha > 0.5f) {
+                Color.White.copy(alpha = 0.055f)
+            } else {
+                idleFill.copy(alpha = idleFill.alpha.coerceAtMost(0.08f))
             }
-            AppUiStyleMode.CINEMA_CLASSIC -> {
-                val softBase = if (idleFill.alpha > 0.5f) {
-                    Color.White.copy(alpha = 0.055f)
-                } else {
-                    idleFill.copy(alpha = idleFill.alpha.coerceAtMost(0.08f))
-                }
-                Brush.verticalGradient(listOf(softBase, softBase.copy(alpha = softBase.alpha * 0.65f)))
-            }
+            Brush.verticalGradient(listOf(softBase, softBase.copy(alpha = softBase.alpha * 0.65f)))
         }
     }
 
@@ -3070,8 +3229,7 @@ private fun ActiveSelectionDot(isSelected: Boolean, accent: Color) {
 }
 
 // Mode-aware section surface:
-// - OPEN_CANVAS: completely unboxed transparent flow with whisper-thin gradient bottom rule
-// - PILL_GLASS: soft rounded frosted sheet floating gently on the backdrop
+// - TOP_DOCK & OPEN_CANVAS: completely unboxed open flow separated by whisper-thin bottom hairlines
 // - CINEMA_CLASSIC: structured dark glass card container with subtle hairline bevel
 @Composable
 internal fun SettingsGlassCard(
@@ -3082,38 +3240,18 @@ internal fun SettingsGlassCard(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val uiStyle = LocalAppUiStyle.current
-    val corner = when (uiStyle) {
-        AppUiStyleMode.OPEN_CANVAS -> 0.dp
-        AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.4f
-        AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusXl
-    }
+    val isClassic = LocalAppUiStyle.current == AppUiStyleMode.CINEMA_CLASSIC
+    val corner = if (isClassic) metrics.radiusXl else 0.dp
     val shape = remember(corner) { RoundedCornerShape(corner) }
-    val bgBrush = remember(palette, highlighted, uiStyle) {
-        when (uiStyle) {
-            AppUiStyleMode.OPEN_CANVAS -> if (highlighted) {
-                Brush.horizontalGradient(
-                    listOf(palette.accent.copy(alpha = 0.06f), Color.Transparent)
-                )
+    val bgBrush = remember(palette, highlighted, isClassic) {
+        if (!isClassic) {
+            if (highlighted) {
+                Brush.horizontalGradient(listOf(palette.accent.copy(alpha = 0.05f), Color.Transparent))
             } else {
                 Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
             }
-            AppUiStyleMode.PILL_GLASS -> if (highlighted) {
-                Brush.linearGradient(
-                    listOf(
-                        palette.accent.copy(alpha = 0.12f),
-                        Color.White.copy(alpha = 0.045f)
-                    )
-                )
-            } else {
-                Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.048f),
-                        Color.White.copy(alpha = 0.022f)
-                    )
-                )
-            }
-            AppUiStyleMode.CINEMA_CLASSIC -> if (highlighted) {
+        } else {
+            if (highlighted) {
                 Brush.linearGradient(
                     listOf(
                         palette.accent.copy(alpha = 0.14f),
@@ -3138,20 +3276,16 @@ internal fun SettingsGlassCard(
                 .clip(shape)
                 .background(bgBrush)
                 .then(
-                    if (uiStyle == AppUiStyleMode.CINEMA_CLASSIC) {
-                        Modifier.border(tokens.idleBorderWidth, palette.glassHairline, shape)
-                    } else {
-                        Modifier
-                    }
+                    if (isClassic) Modifier.border(tokens.idleBorderWidth, palette.glassHairline, shape) else Modifier
                 )
                 .padding(
-                    horizontal = if (uiStyle == AppUiStyleMode.OPEN_CANVAS) metrics.gapXs else metrics.gapLg,
-                    vertical = if (uiStyle == AppUiStyleMode.OPEN_CANVAS) metrics.gapSm else metrics.gapMd
+                    horizontal = if (!isClassic) metrics.gapXs else metrics.gapLg,
+                    vertical = if (!isClassic) metrics.gapSm else metrics.gapMd
                 ),
             verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
             content = content
         )
-        if (uiStyle == AppUiStyleMode.OPEN_CANVAS) {
+        if (!isClassic) {
             Spacer(Modifier.height(metrics.gapSm))
             Box(
                 modifier = Modifier
@@ -3211,7 +3345,7 @@ internal fun SettingsSubLabel(label: String, palette: NexusPalette) {
     }
 }
 
-// Reusable fluid borderless interactive pill for Settings choices
+// Reusable choice control: pure inline underlined text tab in Open/Top modes, capsule pill in Classic
 @Composable
 internal fun GlassOptionPill(
     label: String,
@@ -3221,43 +3355,80 @@ internal fun GlassOptionPill(
     onClick: () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
+    val isClassic = LocalAppUiStyle.current == AppUiStyleMode.CINEMA_CLASSIC
     var isFocused by remember { mutableStateOf(false) }
-    Row(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .defaultMinSize(minHeight = metrics.controlPillHeight)
-            .settingsInteractiveSurface(
-                palette = palette,
-                isSelected = isSelected,
-                cornerRadius = metrics.scaledDp(99f),
-                idleFill = Color(0x0EFFFFFF),
-                onFocusStateChanged = { isFocused = it },
-                onClick = onClick
+
+    if (!isClassic) {
+        val lineW by animateDpAsState(
+            targetValue = if (isFocused) metrics.scaledDp(32f, 24f, 40f) else if (isSelected) metrics.scaledDp(20f, 14f, 26f) else 0.dp,
+            animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
+            label = "openOptionUnderline"
+        )
+        Column(
+            modifier = modifier
+                .minimumInteractiveComponentSize()
+                .tvInteractive(
+                    onFocusStateChanged = { isFocused = it },
+                    onClick = onClick
+                )
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(3f, 2f, 4f))
+        ) {
+            Text(
+                text = label,
+                color = if (isFocused) Color.White else if (isSelected) palette.accent else palette.textSecondary,
+                fontSize = metrics.labelSp,
+                fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-    ) {
-        if (isSelected) {
             Box(
                 modifier = Modifier
-                    .size(metrics.statusDotSize)
+                    .width(lineW)
+                    .height(metrics.scaledDp(2.5f, 2f, 3.5f))
                     .clip(CircleShape)
                     .background(if (isFocused) Color.White else palette.accent)
             )
         }
-        Text(
-            text = label,
-            color = if (isFocused) Color.White else if (isSelected) palette.accent else palette.textPrimary,
-            fontSize = metrics.labelSp,
-            fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    } else {
+        Row(
+            modifier = modifier
+                .minimumInteractiveComponentSize()
+                .defaultMinSize(minHeight = metrics.controlPillHeight)
+                .settingsInteractiveSurface(
+                    palette = palette,
+                    isSelected = isSelected,
+                    cornerRadius = metrics.scaledDp(99f),
+                    idleFill = Color(0x0EFFFFFF),
+                    onFocusStateChanged = { isFocused = it },
+                    onClick = onClick
+                )
+                .padding(horizontal = metrics.gapLg, vertical = metrics.gapSm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+        ) {
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .size(metrics.statusDotSize)
+                        .clip(CircleShape)
+                        .background(if (isFocused) Color.White else palette.accent)
+                )
+            }
+            Text(
+                text = label,
+                color = if (isFocused) Color.White else if (isSelected) palette.accent else palette.textPrimary,
+                fontSize = metrics.labelSp,
+                fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
-// Reusable D-Pad focusable fluid toggle row (zero idle border box, crisp tactile Switch)
+// Reusable D-Pad focusable toggle row: open hairline ledger row in Open/Top modes, card row in Classic
 @Composable
 internal fun GlassToggleRow(
     label: String,
@@ -3267,42 +3438,56 @@ internal fun GlassToggleRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = metrics.rowHeightStandard)
-            .settingsInteractiveSurface(
-                palette = palette,
-                isSelected = false,
-                cornerRadius = metrics.radiusMd,
-                idleFill = Color(0x0AFFFFFF)
-            ) {
-                onCheckedChange(!checked)
+    val isClassic = LocalAppUiStyle.current == AppUiStyleMode.CINEMA_CLASSIC
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = metrics.rowHeightStandard)
+                .settingsInteractiveSurface(
+                    palette = palette,
+                    isSelected = false,
+                    cornerRadius = metrics.radiusMd,
+                    idleFill = Color(0x0AFFFFFF)
+                ) {
+                    onCheckedChange(!checked)
+                }
+                .padding(
+                    horizontal = if (!isClassic) metrics.gapXs else metrics.gapLg,
+                    vertical = metrics.gapMd
+                ),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = metrics.gapMd), verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)) {
+                Text(text = label, color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
+                Text(text = subtitle, color = palette.textMuted, fontSize = metrics.captionSp)
             }
-            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = metrics.gapMd), verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)) {
-            Text(text = label, color = palette.textPrimary, fontSize = metrics.bodySp, fontWeight = FontWeight.Medium)
-            Text(text = subtitle, color = palette.textMuted, fontSize = metrics.captionSp)
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.tvSkipFocus(),
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.Black,
-                checkedTrackColor = palette.accent,
-                uncheckedThumbColor = palette.textSecondary,
-                uncheckedTrackColor = Color(0x28FFFFFF),
-                uncheckedBorderColor = Color.Transparent
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.tvSkipFocus(),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.Black,
+                    checkedTrackColor = palette.accent,
+                    uncheckedThumbColor = palette.textSecondary,
+                    uncheckedTrackColor = Color(0x28FFFFFF),
+                    uncheckedBorderColor = Color.Transparent
+                )
             )
-        )
+        }
+        if (!isClassic) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(metrics.hairlineWidth)
+                    .background(Color.White.copy(alpha = 0.08f))
+            )
+        }
     }
 }
 
-// Compact non-focusable device RAM / Internal Storage gauge tile (borderless frosted surface)
+// Compact non-focusable device RAM / Internal Storage gauge tile (open hairline meter vs card tile)
 @Composable
 internal fun SystemResourceMeterTile(
     title: String,
@@ -3315,28 +3500,22 @@ internal fun SystemResourceMeterTile(
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
-    val uiStyle = LocalAppUiStyle.current
-    val meterShape = RoundedCornerShape(
-        when (uiStyle) {
-            AppUiStyleMode.OPEN_CANVAS -> 0.dp
-            AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.2f
-            AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusLg
-        }
-    )
+    val isClassic = LocalAppUiStyle.current == AppUiStyleMode.CINEMA_CLASSIC
+    val meterShape = RoundedCornerShape(if (isClassic) metrics.radiusLg else 0.dp)
     Column(
         modifier = modifier
             .clip(meterShape)
             .then(
-                when (uiStyle) {
-                    AppUiStyleMode.OPEN_CANVAS -> Modifier
-                    AppUiStyleMode.PILL_GLASS -> Modifier.background(Color.White.copy(alpha = 0.055f))
-                    AppUiStyleMode.CINEMA_CLASSIC -> Modifier
+                if (isClassic) {
+                    Modifier
                         .background(palette.cardSurfaceBase.copy(alpha = 0.64f))
                         .border(tokens.idleBorderWidth, palette.glassHairline, meterShape)
+                } else {
+                    Modifier
                 }
             )
             .padding(
-                horizontal = if (uiStyle == AppUiStyleMode.OPEN_CANVAS) metrics.gapXs else metrics.gapLg,
+                horizontal = if (isClassic) metrics.gapLg else metrics.gapXs,
                 vertical = metrics.gapMd
             ),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
@@ -3394,11 +3573,19 @@ internal fun StorageStatTile(
     modifier: Modifier = Modifier
 ) {
     val metrics = LocalNexusMetrics.current
+    val isOpenStyle = LocalAppUiStyle.current != AppUiStyleMode.CINEMA_CLASSIC
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(metrics.radiusLg))
-            .background(Color.White.copy(alpha = 0.04f))
-            .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd),
+            .then(
+                if (isOpenStyle) {
+                    Modifier.padding(vertical = metrics.gapXs)
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(metrics.radiusLg))
+                        .background(Color.White.copy(alpha = 0.04f))
+                        .padding(horizontal = metrics.gapLg, vertical = metrics.gapMd)
+                }
+            ),
         verticalArrangement = Arrangement.spacedBy(metrics.gapXs * 0.5f)
     ) {
         Text(
@@ -3416,6 +3603,53 @@ internal fun StorageStatTile(
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+private fun SettingsAdaptiveContainer(
+    isTopMode: Boolean,
+    showOpenDivider: Boolean,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier,
+    topCategoryBar: @Composable () -> Unit,
+    leftCategoryRail: @Composable () -> Unit,
+    detailContent: @Composable (Modifier) -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    if (isTopMode) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd)
+        ) {
+            topCategoryBar()
+            detailContent(Modifier.weight(1f).fillMaxWidth())
+        }
+    } else {
+        Row(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
+        ) {
+            leftCategoryRail()
+            if (showOpenDivider) {
+                Box(
+                    modifier = Modifier
+                        .width(metrics.hairlineWidth)
+                        .fillMaxHeight()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.14f),
+                                    palette.accent.copy(alpha = 0.20f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+            }
+            detailContent(Modifier.weight(1f).fillMaxHeight())
+        }
     }
 }
 

@@ -171,9 +171,6 @@ fun YourTubeScreen(
         initialFirstVisibleItemIndex = WorkspaceSessionCache.yourTubeScrollIndex,
         initialFirstVisibleItemScrollOffset = WorkspaceSessionCache.yourTubeScrollOffset
     )
-    val cwOnlyGridState = rememberLazyGridState()
-    val pillsRowState = rememberLazyListState()
-    val recentRowState = rememberLazyListState()
 
     // Scroll safely to top after content loads
     LaunchedEffect(feedRevision, isLoadingFeed) {
@@ -504,195 +501,24 @@ fun YourTubeScreen(
                 .padding(horizontal = metrics.padH, vertical = metrics.padV),
             verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
-            // 1. Top SmartTube / SnapTube Command Bar (Logo + Search Input + QR Remote + Pin + Mode Toggle)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-            ) {
-                val ytUiStyle = tv.shree.nexus.ui.components.LocalAppUiStyle.current
-                // YourTube Brand Header (unboxed inline in Open Canvas, capsule in Pill Glass / Classic)
-                Box(
-                    modifier = Modifier
-                        .then(
-                            if (ytUiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) {
-                                Modifier
-                            } else {
-                                Modifier
-                                    .clip(RoundedCornerShape(metrics.radiusPill))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(palette.accent.copy(alpha = 0.24f), palette.cardSurfaceBase.copy(alpha = 0.56f))
-                                        )
-                                    )
-                            }
-                        )
-                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                    ) {
-                        VectorIcon("YOUTUBE", palette.accent, Modifier.size(metrics.iconSm))
-                        Text(
-                            text = "YourTube",
-                            color = palette.textPrimary,
-                            fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
-                            fontSize = metrics.headingSp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                // Wide Search Surface aligned with active UI Layout Mode
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(if (ytUiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) 0.dp else metrics.radiusPill))
-                        .background(
-                            when (ytUiStyle) {
-                                tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> Color.Transparent
-                                tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> Color.White.copy(alpha = 0.08f)
-                                tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> palette.cardSurfaceBase.copy(alpha = 0.62f)
-                            }
-                        )
-                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs / 2),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                ) {
-                    VectorIcon("SEARCH", palette.accent, Modifier.size(metrics.iconSm))
-                    TvGlassTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = "Search videos, paste link, or @channel...",
-                        palette = palette,
-                        fontSize = metrics.bodySp,
-                        cornerRadius = metrics.radiusSm,
-                        horizontalPadding = metrics.gapSm,
-                        verticalPadding = metrics.gapXs,
-                        backgroundColor = Color.Transparent,
-                        imeAction = ImeAction.Search,
-                        enableQrInput = false,
-                        onSubmitText = { runSearch(it) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (searchQuery.isNotBlank()) {
-                        YourTubeActionChip(
-                            label = "Go",
-                            icon = "SEARCH",
-                            palette = palette,
-                            highlighted = true
-                        ) {
-                            runSearch(searchQuery)
-                        }
-                    }
-                }
-
-                // QR Search Button (Type or paste from Phone via WiFi)
-                YourTubeActionChip(
-                    label = "QR Search",
-                    icon = "QR_CODE",
-                    palette = palette,
-                    highlighted = false
-                ) {
-                    showQrDialog = true
-                }
-
-                // Channel Pin Toggle Button
-                YourTubeActionChip(
-                    label = if (showPinBar) "Close" else "Pin",
-                    icon = if (showPinBar) "CLOSE" else "PLUS",
-                    palette = palette,
-                    highlighted = showPinBar
-                ) {
-                    showPinBar = !showPinBar
-                }
-
-                // SmartTube / In-App Mode Toggle Pill
-                YourTubeActionChip(
-                    label = if (isSmartTubeMode) {
-                        if (installInfo.installed) "SmartTube" else "ST Mode"
-                    } else {
-                        if (pluginStatus.isInstalled) "In-App" else ".dex Mode"
-                    },
-                    icon = "YOUTUBE",
-                    palette = palette,
-                    highlighted = true
-                ) {
-                    val nextMode = if (isSmartTubeMode) YourTubeMode.IN_APP_DEX else YourTubeMode.SMARTTUBE_HYBRID
-                    onUpdateSettings(settings.copy(youtubeModeId = nextMode.id))
-                    Toast.makeText(context, "YourTube Engine: ${nextMode.label}", Toast.LENGTH_SHORT).show()
-                }
-
-                // Engine / Update action
-                if (isSmartTubeMode) {
-                    when (val st = smartTubeUpdateState) {
-                        is SmartTubeUpdateUiState.Checking -> {
-                            YourTubeActionChip("Checking...", "REFRESH", palette, false) {}
-                        }
-                        is SmartTubeUpdateUiState.Downloading -> {
-                            val pct = (st.progress * 100).toInt()
-                            YourTubeActionChip("Cancel $pct%", "CLOSE", palette, true) {
-                                SmartTubeBridge.cancelDownload()
-                            }
-                        }
-                        is SmartTubeUpdateUiState.UpdateAvailable -> {
-                            YourTubeActionChip("Update ST", "DOWNLOAD", palette, true) {
-                                SmartTubeBridge.startDownloadAndInstall(context, st.release)
-                            }
-                        }
-                        is SmartTubeUpdateUiState.PermissionRequired -> {
-                            YourTubeActionChip("Allow", "SETTINGS", palette, true) {
-                                AppUpdaterEngine.openUnknownSourcesSettings(context)
-                            }
-                        }
-                        else -> {
-                            if (installInfo.installed) {
-                                YourTubeActionChip("Launch ST", "PLAY", palette, true) {
-                                    SmartTubeBridge.launchHome(context, settings.smartTubeChannel)
-                                }
-                            } else {
-                                YourTubeActionChip("Install ST", "DOWNLOAD", palette, true) {
-                                    scope.launch {
-                                        val res = SmartTubeBridge.checkLatestRelease(context, settings.smartTubeChannel)
-                                        if (res is SmartTubeUpdateUiState.UpdateAvailable) {
-                                            SmartTubeBridge.startDownloadAndInstall(context, res.release)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    YourTubeActionChip(
-                        label = when {
-                            pluginStatus.isSyncing -> "Syncing..."
-                            pluginStatus.isInstalled -> "Sync .dex"
-                            else -> "Get .dex"
-                        },
-                        icon = if (pluginStatus.isInstalled) "REFRESH" else "DOWNLOAD",
-                        palette = palette,
-                        highlighted = !pluginStatus.isInstalled
-                    ) {
-                        if (!pluginStatus.isSyncing) {
-                            scope.launch {
-                                val res = YourTubePluginLoader.ensurePluginSynced(
-                                    context = context,
-                                    store = store,
-                                    repoSlugRaw = settings.mediaPluginRepo,
-                                    force = true
-                                )
-                                res.onSuccess {
-                                    Toast.makeText(context, "YourTube .dex engine synced", Toast.LENGTH_SHORT).show()
-                                }.onFailure { err ->
-                                    errorBanner = err.message ?: "Plugin sync failed"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // 1. Top SmartTube / SnapTube Command Bar (extracted to keep YourTubeScreen ART-verifier safe)
+            YourTubeCommandBar(
+                searchQuery = searchQuery,
+                showPinBar = showPinBar,
+                isSmartTubeMode = isSmartTubeMode,
+                installInfo = installInfo,
+                pluginStatus = pluginStatus,
+                smartTubeUpdateState = smartTubeUpdateState,
+                settings = settings,
+                palette = palette,
+                store = store,
+                onSearchQueryChange = { searchQuery = it },
+                onSubmitSearch = { runSearch(it) },
+                onOpenQrDialog = { showQrDialog = true },
+                onTogglePinBar = { showPinBar = !showPinBar },
+                onUpdateSettings = onUpdateSettings,
+                onErrorBanner = { errorBanner = it }
+            )
 
             // SmartTube Download Progress
             if (smartTubeUpdateState is SmartTubeUpdateUiState.Downloading) {
@@ -706,212 +532,54 @@ fun YourTubeScreen(
             }
 
             // Expandable Channel Pin Bar
-            AnimatedVisibility(
+            YourTubePinBar(
                 visible = showPinBar,
-                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-                exit = fadeOut(tween(110)) + shrinkVertically(tween(140))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(metrics.radiusXl))
-                        .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
-                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                ) {
-                    TvGlassTextField(
-                        value = pinInput,
-                        onValueChange = { pinInput = it },
-                        placeholder = "Enter @handle, youtube.com/@channel, or UC... ID to pin",
-                        palette = palette,
-                        fontSize = metrics.bodySp,
-                        cornerRadius = metrics.radiusSm,
-                        horizontalPadding = metrics.gapMd,
-                        verticalPadding = metrics.gapSm,
-                        backgroundColor = Color(0x4A000000),
-                        imeAction = ImeAction.Done,
-                        qrFieldLabel = "YourTube Channel",
-                        onSubmitText = { raw -> pinChannelByInput(raw, closePinBar = true) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    YourTubeActionChip(
-                        label = if (isPinning) "Pinning..." else "Pin Channel",
-                        icon = "CHECK",
-                        palette = palette,
-                        highlighted = true
-                    ) {
-                        pinChannelByInput(pinInput, closePinBar = true)
-                    }
-                }
-            }
+                pinInput = pinInput,
+                isPinning = isPinning,
+                palette = palette,
+                onPinInputChange = { pinInput = it },
+                onSubmitPin = { raw -> pinChannelByInput(raw, closePinBar = true) }
+            )
 
-            // 2. SnapTube-style Dynamic Category Discovery Pills & Pinned Channels Ribbon
-            LazyRow(
-                state = pillsRowState,
-                horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
-                verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .tvDpadScrollContainer(pillsRowState, isVertical = false)
-            ) {
-                if (hasClearSearchChip) {
-                    item(key = "clear_search_chip") {
-                        Row(
-                            modifier = Modifier
-                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.scaledDp(99f)) {
-                                    activeSearchLabel = ""
-                                    selectedChannelId = null
-                                    searchQuery = ""
-                                    if (pinnedChannels.isNotEmpty()) {
-                                        launchLoadPinnedFeeds(null)
-                                    } else {
-                                        videos = emptyList()
-                                    }
-                                }
-                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                        ) {
-                            VectorIcon("CLOSE", palette.accent, Modifier.size(metrics.iconSm))
-                            Text(
-                                text = "Home (${activeSearchLabel.ifBlank { "Channel" }})",
-                                color = palette.accent,
-                                fontSize = metrics.labelSp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+            // 2. Dynamic Category Discovery Pills, Pinned Channels & Recent Search Ribbons
+            YourTubeFilterRibbons(
+                activeSearchLabel = activeSearchLabel,
+                selectedChannelId = selectedChannelId,
+                hasClearSearchChip = hasClearSearchChip,
+                pinnedChannels = pinnedChannels,
+                recentSearches = recentSearches,
+                palette = palette,
+                onClearFilter = {
+                    activeSearchLabel = ""
+                    selectedChannelId = null
+                    searchQuery = ""
+                    if (pinnedChannels.isNotEmpty()) {
+                        launchLoadPinnedFeeds(null)
+                    } else {
+                        videos = emptyList()
                     }
-                }
-
-                // Floating Capsule Category Discovery Tabs with Glow Underline
-                items(YOURTUBE_DISCOVERY_CATEGORIES.size) { idx ->
-                    val (label, query) = YOURTUBE_DISCOVERY_CATEGORIES[idx]
-                    val isSelected = activeSearchLabel.equals(label, ignoreCase = true)
-                    CinemaFloatingTabPill(
-                        label = label,
-                        isSelected = isSelected,
-                        palette = palette,
-                        onClick = {
-                            searchQuery = query
-                            runSearch(rawInput = query, displayChipLabel = label, saveToHistory = false)
-                        }
-                    )
-                }
-
-                // Pinned Channels in the ribbon with Monogram avatar
-                items(pinnedChannels.size) { idx ->
-                    val ch = pinnedChannels[idx]
-                    val isSelected = selectedChannelId == ch.channelId
-                    Row(
-                        modifier = Modifier
-                            .tvGlassFocusable(
-                                palette = palette,
-                                isSelected = isSelected,
-                                cornerRadius = metrics.scaledDp(99f),
-                                onLongClick = { selectedChannelForMenu = ch }
-                            ) {
-                                if (isSelected) {
-                                    selectedChannelId = null
-                                    launchLoadPinnedFeeds(null)
-                                } else {
-                                    selectedChannelId = ch.channelId
-                                    launchLoadPinnedFeeds(ch.channelId)
-                                }
-                            }
-                            .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(metrics.iconSm)
-                                .clip(CircleShape)
-                                .background(if (isSelected) palette.accent else Color.White.copy(alpha = 0.20f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = ch.title.firstOrNull()?.uppercase() ?: "Y",
-                                color = if (isSelected) Color.Black else Color.White,
-                                fontSize = metrics.microSp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Text(
-                            text = ch.title,
-                            color = if (isSelected) palette.accent else palette.textSecondary,
-                            fontSize = metrics.labelSp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1
-                        )
+                },
+                onSelectCategory = { label, query ->
+                    searchQuery = query
+                    runSearch(rawInput = query, displayChipLabel = label, saveToHistory = false)
+                },
+                onToggleChannel = { chId ->
+                    if (selectedChannelId == chId) {
+                        selectedChannelId = null
+                        launchLoadPinnedFeeds(null)
+                    } else {
+                        selectedChannelId = chId
+                        launchLoadPinnedFeeds(chId)
                     }
-                }
-            }
-
-            // Recent Search Chips Row (if any)
-            if (recentSearches.isNotEmpty() && activeSearchLabel.isBlank()) {
-                LazyRow(
-                    state = recentRowState,
-                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvDpadScrollContainer(recentRowState, isVertical = false)
-                ) {
-                    item(key = "rs_label") {
-                        Text(
-                            text = "Recent Searches:",
-                            color = palette.textMuted,
-                            fontSize = metrics.captionSp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    items(recentSearches.size) { idx ->
-                        val query = recentSearches[idx]
-                        Row(
-                            modifier = Modifier
-                                .tvGlassFocusable(
-                                    palette = palette,
-                                    cornerRadius = metrics.radiusSm,
-                                    borderlessWhenIdle = true,
-                                    onLongClick = { removeRecentSearch(query) }
-                                ) {
-                                    searchQuery = query
-                                    runSearch(query)
-                                }
-                                .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
-                        ) {
-                            VectorIcon("SEARCH", palette.textMuted, Modifier.size(metrics.iconXs))
-                            Text(
-                                text = query,
-                                color = palette.textSecondary,
-                                fontSize = metrics.captionSp,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    item(key = "clear_rs") {
-                        Box(
-                            modifier = Modifier
-                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
-                                    clearAllRecentSearches()
-                                }
-                                .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
-                        ) {
-                            Text(
-                                text = "Clear",
-                                color = palette.danger,
-                                fontSize = metrics.captionSp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
+                },
+                onOpenChannelMenu = { selectedChannelForMenu = it },
+                onSelectRecentSearch = { query ->
+                    searchQuery = query
+                    runSearch(query)
+                },
+                onRemoveRecentSearch = { removeRecentSearch(it) },
+                onClearAllRecentSearches = { clearAllRecentSearches() }
+            )
 
             // Error Banner (if any)
             errorBanner?.let { banner ->
@@ -941,293 +609,41 @@ fun YourTubeScreen(
             }
 
             // 3. Main Content Area: Feed / Results / Continue Watching
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    isLoadingFeed -> {
-                        YourTubeShimmerLoadingGrid(palette = palette, label = "Loading YourTube video feeds...")
-                    }
-
-                    videos.isEmpty() && cwPreviewList.isNotEmpty() && activeSearchLabel.isBlank() && selectedChannelId == null -> {
-                        // Continue Watching Only Shelf
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = metrics.gapMd),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                ) {
-                                    VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
-                                    Text(
-                                        text = "Continue Watching",
-                                        color = palette.textPrimary,
-                                        fontSize = metrics.headingSp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
-                                            clearAllRecentWatches()
-                                        }
-                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
-                                ) {
-                                    Text("Clear All", color = palette.danger, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-
-                            LazyVerticalGrid(
-                                state = cwOnlyGridState,
-                                columns = GridCells.Fixed(3),
-                                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
-                                verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
-                                contentPadding = PaddingValues(start = metrics.gapMd, end = metrics.gapMd, top = metrics.gapSm, bottom = metrics.gapLg),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .tvDpadScrollContainer(cwOnlyGridState)
-                            ) {
-                                gridItemsIndexed(cwPreviewList, key = { _, v -> "cw_${v.videoId}" }) { _, video ->
-                                    YourTubeVideoCard(
-                                        video = video,
-                                        palette = palette,
-                                        onClick = { playVideoItem(video) },
-                                        onLongClick = { removeRecentWatch(video.videoId) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    videos.isEmpty() -> {
-                        // Radial-lit borderless theater welcome surface with Quick Discovery Options
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(metrics.radiusXl))
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            palette.accent.copy(alpha = 0.14f),
-                                            palette.cardSurfaceBase.copy(alpha = 0.56f),
-                                            palette.bgBottom.copy(alpha = 0.70f)
-                                        )
-                                    )
-                                )
-                                .padding(metrics.scaledDp(28f)),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.Start
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(metrics.scaledDp(52f))
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.radialGradient(
-                                                listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.10f))
-                                            )
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    VectorIcon("YOUTUBE", palette.accent, Modifier.size(metrics.iconMd))
-                                }
-                                Column {
-                                    Text(
-                                        text = "YourTube Cinema Hub",
-                                        color = palette.textPrimary,
-                                        fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
-                                        fontSize = metrics.heroTitleSp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    Text(
-                                        text = if (isSmartTubeMode) "SmartTube Hybrid • Zero Background RAM" else "Native Engine • AI Video & Audio Enhancer",
-                                        color = palette.accent,
-                                        fontSize = metrics.labelSp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(metrics.gapMd))
-                            Text(
-                                text = "Select any category pill above, search for videos, or pin your favorite @channels to create your customized TV feed.",
-                                color = palette.textSecondary,
-                                fontSize = metrics.bodySp,
-                                lineHeight = metrics.scaledSp(18f)
-                            )
-                            Spacer(Modifier.height(metrics.gapLg))
-                            Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)) {
-                                YourTubeActionChip(
-                                    label = "Browse Trending",
-                                    icon = "PLAY",
-                                    palette = palette,
-                                    highlighted = true
-                                ) {
-                                    val first = YOURTUBE_DISCOVERY_CATEGORIES.first()
-                                    searchQuery = first.second
-                                    runSearch(rawInput = first.second, displayChipLabel = first.first, saveToHistory = false)
-                                }
-                                YourTubeActionChip(
-                                    label = "Pin a Channel",
-                                    icon = "PLUS",
-                                    palette = palette,
-                                    highlighted = false
-                                ) {
-                                    showPinBar = true
-                                }
-                                YourTubeActionChip(
-                                    label = "Settings",
-                                    icon = "SETTINGS",
-                                    palette = palette,
-                                    highlighted = false
-                                ) {
-                                    onOpenSettings()
-                                }
-                            }
-                        }
-                    }
-
-                    else -> {
-                        LazyVerticalGrid(
-                            state = resultsGridState,
-                            columns = GridCells.Fixed(3),
-                            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
-                            verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
-                            contentPadding = PaddingValues(start = metrics.gapMd, end = metrics.gapMd, top = metrics.gapSm, bottom = metrics.gapLg),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .tvDpadScrollContainer(resultsGridState)
-                        ) {
-                            if (isHomeStartPage && cwPreviewList.isNotEmpty()) {
-                                item(key = "home_cw_header", span = { GridItemSpan(3) }) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(bottom = metrics.gapXs / 2),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
-                                        ) {
-                                            VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
-                                            Text(
-                                                text = "Continue Watching (${recentWatches.size})",
-                                                color = palette.textPrimary,
-                                                fontSize = metrics.headingSp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true) {
-                                                    clearAllRecentWatches()
-                                                }
-                                                .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
-                                        ) {
-                                            Text("Clear All", color = palette.danger, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                }
-                                gridItemsIndexed(cwPreviewList, key = { _, v -> "home_rw_${v.videoId}" }) { _, video ->
-                                    YourTubeVideoCard(
-                                        video = video,
-                                        palette = palette,
-                                        onClick = { playVideoItem(video) },
-                                        onLongClick = { removeRecentWatch(video.videoId) }
-                                    )
-                                }
-                                item(key = "home_feed_header", span = { GridItemSpan(3) }) {
-                                    Text(
-                                        text = "Latest Feeds",
-                                        color = palette.textSecondary,
-                                        fontSize = metrics.bodySp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(top = metrics.gapSm, bottom = metrics.gapXs / 2)
-                                    )
-                                }
-                            }
-
-                            gridItemsIndexed(videos, key = { _, v -> v.videoId }) { _, video ->
-                                val savedWatch = recentWatchesById[video.videoId]
-                                val displayVideo = if (savedWatch != null && savedWatch.lastPositionMs > 5_000L) {
-                                    video.copy(
-                                        lastPositionMs = savedWatch.lastPositionMs,
-                                        durationMs = maxOf(video.durationMs, savedWatch.durationMs)
-                                    )
-                                } else {
-                                    video
-                                }
-                                YourTubeVideoCard(
-                                    video = displayVideo,
-                                    palette = palette,
-                                    onClick = { playVideoItem(displayVideo) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            YourTubeFeedStage(
+                isLoadingFeed = isLoadingFeed,
+                isSmartTubeMode = isSmartTubeMode,
+                isHomeStartPage = isHomeStartPage,
+                activeSearchLabel = activeSearchLabel,
+                selectedChannelId = selectedChannelId,
+                videos = videos,
+                cwPreviewList = cwPreviewList,
+                totalRecentWatches = recentWatches.size,
+                recentWatchesById = recentWatchesById,
+                resultsGridState = resultsGridState,
+                palette = palette,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                onPlayVideo = { playVideoItem(it) },
+                onRemoveRecentWatch = { removeRecentWatch(it) },
+                onClearAllRecentWatches = { clearAllRecentWatches() },
+                onBrowseTrending = {
+                    val first = YOURTUBE_DISCOVERY_CATEGORIES.first()
+                    searchQuery = first.second
+                    runSearch(rawInput = first.second, displayChipLabel = first.first, saveToHistory = false)
+                },
+                onOpenPinBar = { showPinBar = true },
+                onOpenSettings = onOpenSettings
+            )
 
             // Stream Extraction Overlay
             if (isResolvingStream) {
-                val cancelResolveFocus = remember { FocusRequester() }
-                BackHandler(enabled = true) {
-                    resolveStreamJob?.cancel()
-                    resolveStreamJob = null
-                    isResolvingStream = false
-                }
-                TvModalFocusAnchor(focusRequester = cancelResolveFocus, enabled = true, keys = arrayOf("ytResolving"))
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x66020507))
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent().changes.forEach { it.consume() }
-                                }
-                            }
-                        }
-                        .tvFocusTrap(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(metrics.radiusXl))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .padding(horizontal = metrics.gapLg, vertical = metrics.gapLg)
-                    ) {
-                        CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(metrics.badgeSquareSize))
-                        Text(
-                            text = "Preparing HD/4K cinema stream...",
-                            color = palette.textPrimary,
-                            fontSize = metrics.headingSp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Box(
-                            modifier = Modifier
-                                .focusRequester(cancelResolveFocus)
-                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm) {
-                                    resolveStreamJob?.cancel()
-                                    resolveStreamJob = null
-                                    isResolvingStream = false
-                                }
-                                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
-                        ) {
-                            Text("Cancel", color = palette.textSecondary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
-                        }
+                YourTubeStreamResolvingOverlay(
+                    palette = palette,
+                    onCancel = {
+                        resolveStreamJob?.cancel()
+                        resolveStreamJob = null
+                        isResolvingStream = false
                     }
-                }
+                )
             }
         }
     }
@@ -1252,85 +668,845 @@ fun YourTubeScreen(
     // Pinned Channel Context Dialog
     val channelMenuTarget = selectedChannelForMenu
     if (channelMenuTarget != null) {
-        val closeFocus = remember { FocusRequester() }
-        Dialog(
-            onDismissRequest = { selectedChannelForMenu = null },
-            properties = NexusDialogProperties
+        YourTubeChannelMenuDialog(
+            target = channelMenuTarget,
+            smartTubeInstalled = installInfo.installed,
+            palette = palette,
+            onOpenInSmartTube = {
+                selectedChannelForMenu = null
+                SmartTubeBridge.openChannel(context, channelMenuTarget.channelId, settings.smartTubeChannel)
+            },
+            onUnpin = {
+                val updated = pinnedChannels.filterNot { it.channelId == channelMenuTarget.channelId }
+                pinnedChannels = updated
+                store.saveYouTubeChannels(updated)
+                if (selectedChannelId == channelMenuTarget.channelId) selectedChannelId = null
+                selectedChannelForMenu = null
+            },
+            onDismiss = { selectedChannelForMenu = null }
+        )
+    }
+}
+
+@Composable
+private fun YourTubePinBar(
+    visible: Boolean,
+    pinInput: String,
+    isPinning: Boolean,
+    palette: NexusPalette,
+    onPinInputChange: (String) -> Unit,
+    onSubmitPin: (String) -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+        exit = fadeOut(tween(110)) + shrinkVertically(tween(140))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(metrics.radiusXl))
+                .background(palette.cardSurfaceBase.copy(alpha = 0.84f))
+                .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
         ) {
-            NexusResponsiveDialogHost {
-                val menuMetrics = LocalNexusMetrics.current
-                val menuTokens = LocalNexusTokens.current
-                BackHandler { selectedChannelForMenu = null }
-                TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf(channelMenuTarget.channelId))
+            TvGlassTextField(
+                value = pinInput,
+                onValueChange = onPinInputChange,
+                placeholder = "Enter @handle, youtube.com/@channel, or UC... ID to pin",
+                palette = palette,
+                fontSize = metrics.bodySp,
+                cornerRadius = metrics.radiusSm,
+                horizontalPadding = metrics.gapMd,
+                verticalPadding = metrics.gapSm,
+                backgroundColor = Color(0x4A000000),
+                imeAction = ImeAction.Done,
+                qrFieldLabel = "YourTube Channel",
+                onSubmitText = onSubmitPin,
+                modifier = Modifier.weight(1f)
+            )
+            YourTubeActionChip(
+                label = if (isPinning) "Pinning..." else "Pin Channel",
+                icon = "CHECK",
+                palette = palette,
+                highlighted = true
+            ) {
+                onSubmitPin(pinInput)
+            }
+        }
+    }
+}
+
+@Composable
+private fun YourTubeFilterRibbons(
+    activeSearchLabel: String,
+    selectedChannelId: String?,
+    hasClearSearchChip: Boolean,
+    pinnedChannels: List<YourTubeChannelPin>,
+    recentSearches: List<String>,
+    palette: NexusPalette,
+    onClearFilter: () -> Unit,
+    onSelectCategory: (label: String, query: String) -> Unit,
+    onToggleChannel: (String) -> Unit,
+    onOpenChannelMenu: (YourTubeChannelPin) -> Unit,
+    onSelectRecentSearch: (String) -> Unit,
+    onRemoveRecentSearch: (String) -> Unit,
+    onClearAllRecentSearches: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    val pillsRowState = rememberLazyListState()
+    val recentRowState = rememberLazyListState()
+
+    LazyRow(
+        state = pillsRowState,
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+        verticalAlignment = Alignment.CenterVertically,
+        contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvDpadScrollContainer(pillsRowState, isVertical = false)
+    ) {
+        if (hasClearSearchChip) {
+            item(key = "clear_search_chip") {
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = metrics.scaledDp(99f), onClick = onClearFilter)
+                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                ) {
+                    VectorIcon("CLOSE", palette.accent, Modifier.size(metrics.iconSm))
+                    Text(
+                        text = "Home (${activeSearchLabel.ifBlank { "Channel" }})",
+                        color = palette.accent,
+                        fontSize = metrics.labelSp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        items(YOURTUBE_DISCOVERY_CATEGORIES.size) { idx ->
+            val (label, query) = YOURTUBE_DISCOVERY_CATEGORIES[idx]
+            val isSelected = activeSearchLabel.equals(label, ignoreCase = true)
+            CinemaFloatingTabPill(
+                label = label,
+                isSelected = isSelected,
+                palette = palette,
+                onClick = { onSelectCategory(label, query) }
+            )
+        }
+
+        items(pinnedChannels.size) { idx ->
+            val ch = pinnedChannels[idx]
+            val isSelected = selectedChannelId == ch.channelId
+            Row(
+                modifier = Modifier
+                    .tvGlassFocusable(
+                        palette = palette,
+                        isSelected = isSelected,
+                        cornerRadius = metrics.scaledDp(99f),
+                        onLongClick = { onOpenChannelMenu(ch) }
+                    ) {
+                        onToggleChannel(ch.channelId)
+                    }
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x66020507))
-                        .tvScrimDismiss { selectedChannelForMenu = null }
-                        .nexusDialogSafePadding(),
+                        .size(metrics.iconSm)
+                        .clip(CircleShape)
+                        .background(if (isSelected) palette.accent else Color.White.copy(alpha = 0.20f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .width(menuMetrics.dialogWidthCompact)
-                            .heightIn(max = menuMetrics.dialogMaxHeight)
-                            .clip(RoundedCornerShape(menuTokens.radiusXl))
-                            .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
-                            .tvModalSurface(onDismiss = { selectedChannelForMenu = null })
-                            .padding(menuMetrics.dialogInnerPad),
-                        verticalArrangement = Arrangement.spacedBy(menuMetrics.gapMd)
+                    Text(
+                        text = ch.title.firstOrNull()?.uppercase() ?: "Y",
+                        color = if (isSelected) Color.Black else Color.White,
+                        fontSize = metrics.microSp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = ch.title,
+                    color = if (isSelected) palette.accent else palette.textSecondary,
+                    fontSize = metrics.labelSp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
+    if (recentSearches.isNotEmpty() && activeSearchLabel.isBlank()) {
+        LazyRow(
+            state = recentRowState,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm),
+            verticalAlignment = Alignment.CenterVertically,
+            contentPadding = PaddingValues(horizontal = metrics.gapMd, vertical = metrics.gapSm),
+            modifier = Modifier
+                .fillMaxWidth()
+                .tvDpadScrollContainer(recentRowState, isVertical = false)
+        ) {
+            item(key = "rs_label") {
+                Text(
+                    text = "Recent Searches:",
+                    color = palette.textMuted,
+                    fontSize = metrics.captionSp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            items(recentSearches.size) { idx ->
+                val query = recentSearches[idx]
+                Row(
+                    modifier = Modifier
+                        .tvGlassFocusable(
+                            palette = palette,
+                            cornerRadius = metrics.radiusSm,
+                            borderlessWhenIdle = true,
+                            onLongClick = { onRemoveRecentSearch(query) }
+                        ) {
+                            onSelectRecentSearch(query)
+                        }
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                ) {
+                    VectorIcon("SEARCH", palette.textMuted, Modifier.size(metrics.iconXs))
+                    Text(
+                        text = query,
+                        color = palette.textSecondary,
+                        fontSize = metrics.captionSp,
+                        maxLines = 1
+                    )
+                }
+            }
+            item(key = "clear_rs") {
+                Box(
+                    modifier = Modifier
+                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true, onClick = onClearAllRecentSearches)
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
+                ) {
+                    Text(
+                        text = "Clear",
+                        color = palette.danger,
+                        fontSize = metrics.captionSp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YourTubeFeedStage(
+    isLoadingFeed: Boolean,
+    isSmartTubeMode: Boolean,
+    isHomeStartPage: Boolean,
+    activeSearchLabel: String,
+    selectedChannelId: String?,
+    videos: List<YourTubeVideoItem>,
+    cwPreviewList: List<YourTubeVideoItem>,
+    totalRecentWatches: Int,
+    recentWatchesById: Map<String, YourTubeVideoItem>,
+    resultsGridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    palette: NexusPalette,
+    modifier: Modifier = Modifier,
+    onPlayVideo: (YourTubeVideoItem) -> Unit,
+    onRemoveRecentWatch: (String) -> Unit,
+    onClearAllRecentWatches: () -> Unit,
+    onBrowseTrending: () -> Unit,
+    onOpenPinBar: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    val cwOnlyGridState = rememberLazyGridState()
+
+    Box(modifier = modifier) {
+        when {
+            isLoadingFeed -> {
+                YourTubeShimmerLoadingGrid(palette = palette, label = "Loading YourTube video feeds...")
+            }
+
+            videos.isEmpty() && cwPreviewList.isNotEmpty() && activeSearchLabel.isBlank() && selectedChannelId == null -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = metrics.gapMd),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                         ) {
+                            VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
                             Text(
-                                text = channelMenuTarget.title,
+                                text = "Continue Watching",
                                 color = palette.textPrimary,
-                                fontSize = menuMetrics.headingSp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                fontSize = metrics.headingSp,
+                                fontWeight = FontWeight.Bold
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(menuMetrics.badgeSquareSize)
-                                    .focusRequester(closeFocus)
-                                    .cinemaCircleFocusable(palette.accent) { selectedChannelForMenu = null },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                VectorIcon("CLOSE", Color.White, Modifier.size(menuMetrics.iconSm))
-                            }
-                        }
-                        if (installInfo.installed) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = menuMetrics.radiusMd) {
-                                        selectedChannelForMenu = null
-                                        SmartTubeBridge.openChannel(context, channelMenuTarget.channelId, settings.smartTubeChannel)
-                                    }
-                                    .padding(horizontal = menuMetrics.gapMd, vertical = menuMetrics.gapSm)
-                            ) {
-                                Text("Open Channel in SmartTube", color = palette.textPrimary, fontSize = menuMetrics.bodySp, fontWeight = FontWeight.SemiBold)
-                            }
                         }
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .tvGlassFocusable(palette = palette, cornerRadius = menuMetrics.radiusMd) {
-                                    val updated = pinnedChannels.filterNot { it.channelId == channelMenuTarget.channelId }
-                                    pinnedChannels = updated
-                                    store.saveYouTubeChannels(updated)
-                                    if (selectedChannelId == channelMenuTarget.channelId) selectedChannelId = null
-                                    selectedChannelForMenu = null
+                                .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true, onClick = onClearAllRecentWatches)
+                                .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
+                        ) {
+                            Text("Clear All", color = palette.danger, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    LazyVerticalGrid(
+                        state = cwOnlyGridState,
+                        columns = GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                        verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                        contentPadding = PaddingValues(start = metrics.gapMd, end = metrics.gapMd, top = metrics.gapSm, bottom = metrics.gapLg),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .tvDpadScrollContainer(cwOnlyGridState)
+                    ) {
+                        gridItemsIndexed(cwPreviewList, key = { _, v -> "cw_${v.videoId}" }) { _, video ->
+                            YourTubeVideoCard(
+                                video = video,
+                                palette = palette,
+                                onClick = { onPlayVideo(video) },
+                                onLongClick = { onRemoveRecentWatch(video.videoId) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            videos.isEmpty() -> {
+                YourTubeWelcomeTheater(
+                    isSmartTubeMode = isSmartTubeMode,
+                    palette = palette,
+                    onBrowseTrending = onBrowseTrending,
+                    onOpenPinBar = onOpenPinBar,
+                    onOpenSettings = onOpenSettings
+                )
+            }
+
+            else -> {
+                LazyVerticalGrid(
+                    state = resultsGridState,
+                    columns = GridCells.Fixed(3),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                    verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+                    contentPadding = PaddingValues(start = metrics.gapMd, end = metrics.gapMd, top = metrics.gapSm, bottom = metrics.gapLg),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .tvDpadScrollContainer(resultsGridState)
+                ) {
+                    if (isHomeStartPage && cwPreviewList.isNotEmpty()) {
+                        item(key = "home_cw_header", span = { GridItemSpan(3) }) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = metrics.gapXs / 2),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+                                ) {
+                                    VectorIcon("PLAY", palette.accent, Modifier.size(metrics.iconSm))
+                                    Text(
+                                        text = "Continue Watching ($totalRecentWatches)",
+                                        color = palette.textPrimary,
+                                        fontSize = metrics.headingSp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
+                                Box(
+                                    modifier = Modifier
+                                        .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, borderlessWhenIdle = true, onClick = onClearAllRecentWatches)
+                                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs)
+                                ) {
+                                    Text("Clear All", color = palette.danger, fontSize = metrics.captionSp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        gridItemsIndexed(cwPreviewList, key = { _, v -> "home_rw_${v.videoId}" }) { _, video ->
+                            YourTubeVideoCard(
+                                video = video,
+                                palette = palette,
+                                onClick = { onPlayVideo(video) },
+                                onLongClick = { onRemoveRecentWatch(video.videoId) }
+                            )
+                        }
+                        item(key = "home_feed_header", span = { GridItemSpan(3) }) {
+                            Text(
+                                text = "Latest Feeds",
+                                color = palette.textSecondary,
+                                fontSize = metrics.bodySp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = metrics.gapSm, bottom = metrics.gapXs / 2)
+                            )
+                        }
+                    }
+
+                    gridItemsIndexed(videos, key = { _, v -> v.videoId }) { _, video ->
+                        val savedWatch = recentWatchesById[video.videoId]
+                        val displayVideo = if (savedWatch != null && savedWatch.lastPositionMs > 5_000L) {
+                            video.copy(
+                                lastPositionMs = savedWatch.lastPositionMs,
+                                durationMs = maxOf(video.durationMs, savedWatch.durationMs)
+                            )
+                        } else {
+                            video
+                        }
+                        YourTubeVideoCard(
+                            video = displayVideo,
+                            palette = palette,
+                            onClick = { onPlayVideo(displayVideo) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YourTubeCommandBar(
+    searchQuery: String,
+    showPinBar: Boolean,
+    isSmartTubeMode: Boolean,
+    installInfo: tv.shree.nexus.engine.SmartTubeInstallInfo,
+    pluginStatus: tv.shree.nexus.engine.YourTubePluginStatus,
+    smartTubeUpdateState: SmartTubeUpdateUiState,
+    settings: NexusSettingsState,
+    palette: NexusPalette,
+    store: NexusStore,
+    onSearchQueryChange: (String) -> Unit,
+    onSubmitSearch: (String) -> Unit,
+    onOpenQrDialog: () -> Unit,
+    onTogglePinBar: () -> Unit,
+    onUpdateSettings: (NexusSettingsState) -> Unit,
+    onErrorBanner: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val metrics = LocalNexusMetrics.current
+    val scope = rememberCoroutineScope()
+    val isOpenYt = tv.shree.nexus.ui.components.LocalAppUiStyle.current != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+    ) {
+        // YourTube Brand Header (unboxed inline in Top Bar / Editorial Rail, capsule in Classic Cards)
+        Box(
+            modifier = Modifier
+                .then(
+                    if (isOpenYt) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .clip(RoundedCornerShape(metrics.radiusPill))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(palette.accent.copy(alpha = 0.24f), palette.cardSurfaceBase.copy(alpha = 0.56f))
+                                )
+                            )
+                    }
+                )
+                .padding(horizontal = if (isOpenYt) metrics.gapXs else metrics.gapMd, vertical = metrics.gapXs),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+            ) {
+                VectorIcon("YOUTUBE", palette.accent, Modifier.size(metrics.iconSm))
+                Text(
+                    text = "YourTube",
+                    color = palette.textPrimary,
+                    fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
+                    fontSize = metrics.headingSp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Wide Search Surface aligned with active UI Layout Mode
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(if (isOpenYt) 0.dp else metrics.radiusPill))
+                .background(
+                    if (isOpenYt) Color.Transparent else palette.cardSurfaceBase.copy(alpha = 0.62f)
+                )
+                .padding(horizontal = if (isOpenYt) metrics.gapXs else metrics.gapMd, vertical = metrics.gapXs / 2),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
+        ) {
+            VectorIcon("SEARCH", palette.accent, Modifier.size(metrics.iconSm))
+            TvGlassTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = "Search videos, paste link, or @channel...",
+                palette = palette,
+                fontSize = metrics.bodySp,
+                cornerRadius = metrics.radiusSm,
+                horizontalPadding = metrics.gapSm,
+                verticalPadding = metrics.gapXs,
+                backgroundColor = Color.Transparent,
+                imeAction = ImeAction.Search,
+                enableQrInput = false,
+                onSubmitText = onSubmitSearch,
+                modifier = Modifier.weight(1f)
+            )
+            if (searchQuery.isNotBlank()) {
+                YourTubeActionChip(
+                    label = "Go",
+                    icon = "SEARCH",
+                    palette = palette,
+                    highlighted = true
+                ) {
+                    onSubmitSearch(searchQuery)
+                }
+            }
+        }
+
+        YourTubeActionChip(
+            label = "QR Search",
+            icon = "QR_CODE",
+            palette = palette,
+            highlighted = false,
+            onClick = onOpenQrDialog
+        )
+
+        YourTubeActionChip(
+            label = if (showPinBar) "Close" else "Pin",
+            icon = if (showPinBar) "CLOSE" else "PLUS",
+            palette = palette,
+            highlighted = showPinBar,
+            onClick = onTogglePinBar
+        )
+
+        YourTubeActionChip(
+            label = if (isSmartTubeMode) {
+                if (installInfo.installed) "SmartTube" else "ST Mode"
+            } else {
+                if (pluginStatus.isInstalled) "In-App" else ".dex Mode"
+            },
+            icon = "YOUTUBE",
+            palette = palette,
+            highlighted = true
+        ) {
+            val nextMode = if (isSmartTubeMode) YourTubeMode.IN_APP_DEX else YourTubeMode.SMARTTUBE_HYBRID
+            onUpdateSettings(settings.copy(youtubeModeId = nextMode.id))
+            Toast.makeText(context, "YourTube Engine: ${nextMode.label}", Toast.LENGTH_SHORT).show()
+        }
+
+        if (isSmartTubeMode) {
+            when (smartTubeUpdateState) {
+                is SmartTubeUpdateUiState.Checking -> {
+                    YourTubeActionChip("Checking...", "REFRESH", palette, false) {}
+                }
+                is SmartTubeUpdateUiState.Downloading -> {
+                    val pct = (smartTubeUpdateState.progress * 100).toInt()
+                    YourTubeActionChip("Cancel $pct%", "CLOSE", palette, true) {
+                        SmartTubeBridge.cancelDownload()
+                    }
+                }
+                is SmartTubeUpdateUiState.UpdateAvailable -> {
+                    YourTubeActionChip("Update ST", "DOWNLOAD", palette, true) {
+                        SmartTubeBridge.startDownloadAndInstall(context, smartTubeUpdateState.release)
+                    }
+                }
+                is SmartTubeUpdateUiState.PermissionRequired -> {
+                    YourTubeActionChip("Allow", "SETTINGS", palette, true) {
+                        AppUpdaterEngine.openUnknownSourcesSettings(context)
+                    }
+                }
+                else -> {
+                    if (installInfo.installed) {
+                        YourTubeActionChip("Launch ST", "PLAY", palette, true) {
+                            SmartTubeBridge.launchHome(context, settings.smartTubeChannel)
+                        }
+                    } else {
+                        YourTubeActionChip("Install ST", "DOWNLOAD", palette, true) {
+                            scope.launch {
+                                val res = SmartTubeBridge.checkLatestRelease(context, settings.smartTubeChannel)
+                                if (res is SmartTubeUpdateUiState.UpdateAvailable) {
+                                    SmartTubeBridge.startDownloadAndInstall(context, res.release)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            YourTubeActionChip(
+                label = when {
+                    pluginStatus.isSyncing -> "Syncing..."
+                    pluginStatus.isInstalled -> "Sync .dex"
+                    else -> "Get .dex"
+                },
+                icon = if (pluginStatus.isInstalled) "REFRESH" else "DOWNLOAD",
+                palette = palette,
+                highlighted = !pluginStatus.isInstalled
+            ) {
+                if (!pluginStatus.isSyncing) {
+                    scope.launch {
+                        val res = YourTubePluginLoader.ensurePluginSynced(
+                            context = context,
+                            store = store,
+                            repoSlugRaw = settings.mediaPluginRepo,
+                            force = true
+                        )
+                        res.onSuccess {
+                            Toast.makeText(context, "YourTube .dex engine synced", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            onErrorBanner(err.message ?: "Plugin sync failed")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YourTubeWelcomeTheater(
+    isSmartTubeMode: Boolean,
+    palette: NexusPalette,
+    onBrowseTrending: () -> Unit,
+    onOpenPinBar: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    val isOpenWelcome = tv.shree.nexus.ui.components.LocalAppUiStyle.current != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (isOpenWelcome) {
+                    Modifier.padding(horizontal = metrics.gapSm, vertical = metrics.gapLg)
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(metrics.radiusXl))
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    palette.accent.copy(alpha = 0.14f),
+                                    palette.cardSurfaceBase.copy(alpha = 0.56f),
+                                    palette.bgBottom.copy(alpha = 0.70f)
+                                )
+                            )
+                        )
+                        .padding(metrics.scaledDp(28f))
+                }
+            ),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.Start
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(metrics.scaledDp(52f))
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.10f))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                VectorIcon("YOUTUBE", palette.accent, Modifier.size(metrics.iconMd))
+            }
+            Column {
+                Text(
+                    text = "YourTube Cinema Hub",
+                    color = palette.textPrimary,
+                    fontFamily = tv.shree.nexus.ui.components.NexusDisplayFont,
+                    fontSize = metrics.heroTitleSp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = if (isSmartTubeMode) "SmartTube Hybrid • Zero Background RAM" else "Native Engine • AI Video & Audio Enhancer",
+                    color = palette.accent,
+                    fontSize = metrics.labelSp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        Spacer(Modifier.height(metrics.gapMd))
+        Text(
+            text = "Select any category pill above, search for videos, or pin your favorite @channels to create your customized TV feed.",
+            color = palette.textSecondary,
+            fontSize = metrics.bodySp,
+            lineHeight = metrics.scaledSp(18f)
+        )
+        Spacer(Modifier.height(metrics.gapLg))
+        Row(horizontalArrangement = Arrangement.spacedBy(metrics.gapMd)) {
+            YourTubeActionChip(
+                label = "Browse Trending",
+                icon = "PLAY",
+                palette = palette,
+                highlighted = true,
+                onClick = onBrowseTrending
+            )
+            YourTubeActionChip(
+                label = "Pin a Channel",
+                icon = "PLUS",
+                palette = palette,
+                highlighted = false,
+                onClick = onOpenPinBar
+            )
+            YourTubeActionChip(
+                label = "Settings",
+                icon = "SETTINGS",
+                palette = palette,
+                highlighted = false,
+                onClick = onOpenSettings
+            )
+        }
+    }
+}
+
+@Composable
+private fun YourTubeStreamResolvingOverlay(
+    palette: NexusPalette,
+    onCancel: () -> Unit
+) {
+    val metrics = LocalNexusMetrics.current
+    val cancelResolveFocus = remember { FocusRequester() }
+    BackHandler(enabled = true, onBack = onCancel)
+    TvModalFocusAnchor(focusRequester = cancelResolveFocus, enabled = true, keys = arrayOf("ytResolving"))
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x66020507))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            }
+            .tvFocusTrap(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(metrics.gapMd),
+            modifier = Modifier
+                .clip(RoundedCornerShape(metrics.radiusXl))
+                .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                .padding(horizontal = metrics.gapLg, vertical = metrics.gapLg)
+        ) {
+            CircularProgressIndicator(color = palette.accent, modifier = Modifier.size(metrics.badgeSquareSize))
+            Text(
+                text = "Preparing HD/4K cinema stream...",
+                color = palette.textPrimary,
+                fontSize = metrics.headingSp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Box(
+                modifier = Modifier
+                    .focusRequester(cancelResolveFocus)
+                    .tvGlassFocusable(palette = palette, cornerRadius = metrics.radiusSm, onClick = onCancel)
+                    .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
+            ) {
+                Text("Cancel", color = palette.textSecondary, fontSize = metrics.labelSp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun YourTubeChannelMenuDialog(
+    target: YourTubeChannelPin,
+    smartTubeInstalled: Boolean,
+    palette: NexusPalette,
+    onOpenInSmartTube: () -> Unit,
+    onUnpin: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val closeFocus = remember { FocusRequester() }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = NexusDialogProperties
+    ) {
+        NexusResponsiveDialogHost {
+            val menuMetrics = LocalNexusMetrics.current
+            val menuTokens = LocalNexusTokens.current
+            BackHandler(onBack = onDismiss)
+            TvModalFocusAnchor(focusRequester = closeFocus, enabled = true, keys = arrayOf(target.channelId))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x66020507))
+                    .tvScrimDismiss(onDismiss = onDismiss)
+                    .nexusDialogSafePadding(),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(menuMetrics.dialogWidthCompact)
+                        .heightIn(max = menuMetrics.dialogMaxHeight)
+                        .clip(RoundedCornerShape(menuTokens.radiusXl))
+                        .background(palette.cardSurfaceBase.copy(alpha = 0.96f))
+                        .tvModalSurface(onDismiss = onDismiss)
+                        .padding(menuMetrics.dialogInnerPad),
+                    verticalArrangement = Arrangement.spacedBy(menuMetrics.gapMd)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = target.title,
+                            color = palette.textPrimary,
+                            fontSize = menuMetrics.headingSp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(menuMetrics.badgeSquareSize)
+                                .focusRequester(closeFocus)
+                                .cinemaCircleFocusable(palette.accent, onClick = onDismiss),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            VectorIcon("CLOSE", Color.White, Modifier.size(menuMetrics.iconSm))
+                        }
+                    }
+                    if (smartTubeInstalled) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvGlassFocusable(palette = palette, isSelected = true, cornerRadius = menuMetrics.radiusMd, onClick = onOpenInSmartTube)
                                 .padding(horizontal = menuMetrics.gapMd, vertical = menuMetrics.gapSm)
                         ) {
-                            Text("Unpin Channel", color = palette.danger, fontSize = menuMetrics.bodySp, fontWeight = FontWeight.SemiBold)
+                            Text("Open Channel in SmartTube", color = palette.textPrimary, fontSize = menuMetrics.bodySp, fontWeight = FontWeight.SemiBold)
                         }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvGlassFocusable(palette = palette, cornerRadius = menuMetrics.radiusMd, onClick = onUnpin)
+                            .padding(horizontal = menuMetrics.gapMd, vertical = menuMetrics.gapSm)
+                    ) {
+                        Text("Unpin Channel", color = palette.danger, fontSize = menuMetrics.bodySp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1448,17 +1624,19 @@ private fun YourTubeVideoCard(
         }
     }
 
+    val isOpenCard = tv.shree.nexus.ui.components.LocalAppUiStyle.current != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC
     Column(
         modifier = modifier
             .fillMaxWidth()
             .tvGlassFocusable(
                 palette = palette,
                 cornerRadius = metrics.radiusMd,
+                borderlessWhenIdle = isOpenCard,
                 onLongClick = onLongClick,
                 onFocusStateChanged = { isFocused = it },
                 onClick = onClick
             )
-            .padding(metrics.gapSm),
+            .padding(if (isOpenCard) metrics.gapXs else metrics.gapSm),
         verticalArrangement = Arrangement.spacedBy(metrics.gapSm)
     ) {
         // 16:9 Thumbnail Box

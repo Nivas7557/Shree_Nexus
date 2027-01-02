@@ -97,13 +97,11 @@ fun NexusSidebar(
     val activeItemRequester = resolveRequester(currentDestination)
 
     val railAlphaStart = when (uiStyle) {
-        AppUiStyleMode.OPEN_CANVAS -> if (palette.oledBlackMode) 0.72f else 0.36f
-        AppUiStyleMode.PILL_GLASS -> if (palette.oledBlackMode) 0.80f else 0.56f
+        AppUiStyleMode.OPEN_CANVAS, AppUiStyleMode.TOP_DOCK -> if (palette.oledBlackMode) 0.72f else 0.30f
         AppUiStyleMode.CINEMA_CLASSIC -> if (palette.oledBlackMode) 0.90f else 0.78f
     }
     val railAlphaMid = when (uiStyle) {
-        AppUiStyleMode.OPEN_CANVAS -> if (palette.oledBlackMode) 0.36f else 0.14f
-        AppUiStyleMode.PILL_GLASS -> if (palette.oledBlackMode) 0.44f else 0.28f
+        AppUiStyleMode.OPEN_CANVAS, AppUiStyleMode.TOP_DOCK -> if (palette.oledBlackMode) 0.32f else 0.10f
         AppUiStyleMode.CINEMA_CLASSIC -> if (palette.oledBlackMode) 0.56f else 0.42f
     }
 
@@ -321,11 +319,7 @@ private fun SidebarNavItem(
     val uiStyle = LocalAppUiStyle.current
     var isFocused by remember { mutableStateOf(false) }
 
-    val navCorner = when (uiStyle) {
-        AppUiStyleMode.PILL_GLASS -> tokens.radiusPill
-        AppUiStyleMode.OPEN_CANVAS -> tokens.radiusMd
-        AppUiStyleMode.CINEMA_CLASSIC -> tokens.radiusLg
-    }
+    val navCorner = if (uiStyle == AppUiStyleMode.CINEMA_CLASSIC) tokens.radiusLg else tokens.radiusMd
 
     val slideX by animateDpAsState(
         targetValue = when {
@@ -391,7 +385,7 @@ private fun SidebarNavItem(
             )
             // Crisp horizontal light wash fading gently across the active or focused navigation row
             .then(
-                if (!compactRail && (isSelected || isFocused) && uiStyle != AppUiStyleMode.PILL_GLASS) {
+                if (!compactRail && (isSelected || isFocused)) {
                     Modifier.background(
                         brush = Brush.horizontalGradient(
                             colors = listOf(
@@ -751,5 +745,259 @@ private fun formatCurrentClock12Hour(): Pair<String, String> {
     val amPm = if (hour24 < 12) "AM" else "PM"
     return String.format(Locale.US, "%02d:%02d", hour12, minute) to amPm
 }
+
+/**
+ * Full-Width Floating Top Navigation Bar for [AppUiStyleMode.TOP_DOCK] (tvOS / Google TV inspired).
+ * Frees 100% of screen width for media, Live TV, browser, and unboxed workspace screens.
+ * - Left: Compact frameless Srinivas signature mark
+ * - Center: Pure borderless horizontal typography tabs with sliding luminous underline (zero boxes!)
+ * - Right: Prominent HH:MM digital clock with exact ½-size superscript AM/PM
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun NexusTopBar(
+    currentDestination: NavDestination,
+    palette: NexusPalette,
+    savedStreamsCount: Int,
+    animateLogo: Boolean = false,
+    externalFocusRequester: FocusRequester? = null,
+    onFocusWithinChanged: (Boolean) -> Unit = {},
+    onEnterWorkspace: (NavDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val metrics = LocalNexusMetrics.current
+    val tokens = LocalNexusTokens.current
+    val navRequesters = remember { NavDestination.entries.associateWith { FocusRequester() } }
+    val orderedDestinations = remember {
+        listOf(
+            NavDestination.LIVE_TV,
+            NavDestination.VIDEO,
+            NavDestination.YOUTUBE,
+            NavDestination.FILES,
+            NavDestination.BROWSER,
+            NavDestination.SETTINGS
+        )
+    }
+    fun resolveReq(dest: NavDestination): FocusRequester =
+        if (currentDestination == dest && externalFocusRequester != null) externalFocusRequester else navRequesters.getValue(dest)
+    val activeReq = resolveReq(currentDestination)
+
+    var clockPair by remember { mutableStateOf(formatCurrentClock12Hour()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            clockPair = formatCurrentClock12Hour()
+            val nowMs = System.currentTimeMillis()
+            delay((60_000L - (nowMs % 60_000L)).coerceIn(250L, 60_000L) + 120L)
+        }
+    }
+    val (timeText, amPmText) = clockPair
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .tvDpadIsolate()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.88f) else palette.solidBg.copy(alpha = 0.72f),
+                        if (palette.oledBlackMode) Color.Black.copy(alpha = 0.44f) else palette.bgMid.copy(alpha = 0.24f),
+                        Color.Transparent
+                    )
+                )
+            )
+            .onFocusChanged { onFocusWithinChanged(it.hasFocus) }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(metrics.scaledDp(62f, min = 52f, max = 72f))
+                .padding(horizontal = metrics.padH),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(metrics.gapLg)
+        ) {
+            // Left: Compact frameless Srinivas signature mark
+            SrinivasSignatureLogo(
+                palette = palette,
+                subtitle = "",
+                animate = animateLogo,
+                modifier = Modifier.width(metrics.scaledDp(118f, min = 88f, max = 148f))
+            )
+
+            // Center: Open floating typography navigation tabs (zero boxes, zero pills)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .focusProperties {
+                        enter = { activeReq }
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                    }
+                    .tvFocusMemory(),
+                horizontalArrangement = Arrangement.spacedBy(metrics.gapLg, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                orderedDestinations.forEachIndexed { idx, dest ->
+                    val isSelected = currentDestination == dest
+                    val leftReq = orderedDestinations.getOrNull(idx - 1)?.let { resolveReq(it) }
+                    val rightReq = orderedDestinations.getOrNull(idx + 1)?.let { resolveReq(it) }
+                    var isFocused by remember { mutableStateOf(false) }
+
+                    val shortTitle = when (dest) {
+                        NavDestination.LIVE_TV -> "Live TV"
+                        NavDestination.VIDEO -> "Videos"
+                        NavDestination.YOUTUBE -> "YourTube"
+                        NavDestination.FILES -> "Files"
+                        NavDestination.BROWSER -> "ShreeSurf"
+                        NavDestination.SETTINGS -> "Settings"
+                    }
+                    val underlineWidth by animateDpAsState(
+                        targetValue = when {
+                            isFocused -> metrics.scaledDp(36f, 26f, 48f)
+                            isSelected -> metrics.scaledDp(24f, 18f, 32f)
+                            else -> 0.dp
+                        },
+                        animationSpec = spring(dampingRatio = 1.0f, stiffness = 400f),
+                        label = "topBarTabUnderline"
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("top_nav_${dest.name.lowercase()}")
+                            .focusProperties {
+                                left = leftReq ?: FocusRequester.Cancel
+                                right = rightReq ?: FocusRequester.Cancel
+                                up = FocusRequester.Cancel
+                                down = FocusRequester.Cancel
+                            }
+                            .onPreviewKeyEvent { event ->
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        if (event.type == KeyEventType.KeyDown && leftReq != null) {
+                                            runCatching { leftReq.requestFocus() }
+                                        }
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        if (event.type == KeyEventType.KeyDown && rightReq != null) {
+                                            runCatching { rightReq.requestFocus() }
+                                        }
+                                        true
+                                    }
+                                    Key.DirectionUp, Key.DirectionDown -> true
+                                    else -> false
+                                }
+                            }
+                            .focusRequester(resolveReq(dest))
+                            .tvInteractive(
+                                onFocusStateChanged = { isFocused = it },
+                                onClick = { onEnterWorkspace(dest) }
+                            )
+                            .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(metrics.scaledDp(4f, 2.5f, 5.5f))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.gapXs)
+                        ) {
+                            Text(
+                                text = shortTitle,
+                                color = when {
+                                    isFocused -> Color.White
+                                    isSelected -> palette.accent
+                                    else -> palette.textSecondary.copy(alpha = 0.86f)
+                                },
+                                fontFamily = NexusDisplayFont,
+                                fontSize = if (isFocused) metrics.headingSp else metrics.bodySp,
+                                fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            if (dest == NavDestination.VIDEO && savedStreamsCount > 0) {
+                                Text(
+                                    text = "$savedStreamsCount",
+                                    color = palette.accent,
+                                    fontFamily = NexusMonoFont,
+                                    fontSize = metrics.microSp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(underlineWidth)
+                                .height(metrics.scaledDp(2.5f, 2f, 3.5f))
+                                .clip(RoundedCornerShape(tokens.radiusPill))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        if (isFocused) listOf(Color.White, palette.accent) else listOf(palette.accent, palette.secondary)
+                                    )
+                                )
+                        )
+                    }
+                }
+            }
+
+            // Right: Bold HH:MM digital clock with exact ½-size superscript AM/PM
+            val timeSp = metrics.scaledSp(26f, min = 20f, max = 34f)
+            val amPmSp = timeSp * 0.5f
+            val clockAnnotated = remember(timeText, amPmText, timeSp, amPmSp, palette.accent, palette.textPrimary) {
+                buildAnnotatedString {
+                    withStyle(
+                        SpanStyle(
+                            color = palette.textPrimary,
+                            fontFamily = NexusDisplayFont,
+                            fontSize = timeSp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp
+                        )
+                    ) { append(timeText) }
+                    withStyle(SpanStyle(fontSize = timeSp * 0.16f)) { append(" ") }
+                    withStyle(
+                        SpanStyle(
+                            color = palette.accent.copy(alpha = 0.92f),
+                            fontFamily = NexusDisplayFont,
+                            fontSize = amPmSp,
+                            fontWeight = FontWeight.SemiBold,
+                            baselineShift = BaselineShift.Superscript,
+                            letterSpacing = 0.7.sp
+                        )
+                    ) { append(amPmText) }
+                }
+            }
+            Text(
+                text = clockAnnotated,
+                style = TextStyle(
+                    fontFamily = NexusDisplayFont,
+                    fontSize = timeSp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.testTag("topbar_digital_clock")
+            )
+        }
+
+        // Whisper-thin luminous horizon line beneath the floating top navigation bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(metrics.hairlineWidth)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.14f),
+                            palette.accent.copy(alpha = 0.36f),
+                            Color.White.copy(alpha = 0.14f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+    }
+}
+
 
 

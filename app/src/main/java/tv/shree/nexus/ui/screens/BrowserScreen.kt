@@ -607,13 +607,11 @@ private fun BrowserDesktopHeader(
     val isStartPage = session.isStartPage
     val barGap = metrics.browserGap
     val tabStripBg = when (browserUiStyle) {
-        AppUiStyleMode.OPEN_CANVAS -> Color.Transparent
-        AppUiStyleMode.PILL_GLASS -> lerp(palette.bgTop, Color(0xFF040709), 0.25f).copy(alpha = 0.48f)
+        AppUiStyleMode.TOP_DOCK, AppUiStyleMode.OPEN_CANVAS -> Color.Transparent
         AppUiStyleMode.CINEMA_CLASSIC -> lerp(palette.bgTop, Color(0xFF040709), 0.36f).copy(alpha = 0.92f)
     }
     val commandBarBg = when (browserUiStyle) {
-        AppUiStyleMode.OPEN_CANVAS -> lerp(palette.cardSurfaceBase, palette.bgMid, 0.30f).copy(alpha = 0.36f)
-        AppUiStyleMode.PILL_GLASS -> lerp(palette.cardSurfaceBase, palette.bgMid, 0.22f).copy(alpha = 0.58f)
+        AppUiStyleMode.TOP_DOCK, AppUiStyleMode.OPEN_CANVAS -> lerp(palette.cardSurfaceBase, palette.bgMid, 0.30f).copy(alpha = 0.34f)
         AppUiStyleMode.CINEMA_CLASSIC -> lerp(palette.cardSurfaceBase, palette.bgMid, 0.30f).copy(alpha = 0.94f)
     }
     val navBtnH = metrics.browserNavBtnHeight

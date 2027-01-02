@@ -208,8 +208,8 @@ class NexusStore(context: Context) {
                 ?: ThemeVibranceMode.BALANCED.id,
             crystalQualityModeId = prefs.getString("crystal_quality_mode", CrystalQualityMode.AUTO.id)
                 ?: CrystalQualityMode.AUTO.id,
-            appUiStyleModeId = prefs.getString("app_ui_style_mode", AppUiStyleMode.OPEN_CANVAS.id)
-                ?: AppUiStyleMode.OPEN_CANVAS.id,
+            appUiStyleModeId = prefs.getString("app_ui_style_mode", AppUiStyleMode.TOP_DOCK.id)
+                ?: AppUiStyleMode.TOP_DOCK.id,
             showLivePlayerStats = prefs.getBoolean("show_live_player_stats", false),
             oledBlackMode = prefs.getBoolean("oled_black_mode", false),
             dynamicAmbientTint = prefs.getBoolean("dynamic_ambient_tint", true),

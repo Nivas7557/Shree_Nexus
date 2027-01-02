@@ -142,6 +142,7 @@ import tv.shree.nexus.ui.components.NexusPalette
 import tv.shree.nexus.ui.components.NexusPhoneBottomNav
 import tv.shree.nexus.ui.components.NexusResponsiveDialogHost
 import tv.shree.nexus.ui.components.NexusSidebar
+import tv.shree.nexus.ui.components.NexusTopBar
 import tv.shree.nexus.ui.components.ProvideNexusDesignTokens
 import tv.shree.nexus.ui.components.TvDpadDirector
 import tv.shree.nexus.ui.components.TvModalFocusAnchor
@@ -1015,29 +1016,32 @@ fun ShreeNexusApp(
     val tokens = LocalNexusTokens.current
     val metrics = LocalNexusMetrics.current
     val usePhoneBottomNav = showSidebar && metrics.isCompact && !isLeanbackMode
-    val showLeftRail = showSidebar && !usePhoneBottomNav
+    val useTopBarNav = showSidebar && !usePhoneBottomNav && settings.appUiStyleMode == tv.shree.nexus.model.AppUiStyleMode.TOP_DOCK
+    val showLeftRail = showSidebar && !usePhoneBottomNav && !useTopBarNav
+    val hasPrimaryNavChrome = showLeftRail || useTopBarNav
     val phoneBottomNavReserve = if (usePhoneBottomNav) metrics.pctH(0.115f, 48.dp, 62.dp) else 0.dp
+    val topBarReserve = if (useTopBarNav) metrics.scaledDp(62f, min = 52f, max = 72f) else 0.dp
 
-    // Root step-by-step Back chain: always return to Left Side Panel first across every tab, then prompt before closing
+    // Root step-by-step Back chain: always return to primary nav chrome (Left Rail or Top Bar) first, then prompt before closing
     val isAtRootLevel = !showExitConfirmDialog &&
         !isLiveTvFullscreen &&
         !(currentDestination == NavDestination.VIDEO && activeSession != null && !isVideoMiniPopupDocked && !isInOsPipMode) &&
         !isBrowserFullWidth
     BackHandler(enabled = isAtRootLevel) {
-        if (showLeftRail && !isSidebarFocused) {
+        if (hasPrimaryNavChrome && !isSidebarFocused) {
             returnFocusToSidebar()
         } else {
             showExitConfirmDialog = true
         }
     }
-    // Wire Compose keyboard InputMode and initial sidebar focus recovery into TvRemoteBridge
-    DisposableEffect(showLeftRail, inputModeManager) {
+    // Wire Compose keyboard InputMode and initial nav focus recovery into TvRemoteBridge
+    DisposableEffect(hasPrimaryNavChrome, inputModeManager) {
         TvRemoteBridge.registerComposeHooks(
             onRequestKeyboardMode = {
                 runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
             },
             onEnsureComposeFocus = {
-                if (showLeftRail && !isSidebarFocused && !dpadDirector.hasOpenModal() && !dpadDirector.hasActiveWorkspaceFocus()) {
+                if (hasPrimaryNavChrome && !isSidebarFocused && !dpadDirector.hasOpenModal() && !dpadDirector.hasActiveWorkspaceFocus()) {
                     returnFocusToSidebar()
                 }
             }
@@ -1053,12 +1057,12 @@ fun ShreeNexusApp(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.rootGradient)
-            // Bubble-up Android TV remote handler: Menu/Guide or truly unfocused D-Pad keys snap cleanly to the rail
+            // Bubble-up Android TV remote handler: Menu/Guide or truly unfocused D-Pad keys snap cleanly to the nav chrome
             .onKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when (event.key) {
                     Key.Menu, Key.Guide -> {
-                        if (showLeftRail) {
+                        if (hasPrimaryNavChrome) {
                             returnFocusToSidebar()
                             true
                         } else {
@@ -1066,7 +1070,7 @@ fun ShreeNexusApp(
                         }
                     }
                     Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight, Key.DirectionCenter -> {
-                        if (showLeftRail && !isSidebarFocused && !dpadDirector.hasOpenModal() && !dpadDirector.hasActiveWorkspaceFocus()) {
+                        if (hasPrimaryNavChrome && !isSidebarFocused && !dpadDirector.hasOpenModal() && !dpadDirector.hasActiveWorkspaceFocus()) {
                             runCatching { inputModeManager.requestInputMode(InputMode.Keyboard) }
                             returnFocusToSidebar()
                             true
@@ -1085,7 +1089,7 @@ fun ShreeNexusApp(
             modifier = Modifier.fillMaxSize()
         )
 
-        val overscanMod = if (settings.leanbackOverscanSafeArea && showLeftRail) {
+        val overscanMod = if (settings.leanbackOverscanSafeArea && hasPrimaryNavChrome) {
             Modifier.padding(horizontal = tokens.overscanHorizontal, vertical = tokens.overscanVertical)
         } else {
             Modifier
@@ -1107,12 +1111,12 @@ fun ShreeNexusApp(
                 else -> expandedSidebarWidth
             }
             Box(modifier = Modifier.fillMaxSize()) {
-                // Pure Single-Active-Screen Workspace with constant bounds & locked directional exits (Back-only Sidebar return)
+                // Pure Single-Active-Screen Workspace with constant bounds & locked directional exits (Back-only nav return)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = workspaceStartPad, bottom = phoneBottomNavReserve)
-                        .tvWorkspaceFocusLock(enabled = showLeftRail, focusGate = workspaceFocusGate)
+                        .padding(start = workspaceStartPad, top = topBarReserve, bottom = phoneBottomNavReserve)
+                        .tvWorkspaceFocusLock(enabled = hasPrimaryNavChrome, focusGate = workspaceFocusGate)
                 ) {
                     if (currentDestination != NavDestination.BROWSER && currentDestination != NavDestination.VIDEO) {
                         // Fast opacity-only crossfade avoids heavy full-screen slide overdraw on ARMv7a TVs
@@ -1376,8 +1380,21 @@ fun ShreeNexusApp(
                     }
                 }
 
-                // Left Navigation Rail on TV/Tablets/Wide screens, or sleek Phone Bottom Bar on Compact Phones
-                if (showLeftRail) {
+                // Primary Navigation Chrome: Floating Top Bar (TOP_DOCK), Left Rail (OPEN_CANVAS / CLASSIC), or Phone Bottom Bar
+                if (useTopBarNav) {
+                    NexusTopBar(
+                        currentDestination = currentDestination,
+                        palette = palette,
+                        savedStreamsCount = savedStreams.size,
+                        animateLogo = settings.sidebarAnimateLogo,
+                        externalFocusRequester = sidebarFocusRequester,
+                        onFocusWithinChanged = { hasFocus -> isSidebarFocused = hasFocus },
+                        onEnterWorkspace = { dest -> enterWorkspaceFromSidebar(dest) },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(30f)
+                    )
+                } else if (showLeftRail) {
                     val railBgMod = if (useOverlayExpandRail && !shouldCollapseRail) {
                         Modifier.background(
                             Brush.horizontalGradient(
@@ -1461,8 +1478,8 @@ fun ShreeNexusApp(
                             .zIndex(48f)
                         else -> Modifier
                             .fillMaxSize()
-                            .padding(start = startInset, bottom = bottomMiniPad)
-                            .tvWorkspaceFocusLock(enabled = showLeftRail, focusGate = workspaceFocusGate)
+                            .padding(start = startInset, top = topBarReserve, bottom = bottomMiniPad)
+                            .tvWorkspaceFocusLock(enabled = hasPrimaryNavChrome, focusGate = workspaceFocusGate)
                     }
 
                     Box(modifier = hostMod) {

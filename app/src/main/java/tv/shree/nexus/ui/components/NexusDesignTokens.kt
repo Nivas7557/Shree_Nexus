@@ -59,50 +59,42 @@ data class NexusDesignTokens(
 
 val LocalNexusTokens = compositionLocalOf { NexusDesignTokens() }
 
-val LocalAppUiStyle = compositionLocalOf { AppUiStyleMode.OPEN_CANVAS }
+val LocalAppUiStyle = compositionLocalOf { AppUiStyleMode.TOP_DOCK }
 
 @Composable
 fun ProvideNexusDesignTokens(
     isLeanbackMode: Boolean = false,
-    uiStyleMode: AppUiStyleMode = AppUiStyleMode.OPEN_CANVAS,
+    uiStyleMode: AppUiStyleMode = AppUiStyleMode.TOP_DOCK,
     content: @Composable () -> Unit
 ) {
     val metrics = LocalNexusMetrics.current
     val tokens = remember(isLeanbackMode, uiStyleMode, metrics.canonicalWidth, metrics.canonicalHeight) {
-        val isPill = uiStyleMode == AppUiStyleMode.PILL_GLASS
+        val isOpen = uiStyleMode != AppUiStyleMode.CINEMA_CLASSIC
         val isClassic = uiStyleMode == AppUiStyleMode.CINEMA_CLASSIC
         NexusDesignTokens(
-            radiusSm = if (isPill) metrics.radiusSm * 1.4f else metrics.radiusSm,
-            radiusMd = if (isPill) metrics.radiusMd * 1.5f else metrics.radiusMd,
-            radiusLg = if (isPill) metrics.radiusLg * 1.65f else metrics.radiusLg,
-            radiusXl = if (isPill) metrics.radiusXl * 1.55f else metrics.radiusXl,
+            radiusSm = metrics.radiusSm,
+            radiusMd = metrics.radiusMd,
+            radiusLg = metrics.radiusLg,
+            radiusXl = metrics.radiusXl,
             radiusPill = metrics.canonicalPctH(0.5f, min = 96.dp, max = 999.dp),
             spaceXs = metrics.gapXs,
             spaceSm = metrics.gapSm,
-            spaceMd = if (uiStyleMode == AppUiStyleMode.OPEN_CANVAS) metrics.gapMd * 1.1f else metrics.gapMd,
-            spaceLg = if (uiStyleMode == AppUiStyleMode.OPEN_CANVAS) metrics.gapLg * 1.12f else metrics.gapLg,
+            spaceMd = if (isOpen) metrics.gapMd * 1.15f else metrics.gapMd,
+            spaceLg = if (isOpen) metrics.gapLg * 1.18f else metrics.gapLg,
             overscanHorizontal = if (isLeanbackMode) metrics.canonicalPctW(0.020f, 16.dp, 24.dp) else 0.dp,
             overscanVertical = if (isLeanbackMode) metrics.canonicalPctH(0.020f, 10.dp, 14.dp) else 0.dp,
             sidebarCollapsedWidth = metrics.canonicalPctW(0.064f, 60.dp, 72.dp),
             sidebarItemHeight = metrics.canonicalPctH(0.074f, 38.dp, 46.dp),
             idleScaleCard = 1.0f,
-            focusScaleCard = when {
-                isPill -> if (isLeanbackMode) 1.036f else 1.030f
-                isClassic -> if (isLeanbackMode) 1.032f else 1.028f
-                else -> if (isLeanbackMode) 1.028f else 1.024f
+            focusScaleCard = if (isClassic) {
+                if (isLeanbackMode) 1.032f else 1.028f
+            } else {
+                if (isLeanbackMode) 1.030f else 1.024f
             },
             idleScaleCircle = 1.0f,
             focusScaleCircle = if (isLeanbackMode) 1.07f else 1.06f,
             focusBorderWidth = metrics.scaledDp(if (isLeanbackMode) 1.25f else 1.05f, min = 0.9f, max = 1.6f),
-            focusHaloWidth = metrics.scaledDp(
-                when {
-                    isPill -> if (isLeanbackMode) 2.6f else 2.2f
-                    isLeanbackMode -> 2.1f
-                    else -> 1.8f
-                },
-                min = 1.5f,
-                max = 3.2f
-            ),
+            focusHaloWidth = metrics.scaledDp(if (isLeanbackMode) 2.1f else 1.8f, min = 1.5f, max = 2.8f),
             selectedBorderWidth = if (isClassic) metrics.hairlineWidth else 0.dp,
             idleBorderWidth = if (isClassic) metrics.hairlineWidth else 0.dp,
             qrDisplaySize = metrics.qrBoxSize,

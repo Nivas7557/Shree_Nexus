@@ -53,26 +53,31 @@ enum class CrystalQualityMode(val id: String, val label: String, val subtitle: S
     }
 }
 
-// Global unboxed / capsule / classic UI surface architecture selectable live in Settings -> Appearance
+// Global structural UI layout architectures selectable live in Settings -> Appearance
 enum class AppUiStyleMode(val id: String, val label: String, val subtitle: String) {
+    TOP_DOCK(
+        id = "top_dock",
+        label = "Top Bar Stage",
+        subtitle = "Floating top bar with full-width canvas, underline tabs & unboxed ledger"
+    ),
     OPEN_CANVAS(
         id = "open_canvas",
-        label = "Open Canvas",
-        subtitle = "Fresh unboxed layout directly on the backdrop with whisper-thin dividers"
-    ),
-    PILL_GLASS(
-        id = "pill_glass",
-        label = "Pill Glass",
-        subtitle = "Soft floating rounded capsules with frosted translucent depth"
+        label = "Editorial Rail",
+        subtitle = "Frameless left text rail with hairline-separated open rows, zero boxes"
     ),
     CINEMA_CLASSIC(
         id = "cinema_classic",
-        label = "Cinema Classic",
-        subtitle = "Structured dark glass cards with subtle bevel edges for comparison"
+        label = "Classic Cards",
+        subtitle = "Traditional left rail with bordered dark glass cards for side-by-side comparison"
     );
 
     companion object {
-        fun fromId(id: String?): AppUiStyleMode = entries.find { it.id == id } ?: OPEN_CANVAS
+        fun fromId(id: String?): AppUiStyleMode = when (id) {
+            "top_dock", "pill_glass" -> TOP_DOCK
+            "open_canvas" -> OPEN_CANVAS
+            "cinema_classic" -> CINEMA_CLASSIC
+            else -> TOP_DOCK
+        }
     }
 }
 
@@ -882,7 +887,7 @@ data class NexusSettingsState(
     val themeSurfaceStyleId: String = CompiledSettingDefaults.themeSurfaceStyleId,
     val themeVibranceModeId: String = ThemeVibranceMode.BALANCED.id,
     val crystalQualityModeId: String = CrystalQualityMode.AUTO.id,
-    val appUiStyleModeId: String = AppUiStyleMode.OPEN_CANVAS.id,
+    val appUiStyleModeId: String = AppUiStyleMode.TOP_DOCK.id,
     val showLivePlayerStats: Boolean = false,
     val oledBlackMode: Boolean = false,
     val dynamicAmbientTint: Boolean = true,

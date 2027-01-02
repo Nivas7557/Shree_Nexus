@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -439,23 +440,21 @@ fun FileManagerScreen(
             // Frosted smoked-glass storage permission callout with rounded pill actions
             if (!hasStoragePermission || needsAllFilesGrant) {
                 val fmUiStyle = tv.shree.nexus.ui.components.LocalAppUiStyle.current
+                val isOpenFm = fmUiStyle != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(
-                            RoundedCornerShape(
-                                when (fmUiStyle) {
-                                    tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> 0.dp
-                                    tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.4f
-                                    tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusLg
-                                }
-                            )
-                        )
-                        .background(
-                            when (fmUiStyle) {
-                                tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> palette.accent.copy(alpha = 0.08f)
-                                tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> Color.White.copy(alpha = 0.06f)
-                                tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> palette.cardSurfaceBase.copy(alpha = 0.62f)
+                        .then(
+                            if (isOpenFm) {
+                                Modifier.background(
+                                    Brush.horizontalGradient(
+                                        listOf(palette.accent.copy(alpha = 0.10f), Color.Transparent)
+                                    )
+                                )
+                            } else {
+                                Modifier
+                                    .clip(RoundedCornerShape(metrics.radiusLg))
+                                    .background(palette.cardSurfaceBase.copy(alpha = 0.62f))
                             }
                         )
                         .padding(horizontal = metrics.gapMd, vertical = metrics.gapSm)
@@ -732,16 +731,33 @@ fun FileManagerScreen(
                 val ts = inspected?.lastModified ?: 0L
                 if (ts > 0L) fileModifiedFormatter.get()?.format(Date(ts)).orEmpty() else ""
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(metrics.rowHeightCompact)
-                    .clip(RoundedCornerShape(metrics.radiusPill))
-                    .background(palette.cardSurfaceBase.copy(alpha = 0.76f))
-                    .padding(horizontal = metrics.gapMd),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            val isOpenInspector = tv.shree.nexus.ui.components.LocalAppUiStyle.current != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (isOpenInspector) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(metrics.hairlineWidth)
+                            .background(Color.White.copy(alpha = 0.14f))
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(metrics.rowHeightCompact)
+                        .then(
+                            if (isOpenInspector) {
+                                Modifier.padding(horizontal = metrics.gapXs)
+                            } else {
+                                Modifier
+                                    .clip(RoundedCornerShape(metrics.radiusPill))
+                                    .background(palette.cardSurfaceBase.copy(alpha = 0.76f))
+                                    .padding(horizontal = metrics.gapMd)
+                            }
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                 Text(
                     text = if (inspected != null) {
                         val meta = if (inspected.isDirectory) "Folder" else "${inspected.extension.uppercase().ifBlank { "FILE" }} • ${formatFileSize(inspected.sizeBytes)}"
@@ -763,6 +779,7 @@ fun FileManagerScreen(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
+            }
             }
         }
     }
@@ -949,6 +966,7 @@ private fun CinemaFileGridCard(
         else -> entry.extension.uppercase().ifBlank { "FILE" }
     }
 
+    val isOpenTile = tv.shree.nexus.ui.components.LocalAppUiStyle.current != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -956,14 +974,15 @@ private fun CinemaFileGridCard(
             .tvGlassFocusable(
                 palette = palette,
                 cornerRadius = metrics.radiusLg,
+                borderlessWhenIdle = isOpenTile,
                 onFocusStateChanged = { if (it) onFocused() },
                 onLongClick = onOpenMenu,
                 onClick = onOpen
             )
-            .padding(metrics.gapMd),
+            .padding(horizontal = if (isOpenTile) metrics.gapSm else metrics.gapMd, vertical = metrics.gapMd),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Borderless circular icon medallion & capsule extension badge
+        // Borderless circular icon medallion & extension label
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -973,7 +992,7 @@ private fun CinemaFileGridCard(
                 modifier = Modifier
                     .size(metrics.badgeSquareSize)
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.16f)),
+                    .background(tint.copy(alpha = if (isOpenTile) 0.14f else 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 VectorIcon(iconType, tint, Modifier.size(metrics.iconMd))
@@ -984,10 +1003,14 @@ private fun CinemaFileGridCard(
                 fontFamily = NexusMonoFont,
                 fontSize = metrics.microSp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(metrics.radiusPill))
-                    .background(tint.copy(alpha = 0.14f))
-                    .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
+                modifier = if (isOpenTile) {
+                    Modifier.padding(horizontal = metrics.gapXs)
+                } else {
+                    Modifier
+                        .clip(RoundedCornerShape(metrics.radiusPill))
+                        .background(tint.copy(alpha = 0.14f))
+                        .padding(horizontal = metrics.gapSm, vertical = metrics.gapXs / 2)
+                }
             )
         }
 

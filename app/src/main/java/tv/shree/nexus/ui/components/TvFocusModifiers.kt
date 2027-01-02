@@ -258,11 +258,8 @@ fun Modifier.tvGlassFocusable(
 ): Modifier = composed {
     val tokens = LocalNexusTokens.current
     val uiStyle = LocalAppUiStyle.current
-    val resolvedCornerRadius = when (uiStyle) {
-        AppUiStyleMode.PILL_GLASS -> (cornerRadius ?: tokens.radiusLg).coerceAtLeast(tokens.radiusLg)
-        AppUiStyleMode.OPEN_CANVAS -> cornerRadius ?: tokens.radiusMd
-        AppUiStyleMode.CINEMA_CLASSIC -> cornerRadius ?: tokens.radiusLg
-    }
+    val isOpenLayout = uiStyle != AppUiStyleMode.CINEMA_CLASSIC
+    val resolvedCornerRadius = cornerRadius ?: if (isOpenLayout) tokens.radiusMd else tokens.radiusLg
     var isFocused by remember { mutableStateOf(false) }
     // tvInteractive uses detectTapGestures without requesting focus on touch, so isFocused exclusively reflects D-Pad/keyboard/programmatic focus even on hybrid TV boxes.
     val isDpadFocused = isFocused
@@ -295,20 +292,19 @@ fun Modifier.tvGlassFocusable(
     val liftY = -2.0f * focusProgress
     val glowAlpha = focusProgress
 
-    // Mode-aware surface geometry:
-    // - OPEN_CANVAS: completely unboxed at rest — elements float cleanly on the open backdrop!
-    // - PILL_GLASS: soft frosted floating capsules with generous curvature and luminous focus glow.
+    // Structural surface behavior:
+    // - TOP_DOCK & OPEN_CANVAS: genuinely unboxed at rest — elements float cleanly on the open backdrop!
     // - CINEMA_CLASSIC: structured dark glass cards with subtle bevel hairlines.
-    val showSurface = when (uiStyle) {
-        AppUiStyleMode.OPEN_CANVAS -> isHighlighted || isSelected
-        AppUiStyleMode.PILL_GLASS -> isHighlighted || isSelected || !borderlessWhenIdle
-        AppUiStyleMode.CINEMA_CLASSIC -> isHighlighted || isSelected || !borderlessWhenIdle
+    val showSurface = if (isOpenLayout) {
+        isHighlighted || isSelected
+    } else {
+        isHighlighted || isSelected || !borderlessWhenIdle
     }
     val borderWidth = when {
         isDpadFocused -> tokens.focusBorderWidth
         isHovered -> tokens.focusBorderWidth * 0.85f
-        uiStyle == AppUiStyleMode.CINEMA_CLASSIC && isSelected -> tokens.selectedBorderWidth
-        uiStyle == AppUiStyleMode.CINEMA_CLASSIC && !borderlessWhenIdle -> tokens.idleBorderWidth
+        !isOpenLayout && isSelected -> tokens.selectedBorderWidth
+        !isOpenLayout && !borderlessWhenIdle -> tokens.idleBorderWidth
         else -> 0.dp
     }
 
@@ -324,23 +320,11 @@ fun Modifier.tvGlassFocusable(
             isSelected -> Brush.horizontalGradient(
                 listOf(
                     palette.accent.copy(alpha = 0.16f),
-                    palette.accent.copy(alpha = 0.05f),
+                    palette.accent.copy(alpha = 0.04f),
                     Color.Transparent
                 )
             )
             else -> Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-        }
-    }
-
-    val pillIdleBrush = remember(palette, isHighlighted, isSelected) {
-        when {
-            isHighlighted || isSelected -> palette.glossyCardBrush(focused = isHighlighted, selected = isSelected)
-            else -> Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = if (palette.oledBlackMode) 0.055f else 0.070f),
-                    Color.White.copy(alpha = if (palette.oledBlackMode) 0.025f else 0.032f)
-                )
-            )
         }
     }
 
@@ -354,8 +338,7 @@ fun Modifier.tvGlassFocusable(
         }
         .drawBehind {
             if (glowAlpha > 0.01f) {
-                // Vibrant dual-tone Android TV focus halo scaled dynamically by theme vibrance mode & UI style
-                val v = palette.vibranceMultiplier * if (uiStyle == AppUiStyleMode.PILL_GLASS) 1.15f else 1.0f
+                val v = palette.vibranceMultiplier
                 val baseCr = resolvedCornerRadius.toPx()
                 val spreadOuter = (tokens.focusHaloWidth * 2.25f).toPx()
                 drawRoundRect(
@@ -382,22 +365,21 @@ fun Modifier.tvGlassFocusable(
         }
 
     val surfaceModifier = if (showSurface) {
-        val activeBrush = when (uiStyle) {
-            AppUiStyleMode.OPEN_CANVAS -> openCanvasWashBrush
-            AppUiStyleMode.PILL_GLASS -> pillIdleBrush
-            AppUiStyleMode.CINEMA_CLASSIC -> palette.glossyCardBrush(focused = isHighlighted, selected = isSelected)
+        val activeBrush = if (isOpenLayout) {
+            openCanvasWashBrush
+        } else {
+            palette.glossyCardBrush(focused = isHighlighted, selected = isSelected)
         }
         baseModifier
             .background(brush = activeBrush, shape = shape)
-            // Draw crisp top specular highlight only on focused or Classic/Pill glass cards (keep Open Canvas calm)
             .then(
-                if (uiStyle != AppUiStyleMode.OPEN_CANVAS || isHighlighted) {
+                if (!isOpenLayout || isHighlighted) {
                     Modifier.drawBehind {
                         val baseCr = resolvedCornerRadius.toPx()
                         val sheenAlpha = when {
                             isHighlighted -> (0.20f * palette.vibranceMultiplier).coerceAtMost(0.30f)
-                            isSelected -> if (uiStyle == AppUiStyleMode.PILL_GLASS) 0.12f else 0.09f
-                            else -> if (uiStyle == AppUiStyleMode.PILL_GLASS) 0.06f else 0.04f
+                            isSelected -> 0.09f
+                            else -> 0.04f
                         }
                         val sheenH = (size.height * 0.30f).coerceAtMost(24.dp.toPx())
                         drawRoundRect(

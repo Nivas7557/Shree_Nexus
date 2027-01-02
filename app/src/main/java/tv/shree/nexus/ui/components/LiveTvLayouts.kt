@@ -213,18 +213,15 @@ fun LiveTvCinemaStageLayout(
             // Mode-aware Search Surface (open underline in Open Canvas, floating pill in Pill Glass, smoked bar in Classic)
             val searchUiStyle = LocalAppUiStyle.current
             Column(modifier = Modifier.weight(1f)) {
+                val isOpenSearch = searchUiStyle != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(if (searchUiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) 0.dp else metrics.radiusPill))
+                        .clip(RoundedCornerShape(if (isOpenSearch) 0.dp else metrics.radiusPill))
                         .background(
-                            when (searchUiStyle) {
-                                tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> Color.Transparent
-                                tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> Color.White.copy(alpha = 0.08f)
-                                tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> palette.cardSurfaceBase.copy(alpha = 0.62f)
-                            }
+                            if (isOpenSearch) Color.Transparent else palette.cardSurfaceBase.copy(alpha = 0.62f)
                         )
-                        .padding(horizontal = metrics.gapMd, vertical = metrics.gapXs),
+                        .padding(horizontal = if (isOpenSearch) metrics.gapXs else metrics.gapMd, vertical = metrics.gapXs),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(metrics.gapSm)
                 ) {
@@ -254,7 +251,7 @@ fun LiveTvCinemaStageLayout(
                     }
                 }
                 }
-                if (searchUiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) {
+                if (searchUiStyle != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -671,7 +668,7 @@ fun LiveTvCinemaStageLayout(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (emptyStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) {
+                            if (emptyStyle != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC) {
                                 Modifier
                             } else {
                                 Modifier

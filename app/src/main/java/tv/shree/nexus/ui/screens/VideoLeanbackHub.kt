@@ -257,24 +257,16 @@ private fun LeanbackHeroSpotlightCard(
     val metrics = LocalNexusMetrics.current
     val tokens = LocalNexusTokens.current
     val uiStyle = LocalAppUiStyle.current
-    val heroCorner = when (uiStyle) {
-        tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> 0.dp
-        tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> metrics.radiusXl * 1.45f
-        tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> metrics.radiusXl
-    }
+    val isOpenHero = uiStyle != tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC
+    val heroCorner = if (isOpenHero) 0.dp else metrics.radiusXl
     val heroShape = remember(heroCorner) { RoundedCornerShape(heroCorner) }
-    val heroBgBrush = remember(palette, uiStyle) {
-        when (uiStyle) {
-            tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS -> Brush.horizontalGradient(
-                listOf(palette.accent.copy(alpha = 0.08f), Color.Transparent)
+    val heroBgBrush = remember(palette, isOpenHero) {
+        if (isOpenHero) {
+            Brush.horizontalGradient(
+                listOf(palette.accent.copy(alpha = 0.06f), Color.Transparent)
             )
-            tv.shree.nexus.model.AppUiStyleMode.PILL_GLASS -> Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.065f),
-                    palette.accent.copy(alpha = 0.14f)
-                )
-            )
-            tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC -> Brush.linearGradient(
+        } else {
+            Brush.linearGradient(
                 listOf(
                     palette.cardSurfaceBase.copy(alpha = 0.78f),
                     palette.bgMid.copy(alpha = 0.60f),
@@ -290,14 +282,14 @@ private fun LeanbackHeroSpotlightCard(
             .clip(heroShape)
             .background(heroBgBrush)
             .then(
-                if (uiStyle == tv.shree.nexus.model.AppUiStyleMode.CINEMA_CLASSIC) {
+                if (!isOpenHero) {
                     Modifier.border(tokens.idleBorderWidth, palette.glassHairline, heroShape)
                 } else {
                     Modifier
                 }
             )
             .padding(
-                horizontal = if (uiStyle == tv.shree.nexus.model.AppUiStyleMode.OPEN_CANVAS) metrics.gapSm else metrics.padH,
+                horizontal = if (isOpenHero) metrics.gapXs else metrics.padH,
                 vertical = metrics.padV
             )
     ) {
