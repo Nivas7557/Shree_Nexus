@@ -273,6 +273,9 @@ jobs:
           set -euo pipefail
 
           RELEASES_JSON="$(gh api "repos/${REPO}/releases?per_page=100" 2>/dev/null || echo '[]')"
+          if ! printf '%s' "$RELEASES_JSON" | jq -e 'type == "array"' >/dev/null 2>&1; then
+            RELEASES_JSON='[]'
+          fi
 
           MAX_STABLE="$(printf '%s' "$RELEASES_JSON" | jq -r '
             [.[].tag_name
@@ -337,60 +340,24 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Configure Android SDK, NDK & CMake
+      - name: Configure Android SDK 35
         run: |
           set -euo pipefail
-          shopt -s nullglob
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDK_MGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          PRE_NDK=""
-          if [ -d "$SDK_ROOT/ndk" ]; then
-            for d in "$SDK_ROOT"/ndk/*; do
-              if [ -f "$d/source.properties" ]; then
-                PRE_NDK="$(printf '%s\n%s\n' "$PRE_NDK" "$(basename "$d")" | sed '/^$/d' | sort -V | tail -n 1)"
-              fi
-            done
-          fi
-
-          PRE_CMAKE=""
-          if [ -d "$SDK_ROOT/cmake" ]; then
-            for d in "$SDK_ROOT"/cmake/*; do
-              if [ -x "$d/bin/cmake" ]; then
-                PRE_CMAKE="$(printf '%s\n%s\n' "$PRE_CMAKE" "$(basename "$d")" | sed '/^$/d' | sort -V | tail -n 1)"
-              fi
-            done
-          fi
-
           MISSING=""
-          if [ -n "$PRE_NDK" ]; then
-            echo "ANDROID_NDK_VERSION=$PRE_NDK" >> "$GITHUB_ENV"
-          else
-            MISSING="$MISSING ndk;26.3.11579264"
-            echo "ANDROID_NDK_VERSION=26.3.11579264" >> "$GITHUB_ENV"
-          fi
-          if [ -n "$PRE_CMAKE" ]; then
-            echo "ANDROID_CMAKE_VERSION=$PRE_CMAKE" >> "$GITHUB_ENV"
-          else
-            MISSING="$MISSING cmake;3.22.1"
-            echo "ANDROID_CMAKE_VERSION=3.22.1" >> "$GITHUB_ENV"
-          fi
           [ ! -d "$SDK_ROOT/platforms/android-35" ] && MISSING="$MISSING platforms;android-35"
           [ ! -d "$SDK_ROOT/build-tools/35.0.0" ] && MISSING="$MISSING build-tools;35.0.0"
 
           if [ -n "$MISSING" ]; then
             set +o pipefail
             yes | "$SDK_MGR" --licenses >/dev/null 2>&1 || true
+            set -o pipefail
             "$SDK_MGR" --install $MISSING
           fi
-
-      - name: Cache Native C++ Build (.cxx)
-        uses: actions/cache@v4
-        with:
-          path: app/.cxx
-          key: lumenscan-cxx-${{ env.ANDROID_NDK_VERSION }}-${{ env.ANDROID_CMAKE_VERSION }}-${{ steps.cfg.outputs.build_all_abis }}-${{ hashFiles('app/src/main/cpp/**') }}
 
       - name: Resolve Official Signing Key & Verify Continuity
         id: keystore
@@ -678,7 +645,7 @@ jobs:
               fi
               if [ -n "$APKSIGNER_BIN" ]; then
                 local asha
-                asha="$("$APKSIGNER_BIN" verify --print-certs "$p_apk" 2>/dev/null | awk -F'SHA-256 digest: ' '/SHA-256 digest:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]' || true)"
+                asha="$("$APKSIGNER_BIN" verify --print-certs "$p_apk" 2>/dev/null | awk -F'SHA-256 digest: ' '!found && /SHA-256 digest:/{print $2; found=1}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]' || true)"
                 add_baseline "$asha" "${label}/$(basename "$p_apk")"
               fi
             done
@@ -763,6 +730,9 @@ jobs:
           done
 
           ALL_RELEASES_JSON="$(gh api "repos/${REPO_FULL}/releases?per_page=100" 2>/dev/null || echo '[]')"
+          if ! printf '%s' "$ALL_RELEASES_JSON" | jq -e 'type == "array"' >/dev/null 2>&1; then
+            ALL_RELEASES_JSON='[]'
+          fi
           while IFS=$'\t' read -r rtag rbody; do
             [ -z "$rtag" ] && continue
             EXTRACTED_SHA="$(printf '%s' "$rbody" | sed -nE 's/.*Signing SHA-256[^A-F0-9a-f]*([A-Fa-f0-9]{64}).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
@@ -782,13 +752,13 @@ jobs:
           if [ "$CHANNEL" = "stable" ]; then
             FINAL_STABLE_NUM=$((MAX_STABLE_NUM + 1))
             FINAL_BETA_NUM="$MAX_BETA_NUM"
-            VERSION_NAME="v${FINAL_STABLE_NUM}.0.${EFFECTIVE_VC}"
+            VERSION_NAME="${FINAL_STABLE_NUM}.0.${EFFECTIVE_VC}"
           else
             FINAL_STABLE_NUM="$MAX_STABLE_NUM"
             FINAL_BETA_NUM=$((MAX_BETA_NUM + 1))
-            VERSION_NAME="v${FINAL_STABLE_NUM}.beta${FINAL_BETA_NUM}.${EFFECTIVE_VC}"
+            VERSION_NAME="${FINAL_STABLE_NUM}.beta${FINAL_BETA_NUM}.${EFFECTIVE_VC}"
           fi
-          TAG_NAME="$VERSION_NAME"
+          TAG_NAME="v${VERSION_NAME}"
 
           if [ "$WANT_RELEASE" = "true" ]; then
             if printf '%s' "$ALL_RELEASES_JSON" | jq -e --arg t "$TAG_NAME" 'any(.[]; .tag_name == $t)' >/dev/null; then
@@ -800,7 +770,7 @@ jobs:
 
           # Priority: 1. GitHub Secrets -> 2. Private Storage Repo -> 3. Auto-generate ONLY if NO baseline & NO key
           if [ -n "${SECRET_KS_B64:-}" ]; then
-            printf '%s' "$SECRET_KS_B64" | base64 -d > "$KS_FILE"
+            printf '%s' "$SECRET_KS_B64" | tr -d '[:space:]' | base64 -d > "$KS_FILE"
             KS_PASS="${SECRET_KS_PASS:-}"
             if [ -z "$KS_PASS" ]; then
               echo "::error::RELEASE_KEYSTORE_BASE64 is set, but RELEASE_KEYSTORE_PASSWORD is empty."
@@ -865,8 +835,8 @@ jobs:
           [ -n "$KS_PASS" ] && echo "::add-mask::$KS_PASS"
           [ -n "$KEY_PASS" ] && echo "::add-mask::$KEY_PASS"
 
-          SHA1_FP="$(keytool -list -v -keystore "$KS_FILE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" | awk -F'SHA1: ' '/SHA1:/{print $2; exit}')"
-          SHA256_FP="$(keytool -list -v -keystore "$KS_FILE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ': ' | tr '[:lower:]' '[:upper:]')"
+          SHA1_FP="$(keytool -list -v -keystore "$KS_FILE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" | awk -F'SHA1: ' '!found && /SHA1:/{print $2; found=1}')"
+          SHA256_FP="$(keytool -list -v -keystore "$KS_FILE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" | awk -F'SHA256: ' '!found && /SHA256:/{print $2; found=1}' | tr -d ': ' | tr '[:lower:]' '[:upper:]')"
           if [ -z "$SHA256_FP" ]; then
             echo "::error::Failed to read certificate SHA-256 from official keystore (alias '${KEY_ALIAS}'). Please verify your keystore password and alias."
             exit 1
@@ -1027,7 +997,7 @@ jobs:
             fi
             if [ -n "$APKSIGNER" ]; then
               local actual
-              actual="$("$APKSIGNER" verify --print-certs "$dest" | awk -F'SHA-256 digest: ' '/SHA-256 digest:/{print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+              actual="$("$APKSIGNER" verify --print-certs "$dest" | awk -F'SHA-256 digest: ' '!found && /SHA-256 digest:/{print $2; found=1}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
               if [ -n "$actual" ] && [ "$actual" != "$EXPECTED_SHA256" ]; then
                 echo "::error::Signature verification failed for ${dest}: expected ${EXPECTED_SHA256}, got ${actual}."
                 exit 1

@@ -443,7 +443,7 @@ jobs:
             KEY_ALIAS="$ALIASES"
           fi
 
-          ACTUAL_SHA256="$(keytool -list -v -keystore "$MATCHED_KS" -storepass "$KS_PASS" -alias "$KEY_ALIAS" | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ': ' | tr '[:lower:]' '[:upper:]')"
+          ACTUAL_SHA256="$(keytool -list -v -keystore "$MATCHED_KS" -storepass "$KS_PASS" -alias "$KEY_ALIAS" | awk -F'SHA256: ' '!found && /SHA256:/{print $2; found=1}' | tr -d ': ' | tr '[:lower:]' '[:upper:]')"
           if ! printf '%s' "$ACTUAL_SHA256" | grep -Eq '^[A-F0-9]{64}$'; then
             rm -rf key_src_clone
             echo "::error::Failed to verify SHA-256 of '${MATCHED_KS}' with alias '${KEY_ALIAS}'. Check your .pass file."

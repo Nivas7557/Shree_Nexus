@@ -683,7 +683,7 @@ internal fun ActiveVideoPlaybackStage(
         }
     }
 
-    // Push GPU shader & subtitle state directly to native views without recomposing the video surface
+    // Push software enhancement overlay & subtitle state directly to native views without recomposing the video surface
     LaunchedEffect(exoPlayer, aiSurfaceRef) { aiSurfaceRef?.attachPlayer(exoPlayer) }
     LaunchedEffect(settings.aiEnhanceEnabled, settings.aiEnhanceModeId, settings.aiEnhanceStrength, splitCompareEnabled, aiSurfaceRef) {
         aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
@@ -763,15 +763,6 @@ internal fun ActiveVideoPlaybackStage(
                 palette = palette,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
-        }
-
-        // Sync GL fallback callback so direct SurfaceView downgrade also updates Video AI toggle
-        LaunchedEffect(aiSurfaceRef, settings) {
-            aiSurfaceRef?.onGlFallbackToDirect = {
-                if (settings.aiEnhanceEnabled) {
-                    onUpdateSettings(settings.copy(aiEnhanceEnabled = false))
-                }
-            }
         }
 
         if (!isOsPipMode && !isMiniPopupMode) {

@@ -21,10 +21,11 @@ val nexusBuildNumber: Int = (
     ).coerceAtLeast(1)
 
 // Resolve app versionName from Gradle property or CI APP_VERSION_NAME when present, otherwise format from nexusBuildNumber
-val nexusVersionName: String =
+val nexusVersionName: String = (
     providers.gradleProperty("NEXUS_VERSION_NAME").orNull?.trim()?.takeIf { it.isNotEmpty() }
         ?: providers.environmentVariable("APP_VERSION_NAME").orNull?.trim()?.takeIf { it.isNotEmpty() }
         ?: "${nexusBuildNumber / 100}.${(nexusBuildNumber / 10) % 10}.${nexusBuildNumber % 10}"
+    ).removePrefix("v").removePrefix("V")
 
 // Resolve permanent signing keystore from CI private-storage env vars first, then tracked local fallback
 data class ResolvedSigning(

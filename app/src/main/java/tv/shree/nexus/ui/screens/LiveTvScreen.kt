@@ -1147,25 +1147,19 @@ fun LiveTvScreen(
         }
     }
 
-    // Re-bind GPU GLSL video surface cleanly whenever livePlayer changes
+    // Re-bind video surface cleanly whenever livePlayer changes
     LaunchedEffect(livePlayer, aiSurfaceRef) {
         aiSurfaceRef?.attachPlayer(livePlayer)
     }
 
-    // Instant <1ms GPU GLSL shader update + automatic SurfaceView downgrade callback on GL failure
+    // Update software enhancement overlay immediately without recreating the SurfaceView
     LaunchedEffect(
         settings.aiEnhanceEnabled,
         settings.aiEnhanceModeId,
         settings.aiEnhanceStrength,
         splitCompareEnabled,
-        aiSurfaceRef,
-        settings
+        aiSurfaceRef
     ) {
-        aiSurfaceRef?.onGlFallbackToDirect = {
-            if (settings.aiEnhanceEnabled) {
-                onUpdateSettings(settings.copy(aiEnhanceEnabled = false))
-            }
-        }
         aiSurfaceRef?.setEnhanceMode(settings.effectiveAiEnhanceMode)
         aiSurfaceRef?.setEnhanceStrength(settings.aiEnhanceStrength)
         aiSurfaceRef?.setSplitCompare(splitCompareEnabled)
@@ -1174,24 +1168,6 @@ fun LiveTvScreen(
     // Apply streaming quality cap live to the active Live TV stream without restarting player
     LaunchedEffect(livePlayer, settings.streamQualityCapId) {
         livePlayer?.let { StreamQualityController.applyQualityCap(it, settings.streamQualityCap) }
-    }
-
-    // Single persistent GPU GLSL surface preserved across Fullscreen <-> Preview and UI Layout switches
-    val persistentVideoSurface = remember {
-        movableContentOf<LiveVideoSurfaceArgs> { args ->
-            LiveVideoSurface(
-                player = args.player,
-                resizeMode = args.resizeMode,
-                aiEnhanceMode = args.aiEnhanceMode,
-                aiEnhanceStrength = args.aiEnhanceStrength,
-                splitCompare = args.splitCompare,
-                onRefsReady = { af, glView ->
-                    aspectFrameRef = af
-                    aiSurfaceRef = glView
-                },
-                modifier = args.modifier
-            )
-        }
     }
 
     // 1. FULLSCREEN LIVE TV CINEMA ZAPPING MODE
@@ -1379,15 +1355,17 @@ fun LiveTvScreen(
                     .focusable()
             )
             if (livePlayer != null) {
-                persistentVideoSurface(
-                    LiveVideoSurfaceArgs(
-                        player = livePlayer,
-                        resizeMode = resizeMode,
-                        aiEnhanceMode = settings.effectiveAiEnhanceMode,
-                        aiEnhanceStrength = settings.aiEnhanceStrength,
-                        splitCompare = splitCompareEnabled,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                LiveVideoSurface(
+                    player = livePlayer,
+                    resizeMode = resizeMode,
+                    aiEnhanceMode = settings.effectiveAiEnhanceMode,
+                    aiEnhanceStrength = settings.aiEnhanceStrength,
+                    splitCompare = splitCompareEnabled,
+                    onRefsReady = { af, videoView ->
+                        aspectFrameRef = af
+                        aiSurfaceRef = videoView
+                    },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -1781,15 +1759,17 @@ fun LiveTvScreen(
     // 2. MAIN LIVE TV WORKSPACE (Dispatches Cinema Stage / Ambient Curtain / Zen 2-Pane / Classic 3-Col)
     val sharedVideoSurface: @Composable (Modifier) -> Unit = { mod ->
         if (livePlayer != null) {
-            persistentVideoSurface(
-                LiveVideoSurfaceArgs(
-                    player = livePlayer,
-                    resizeMode = resizeMode,
-                    aiEnhanceMode = settings.effectiveAiEnhanceMode,
-                    aiEnhanceStrength = settings.aiEnhanceStrength,
-                    splitCompare = false,
-                    modifier = mod
-                )
+            LiveVideoSurface(
+                player = livePlayer,
+                resizeMode = resizeMode,
+                aiEnhanceMode = settings.effectiveAiEnhanceMode,
+                aiEnhanceStrength = settings.aiEnhanceStrength,
+                splitCompare = false,
+                onRefsReady = { af, videoView ->
+                    aspectFrameRef = af
+                    aiSurfaceRef = videoView
+                },
+                modifier = mod
             )
         }
     }
@@ -3445,16 +3425,7 @@ private fun LiveTvGeoBypassRecoveryCard(
     }
 }
 
-private data class LiveVideoSurfaceArgs(
-    val player: ExoPlayer,
-    val resizeMode: Int,
-    val aiEnhanceMode: AiEnhanceMode,
-    val aiEnhanceStrength: Float,
-    val splitCompare: Boolean,
-    val modifier: Modifier
-)
-
-// Reusable GPU GLSL AI-Enhance ExoPlayer surface host for both Mini-Preview and Fullscreen Live TV
+// Reusable software-safe ExoPlayer surface host for both Mini-Preview and Fullscreen Live TV
 @OptIn(UnstableApi::class)
 @Composable
 private fun LiveVideoSurface(
